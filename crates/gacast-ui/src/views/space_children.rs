@@ -1,0 +1,361 @@
+//! The "Add existing rooms" picker of a space and the "Remove from space" confirm. Both send
+//! in the background and show the request on its way and the server's refusal. The space's
+//! room list follows on sync.
+
+use gacast_core::{Command, DialogState, RoomId, SpaceChildrenDialog, space_candidates};
+use schnellui::widgets::{
+    Align, AnyView, Attribute, ButtonAppearance, Checkbox, Column, Dialog, Row, Scroll, Spacer,
+    Text, TextInput, Theme, View as _,
+};
+
+use super::common::{
+    body_wrapped, boxed, button, error_line, muted_dynamic, muted_wrapped, titled,
+};
+use crate::theme::{dialog_body, size, space, text};
+use crate::ui::{AnyViewRef, Ui};
+
+/// Names the tests look for.
+pub mod names {
+    pub const ADD_EXISTING: &str = "Add existing rooms";
+    pub const FILTER: &str = "Find a room";
+    pub const ROOMS: &str = "Rooms";
+    pub const ADD: &str = "Add to space";
+    pub const NO_ROOMS: &str = "Every room you are in is already in this space.";
+    pub const NO_MATCH: &str = "No room matches";
+    pub const ADD_FAILED: &str = "The rooms could not be added";
+    /// The room row's menu entry and the confirm's button.
+    pub const REMOVE: &str = "Remove from space";
+    pub const REMOVE_FAILED: &str = "The room could not be removed";
+}
+
+/// The dialog that shows. The picker's rows and filter are not part of it, so typing keeps
+/// the caret in the field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SpaceChildrenKey {
+    Add {
+        space: String,
+        state: DialogState,
+    },
+    Remove {
+        space: String,
+        room: String,
+        state: DialogState,
+    },
+}
+
+/// The rooms the picker lists under its filter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SpaceRowsKey {
+    /// Id, name and whether it is ticked.
+    pub rooms: Vec<(RoomId, String, bool)>,
+    /// No room is outside the space at all, whatever the filter.
+    pub none_at_all: bool,
+    pub busy: bool,
+    /// How many rooms are ticked, also those the filter hides.
+    pub chosen: u64,
+}
+
+impl Ui {
+    /// Opens the "Add existing rooms" picker of `space`.
+    pub fn open_add_to_space(&self, space: &RoomId) {
+        self.dispatch(Command::OpenAddToSpace {
+            space: space.clone(),
+        });
+    }
+
+    /// Opens the "Remove from space" confirm for `room`.
+    pub fn open_remove_from_space(&self, space: &RoomId, room: &RoomId) {
+        self.dispatch(Command::OpenRemoveFromSpace {
+            space: space.clone(),
+            room: room.clone(),
+        });
+    }
+
+    pub fn close_space_children(&self) {
+        self.dispatch(Command::CloseSpaceChildren);
+    }
+
+    pub fn set_add_to_space_filter(&self, text: &str) {
+        self.dispatch(Command::SetAddToSpaceFilter(text.to_owned()));
+    }
+
+    pub fn toggle_add_to_space(&self, room: &RoomId) {
+        self.dispatch(Command::ToggleAddToSpace { room: room.clone() });
+    }
+
+    /// Sends the open picker's ticked rooms or the open remove confirm.
+    pub fn confirm_space_children(&self) {
+        let Some(d) = self.with_state(|s| s.space_children.clone()) else {
+            return;
+        };
+        match d {
+            SpaceChildrenDialog::Add(d) => self.dispatch(Command::AddToSpace {
+                space: d.space,
+                rooms: Vec::new(),
+            }),
+            SpaceChildrenDialog::Remove(d) => self.dispatch(Command::RemoveFromSpace {
+                space: d.space,
+                room: d.room,
+            }),
+        }
+    }
+
+    /// The user may add rooms to `space` and remove them.
+    #[must_use]
+    pub fn can_edit_space(&self, space: &RoomId) -> bool {
+        self.with_state(|s| {
+            s.spaces
+                .iter()
+                .any(|sp| sp.id == *space && sp.can_add_children)
+        })
+    }
+
+    pub(crate) fn space_children_key(&self) -> Option<SpaceChildrenKey> {
+        self.with_state(|s| {
+            let space_name = |id: &RoomId| {
+                s.spaces
+                    .iter()
+                    .find(|sp| sp.id == *id)
+                    .map_or_else(|| id.as_str().to_owned(), |sp| sp.name.clone())
+            };
+            Some(match s.space_children.as_ref()? {
+                SpaceChildrenDialog::Add(d) => SpaceChildrenKey::Add {
+                    space: space_name(&d.space),
+                    state: d.state.clone(),
+                },
+                SpaceChildrenDialog::Remove(d) => SpaceChildrenKey::Remove {
+                    space: space_name(&d.space),
+                    room: s
+                        .rooms
+                        .iter()
+                        .find(|r| r.id == d.room)
+                        .map_or_else(|| d.room.as_str().to_owned(), |r| r.name.clone()),
+                    state: d.state.clone(),
+                },
+            })
+        })
+    }
+
+    pub(crate) fn space_rows_key(&self) -> SpaceRowsKey {
+        self.with_state(|s| {
+            let Some(SpaceChildrenDialog::Add(d)) = s.space_children.as_ref() else {
+                return SpaceRowsKey {
+                    rooms: Vec::new(),
+                    none_at_all: true,
+                    busy: false,
+                    chosen: 0,
+                };
+            };
+            SpaceRowsKey {
+                rooms: space_candidates(&s.rooms, &d.space, &d.filter)
+                    .into_iter()
+                    .map(|r| (r.id.clone(), r.name.clone(), d.selected.contains(&r.id)))
+                    .collect(),
+                none_at_all: space_candidates(&s.rooms, &d.space, "").is_empty(),
+                busy: d.state == DialogState::Sending,
+                chosen: d.selected.len() as u64,
+            }
+        })
+    }
+
+    fn add_to_space_filter(&self) -> String {
+        self.with_state(|s| match s.space_children.as_ref() {
+            Some(SpaceChildrenDialog::Add(d)) => d.filter.clone(),
+            _ => String::new(),
+        })
+    }
+}
+
+/// The status under the body: on the way, or refused with the server's words.
+fn state_lines(ui: &Ui, t: &Theme, state: &DialogState, sending: &str, failed: &str) -> Column {
+    let mut body = Column::new().gap(space::s());
+    match state {
+        DialogState::Editing => {}
+        DialogState::Sending => body = body.child(super::common::loading_line(t, ui.t(sending))),
+        DialogState::Failed(why) => {
+            body = body
+                .child(error_line(t, &ui.t(failed)))
+                .child(muted_wrapped(t, ui.why(why)));
+        }
+    }
+    body
+}
+
+/// Cancel and the confirm button. A removal takes the room out of the space, so its button is
+/// the outlined attention button, as every action that takes something away is. Add waits
+/// for a ticked room.
+fn buttons(ui: &Ui, t: &Theme, confirm: String, sending: bool, removes: bool) -> Row {
+    let (cancel_ui, confirm_ui) = (ui.clone(), ui.clone());
+    let chosen = ui.inner.sig.space_chosen;
+    let count_ui = ui.clone();
+    let confirm = button(confirm).on_click(move || {
+        if !sending {
+            confirm_ui.confirm_space_children();
+        }
+    });
+    let confirm: AnyView = if removes {
+        boxed(super::common::danger(t, confirm.disabled(sending)))
+    } else {
+        boxed(confirm.reactive_attr(Attribute::Disabled, move || sending || chosen.get() == 0))
+    };
+    let mut row = Row::new()
+        .gap(space::s())
+        .align(Align::Center)
+        .width(dialog_body());
+    // How many are ticked, also those the filter hides, at the footer's left as the
+    // extensions' room picker has it.
+    if !removes {
+        row = row.child(muted_dynamic(t, move || match chosen.get() {
+            0 => String::new(),
+            n => count_ui.n("ext.picker_chosen", n, &[]),
+        }));
+    }
+    row.child(Spacer::new())
+        .child(
+            button(ui.t("dialog.cancel"))
+                .appearance(ButtonAppearance::Outline)
+                .on_click(move || cancel_ui.close_space_children()),
+        )
+        .child(confirm)
+}
+
+pub(super) fn dialog(ui: &Ui, t: &Theme, key: &SpaceChildrenKey) -> AnyView {
+    let dismiss_ui = ui.clone();
+    let (title, body) = match key {
+        SpaceChildrenKey::Add { space, state } => {
+            let input_ui = ui.clone();
+            let rows_key = ui.space_rows_key();
+            let rows = ui.inner.regions.space_rows.begin(rows_key.clone());
+            let body = Column::new()
+                .align(Align::Stretch)
+                .gap(space::m())
+                .width(dialog_body())
+                .child(body_wrapped(
+                    ui.f("space_children.add_about", &[("space", space)]),
+                ))
+                .child(boxed(
+                    TextInput::new(ui.add_to_space_filter())
+                        .hint(ui.t("space_children.filter"))
+                        .text_size(text::body())
+                        .height(size::field())
+                        .width(dialog_body())
+                        .on_input(move |typed| input_ui.set_add_to_space_filter(typed)),
+                ))
+                .child(super::common::scroll_frame(
+                    Scroll::new()
+                        .label(ui.t("space_children.rooms"))
+                        .scrollbar(true)
+                        .size(
+                            dialog_body(),
+                            (size::dialog_list() / size::field()).floor() * size::field(),
+                        )
+                        .child(AnyViewRef::new(rows, rows_view(ui, t, &rows_key))),
+                ))
+                .child(state_lines(
+                    ui,
+                    t,
+                    state,
+                    "space_children.adding",
+                    "space_children.add_failed",
+                ))
+                .child(buttons(
+                    ui,
+                    t,
+                    ui.t("space_children.add"),
+                    *state == DialogState::Sending,
+                    false,
+                ));
+            (ui.t("space_children.add_title"), body)
+        }
+        SpaceChildrenKey::Remove { space, room, state } => {
+            let body = Column::new()
+                .align(Align::Stretch)
+                .gap(space::m())
+                .width(dialog_body())
+                .child(body_wrapped(ui.f(
+                    "space_children.remove_about",
+                    &[("room", room), ("space", space)],
+                )))
+                .child(state_lines(
+                    ui,
+                    t,
+                    state,
+                    "space_children.removing",
+                    "space_children.remove_failed",
+                ))
+                .child(buttons(
+                    ui,
+                    t,
+                    ui.t("space_children.remove"),
+                    *state == DialogState::Sending,
+                    true,
+                ));
+            (ui.f("space_children.remove_title", &[("room", room)]), body)
+        }
+    };
+    boxed(
+        Dialog::new(title.clone())
+            .undecorated()
+            .backdrop(crate::theme::scrim(t))
+            .modal()
+            .non_fixed()
+            .width(size::dialog())
+            .padding(space::l())
+            .child(titled(title, body))
+            .on_dismiss(move || dismiss_ui.close_space_children()),
+    )
+}
+
+/// The rooms the filter leaves, each with a box to tick.
+pub(super) fn rows_view(ui: &Ui, t: &Theme, key: &SpaceRowsKey) -> AnyView {
+    let mut list = Column::new().align(Align::Start).gap(space::xs());
+    if key.rooms.is_empty() {
+        let words = if key.none_at_all {
+            "space_children.no_rooms"
+        } else {
+            "space_children.no_match"
+        };
+        // Said in the middle of the list, as the forward and room filters say it, so the
+        // empty box does not look like one that failed to load.
+        let said = ui.t(words);
+        return boxed(
+            Column::new()
+                .width(crate::theme::dialog_body())
+                .align(Align::Center)
+                .child(Column::new().height(space::l()))
+                .child(super::common::muted_dynamic_wrapped(
+                    t,
+                    schnellui::widgets::TextAlign::Center,
+                    move || said.clone(),
+                )),
+        );
+    }
+    for (room, name, ticked) in &key.rooms {
+        let (tick_ui, room_seed, room) = (ui.clone(), room.clone(), room.clone());
+        let busy = key.busy;
+        list = list.child(
+            Row::new()
+                .gap(space::s())
+                .height(size::field())
+                .align(Align::Center)
+                .child(
+                    Checkbox::new(*ticked)
+                        .name(name.clone())
+                        .on_toggle(move |_| {
+                            if !busy {
+                                tick_ui.toggle_add_to_space(&room);
+                            }
+                        }),
+                )
+                // The room's mark, as its row in the room list has it.
+                .child(super::common::avatar(
+                    t,
+                    room_seed.as_str(),
+                    name,
+                    size::SMALL,
+                ))
+                .child(Text::new(name.clone()).size(text::body())),
+        );
+    }
+    boxed(list)
+}

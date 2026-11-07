@@ -1,0 +1,1067 @@
+//! The room list column for DMs, the selected space, or the homeserver's rooms in no space.
+
+use gacast_core::{Command, InviteAnswer, Membership, RoomSummary};
+use schnellui::layout::EdgeInsets;
+use schnellui::widgets::{
+    Align, AnyView, Attribute, ButtonAppearance, Column, ContextMenuItem, Divider, Flex, Justify,
+    ListRow, Pad, Panel, Row, Stack, Text, TextInput, Theme, ThemeProvider, View as _, VirtualList,
+    WrapMode,
+};
+
+use super::common::{boxed, row_gap, themed};
+use crate::format::badge;
+use crate::theme::{GROW, size, space, text};
+use crate::ui::{AnyViewRef, ListKey, Ui};
+use schnellui_icons_md::{MdIcon, outlined};
+
+/// Names of the invite buttons.
+pub mod invite_names {
+    pub const ACCEPT: &str = "Accept";
+    pub const DECLINE: &str = "Decline";
+}
+
+/// Words of the list column itself.
+pub mod list_names {
+    /// The room row's menu entry for a room that is not marked.
+    pub const MARK_UNREAD: &str = "Mark as unread";
+    /// The room row's menu entry for a marked room.
+    pub const MARK_READ: &str = "Mark as read";
+    /// The value of a marked room's row with no message line.
+    pub const MARKED_UNREAD: &str = "Marked as unread";
+    /// The room row's menu entry that makes a room a favourite.
+    pub const FAVOURITE: &str = "Favourite";
+    /// The room row's menu entry of a favourite.
+    pub const UNFAVOURITE: &str = "Remove from favourites";
+    /// The room row's menu entry that moves a room to the bottom.
+    pub const LOW_PRIORITY: &str = "Low priority";
+    /// The room row's menu entry of a low priority room.
+    pub const NOT_LOW_PRIORITY: &str = "Remove low priority";
+    /// The room row's menu entries of its notification mode.
+    pub const NOTIFY_DEFAULT: &str = "Default notifications";
+    pub const NOTIFY_ALL: &str = "All messages";
+    pub const NOTIFY_MENTIONS: &str = "Mentions and keywords";
+    pub const MUTE: &str = "Mute";
+    /// The word a muted room's row starts its value with, and its mark beside the time.
+    pub const MUTED: &str = "Muted";
+    /// The homeserver's list with no room in it.
+    pub const NONE_OUTSIDE_SPACES: &str = "No rooms outside a space yet";
+    /// The field above the rows that narrows them by name.
+    pub const FILTER: &str = "Filter rooms";
+    /// The button that empties the filter field.
+    pub const CLEAR_FILTER: &str = "Clear filter";
+    /// A filter that leaves no row.
+    pub const NO_MATCH: &str = "No rooms match";
+}
+
+pub(super) fn room_list(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
+    let title = match key {
+        ListKey::Hidden { in_call: false } => return boxed(Column::new()),
+        ListKey::Hidden { in_call: true } => return call_only(ui, t),
+        ListKey::Dms => ui.t("rail.direct_messages"),
+        ListKey::Homeserver { host } => host.clone(),
+        ListKey::Space { name, .. } if name.trim().is_empty() => ui.t("rooms.unnamed_space"),
+        ListKey::Space { name, .. } => name.clone(),
+    };
+    let shown = ui.inner.sig.rooms_shown;
+    let filtered = ui.inner.sig.rooms_filtered;
+    let no_match = ui.t("rooms.no_match");
+    let is_dms = matches!(key, ListKey::Dms);
+    let is_homeserver = matches!(key, ListKey::Homeserver { .. });
+    let row_ui = ui.clone();
+    let (no_dms, no_rooms, none_in_space) = (
+        ui.t("rooms.no_dms"),
+        ui.t("rooms.none_outside"),
+        ui.t("rooms.none_in_space"),
+    );
+    let (no_match_help, no_dms_help, none_help) = (
+        ui.t("rooms.no_match_help"),
+        ui.t("rooms.no_dms_help"),
+        ui.t("rooms.none_help"),
+    );
+    with_edge(
+        t,
+        Panel::new()
+            .width(size::room_list())
+            .padding(space::s())
+            .no_outline()
+            .surface(crate::theme::list_surface(t))
+            .child(
+                Column::new()
+                    .fill()
+                    .gap(space::s())
+                    .align(Align::Start)
+                    // The title and the create button share one bar, as tall as the room
+                    // pane's, so the rules under both bars are one line across the window.
+                    .child(
+                        Row::new()
+                            .width(crate::theme::room_row())
+                            .height(size::list_header())
+                            .gap(space::s())
+                            .align(Align::Center)
+                            .child(
+                                Flex::new()
+                                    .grow(GROW)
+                                    .shrink(crate::theme::SHRINK)
+                                    .basis(space::none())
+                                    .min_width(space::none())
+                                    .child(Text::new(title).size(text::lead()).bold()),
+                            )
+                            .child(browse_button(ui, t, key))
+                            // In by the reach of its focus ring, so the ring ends where
+                            // the rule under the bar does.
+                            .child(
+                                Pad::insets(EdgeInsets {
+                                    right: crate::theme::focus_reach(),
+                                    ..EdgeInsets::default()
+                                })
+                                .child(create_button(ui, t, key)),
+                            ),
+                    )
+                    // The rule stays under the bar, on the line of the room header's rule.
+                    // A request card comes under the filter, over the list it belongs to, so
+                    // the filter does not move when a request arrives.
+                    .child(Divider::new())
+                    .child(filter_bar(ui, t))
+                    .child(dm_banner(ui, t, is_dms))
+                    .child(
+                        // The list takes the height that is left and no more. Without the
+                        // zero basis a call bar under it made the column too tall, and the
+                        // title bar gave up some of its height.
+                        Flex::new()
+                            .grow(GROW)
+                            .shrink(crate::theme::SHRINK)
+                            .basis(space::none())
+                            .min_height(space::none())
+                            .child(
+                                // The empty-state line sits over the list so that
+                                // it leaves no gap when it has no words.
+                                Stack::new()
+                                    .fill()
+                                    .child(
+                                        VirtualList::new(ui.inner.rooms.controller(), move |id| {
+                                            room_row(&row_ui, id)
+                                        })
+                                        .label(ui.t("rooms.list"))
+                                        .scrollbar(true)
+                                        // One Tab stop: Tab enters at the open room, the
+                                        // arrow keys move between the rows.
+                                        .roving(true),
+                                    )
+                                    .child(empty_state(
+                                        t,
+                                        move || shown.get() == 0,
+                                        move || {
+                                            if shown.get() > 0 {
+                                                String::new()
+                                            } else if filtered.get() {
+                                                no_match.clone()
+                                            } else if is_dms {
+                                                no_dms.clone()
+                                            } else if is_homeserver {
+                                                no_rooms.clone()
+                                            } else {
+                                                none_in_space.clone()
+                                            }
+                                        },
+                                        move || {
+                                            if shown.get() > 0 {
+                                                String::new()
+                                            } else if filtered.get() {
+                                                no_match_help.clone()
+                                            } else if is_dms {
+                                                no_dms_help.clone()
+                                            } else {
+                                                none_help.clone()
+                                            }
+                                        },
+                                    )),
+                            ),
+                    )
+                    .child(call_bar(ui)),
+            ),
+    )
+}
+
+/// What the list says while it has no row: a line that says so and a line of help under it,
+/// centered in the column with air above them. It lies over the list. While `empty` is false
+/// it has no height, shows nothing and takes no press.
+fn empty_state(
+    t: &Theme,
+    empty: impl Fn() -> bool + Copy + 'static,
+    line: impl FnMut() -> String + 'static,
+    help: impl FnMut() -> String + 'static,
+) -> AnyView {
+    use schnellui::widgets::TextAlign;
+    let muted = t.text_muted;
+    // A wrapped line is as wide as the column with no words in it too, and would take the
+    // press meant for the row under it. With rows in the list it has no height.
+    let height = move || {
+        if empty() {
+            size::dialog()
+        } else {
+            space::none()
+        }
+    };
+    boxed(
+        Pad::insets(schnellui::layout::EdgeInsets {
+            top: space::l(),
+            ..schnellui::layout::EdgeInsets::default()
+        })
+        .child(
+            Column::new()
+                .width(crate::theme::room_row())
+                .gap(space::xs())
+                .align(Align::Stretch)
+                .child(
+                    Text::dynamic(line)
+                        .size(text::body())
+                        .wrap(WrapMode::Word)
+                        .align(TextAlign::Center)
+                        .role(schnellui::a11y::Role::Status)
+                        .reactive_attr(Attribute::MaxHeight, height),
+                )
+                .child(
+                    Text::dynamic(help)
+                        .size(text::caption())
+                        .wrap(WrapMode::Word)
+                        .align(TextAlign::Center)
+                        .reactive_attr(Attribute::Color, move || muted)
+                        .reactive_attr(Attribute::MaxHeight, height),
+                ),
+        ),
+    )
+}
+
+/// The filter above the rows: a field as wide as the rows and, while it holds text, the button
+/// that empties it at the field's right end. Field and button are regions of their own, so
+/// typing never builds the field again under the caret.
+fn filter_bar(ui: &Ui, t: &Theme) -> AnyView {
+    let regions = &ui.inner.regions;
+    let field = regions
+        .filter_field
+        .begin(ui.inner.room_filter_serial.get());
+    let filled = !ui.room_filter().is_empty();
+    let clear = regions.filter_clear.begin(filled);
+    boxed(
+        Stack::new()
+            .size(crate::theme::room_row(), size::field())
+            .child(AnyViewRef::new(field, filter_field(ui)))
+            .child(
+                // A container is transparent to the pointer, so a click beside the button
+                // lands in the field.
+                Row::new()
+                    .size(crate::theme::room_row(), size::field())
+                    .justify(Justify::End)
+                    .align(Align::Center)
+                    .child(AnyViewRef::new(clear, filter_clear(ui, t, filled)))
+                    .child(Column::new().size(size::BADGE_RING, size::BADGE_RING)),
+            ),
+    )
+}
+
+/// The filter field. Every key narrows the rows at once.
+pub(super) fn filter_field(ui: &Ui) -> AnyView {
+    let (input_ui, submit_ui) = (ui.clone(), ui.clone());
+    // In a row of its own: the region's reference and the kept one on one node left only
+    // one of them, and the keyboard had no field to go back to after a clear.
+    boxed(
+        Row::new().child(AnyViewRef::new(
+            ui.kept_ref(crate::ui::ROOM_FILTER_FOCUS),
+            TextInput::new(ui.room_filter())
+                // Direct messages are chats with people, so the field says so there.
+                .hint(ui.t(if matches!(ui.list_key(), crate::ui::ListKey::Dms) {
+                    "rooms.filter_chats"
+                } else {
+                    "rooms.filter"
+                }))
+                .text_size(text::body())
+                .height(size::field())
+                .width(crate::theme::room_filter())
+                .on_input(move |typed| input_ui.set_room_filter(typed))
+                .on_submit(move || submit_ui.open_first_filtered()),
+        )),
+    )
+}
+
+/// The button that empties the filter, or its empty place while there is nothing to empty.
+pub(super) fn filter_clear(ui: &Ui, t: &Theme, filled: bool) -> AnyView {
+    if !filled {
+        return boxed(Column::new().size(size::ACTION, size::ACTION));
+    }
+    let ui = ui.clone();
+    crate::views::common::icon_button(
+        t,
+        ui.t("rooms.filter_clear"),
+        MdIcon::outlined("close", outlined::ICON_CLOSE),
+        move || {
+            ui.clear_room_filter();
+        },
+    )
+}
+
+/// The call bar at the bottom of the column, as its own region so a change of the call does not
+/// rebuild the list.
+fn call_bar(ui: &Ui) -> AnyView {
+    let key = ui.call_bar_key();
+    let reference = ui.inner.regions.call_bar.begin(key.clone());
+    boxed(crate::ui::AnyViewRef::new(
+        reference,
+        super::calls::call_bar(ui, &key),
+    ))
+}
+
+/// A column with nothing but the call bar, for the screens that have no list (Explore, Profile)
+/// while the user is in a call.
+fn call_only(ui: &Ui, t: &Theme) -> AnyView {
+    with_edge(
+        t,
+        Panel::new()
+            .width(size::room_list())
+            .padding(space::s())
+            .no_outline()
+            .surface(crate::theme::list_surface(t))
+            .child(
+                Column::new()
+                    .fill()
+                    .align(Align::Start)
+                    .child(Flex::new().grow(GROW).child(Column::new()))
+                    .child(call_bar(ui)),
+            ),
+    )
+}
+
+/// The banners at the top of the list: a verification request on every list, the trust
+/// banner on the DM list. Its own region, so a change of either does not rebuild the list.
+fn dm_banner(ui: &Ui, t: &Theme, _is_dms: bool) -> AnyView {
+    let reference = ui.inner.regions.list_banner.begin(ui.list_banner_key());
+    boxed(crate::ui::AnyViewRef::new(
+        reference,
+        super::trust::list_banner(ui, t),
+    ))
+}
+
+/// Browse rooms of the space beside its title: the rooms of its hierarchy, joined or not.
+fn browse_button(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
+    let ListKey::Space { id, name, .. } = key else {
+        return boxed(Column::new());
+    };
+    let (ui, id, name) = (ui.clone(), id.clone(), name.clone());
+    // On while the browser shows, as Members and Threads are while their panel is open.
+    crate::views::common::icon_button_on(
+        t,
+        ui.t("hierarchy.browse"),
+        // The tree of the space's rooms: the compass is the rail's Explore, which searches
+        // the whole server.
+        MdIcon::outlined("account_tree", outlined::ICON_ACCOUNT_TREE),
+        None,
+        ui.inner.sig.browse_open,
+        move || {
+            ui.dispatch(Command::BrowseSpace {
+                space: id.clone(),
+                name: name.clone(),
+            });
+        },
+    )
+}
+
+/// New message in the DM list, New room in a space or on the homeserver's list, as a plus
+/// beside the title. A room made from the homeserver's list belongs to no space.
+fn create_button(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
+    let ui = ui.clone();
+    let plus = || MdIcon::outlined("add", outlined::ICON_ADD);
+    match key {
+        ListKey::Dms => {
+            crate::views::common::icon_button(t, ui.t("create.dm.title"), plus(), move || {
+                ui.open_new_dm();
+            })
+        }
+        ListKey::Homeserver { .. } | ListKey::Space { can_add: false, .. } => {
+            crate::views::common::icon_button(t, ui.t("create.room.title"), plus(), move || {
+                ui.open_new_room();
+            })
+        }
+        // A space the user may change also takes rooms they are already in.
+        ListKey::Space {
+            id, can_add: true, ..
+        } => {
+            let (new_ui, id) = (ui.clone(), id.clone());
+            boxed(
+                Row::new()
+                    .gap(space::xs())
+                    .align(Align::Center)
+                    .child(crate::views::common::icon_button(
+                        t,
+                        ui.t("space_children.add_title"),
+                        // A list taking a line: the plus beside it makes a new room, and two
+                        // plus glyphs side by side were told apart by the tooltip alone.
+                        MdIcon::outlined("playlist_add", outlined::ICON_PLAYLIST_ADD),
+                        move || ui.open_add_to_space(&id),
+                    ))
+                    .child(crate::views::common::icon_button(
+                        t,
+                        new_ui.t("create.room.title"),
+                        plus(),
+                        move || new_ui.open_new_room(),
+                    )),
+            )
+        }
+        ListKey::Hidden { .. } => boxed(Column::new()),
+    }
+}
+
+/// The first rooms of the preview window, as rows of the room list.
+pub(super) fn preview_rows(ui: &Ui) -> AnyView {
+    let mut column = Column::new().align(Align::Start);
+    for room in ui
+        .inner
+        .rooms
+        .values()
+        .into_iter()
+        .filter(|r| !r.is_dm)
+        .take(size::PREVIEW_ROOMS)
+    {
+        column = column.child(room_row(ui, &room.id));
+    }
+    boxed(column)
+}
+
+fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
+    let ui = ui.clone();
+    let id = id.clone();
+    boxed(themed(move |t| {
+        let Some(room) = ui.inner.rooms.get(&id) else {
+            return boxed(Column::new());
+        };
+        if let Membership::Invited { inviter } = &room.membership {
+            let answer = ui.with_state(|s| s.answering.get(&room.id).cloned());
+            // The first invite of the list carries the caption of them all.
+            let first = ui
+                .inner
+                .rooms
+                .values()
+                .into_iter()
+                .find(|r| matches!(r.membership, Membership::Invited { .. }))
+                .is_some_and(|r| r.id == room.id);
+            return invite_row(&ui, t, &room, inviter, answer, first);
+        }
+        // Under a group of invites, the first joined room carries a caption of its own, so the
+        // rooms below do not read as more invites.
+        let after_invites = {
+            let rooms = ui.inner.rooms.values();
+            let invited = |r: &RoomSummary| matches!(r.membership, Membership::Invited { .. });
+            rooms.iter().any(&invited)
+                && rooms
+                    .iter()
+                    .find(|r| !invited(r))
+                    .is_some_and(|r| r.id == room.id)
+        };
+        let selected = ui.selected_room().as_ref() == Some(&room.id);
+        // The open room is being read: its row shows no unread count and no bold name.
+        let unread = if selected { 0 } else { room.unread };
+        let click_ui = ui.clone();
+        let target = room.id.clone();
+        // The rows sit on the list's ground, so the discs are mixed into it.
+        let ground = list_theme(t);
+        // The mark in front of the name: a person's initial for a direct message, the room's
+        // for a room, on a disc of their color.
+        let seed = room
+            .dm_peer
+            .as_ref()
+            .map_or(room.id.as_str(), |peer| peer.as_str());
+        let initial = gacast_core::space_initials(&display_name(&room));
+        let mode = ui.with_state(|s| gacast_core::room_mode(s, &room.id));
+        let muted = mode == Some(gacast_core::NotificationMode::Mute);
+        let mut row = ListRow::new(display_name(&room))
+            .width(crate::theme::room_row())
+            .title_size(text::body())
+            // A room with something new stands out by its name, not only by the pill. A muted
+            // room stays quiet: its title is never bold.
+            .title_bold(stands_out(unread, room.marked_unread, muted))
+            .meta_size(text::caption())
+            .padding(space::s())
+            .leading_mark(
+                initial,
+                crate::theme::avatar_tint(&ground, seed),
+                crate::theme::avatar_ink(&ground, seed),
+                size::row_mark(),
+            )
+            .leading_mark_text(text::body())
+            .selected(selected)
+            .selected_radius(size::ROW_RADIUS)
+            .on_click(move || click_ui.dispatch(Command::SelectRoom(target.clone())));
+        // The room's picture, or its person's, once loaded, in place of the initials.
+        if let Some(thumb) = ui.avatar_pixels(room.avatar.as_deref()) {
+            let (rgba, width, height) = crate::ui::avatars::round_face(&thumb, size::row_mark());
+            row = row.leading_mark_picture(width, height, rgba);
+        }
+        // The menu in groups: what the room is to the user (read, favourite, low priority),
+        // then its notifications under a caption with the current one checked, then the ways
+        // out (out of the space, out of the room) last.
+        // The room's name heads the menu: it covers the rows under it, so the menu says
+        // which room it acts on.
+        // The type and rows of the header's Room options menu, so the two menus of a room
+        // look alike.
+        row = row
+            .context_menu(
+                schnellui::widgets::ContextMenu::new()
+                    .text_size(crate::theme::text::control())
+                    .row_height(crate::theme::menu_row()),
+            )
+            .context_menu_item(ContextMenuItem::heading(room.name.clone()))
+            .context_menu_item(mark_unread_item(&ui, &room));
+        let tag = ui.with_state(|s| gacast_core::tag_of(s, &room.id));
+        for item in tag_items(&ui, &room.id, tag) {
+            row = row.context_menu_item(item);
+        }
+        row = row
+            .context_menu_item(ContextMenuItem::separator())
+            .context_menu_item(ContextMenuItem::heading(ui.t("rooms.notify.heading")));
+        for item in mode_items(&ui, &room.id, mode) {
+            row = row.context_menu_item(item);
+        }
+        let mut ways_out = Vec::new();
+        // In the list of a space the user may change, the room can leave the space.
+        if let Some(space) = ui.with_state(|s| s.space_context.clone())
+            && room.parent_spaces.contains(&space)
+            && ui.can_edit_space(&space)
+        {
+            let (remove_ui, target) = (ui.clone(), room.id.clone());
+            ways_out.push(
+                // The room stays and can go back in: plain, so Leave room is the one red row.
+                ContextMenuItem::new(ui.t("space_children.remove"))
+                    .on_select(move || remove_ui.open_remove_from_space(&space, &target)),
+            );
+        }
+        if room.membership == gacast_core::Membership::Joined {
+            let (leave_ui, id) = (ui.clone(), room.id.clone());
+            ways_out.push(
+                ContextMenuItem::new(ui.t("leave.menu"))
+                    .danger(true)
+                    .on_select(move || leave_ui.ask_leave_room(&id)),
+            );
+        }
+        // Report room, as the header's Room options menu has it, so the two menus of a
+        // room hold the same things.
+        if room.membership == gacast_core::Membership::Joined {
+            let (report_ui, id) = (ui.clone(), room.id.clone());
+            row = row
+                .context_menu_item(ContextMenuItem::separator())
+                .context_menu_item(
+                    ContextMenuItem::new(ui.t("report.room"))
+                        .on_select(move || report_ui.open_report_of(id.clone())),
+                );
+        }
+        if !ways_out.is_empty() {
+            row = row.context_menu_item(ContextMenuItem::separator());
+            for item in ways_out {
+                row = row.context_menu_item(item);
+            }
+        }
+        // A direct message shows its person's dot when the server reports presence.
+        let presence = room
+            .dm_peer
+            .as_ref()
+            .and_then(|peer| ui.with_state(|s| gacast_core::presence_of(s, peer).copied()));
+        // The dot's words show on hover, and the accessible value ends with them.
+        let presence_words = presence
+            .as_ref()
+            .map(|p| super::people::presence_words(&ui, p));
+        if let (Some(p), Some(words)) = (&presence, &presence_words) {
+            row = row
+                .dot(crate::theme::presence_dot(t, p.kind))
+                .dot_shape(crate::theme::presence_shape(p.kind))
+                .tooltip(words.clone());
+        } else if ui.with_state(|s| {
+            ui.inner.rooms.any(|r| {
+                r.dm_peer
+                    .as_ref()
+                    .is_some_and(|peer| gacast_core::presence_of(s, peer).is_some())
+            })
+        }) {
+            // Another row of the list has a dot: this one keeps an unseen dot's room, so
+            // the avatars start at one x.
+            row = row.dot(crate::theme::no_presence_dot());
+        }
+        let with_presence = |value: String| match &presence_words {
+            Some(words) => format!("{value}, {words}"),
+            None => value,
+        };
+        let members = ui.with_state(|s| {
+            s.calls
+                .iter()
+                .find(|c| c.room == room.id)
+                .map_or(0, |c| c.members.len())
+        });
+        // The line under the name: who is in the call, else what was said last. A row with
+        // neither keeps one line.
+        let preview = ui.preview_line(&room).zip(
+            room.preview
+                .as_deref()
+                .map(|preview| ui.preview_time(preview.timestamp_ms)),
+        );
+        row = row.height(if members > 0 || preview.is_some() {
+            crate::theme::row_title()
+        } else {
+            size::row()
+        });
+        // A tagged room carries a small mark beside its time, so a favourite at the top and a
+        // low priority room at the bottom say why they sit there.
+        let mark = match tag {
+            Some(gacast_core::RoomTag::Favourite) => FAVOURITE_MARK,
+            Some(gacast_core::RoomTag::LowPriority) => LOW_PRIORITY_MARK,
+            None => "",
+        };
+        // A muted room says so beside its time, so a quiet row is not mistaken for a read one.
+        let mark = if muted {
+            let word = ui.t("rooms.notify.muted_value");
+            if mark.is_empty() {
+                word
+            } else {
+                format!("{mark} {word}")
+            }
+        } else {
+            mark.to_owned()
+        };
+        let mark = mark.as_str();
+        let with_muted = |value: String| {
+            if muted {
+                ui.f("rooms.notify.muted_row", &[("value", &value)])
+            } else {
+                value
+            }
+        };
+        match (&preview, mark.is_empty()) {
+            (Some((_, time)), true) => row = row.meta(time.clone()),
+            // A dot between them, so "Muted" does not read as part of the date.
+            (Some((_, time)), false) => row = row.meta(format!("{mark}{MARK_GAP}{time}")),
+            (None, false) => row = row.meta(mark.to_owned()),
+            (None, true) => {}
+        }
+        if members > 0 {
+            let marker = super::calls::row_marker(&ui, members);
+            // The subtitle is only drawn, so the accessible value carries the marker too.
+            let value = if unread > 0 {
+                let inline = super::calls::row_marker_inline(&ui, members);
+                ui.f(
+                    "rooms.unread_value",
+                    &[("count", &unread), ("marker", &inline)],
+                )
+            } else {
+                marker.clone()
+            };
+            // On the open room's fill the green alone is about 3:1.
+            let ink = if selected {
+                crate::theme::readable_on(t, t.positive, t.selection)
+            } else {
+                t.positive
+            };
+            row = row
+                .subtitle(marker)
+                .subtitle_color(ink)
+                .value(with_muted(tagged_value(&ui, tag, with_presence(value))));
+        } else if let Some((line, time)) = &preview {
+            // The line is only drawn, so the accessible value says it, with the count that
+            // the pill shows.
+            let value = if unread > 0 {
+                ui.f(
+                    "rooms.preview_value_unread",
+                    &[("count", &unread), ("preview", line), ("time", time)],
+                )
+            } else {
+                ui.f("rooms.preview_value", &[("preview", line), ("time", time)])
+            };
+            row = row.subtitle(line.clone()).value(with_muted(tagged_value(
+                &ui,
+                tag,
+                with_presence(marked_value(&ui, &room, value)),
+            )));
+        } else if room.marked_unread && unread == 0 {
+            row = row.value(with_muted(tagged_value(
+                &ui,
+                tag,
+                with_presence(ui.t("rooms.marked_unread")),
+            )));
+        } else if let Some(tag) = tag {
+            row = row.value(with_muted(with_presence(tag_words(&ui, tag))));
+        } else if muted {
+            row = row.value(with_presence(ui.t("rooms.notify.muted_value")));
+        } else if let Some(words) = &presence_words {
+            row = row.value(words.clone());
+        }
+        if unread > 0 && !stands_out(unread, room.marked_unread, muted) {
+            // A muted room still counts, but in a quiet tint that does not ask for attention.
+            let (color, ink) = crate::theme::mark_tint(&ground, ground.text_muted, ground.surface);
+            row = row.trailing(badge(unread)).trailing_pill_ink(color, ink);
+        } else if unread > 0 {
+            let (color, ink) = crate::theme::strong_fill(if room.highlight > 0 {
+                t.attention
+            } else {
+                t.accent
+            });
+            row = row.trailing(badge(unread)).trailing_pill_ink(color, ink);
+        } else if room.marked_unread {
+            // No count to show: a dot in the pill says the user set the room aside.
+            let (color, ink) = crate::theme::strong_fill(t.accent);
+            row = row.trailing(MARKED_DOT).trailing_pill_ink(color, ink);
+        }
+        // The list has no gap of its own, so each row brings the space under it.
+        // The open room has the accent bar at its left edge, as the rail's and the settings
+        // tabs' selection has.
+        if selected {
+            row = row.accent_bar(t.accent);
+        }
+        // Where the selection is hardly a step off the list, as in high contrast, the open
+        // room's fill is lifted toward the accent.
+        let edge = crate::theme::selected_row_edge(t).filter(|_| selected);
+        if edge.is_some() {
+            // With an edge, a plate under the row paints the fill inside it.
+            row = row.selected_background(crate::theme::CLEAR);
+        } else if let Some(fill) = crate::theme::selected_row_fill(t) {
+            row = row.selected_background(fill);
+        }
+        let row = ThemeProvider::new(crate::theme::rows(ground), row);
+        let row: AnyView = match edge {
+            // The plate is as large as the row it holds; its edge lies under the row's
+            // outer pixels, which the row leaves clear.
+            Some(edge) => boxed(
+                Panel::new()
+                    .padding(space::none())
+                    .radius(size::ROW_RADIUS)
+                    .outline(edge)
+                    .frame(size::HAIRLINE)
+                    .surface(crate::theme::selected_nav_fill(t))
+                    .child(row),
+            ),
+            None => boxed(row),
+        };
+        let row = row_gap(space::xs()).child(row);
+        if after_invites {
+            let muted = t.text_muted;
+            boxed(
+                Column::new()
+                    .width(crate::theme::room_row())
+                    .align(Align::Stretch)
+                    .child(
+                        Pad::all(space::s()).child(
+                            Text::new(ui.t(if matches!(ui.list_key(), crate::ui::ListKey::Dms) {
+                                "rooms.joined_chats"
+                            } else {
+                                "rooms.joined"
+                            }))
+                            .size(text::caption())
+                            .bold()
+                            .reactive_attr(Attribute::Color, move || muted),
+                        ),
+                    )
+                    .child(row),
+            )
+        } else {
+            boxed(row)
+        }
+    }))
+}
+
+/// Whether a row asks for attention with a bold title and an accent pill: it has something
+/// new and is not muted. A muted room still shows its count, in a quiet pill.
+fn stands_out(unread: u32, marked_unread: bool, muted: bool) -> bool {
+    (unread > 0 || marked_unread) && !muted
+}
+
+/// The pill of a room the user marked as unread and has no count.
+const MARKED_DOT: &str = "•";
+
+/// Between a row's marks and its time.
+const MARK_GAP: &str = " \u{b7} ";
+
+/// The mark of a favourite's row.
+const FAVOURITE_MARK: &str = "★";
+/// The mark of a low priority room's row.
+const LOW_PRIORITY_MARK: &str = "↓";
+
+/// What a tag is called, for a row's accessible value.
+fn tag_words(ui: &Ui, tag: gacast_core::RoomTag) -> String {
+    match tag {
+        gacast_core::RoomTag::Favourite => ui.t("rooms.tag.favourite_value"),
+        gacast_core::RoomTag::LowPriority => ui.t("rooms.tag.low_priority_value"),
+    }
+}
+
+/// The row's accessible value with the tag in front, since its mark is only a glyph.
+fn tagged_value(ui: &Ui, tag: Option<gacast_core::RoomTag>, value: String) -> String {
+    match tag {
+        Some(tag) => ui.f(
+            "rooms.tagged_value",
+            &[("tag", &tag_words(ui, tag)), ("value", &value)],
+        ),
+        None => value,
+    }
+}
+
+/// The room row's tag entries: "Favourite" and "Low priority", each saying "Remove" when the
+/// room has that tag. Setting one takes the other away.
+pub(super) fn tag_items(
+    ui: &Ui,
+    room: &gacast_core::RoomId,
+    tag: Option<gacast_core::RoomTag>,
+) -> Vec<ContextMenuItem> {
+    use gacast_core::RoomTag::{Favourite, LowPriority};
+    let item = |own: gacast_core::RoomTag, set: &str, unset: &str| {
+        let on = tag == Some(own);
+        let (ui2, id) = (ui.clone(), room.clone());
+        ContextMenuItem::new(ui.t(if on { unset } else { set })).on_select(move || {
+            ui2.dispatch(Command::SetRoomTag {
+                room: id.clone(),
+                tag: (!on).then_some(own),
+            });
+        })
+    };
+    vec![
+        item(Favourite, "rooms.tag.favourite", "rooms.tag.unfavourite"),
+        item(
+            LowPriority,
+            "rooms.tag.low_priority",
+            "rooms.tag.not_low_priority",
+        ),
+    ]
+}
+
+/// The room row's notification entries: the account default, All messages, Mentions and
+/// keywords, Mute. The room's current mode is the selected one.
+pub(super) fn mode_items(
+    ui: &Ui,
+    room: &gacast_core::RoomId,
+    mode: Option<gacast_core::NotificationMode>,
+) -> Vec<ContextMenuItem> {
+    use gacast_core::NotificationMode::{AllMessages, MentionsAndKeywords, Mute};
+    [
+        (None, "rooms.notify.default"),
+        (Some(AllMessages), "rooms.notify.all"),
+        (Some(MentionsAndKeywords), "rooms.notify.mentions"),
+        (Some(Mute), "rooms.notify.mute"),
+    ]
+    .into_iter()
+    .map(|(own, key)| {
+        let (ui2, id) = (ui.clone(), room.clone());
+        ContextMenuItem::new(ui.t(key))
+            .selected(mode == own)
+            .on_select(move || {
+                ui2.dispatch(Command::SetRoomNotificationMode {
+                    room: id.clone(),
+                    mode: own,
+                });
+            })
+    })
+    .collect()
+}
+
+/// The room row's menu entry: "Mark as unread", or "Mark as read" for a marked room.
+fn mark_unread_item(ui: &Ui, room: &RoomSummary) -> ContextMenuItem {
+    let (key, unread) = if room.marked_unread {
+        ("rooms.mark_read", false)
+    } else {
+        ("rooms.mark_unread", true)
+    };
+    let (ui2, id) = (ui.clone(), room.id.clone());
+    ContextMenuItem::new(ui.t(key)).on_select(move || {
+        ui2.dispatch(Command::SetMarkedUnread {
+            room: id.clone(),
+            unread,
+        });
+    })
+}
+
+/// The row's accessible value, with "marked as unread" in front when the pill shows the dot.
+fn marked_value(ui: &Ui, room: &RoomSummary, value: String) -> String {
+    if room.marked_unread && room.unread == 0 {
+        ui.f("rooms.marked_unread_value", &[("value", &value)])
+    } else {
+        value
+    }
+}
+
+/// `t` for what sits on the room list: its surface is the list's ground.
+fn list_theme(t: &Theme) -> Theme {
+    Theme {
+        surface: crate::theme::list_surface(t),
+        ..*t
+    }
+}
+
+fn display_name(room: &RoomSummary) -> String {
+    if room.name.trim().is_empty() {
+        room.id.as_str().to_owned()
+    } else {
+        room.name.clone()
+    }
+}
+
+/// A labelled button of an invite row, as tall as the small buttons in other rows, so two
+/// invites do not push the chats far down: filled for the answer that joins. Its tooltip
+/// says who invited the user in full, since the line above the buttons may be cut short.
+fn answer_button(
+    label: String,
+    tooltip: String,
+    filled: bool,
+    disabled: bool,
+    on_click: impl FnMut() + 'static,
+) -> AnyView {
+    boxed(
+        crate::views::common::button(label)
+            .height(size::SMALL)
+            .tooltip(tooltip)
+            .appearance(if filled {
+                ButtonAppearance::Solid
+            } else {
+                ButtonAppearance::Outline
+            })
+            .disabled(disabled)
+            .on_click(on_click),
+    )
+}
+
+/// An invite: the mark, the room and who invited the user on one line each, cut short where
+/// they do not fit, then Accept and Decline as labelled buttons under them. The first
+/// invite has the caption of the group above it.
+fn invite_row(
+    ui: &Ui,
+    t: &Theme,
+    room: &RoomSummary,
+    inviter: &str,
+    answer: Option<InviteAnswer>,
+    first: bool,
+) -> AnyView {
+    let in_flight = matches!(&answer, Some(a) if a.error.is_none());
+    let status = match &answer {
+        Some(a) if a.error.is_none() && a.accept => Some(ui.t("notice.invite.joining")),
+        Some(a) if a.error.is_none() => Some(ui.t("notice.invite.declining")),
+        Some(a) => a.error.as_ref().map(|m| ui.m(m)),
+        None => None,
+    };
+    let (accept_ui, decline_ui) = (ui.clone(), ui.clone());
+    let (accept_room, decline_room) = (room.id.clone(), room.id.clone());
+    let seed = room
+        .dm_peer
+        .as_ref()
+        .map_or(room.id.as_str(), |peer| peer.as_str());
+    let muted = t.text_muted;
+    let by = ui.f("notice.invite.by", &[("inviter", &inviter)]);
+    let mut words = Column::new()
+        .gap(space::none())
+        .align(Align::Stretch)
+        .child(
+            Text::new(display_name(room))
+                .size(text::body())
+                .bold()
+                .ellipsis(),
+        )
+        .child(
+            Text::new(by.clone())
+                .size(text::caption())
+                .ellipsis()
+                .reactive_attr(Attribute::Color, move || muted),
+        );
+    if let Some(m) = status {
+        words = words.child(
+            Text::new(m)
+                .size(text::caption())
+                .wrap(WrapMode::Word)
+                .role(schnellui::a11y::Role::Status)
+                .reactive_attr(Attribute::Color, move || muted),
+        );
+    }
+    words = words.child(Column::new().height(space::xs())).child(
+        Row::new()
+            .gap(space::s())
+            .align(Align::Center)
+            .child(answer_button(
+                ui.t("home.accept"),
+                by.clone(),
+                true,
+                in_flight,
+                move || {
+                    accept_ui.dispatch(Command::AcceptInvite {
+                        room: accept_room.clone(),
+                    });
+                },
+            ))
+            .child(answer_button(
+                ui.t("home.decline"),
+                by,
+                false,
+                in_flight,
+                move || {
+                    decline_ui.dispatch(Command::DeclineInvite {
+                        room: decline_room.clone(),
+                    });
+                },
+            )),
+    );
+    let row = Row::new()
+        .gap(space::s())
+        .align(Align::Start)
+        .child(super::common::face(
+            &list_theme(t),
+            ui.avatar_pixels(room.avatar.as_deref()).as_ref(),
+            seed,
+            &display_name(room),
+            size::row_mark(),
+        ))
+        .child(
+            Flex::new()
+                .grow(GROW)
+                .shrink(crate::theme::SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(words),
+        );
+    let mut column = Column::new()
+        .width(crate::theme::room_row())
+        .align(Align::Stretch);
+    if first {
+        column = column.child(
+            Pad::all(space::s()).child(
+                Text::new(ui.t("rooms.invites"))
+                    .size(text::caption())
+                    .bold()
+                    .reactive_attr(Attribute::Color, move || muted),
+            ),
+        );
+    }
+    // The list has no gap of its own, so each row brings the space under it.
+    boxed(row_gap(space::xs()).child(column.child(Pad::all(space::s()).child(row))))
+}
+
+/// The room list's column with, where its ground is the page's own as in high contrast, a
+/// rule at its right edge that keeps the two panes apart.
+fn with_edge(t: &Theme, list: Panel) -> AnyView {
+    if schnellui::widgets::contrast_ratio(crate::theme::list_surface(t), t.page)
+        < crate::theme::PANE_STEP
+    {
+        boxed(
+            Row::new().align(Align::Stretch).child(list).child(
+                Panel::new()
+                    .width(size::RULE)
+                    .padding(space::none())
+                    .radius(space::none())
+                    .no_outline()
+                    .surface(t.separator),
+            ),
+        )
+    } else {
+        boxed(list)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_muted_room_with_unread_messages_does_not_stand_out() {
+        assert!(stands_out(1, false, false));
+        assert!(!stands_out(1, false, true));
+        assert!(!stands_out(0, false, false));
+        assert!(stands_out(0, true, false));
+        assert!(!stands_out(0, true, true));
+    }
+}

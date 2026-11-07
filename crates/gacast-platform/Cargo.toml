@@ -1,0 +1,70 @@
+[package]
+name = "gacast-platform"
+description = "Per-OS secret storage, passphrase key derivation, browser, camera and screen capture, and notifications for gacast"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+# Enables MemorySecretStore for tests in this and other crates.
+testing = []
+
+[dependencies]
+gacast-core = { path = "../gacast-core" }
+# zeroize: wipe the Blake2b H0 and the memory blocks, which hold what the passphrase
+# hashed to, before they go back to the heap.
+argon2 = { version = "0.6.0", features = ["zeroize"] }
+gacast-media = { path = "../gacast-media" }
+getrandom = "0.4.3"
+keyring = "4.2.0"
+log = "0.4"
+url = "2"
+webbrowser = "1"
+zeroize = "1.9.1"
+
+# Capture backends. Each OS gets its own crates here, so no other crate matches on target_os.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5.19.0"
+# async-io like schnellui: ashpd refuses to build with both async-io and tokio.
+ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "camera", "file_chooser", "screencast"] }
+futures-lite = "2"
+async-io = "2"
+pipewire = "0.10"
+# The values of PipeWire's "default" metadata, like {"name":"alsa_output..."}.
+serde_json = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nokhwa = { version = "0.10", default-features = false, features = ["input-avfoundation"] }
+screencapturekit = "11"
+core-graphics = "0.23"
+# The system language.
+sys-locale = "0.3.2"
+# Touch ID or the login password through LAContext.
+block2 = "0.6.2"
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSError", "NSString", "NSURL"] }
+# Mail links through NSWorkspace.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSWorkspace"] }
+objc2-local-authentication = { version = "0.3.2", default-features = false, features = ["std", "LAContext", "LAError", "block2"] }
+# Notifications through UNUserNotificationCenter.
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+nokhwa = { version = "0.10", default-features = false, features = ["input-msmf"] }
+windows-capture = "2"
+windows-future = "0.3.2"
+# The system language.
+sys-locale = "0.3.2"
+# Windows Hello through IUserConsentVerifierInterop. Win32_Media_Audio: IMMNotificationClient
+# tells of a new default audio device.
+windows = { version = "0.62.2", features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging", "UI_Notifications", "Data_Xml_Dom"] }
+# `#[implement]` of the IMMNotificationClient names this crate.
+windows-core = "0.62.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

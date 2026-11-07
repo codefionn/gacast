@@ -1,0 +1,991 @@
+//! The composer under the timeline: one rounded field with Attach, the text, Emoji, a
+//! microphone while it is empty, and Send,
+//! the bar that says what a send will do in reply and edit mode, and the emoji picker.
+
+use schnellui::widgets::{
+    Align, AnyView, Attribute, ButtonAppearance, Column, Flex, FocusWithin, Justify, Panel, Row,
+    Scroll, Stack, Text, TextArea, TextInput, Theme, ThemeProvider, View as _, WrapMode,
+};
+use schnellui_icons_md::{MdIcon, outlined};
+
+use super::common::{boxed, icon_button, muted, status_line, themed};
+use crate::emoji::{Emoji, GROUPS};
+use crate::theme::{GROW, SHRINK, size, space, text};
+use crate::ui::{AnyViewRef, COMPOSER_INPUT, ComposerMode, EMOJI_SEARCH, MentionField, Ui};
+
+/// Names the tests click and type into.
+pub mod names {
+    pub use crate::views::timeline::names::*;
+    pub const ATTACH: &str = "Attach a file";
+    pub const EMOJI: &str = "Emoji";
+    pub const SAVE: &str = "Save";
+    pub const EDITING: &str = "Editing message";
+    pub const CANCEL_REPLY: &str = "Cancel reply";
+    pub const CANCEL_EDIT: &str = "Cancel edit";
+    pub const PICKER: &str = "Emoji picker";
+    pub const SEARCH: &str = "Search emoji";
+    pub const NO_MATCH: &str = "No emoji matches";
+    pub const RECENT: &str = "Recently used";
+    pub const MENTIONS: &str = "Mention suggestions";
+
+    /// A row of the mention list.
+    #[must_use]
+    pub fn mention_row(label: &str, detail: &str) -> String {
+        if detail.is_empty() {
+            format!("{label}, notify everyone in the room")
+        } else {
+            format!("{label} ({detail})")
+        }
+    }
+
+    /// A message that mentions the user, which stands out in the timeline.
+    pub const MENTIONS_YOU: &str = "Mentions you";
+
+    /// The bar above the field in reply mode.
+    #[must_use]
+    pub fn replying(name: &str) -> String {
+        format!("Replying to {name}")
+    }
+}
+
+/// The composer. Its region is replaced to empty it after a send, and when its mode changes.
+pub(crate) fn composer(ui: &Ui) -> AnyView {
+    let key = ui.composer_key();
+    // The grid has its own region, so typing in the search rebuilds the grid alone. Its
+    // build starts here, with the composer's, and not when the theme is read.
+    let grid = key.emoji.then(|| {
+        let reference = ui.inner.regions.emoji_grid.begin(ui.emoji_grid_key());
+        AnyViewRef::new(reference, emoji_grid(ui))
+    });
+    // The Send button too: it follows the draft from empty to not without the field.
+    let send = AnyViewRef::new(ui.inner.regions.send.begin(ui.send_key()), send_button(ui));
+    let typing = AnyViewRef::new(
+        ui.inner.regions.typing.begin(ui.typing_key()),
+        typing_line(ui),
+    );
+    let mentions = AnyViewRef::new(
+        ui.inner
+            .regions
+            .mentions
+            .begin(ui.mention_key_in(MentionField::Room)),
+        mention_list(ui, MentionField::Room),
+    );
+    let draft = ui.inner.forms.borrow().composer.clone();
+    let ui = ui.clone();
+    boxed(themed(move |t| {
+        let mut column = Column::new()
+            .align(Align::Stretch)
+            .gap(space::xs())
+            .child(mentions)
+            .child(typing);
+        // A replaced room takes no messages: the composer's place says so, and nothing in
+        // it looks like it could be typed into.
+        if key.block == ui.t("tombstone.composer") {
+            return boxed(column.child(closed_bar(t, &key.block)));
+        }
+        if !key.block.is_empty() {
+            column = column.child(status_line(t, &key.block));
+        }
+        if let Some(why) = &key.voice_error {
+            column = column.child(crate::views::common::error_line(t, &ui.why(why)));
+        }
+        match &key.mode {
+            ComposerMode::Plain => {}
+            ComposerMode::Reply { name, excerpt } => {
+                column = column.child(mode_bar(
+                    &ui,
+                    t,
+                    MdIcon::outlined("reply", outlined::ICON_REPLY),
+                    ui.f("composer.replying", &[("name", name)]),
+                    excerpt.clone(),
+                    ui.t("composer.cancel_reply"),
+                ));
+            }
+            ComposerMode::Edit => {
+                column = column.child(mode_bar(
+                    &ui,
+                    t,
+                    MdIcon::outlined("edit", outlined::ICON_EDIT),
+                    ui.t("composer.editing"),
+                    String::new(),
+                    ui.t("composer.cancel_edit"),
+                ));
+            }
+        }
+        // A recording takes the field's place.
+        column = column.child(match &key.recording {
+            // A recording that could not start says so above the field, which stays there to
+            // type into; Dismiss at the line's end drops it.
+            Some(rec) if matches!(rec.phase, gacast_core::RecordPhase::Failed(_)) => {
+                let gacast_core::RecordPhase::Failed(why) = &rec.phase else {
+                    unreachable!()
+                };
+                let words = ui.f(
+                    "message.reasoned",
+                    &[
+                        ("what", &ui.t("composer.recording_failed")),
+                        ("why", &ui.why(why)),
+                    ],
+                );
+                let dismiss_ui = ui.clone();
+                boxed(
+                    Column::new()
+                        .gap(space::xs())
+                        .align(Align::Stretch)
+                        .child(
+                            // The words, then Dismiss right after them on the same line, as
+                            // the quick links of other status lines sit after their words.
+                            Row::new()
+                                .gap(space::s())
+                                .align(Align::Center)
+                                .child(
+                                    Flex::new()
+                                        .shrink(crate::theme::SHRINK)
+                                        .min_width(space::none())
+                                        .child(crate::views::common::error_line(t, &words)),
+                                )
+                                .child(
+                                    crate::views::common::inline_button(ui.t("message.dismiss"))
+                                        .appearance(schnellui::widgets::ButtonAppearance::Link)
+                                        .text_size(text::caption())
+                                        .on_click(move || dismiss_ui.cancel_recording()),
+                                )
+                                .child(schnellui::widgets::Spacer::new()),
+                        )
+                        .child(field_row(&ui, t, draft, send)),
+                )
+            }
+            Some(rec) => crate::views::recording::recording_bar(&ui, t, rec),
+            None => field_row(&ui, t, draft, send),
+        });
+        if let Some(grid) = grid {
+            // The picker lies over the end of the timeline, above the composer's right
+            // end where the Emoji button is. It takes no place, so the timeline keeps its
+            // height. The layer is taller than the picker ever gets and holds it at its
+            // bottom.
+            let tall = size::emoji_grid_h(size::EMOJI_ROWS) + size::emoji_grid_h(size::EMOJI_ROWS);
+            column = column.child(crate::views::message::Layer {
+                up: tall,
+                height: Some(tall),
+                bottom: true,
+                // Over the actions of the row under the pointer, which lie at
+                // the timeline's floating level.
+                level: Some(crate::theme::POPOVER_LEVEL),
+                // Its right edge stands a little inside the composer's, off the
+                // timeline's scrollbar, which runs in a strip right of both.
+                child: picker(&ui, t, grid),
+            });
+        }
+        boxed(column)
+    }))
+}
+
+/// The member or room suggestions for the word after `@` or `#`, above the field of `field`:
+/// the room composer's or the thread composer's. Takes no room while nothing matches.
+pub(crate) fn mention_list(ui: &Ui, field: MentionField) -> AnyView {
+    let Some((shown, at)) = ui.mention_key_in(field) else {
+        return super::common::nothing();
+    };
+    let ui = ui.clone();
+    let width = ui.mention_width(field);
+    boxed(themed(move |t| {
+        let mut rows = Column::new().gap(space::none()).align(Align::Stretch);
+        for (index, pick) in shown.iter().enumerate() {
+            let name = if pick.detail.is_empty() {
+                ui.f("composer.mention_everyone", &[("label", &pick.label)])
+            } else {
+                ui.f(
+                    "composer.mention_row",
+                    &[("label", &pick.label), ("detail", &pick.detail)],
+                )
+            };
+            let click_ui = ui.clone();
+            // A person or room row as every picker has it: the picture's letters, the name,
+            // and the id muted at the end. The arrow keys' pick has the selection fill.
+            let seed = pick.seed.as_str();
+            // A room reads as people do: its name first and its address muted at the end.
+            let room = matches!(pick.target, gacast_core::MentionTarget::Room(_));
+            let title = if room {
+                pick.detail.clone()
+            } else {
+                pick.label.clone()
+            };
+            // @room is not a person: a plain "@" on a neutral disc, and what it does where a
+            // person's id would be.
+            let everyone = pick.detail.is_empty();
+            let (initial, tint, ink, detail) = if everyone {
+                (
+                    "@".to_owned(),
+                    t.separator,
+                    t.text,
+                    ui.t("composer.mention_everyone_detail"),
+                )
+            } else {
+                (
+                    gacast_core::space_initials(title.trim_start_matches(['@', '#'])),
+                    crate::theme::avatar_tint(t, seed),
+                    crate::theme::avatar_ink(t, seed),
+                    if room {
+                        pick.label.clone()
+                    } else {
+                        pick.detail.clone()
+                    },
+                )
+            };
+            let row = schnellui::widgets::ListRow::new(title)
+                .width(width)
+                .height(crate::theme::menu_row())
+                .padding(space::s())
+                .leading_mark(initial, tint, ink, size::mention_mark())
+                .leading_mark_text(text::caption())
+                .title_size(text::body())
+                .meta_size(text::caption())
+                .trailing(detail)
+                .selected(index == at)
+                .on_click(move || click_ui.pick_mention(index));
+            rows = rows.child(ThemeProvider::new(
+                crate::theme::rows(*t),
+                super::common::with_label(row, name),
+            ));
+        }
+        let list = super::common::with_label(
+            super::common::with_role(
+                Panel::new()
+                    .padding(space::xs())
+                    .radius(size::CARD_RADIUS)
+                    .outline(t.outline)
+                    .surface(t.surface)
+                    .shadow()
+                    .child(rows),
+                schnellui::a11y::Role::List,
+            ),
+            ui.t("composer.mentions"),
+        );
+        // In the composer column like the emoji picker: it takes space and covers nothing.
+        boxed(
+            schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                bottom: space::xs(),
+                ..schnellui::layout::EdgeInsets::default()
+            })
+            .child(Row::new().align(Align::End).child(list)),
+        )
+    }))
+}
+
+/// The line above the field that says who else is typing. Empty when nobody is.
+pub(crate) fn typing_line(ui: &Ui) -> AnyView {
+    let words = ui.typing_key();
+    boxed(themed(move |t| {
+        if words.is_empty() {
+            boxed(Column::new())
+        } else {
+            status_line(t, &words)
+        }
+    }))
+}
+
+/// The Send button, Save while a message is edited. It is one filled button with one width
+/// in both states. With nothing to send it is disabled like any filled button, and with
+/// text it takes the accent: the one accent fill of the room says a click will do
+/// something.
+pub(crate) fn send_button(ui: &Ui) -> AnyView {
+    // In a narrow pane the microphone waits in the "+" menu, so the text keeps its width.
+    let (ready, editing, tight) = ui.send_key();
+    let ui = ui.clone();
+    boxed(themed(move |t| {
+        let sig = ui.inner.sig;
+        let (block, empty) = (sig.composer_block, sig.composer_empty);
+        let label = ui.t(if editing {
+            "composer.save"
+        } else {
+            "timeline.send"
+        });
+        let send_ui = ui.clone();
+        let button = crate::views::common::button(label)
+            .height(size::ACTION)
+            .on_click(move || send_ui.send_composer());
+        // Nothing to send: no room yet, or no text.
+        let waits = move || !block.get().is_empty() || empty.get();
+        // Switched off it looks like every other filled button that is off: the toolkit's
+        // disabled fill with its paled label, in every layout.
+        let send = button.reactive_attr(Attribute::Disabled, waits);
+        // With nothing typed, the microphone records a voice message instead.
+        if editing || tight || !block.get().is_empty() {
+            return boxed(send);
+        }
+        let record_ui = ui.clone();
+        // With words typed the microphone stays in its place, switched off, so the emoji
+        // button and Send do not move under the pointer as the first letter goes in.
+        let mic = if ready {
+            boxed(
+                Stack::new()
+                    .size(size::ACTION, size::ACTION)
+                    .child(
+                        schnellui::widgets::Pad::all(size::action_inset()).child(
+                            MdIcon::outlined("mic", outlined::ICON_MIC)
+                                .size(size::glyph())
+                                .color(crate::theme::off_ink(t)),
+                        ),
+                    )
+                    .child(
+                        crate::views::common::button(ui.t("composer.record"))
+                            .icon_only()
+                            .appearance(schnellui::widgets::ButtonAppearance::Ghost)
+                            .width(size::ACTION)
+                            .height(size::ACTION)
+                            // Off says why, under the pointer and to a screen reader.
+                            .tooltip(ui.t("composer.record_off"))
+                            .disabled(true),
+                    ),
+            )
+        } else {
+            crate::views::common::icon_button_clear(
+                t,
+                ui.t("composer.record"),
+                MdIcon::outlined("mic", outlined::ICON_MIC),
+                space::m(),
+                move || record_ui.start_recording(),
+            )
+        };
+        // A wider gap before Send, as before the emoji button's neighbour, so the
+        // microphone's focus ring does not touch Send.
+        boxed(
+            Row::new()
+                .gap(space::s())
+                .align(Align::End)
+                .child(mic)
+                .child(send),
+        )
+    }))
+}
+
+/// What a send will do, above the field: an icon, the words, the first words of the answered
+/// message, and an X that goes back to plain typing.
+fn mode_bar(
+    ui: &Ui,
+    t: &Theme,
+    glyph: MdIcon,
+    title: String,
+    excerpt: String,
+    cancel: String,
+) -> AnyView {
+    let cancel_ui = ui.clone();
+    let (ink, quiet) = (t.accent, t.text_muted);
+    let mut words = Row::new().gap(space::s()).align(Align::Center).child(
+        Text::new(title)
+            .size(text::caption())
+            .bold()
+            .reactive_attr(Attribute::Color, move || ink),
+    );
+    if !excerpt.is_empty() {
+        // One line: a long message ends in an ellipsis and the bar keeps its height.
+        words = words.child(
+            Flex::new()
+                .grow(GROW)
+                .shrink(SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(
+                    Text::new(excerpt)
+                        .size(text::caption())
+                        .ellipsis()
+                        .reactive_attr(Attribute::Color, move || quiet),
+                ),
+        );
+    }
+    boxed(
+        Panel::new()
+            .insets(schnellui::layout::EdgeInsets {
+                left: space::m(),
+                right: space::xs(),
+                top: space::none(),
+                bottom: space::none(),
+            })
+            .radius(size::ROW_RADIUS)
+            .no_outline()
+            .surface(t.surface_muted)
+            .child(
+                Row::new()
+                    .gap(space::s())
+                    .align(Align::Center)
+                    .child(glyph.size(size::glyph_small()).color(ink))
+                    .child(
+                        Flex::new()
+                            .grow(GROW)
+                            .shrink(SHRINK)
+                            .basis(space::none())
+                            .min_width(space::none())
+                            .child(words),
+                    )
+                    .child(icon_button(
+                        t,
+                        cancel,
+                        MdIcon::outlined("close", outlined::ICON_CLOSE),
+                        move || {
+                            cancel_ui.cancel_composing();
+                        },
+                    )),
+            ),
+    )
+}
+
+/// A button of the composer, lifted off the field's bottom so it sits on the middle of the
+/// first line of text. With more lines it stays at the bottom, by the last one.
+fn lifted(button: impl schnellui::widgets::View) -> AnyView {
+    boxed(
+        schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+            bottom: size::composer_lift(),
+            ..Default::default()
+        })
+        .child(button),
+    )
+}
+
+/// The composer's place in a room that takes no messages: the reason on the muted ground,
+/// as tall as the field it stands for.
+fn closed_bar(t: &Theme, words: &str) -> AnyView {
+    let ink = t.text_muted;
+    boxed(
+        Panel::new()
+            .padding(space::m())
+            .radius(size::CARD_RADIUS)
+            .no_outline()
+            .surface(t.surface_muted)
+            .child(
+                Row::new()
+                    .gap(space::s())
+                    .align(Align::Center)
+                    .height(size::ACTION)
+                    .child(
+                        MdIcon::outlined("block", outlined::ICON_BLOCK)
+                            .size(size::glyph_small())
+                            .color(ink),
+                    )
+                    .child(
+                        Text::new(words.to_owned())
+                            .size(text::body())
+                            .reactive_attr(Attribute::Color, move || ink),
+                    ),
+            ),
+    )
+}
+
+/// The glyph of a composer button that is off, in the paled ink of a control that is off, in
+/// the button's place, so the text does not move when an edit starts or ends.
+fn off_glyph(t: &Theme, icon: MdIcon) -> AnyView {
+    boxed(
+        Stack::new().size(size::ACTION, size::ACTION).child(
+            schnellui::widgets::Pad::all(size::action_inset())
+                .child(icon.size(size::glyph()).color(crate::theme::pale_ink(t))),
+        ),
+    )
+}
+
+/// Attach, Location and Poll, each a button; in a narrow pane one "+" menu that holds them and
+/// the voice message.
+/// While a message is `editing` they are off.
+pub(super) fn tools(ui: &Ui, t: &Theme, (tight, editing, narrow): (bool, bool, bool)) -> AnyView {
+    let (attach_ui, poll_ui, location_ui) = (ui.clone(), ui.clone(), ui.clone());
+    if tight && !editing {
+        let record_ui = ui.clone();
+        // A narrow pane keeps the text wide: the three tools wait in one menu.
+        let menu = schnellui::widgets::ContextMenu::new()
+            .name(ui.t("composer.tools"))
+            .item(
+                schnellui::widgets::ContextMenuItem::new(ui.t("composer.attach"))
+                    .on_select(move || attach_ui.attach_file()),
+            )
+            .item(
+                schnellui::widgets::ContextMenuItem::new(ui.t("composer.location"))
+                    .on_select(move || location_ui.open_location()),
+            )
+            .item(
+                schnellui::widgets::ContextMenuItem::new(ui.t("composer.poll"))
+                    .on_select(move || poll_ui.open_poll_dialog()),
+            )
+            // The microphone beside Send moves here too, so the text keeps its width.
+            .item(
+                schnellui::widgets::ContextMenuItem::new(ui.t("composer.record"))
+                    .on_select(move || record_ui.start_recording()),
+            );
+        // In the narrowest pane the emoji button joins them.
+        let menu = if narrow {
+            let emoji_ui = ui.clone();
+            menu.item(
+                schnellui::widgets::ContextMenuItem::new(ui.t("composer.emoji"))
+                    .on_select(move || emoji_ui.toggle_emoji()),
+            )
+        } else {
+            menu
+        };
+        lifted(tools_menu(t, ui.t("composer.tools"), menu))
+    } else {
+        boxed(
+            Row::new()
+                .gap(space::xs())
+                .align(Align::End)
+                .child(lifted(if editing {
+                    off_glyph(
+                        t,
+                        MdIcon::outlined("attach_file", outlined::ICON_ATTACH_FILE),
+                    )
+                } else {
+                    crate::views::common::icon_button_clear(
+                        t,
+                        ui.t("composer.attach"),
+                        MdIcon::outlined("attach_file", outlined::ICON_ATTACH_FILE),
+                        // Past the frame's line above the button.
+                        space::m(),
+                        move || attach_ui.attach_file(),
+                    )
+                }))
+                .child(lifted(if editing {
+                    off_glyph(
+                        t,
+                        MdIcon::outlined("add_location", outlined::ICON_ADD_LOCATION),
+                    )
+                } else {
+                    crate::views::common::icon_button_clear(
+                        t,
+                        ui.t("composer.location"),
+                        MdIcon::outlined("add_location", outlined::ICON_ADD_LOCATION),
+                        space::m(),
+                        move || location_ui.open_location(),
+                    )
+                }))
+                .child(lifted(if editing {
+                    off_glyph(t, MdIcon::outlined("ballot", outlined::ICON_BALLOT))
+                } else {
+                    crate::views::common::icon_button_clear(
+                        t,
+                        ui.t("composer.poll"),
+                        MdIcon::outlined("ballot", outlined::ICON_BALLOT),
+                        space::m(),
+                        move || poll_ui.open_poll_dialog(),
+                    )
+                })),
+        )
+    }
+}
+
+/// A "+" button in the composer that opens `menu`: Attach, Location and Poll in a narrow pane.
+fn tools_menu(t: &Theme, name: String, menu: schnellui::widgets::ContextMenu) -> AnyView {
+    // The words of the app's controls, not the toolkit's larger default, on full rows.
+    let menu = menu
+        .text_size(crate::theme::text::control())
+        .row_height(crate::theme::menu_row());
+    boxed(
+        Stack::new()
+            .size(size::ACTION, size::ACTION)
+            .child(
+                schnellui::widgets::Pad::all(size::action_inset()).child(
+                    MdIcon::outlined("add_circle", outlined::ICON_ADD_CIRCLE)
+                        .size(size::glyph())
+                        .color(t.text),
+                ),
+            )
+            .child(
+                crate::views::common::button(name.clone())
+                    .icon_only()
+                    .tooltip(name)
+                    .tooltip_gap(space::m())
+                    .appearance(schnellui::widgets::ButtonAppearance::Ghost)
+                    .width(size::ACTION)
+                    .height(size::ACTION)
+                    .menu(menu),
+            ),
+    )
+}
+
+/// The field: Attach, Location, Poll, the text, Emoji and Send inside one outlined, rounded
+/// box. While a message is `editing`, Attach, Location and Poll are off: an edit changes the
+/// words and takes no file, place or poll.
+fn field_row(ui: &Ui, t: &Theme, draft: String, send: AnyViewRef) -> AnyView {
+    let (input_ui, emoji_ui) = (ui.clone(), ui.clone());
+    let sig = ui.inner.sig;
+    let (block_area, empty) = (sig.composer_block, sig.composer_empty);
+    let area = TextArea::new(draft)
+        .placeholder(ui.t("timeline.input"))
+        .rows(size::COMPOSER_ROWS)
+        .size(text::body())
+        .wrap(WrapMode::Anywhere)
+        .on_input(move |v| {
+            input_ui.inner.forms.borrow_mut().composer = v.to_owned();
+            input_ui.composer_typed(v);
+            input_ui.note_mention_trigger(MentionField::Room, v);
+            let blank = v.trim().is_empty();
+            if empty.get() != blank {
+                empty.set(blank);
+            }
+        })
+        .reactive_attr(Attribute::Disabled, move || !block_area.get().is_empty());
+    // The frame is three boxes, one in the other: a line, a second line inside it and the
+    // field's ground. At rest the first is the outline and the second is ground too. With the
+    // keyboard in the field both take the focus color, so the frame is the one focus mark of
+    // the composer and nothing moves when it shows.
+    let focus = sig.composer_focus;
+    let (rest, lit, ground) = (t.outline, t.focus_color(), t.surface);
+    let focus_ui = ui.clone();
+    let field = Panel::new()
+        // The attach button stands clear of the frame's left end.
+        .padding(space::xs())
+        .radius(size::CARD_RADIUS - size::HAIRLINE - size::HAIRLINE)
+        .no_outline()
+        .surface(t.surface)
+        .child(
+            Row::new()
+                .gap(space::xs())
+                .align(Align::End)
+                .child(Column::new().width(space::xs()))
+                .child({
+                    let key = ui.composer_tools_key();
+                    let reference = ui.inner.regions.composer_tools.begin(key);
+                    AnyViewRef::new(reference, tools(ui, t, key))
+                })
+                .child(
+                    // The text gives way to a narrower pane, such as one beside a docked
+                    // panel, and scrolls once it is taller than a few rows.
+                    Flex::new()
+                        .grow(GROW)
+                        .min_width(space::none())
+                        .max_height(size::composer_max())
+                        .child(
+                            Scroll::new().fit_width().follow_end(true).child(
+                                // The box around the row is the field's outline.
+                                ThemeProvider::new(
+                                    crate::theme::bare_field(*t),
+                                    // Only the text lights the frame: a button beside it draws
+                                    // its own ring, and two marks at once read as two foci.
+                                    FocusWithin::new(AnyViewRef::new(
+                                        ui.kept_ref(COMPOSER_INPUT),
+                                        area,
+                                    ))
+                                    .on_change(
+                                        move |inside| {
+                                            let focus = focus_ui.inner.sig.composer_focus;
+                                            if focus.get() != inside {
+                                                focus.set(inside);
+                                            }
+                                            let thread = focus_ui.inner.sig.thread_focus;
+                                            if inside && thread.peek(|v| *v) {
+                                                thread.set(false);
+                                            }
+                                        },
+                                    ),
+                                ),
+                            ),
+                        ),
+                )
+                // While the picker is open the button keeps the fill of a header button whose
+                // panel is open, so it shows what closes the picker. In the narrowest pane it
+                // waits in the "+" menu.
+                .child(
+                    if {
+                        let (tight, editing, narrow) = ui.composer_tools_key();
+                        tight && narrow && !editing
+                    } {
+                        crate::views::common::nothing()
+                    } else {
+                        lifted(crate::views::common::icon_button_clear_on(
+                            t,
+                            ui.t("composer.emoji"),
+                            MdIcon::outlined("mood", outlined::ICON_MOOD),
+                            // Past the frame's line above the button.
+                            space::m(),
+                            ui.emoji_open(),
+                            move || emoji_ui.toggle_emoji(),
+                        ))
+                    },
+                )
+                // More room before Send than between the other buttons, so the emoji
+                // button's focus ring does not touch Send.
+                .child(Column::new().width(space::xs()))
+                .child(lifted(send))
+                // As far from the frame's right end as Attach is from its left end.
+                .child(Column::new().width(space::xs())),
+        );
+    let inner = Panel::new()
+        .padding(size::HAIRLINE)
+        .radius(size::CARD_RADIUS - size::HAIRLINE)
+        .no_outline()
+        .surface(ground)
+        .child(field)
+        .reactive_attr(
+            Attribute::Color,
+            move || {
+                if focus.get() { lit } else { ground }
+            },
+        );
+    let frame = Panel::new()
+        .padding(size::HAIRLINE)
+        .radius(size::CARD_RADIUS)
+        .no_outline()
+        .surface(rest)
+        .child(inner)
+        .reactive_attr(
+            Attribute::Color,
+            move || if focus.get() { lit } else { rest },
+        );
+    boxed(frame)
+}
+
+/// A cell of the picker: the emoji in a square. The emoji is the cell's name, so a screen
+/// reader says what it is. `lit` gives it the selection's fill: the cell the arrow keys are
+/// on, or the tab of the group that shows.
+fn cell(
+    t: &Theme,
+    name: String,
+    glyph: &'static str,
+    lit: bool,
+    tip: Option<String>,
+    on_click: impl FnMut() + 'static,
+) -> AnyView {
+    let surface = if lit { t.selection } else { t.surface };
+    let mut press = crate::views::common::button(name)
+        .icon_only()
+        .appearance(ButtonAppearance::Ghost)
+        .width(size::EMOJI_PICK)
+        .height(size::EMOJI_PICK)
+        .on_click(on_click);
+    if let Some(tip) = tip {
+        press = press.tooltip(tip);
+    }
+    boxed(
+        Stack::new()
+            .size(size::EMOJI_PICK, size::EMOJI_PICK)
+            .child(
+                Panel::new()
+                    .padding(space::none())
+                    .width(size::EMOJI_PICK)
+                    .height(size::EMOJI_PICK)
+                    .radius(size::ROW_RADIUS)
+                    .no_outline()
+                    .surface(surface)
+                    .child(
+                        Row::new()
+                            .fill()
+                            .align(Align::Center)
+                            .justify(Justify::Center)
+                            .child(Text::new(glyph).size(size::EMOJI_FACE)),
+                    ),
+            )
+            .child(press),
+    )
+}
+
+/// The search of the picker: one line as wide as the grid, with a hint in place of a label
+/// and a search icon inside the field at its far end. The icon lies over the field and is
+/// nothing to click on.
+fn search_field(ui: &Ui, t: &Theme) -> AnyView {
+    let search_ui = ui.clone();
+    let query = ui.inner.emoji_query.borrow().clone();
+    let input = TextInput::new(query)
+        .hint(ui.t("picker.search"))
+        .text_size(text::body())
+        .height(size::field())
+        .width(size::emoji_grid_w())
+        .on_input(move |v| search_ui.set_emoji_query(v));
+    boxed(
+        Stack::new()
+            .size(size::emoji_grid_w(), size::field())
+            .child(AnyViewRef::new(ui.kept_ref(EMOJI_SEARCH), input))
+            .child(
+                Row::new()
+                    .fill()
+                    .align(Align::Center)
+                    .justify(Justify::End)
+                    .child(
+                        MdIcon::outlined("search", outlined::ICON_SEARCH)
+                            .size(size::glyph_small())
+                            .color(t.text_muted),
+                    )
+                    .child(Column::new().width(space::m())),
+            ),
+    )
+}
+
+/// The emoji picker above the field: the search, and under it the grid with its tabs.
+fn picker(ui: &Ui, t: &Theme, grid: AnyViewRef) -> AnyView {
+    boxed(
+        // Air between the picker and the composer under it, so it clears the rule over the
+        // composer. Its right edge is the composer's: the timeline's scrollbar runs in the
+        // strip beside both.
+        schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+            bottom: space::l(),
+            ..schnellui::layout::EdgeInsets::default()
+        })
+        .child(super::common::with_label(
+            super::common::with_role(
+                Panel::new()
+                    .padding(space::s())
+                    .radius(size::CARD_RADIUS)
+                    .outline(t.outline)
+                    .surface(t.surface)
+                    .shadow()
+                    .child({
+                        let mut column = Column::new().gap(space::m()).align(Align::Start);
+                        // Opened from a message's reactions, it says that the emoji goes
+                        // there and not into the draft.
+                        if ui.emoji_reacts_to().is_some() {
+                            column = column.child(muted(t, ui.t("picker.reacting")));
+                        }
+                        column.child(search_field(ui, t)).child(grid)
+                    }),
+                schnellui::a11y::Role::Group,
+            ),
+            ui.t("picker.title"),
+        )),
+    )
+}
+
+/// The icon of a group's tab. A group the app has no icon for gets the smiley.
+fn group_icon(id: &str) -> MdIcon {
+    match id {
+        "people" => MdIcon::outlined("emoji_people", outlined::ICON_EMOJI_PEOPLE),
+        "nature" => MdIcon::outlined("emoji_nature", outlined::ICON_EMOJI_NATURE),
+        "food" => MdIcon::outlined("emoji_food_beverage", outlined::ICON_EMOJI_FOOD_BEVERAGE),
+        "activities" => MdIcon::outlined("emoji_events", outlined::ICON_EMOJI_EVENTS),
+        "travel" => MdIcon::outlined("emoji_transportation", outlined::ICON_EMOJI_TRANSPORTATION),
+        "objects" => MdIcon::outlined("emoji_objects", outlined::ICON_EMOJI_OBJECTS),
+        "symbols" => MdIcon::outlined("emoji_symbols", outlined::ICON_EMOJI_SYMBOLS),
+        _ => MdIcon::outlined("mood", outlined::ICON_MOOD),
+    }
+}
+
+/// The tabs of the picker: one line icon for each group, named by the group, on a rule that
+/// runs under all of them. The tab of the group that shows has its icon in the accent color
+/// and a bar in that color on the rule. The icons are drawn in one color, so the row reads
+/// as tabs and not as a first row of emoji.
+fn tabs(ui: &Ui, t: &Theme, shown: usize) -> AnyView {
+    let mut row = Row::new();
+    for (at, group) in GROUPS.iter().enumerate() {
+        let name = ui.t(&format!("picker.group.{}", group.id));
+        let tab_ui = ui.clone();
+        let picked = at == shown;
+        let (ink, bar) = if picked {
+            (t.accent, t.accent)
+        } else {
+            (t.text_muted, crate::theme::CLEAR)
+        };
+        row = row.child(
+            Column::new()
+                .width(size::EMOJI_PICK)
+                .align(Align::Stretch)
+                .child(
+                    Stack::new()
+                        .size(size::EMOJI_PICK, size::EMOJI_PICK)
+                        .child(
+                            Row::new()
+                                .fill()
+                                .align(Align::Center)
+                                .justify(Justify::Center)
+                                .child(group_icon(group.id).size(size::glyph()).color(ink)),
+                        )
+                        .child(
+                            crate::views::common::button(name.clone())
+                                .icon_only()
+                                .tooltip(name)
+                                .appearance(ButtonAppearance::Ghost)
+                                .width(size::EMOJI_PICK)
+                                .height(size::EMOJI_PICK)
+                                .on_click(move || tab_ui.show_emoji_group(at)),
+                        ),
+                )
+                .child(
+                    Panel::new()
+                        .padding(space::none())
+                        .radius(space::none())
+                        .height(size::UNREAD_RULE)
+                        .no_outline()
+                        .surface(bar),
+                ),
+        );
+    }
+    boxed(
+        Column::new()
+            .width(size::emoji_grid_w())
+            .align(Align::Stretch)
+            .child(row)
+            .child(schnellui::widgets::Divider::new()),
+    )
+}
+
+/// What the picker shows under the search: the tabs, the emoji used last and the group that
+/// is picked, or the matches of the search. Only the cells scroll.
+pub(crate) fn emoji_grid(ui: &Ui) -> AnyView {
+    let ui = ui.clone();
+    boxed(themed(move |t| {
+        let (query, cursor, shown, _) = ui.emoji_grid_key();
+        let searching = !query.trim().is_empty();
+        let shows = ui.emoji_shown();
+        let mut column = Column::new().gap(space::xs()).align(Align::Start);
+        if !searching {
+            column = column.child(tabs(&ui, t, shown));
+            let recent = ui.emoji_recent();
+            if !recent.is_empty() {
+                let mut row = Row::new();
+                for one in recent {
+                    let pick_ui = ui.clone();
+                    row = row.child(cell(t, one.glyph.to_owned(), one.glyph, false, None, {
+                        move || pick_ui.pick_emoji(one.glyph)
+                    }));
+                }
+                column =
+                    column
+                        .child(muted(t, ui.t("picker.recent")))
+                        .child(super::common::with_label(
+                            super::common::with_role(row, schnellui::a11y::Role::Group),
+                            ui.t("picker.recent"),
+                        ));
+            }
+            if let Some(group) = GROUPS.get(shown) {
+                column = column.child(muted(t, ui.t(&format!("picker.group.{}", group.id))));
+            }
+        }
+        if shows.is_empty() {
+            return boxed(column.child(muted(t, ui.t("picker.none"))));
+        }
+        let rows = shows.len().div_ceil(size::EMOJI_COLUMNS);
+        let scroll_ui = ui.clone();
+        boxed(
+            column.child(
+                Scroll::new()
+                    .label(ui.t("picker.title"))
+                    .scrollbar(true)
+                    // The grid is a whole number of rows high, so no row is cut at its
+                    // edges and none fades: a fade washed out the last whole row. The
+                    // scrollbar says there is more.
+                    .size(size::emoji_grid_w(), size::emoji_grid_h(rows))
+                    // The arrow keys move the view with the cell they are on. A new key
+                    // makes the view start where they left it instead of where it was.
+                    .restoration_key(ui.emoji_scroll_key())
+                    .initial_offset(ui.inner.emoji_scroll.get())
+                    .on_scroll(move |offset| scroll_ui.inner.emoji_scroll.set(offset))
+                    .child(cells(&ui, t, &shows, cursor)),
+            ),
+        )
+    }))
+}
+
+/// Rows of emoji cells. `cursor` is the place of the cell the arrow keys are on.
+fn cells(ui: &Ui, t: &Theme, emoji: &[Emoji], cursor: Option<usize>) -> AnyView {
+    let mut column = Column::new().align(Align::Start);
+    for (row, chunk) in emoji.chunks(size::EMOJI_COLUMNS).enumerate() {
+        let mut line = Row::new();
+        for (at, one) in chunk.iter().enumerate() {
+            let place = row * size::EMOJI_COLUMNS + at;
+            let pick_ui = ui.clone();
+            let glyph = one.glyph;
+            line = line.child(cell(
+                t,
+                glyph.to_owned(),
+                glyph,
+                cursor == Some(place),
+                None,
+                move || pick_ui.pick_emoji(glyph),
+            ));
+        }
+        column = column.child(line);
+    }
+    boxed(column)
+}

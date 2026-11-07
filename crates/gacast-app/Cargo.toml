@@ -1,0 +1,46 @@
+[package]
+name = "gacast-app"
+description = "Wires gacast's core, Matrix adapter, store, platform secrets and UI into a running app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+futures-util = "0.3"
+gacast-core = { path = "../gacast-core" }
+gacast-denoise = { path = "../gacast-denoise" }
+gacast-ext = { path = "../gacast-ext", optional = true }
+gacast-media = { path = "../gacast-media" }
+gacast-matrix = { path = "../gacast-matrix" }
+gacast-platform = { path = "../gacast-platform" }
+gacast-rtc = { path = "../gacast-rtc" }
+gacast-store = { path = "../gacast-store" }
+gacast-ui = { path = "../gacast-ui" }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+schnellui = { workspace = true }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "fs"] }
+tracing = "0.1"
+url = "2"
+zeroize = "1.9"
+
+[features]
+# Hooks for tests that need to hold the app at one point.
+testing = []
+# Patent-pooled codecs: AAC audio files, H.264 and H.265 video in calls. Off by default.
+patented-codecs = ["gacast-media/patented-codecs", "gacast-rtc/patented-codecs"]
+# Lua extensions (gacast-ext). Off by default: without it the Extensions tab is hidden and
+# nothing installed runs.
+extensions = ["dep:gacast-ext"]
+
+[dev-dependencies]
+gacast-app = { path = ".", features = ["testing", "extensions"] }
+tracing-subscriber = "0.3.23"
+gacast-platform = { path = "../gacast-platform", features = ["testing"] }
+gacast-testbed = { path = "../gacast-testbed" }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+
+[lints]
+workspace = true

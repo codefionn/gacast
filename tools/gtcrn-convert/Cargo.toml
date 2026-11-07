@@ -1,0 +1,19 @@
+[package]
+name = "gtcrn-convert"
+description = "Converts the upstream GTCRN checkpoint to safetensors and writes reference vectors, without running any code from the checkpoint"
+edition = "2024"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Its own workspace: the root workspace excludes this directory.
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+safetensors = "0.8"
+sha2 = "0.10"
+tract-onnx = "0.23"
+zip = { version = "9", default-features = false }

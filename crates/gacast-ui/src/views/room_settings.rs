@@ -1,0 +1,880 @@
+//! The room settings dialog: name, topic, picture, who may join, who reads the history, the
+//! addresses, encryption and the room directory. A control the user's power level does not
+//! allow is disabled. Each change goes out on its own and its section shows that it is saving,
+//! or why it failed.
+
+use gacast_core::{
+    HistoryVisibility, JoinRule, RoomSettings, RoomSettingsPanel, SettingChange, SettingsField,
+};
+use schnellui::a11y::Role;
+use schnellui::layout::EdgeInsets;
+use schnellui::widgets::{
+    Align, AnyView, Attribute, ButtonAppearance, Column, Dialog, Dropdown, DropdownOption, Flex,
+    Pad, Radio, Row, Scroll, Stack, Switch, Text, TextInput, Theme, View as _, WrapMode,
+};
+
+use super::common::{
+    boxed, button, cancel_button, dialog_footer, error_line, label_line, muted, muted_wrapped,
+    warning_wrapped, with_label, with_role,
+};
+use crate::theme::{GROW, SHRINK, dialog_body, dialog_form, size, space, text};
+use crate::ui::{AnyViewRef, DropdownRef, RoomSettingsKey, Ui};
+
+/// Names the tests look for.
+pub mod names {
+    pub const OPEN: &str = "Room settings";
+    pub const TITLE: &str = "Room settings";
+    pub const NAME: &str = "Room name";
+    pub const SAVE_NAME: &str = "Save name";
+    pub const TOPIC: &str = "Topic";
+    pub const SAVE_TOPIC: &str = "Save topic";
+    pub const UPLOAD_AVATAR: &str = "Upload picture";
+    pub const REMOVE_AVATAR: &str = "Remove picture";
+    pub const JOIN_RULE: &str = "Who can join";
+    pub const INVITE: &str = "Private";
+    pub const SPACE_MEMBERS: &str = "Space members";
+    pub const KNOCK: &str = "Ask to join";
+    pub const PUBLIC: &str = "Public";
+    pub const SPACE: &str = "Space";
+    pub const HISTORY: &str = "Who can read the history";
+    pub const SHARED: &str = "Members, all of it";
+    pub const INVITED: &str = "Members, since they were invited";
+    pub const JOINED: &str = "Members, since they joined";
+    pub const WORLD: &str = "Anyone, also people who are not members";
+    pub const NEW_ALIAS: &str = "New address";
+    pub const ADD_ALIAS: &str = "Add";
+    pub const ENCRYPT: &str = "Turn on encryption";
+    pub const ENCRYPTED: &str = "Encryption is on. It cannot be turned off.";
+    pub const ENCRYPT_TITLE: &str = "Turn on encryption?";
+    pub const ENCRYPT_CONFIRM: &str = "Turn on";
+    pub const PUBLISH: &str = "Publish to the room directory";
+    pub const SAVING: &str = "Saving";
+    pub const NO_RIGHTS: &str = "Only moderators and admins can change this room's settings.";
+    pub const DONE: &str = "Done";
+
+    /// The button that makes `alias` the main address.
+    pub fn make_main(alias: &str) -> String {
+        format!("Make {alias} the main address")
+    }
+
+    /// The button that removes `alias`.
+    pub fn remove(alias: &str) -> String {
+        format!("Remove {alias}")
+    }
+}
+
+pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
+    let (close_ui, dismiss_ui) = (ui.clone(), ui.clone());
+    let panel = &key.panel;
+    let mut form = Column::new()
+        .gap(space::l())
+        .width(dialog_form())
+        .align(Align::Stretch);
+    match &panel.settings {
+        // The loading line stands in the middle of the dialog at its full height, so the
+        // dialog does not jump from a strip to a page when the settings come.
+        None => {
+            form = form.child(
+                Column::new()
+                    .height(crate::theme::loading_body(ui.inner.window.get().1))
+                    .align(Align::Center)
+                    .justify(schnellui::widgets::Justify::Center)
+                    .child(super::common::loading_line(
+                        t,
+                        ui.t("room_settings.loading"),
+                    )),
+            );
+        }
+        Some(settings) => {
+            if settings.power == gacast_core::SettingsPower::default() {
+                form = form.child(muted_wrapped(t, ui.t("room_settings.no_rights")));
+            }
+            form = form
+                .child(name_section(ui, t, panel, settings))
+                .child(topic_section(ui, t, panel, settings))
+                .child(avatar_section(ui, t, panel, settings))
+                .child(join_section(ui, t, key, settings))
+                .child(history_section(ui, t, panel, settings))
+                .child(alias_section(ui, t, panel, settings))
+                .child(directory_section(ui, t, panel, settings))
+                .child(encryption_section(ui, t, panel, settings))
+                // The user's own notifications are not the room's: they come last, behind a
+                // rule, apart from what changes the room for everybody.
+                .child(schnellui::widgets::Divider::new())
+                .child(notify_section(ui, key));
+        }
+    }
+    let loading = panel.settings.is_none();
+    let height = crate::theme::room_form_height(ui.inner.window.get().1);
+    let scroll = super::common::scroll_edges(
+        t.surface,
+        Scroll::new()
+            .label(ui.t("room_settings.title"))
+            .scrollbar(true)
+            .fit_width()
+            .child(
+                Pad::insets(EdgeInsets {
+                    top: space::m(),
+                    bottom: space::m(),
+                    ..EdgeInsets::default()
+                })
+                .child(form),
+            ),
+    );
+    let body = Column::new()
+        .align(Align::Stretch)
+        .gap(space::m())
+        .width(dialog_body())
+        // As tall as the form, up to what the window allows.
+        .child(super::common::scroll_under_title(
+            Column::new()
+                .width(dialog_body())
+                .align(Align::Stretch)
+                .child(Flex::new().max_height(height).child(scroll)),
+        ))
+        .child(dialog_footer(
+            dialog_body(),
+            None,
+            // Before the settings are there, Cancel is the way out; Done once they are.
+            vec![if loading {
+                boxed(
+                    super::common::cancel_button(ui.t("dialog.cancel"))
+                        .on_click(move || close_ui.close_room_settings()),
+                )
+            } else {
+                boxed(
+                    button(ui.t("room_settings.done"))
+                        .on_click(move || close_ui.close_room_settings()),
+                )
+            }],
+        ));
+    boxed(
+        Dialog::new(ui.t("room_settings.title"))
+            .undecorated()
+            .backdrop(crate::theme::scrim(t))
+            .modal()
+            .non_fixed()
+            .width(size::dialog())
+            .padding(space::l())
+            // The title over its rule, as every dialog has it.
+            .child(super::common::titled(ui.t("room_settings.title"), body))
+            .on_dismiss(move || dismiss_ui.dismiss_room_settings()),
+    )
+}
+
+/// The warning over the settings before encryption goes on: what changes and that it stays.
+pub(super) fn encryption_dialog(ui: &Ui, t: &Theme) -> AnyView {
+    let (yes_ui, no_ui, dismiss_ui) = (ui.clone(), ui.clone(), ui.clone());
+    let body = Column::new()
+        .align(Align::Stretch)
+        .gap(space::m())
+        .width(dialog_body())
+        .child(warning_wrapped(t, ui.t("room_settings.encrypt_warning")))
+        .child(dialog_footer(
+            dialog_body(),
+            None,
+            vec![
+                boxed(
+                    cancel_button(ui.t("dialog.cancel"))
+                        .on_click(move || no_ui.ask_room_encryption(false)),
+                ),
+                boxed(
+                    button(ui.t("room_settings.encrypt_confirm")).on_click(move || {
+                        yes_ui.change_room_setting(SettingChange::EnableEncryption)
+                    }),
+                ),
+            ],
+        ));
+    boxed(
+        Dialog::new(ui.t("room_settings.encrypt_title"))
+            .undecorated()
+            .backdrop(crate::theme::scrim(t))
+            .modal()
+            .non_fixed()
+            .width(size::dialog())
+            .padding(space::l())
+            .child(super::common::titled(
+                ui.t("room_settings.encrypt_title"),
+                body,
+            ))
+            .on_dismiss(move || dismiss_ui.ask_room_encryption(false)),
+    )
+}
+
+/// A section: its name, its controls, and the saving or error line of its field.
+fn section(
+    ui: &Ui,
+    t: &Theme,
+    panel: &RoomSettingsPanel,
+    field: SettingsField,
+    label: String,
+    body: AnyView,
+) -> AnyView {
+    let mut column = Column::new()
+        .gap(space::xs())
+        .align(Align::Stretch)
+        .child(label_line(label))
+        .child(body);
+    if panel.saving.contains(&field) {
+        column = column.child(super::common::loading_line(t, ui.t("room_settings.saving")));
+    }
+    if let Some(error) = panel.errors.get(&field) {
+        column = column.child(error_line(t, &ui.why(error)));
+    }
+    boxed(column)
+}
+
+/// `view` disabled unless `on`.
+fn enabled_if(view: impl schnellui::widgets::View, on: bool) -> AnyView {
+    boxed(view.reactive_attr(Attribute::Disabled, move || !on))
+}
+
+/// A text field that keeps the keyboard when the dialog is built again, with a Save button.
+#[allow(clippy::too_many_arguments)] // one control: its key, words, value, state and two actions
+fn text_row(
+    ui: &Ui,
+    kept: &str,
+    label: String,
+    value: &str,
+    save_label: String,
+    on: bool,
+    allowed: bool,
+    changed: impl Fn() -> bool + 'static,
+    input: impl FnMut(&str) + 'static,
+    save: impl Fn(&Ui) + 'static,
+) -> AnyView {
+    // Someone who may not change it reads it: plain words, no grey field and no Save that
+    // would never wake up.
+    if !allowed {
+        let shown = if value.is_empty() {
+            ui.t("room_settings.unset")
+        } else {
+            value.to_owned()
+        };
+        return boxed(with_label(super::common::body_wrapped(shown), label));
+    }
+    let save_ui = ui.clone();
+    let field = with_label(
+        TextInput::new(value)
+            .width(crate::theme::dialog_form_field_with_button())
+            .text_size(text::body())
+            .height(size::field())
+            .on_input(input)
+            .reactive_attr(Attribute::Disabled, move || !on),
+        label,
+    );
+    boxed(
+        Row::new()
+            .gap(space::s())
+            .align(Align::Center)
+            .child(AnyViewRef::new(ui.kept_ref(kept), field))
+            // Save waits for a change: an unchanged name has nothing to save.
+            .child(boxed(
+                button(save_label)
+                    .appearance(ButtonAppearance::Outline)
+                    .width(crate::theme::dialog_form_save())
+                    .on_click(move || {
+                        if on {
+                            save(&save_ui);
+                        }
+                    })
+                    .reactive_attr(Attribute::Disabled, move || !on || !changed()),
+            )),
+    )
+}
+
+fn name_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings) -> AnyView {
+    let on = panel.can_change(SettingsField::Name);
+    let value = ui
+        .inner
+        .room_settings_drafts
+        .borrow()
+        .name
+        .clone()
+        .unwrap_or_else(|| s.name.clone());
+    let (input_ui, saved, changed) = (ui.clone(), s.name.clone(), ui.inner.sig.room_drafts_changed);
+    let row = text_row(
+        ui,
+        "room-settings/name",
+        ui.t("room_settings.name"),
+        &value,
+        ui.t("room_settings.save_name"),
+        on,
+        panel.allowed(SettingsField::Name),
+        move || changed.get().0,
+        move |v| {
+            input_ui.edit_room_settings(|d| d.name = Some(v.to_owned()));
+            input_ui.mark_room_draft(|c| c.0 = v != saved);
+        },
+        Ui::save_room_name,
+    );
+    section(
+        ui,
+        t,
+        panel,
+        SettingsField::Name,
+        ui.t("room_settings.name"),
+        row,
+    )
+}
+
+fn topic_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings) -> AnyView {
+    let on = panel.can_change(SettingsField::Topic);
+    let value = ui
+        .inner
+        .room_settings_drafts
+        .borrow()
+        .topic
+        .clone()
+        .unwrap_or_else(|| s.topic.clone());
+    let (input_ui, saved, changed) = (
+        ui.clone(),
+        s.topic.clone(),
+        ui.inner.sig.room_drafts_changed,
+    );
+    let row = text_row(
+        ui,
+        "room-settings/topic",
+        ui.t("room_settings.topic"),
+        &value,
+        ui.t("room_settings.save_topic"),
+        on,
+        panel.allowed(SettingsField::Topic),
+        move || changed.get().1,
+        move |v| {
+            input_ui.edit_room_settings(|d| d.topic = Some(v.to_owned()));
+            input_ui.mark_room_draft(|c| c.1 = v != saved);
+        },
+        Ui::save_room_topic,
+    );
+    section(
+        ui,
+        t,
+        panel,
+        SettingsField::Topic,
+        ui.t("room_settings.topic"),
+        row,
+    )
+}
+
+fn avatar_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings) -> AnyView {
+    let on = panel.can_change(SettingsField::Avatar);
+    let (pick_ui, remove_ui) = (ui.clone(), ui.clone());
+    let state = ui.t(if s.avatar.is_some() {
+        "room_settings.avatar_set"
+    } else {
+        "room_settings.avatar_none"
+    });
+    let row = Row::new()
+        .gap(space::s())
+        .align(Align::Center)
+        .child(enabled_if(
+            button(ui.t("room_settings.upload_avatar"))
+                .appearance(ButtonAppearance::Outline)
+                .on_click(move || {
+                    if on {
+                        pick_ui.pick_room_avatar();
+                    }
+                }),
+            on,
+        ))
+        .child(enabled_if(
+            button(ui.t("room_settings.remove_avatar"))
+                .appearance(ButtonAppearance::Outline)
+                .on_click(move || {
+                    if on {
+                        remove_ui.change_room_setting(SettingChange::Avatar(None));
+                    }
+                }),
+            on && s.avatar.is_some(),
+        ));
+    // Only a user who may change the picture gets the buttons.
+    let mut body = Column::new()
+        .gap(space::xs())
+        .align(Align::Start)
+        .child(muted(t, state));
+    if on {
+        body = body.child(row);
+    }
+    section(
+        ui,
+        t,
+        panel,
+        SettingsField::Avatar,
+        ui.t("room_settings.avatar"),
+        boxed(body),
+    )
+}
+
+/// One radio of a list.
+struct Pick {
+    label: String,
+    /// Muted words after the label that say what the choice means, as New room has them.
+    hint: Option<String>,
+    on: bool,
+    pick: Box<dyn Fn() + 'static>,
+}
+
+/// A radio list, or the chosen one's words unless `enabled`. The layout is the one of
+/// `common::radio_list_keyed`: the marks in one column over the labels, one group.
+fn radios(ui: &Ui, group: &str, label: String, enabled: bool, picks: Vec<Pick>) -> AnyView {
+    // A user who may not change it reads the choice as words, as the name and topic are:
+    // a group of dead radios looked like a form that does not work.
+    if !enabled {
+        let chosen = picks
+            .iter()
+            .find(|p| p.on)
+            .map_or_else(|| ui.t("room_settings.unset"), |p| p.label.clone());
+        return boxed(with_label(
+            super::common::body_wrapped(chosen.clone()),
+            format!("{label}: {chosen}"),
+        ));
+    }
+    let rows = picks.len();
+    let mut marks = Column::new().align(Align::Stretch);
+    let mut labels = Column::new().align(Align::Start);
+    for p in picks {
+        let (pick, on) = (p.pick, p.on);
+        let radio = Radio::new(on)
+            .name(p.label.clone())
+            .arrows_select(false)
+            .row(size::radio_row())
+            .on_select(move || {
+                if !on {
+                    pick();
+                }
+            });
+        marks = marks.child(AnyViewRef::new(
+            ui.kept_ref(&format!("{group}/{}", p.label)),
+            radio,
+        ));
+        let mut line = Row::new()
+            .height(size::radio_row())
+            .gap(space::s())
+            .align(Align::Center)
+            .child(Text::new(p.label).size(text::body()));
+        if let Some(hint) = p.hint {
+            line = line.child(super::common::themed(move |t| muted(t, hint.clone())));
+        }
+        labels = labels.child(line);
+    }
+    let labels = Pad::insets(EdgeInsets {
+        left: size::RADIO + space::s(),
+        ..EdgeInsets::default()
+    })
+    .child(labels);
+    // Inset as every other radio list is, so the dots of New room, Roles and these line
+    // up: the room the row's wash takes before the dot at both ends.
+    boxed(with_role(
+        with_label(
+            Row::new()
+                .child(Column::new().width(space::s()))
+                .child(
+                    schnellui::widgets::Flex::new()
+                        .grow(crate::theme::GROW)
+                        .basis(space::none())
+                        .child(
+                            Stack::new()
+                                .fill()
+                                .height(size::radio_row() * rows as f32)
+                                .child(labels)
+                                .child(marks),
+                        ),
+                )
+                .child(Column::new().width(space::s())),
+            label,
+        ),
+        Role::Group,
+    ))
+}
+
+fn join_section(ui: &Ui, t: &Theme, key: &RoomSettingsKey, s: &RoomSettings) -> AnyView {
+    let panel = &key.panel;
+    let on = panel.can_change(SettingsField::JoinRule);
+    let pick = |rule: JoinRule| -> Box<dyn Fn()> {
+        let ui = ui.clone();
+        Box::new(move || ui.change_room_setting(SettingChange::JoinRule(rule.clone())))
+    };
+    let restricted_now = matches!(s.join_rule, JoinRule::Restricted(_));
+    let mut picks = vec![Pick {
+        label: ui.t("room_settings.join_invite"),
+        hint: Some(ui.t("create.room.access_private_about")),
+        on: s.join_rule == JoinRule::Invite,
+        pick: pick(JoinRule::Invite),
+    }];
+    let offer_space = key.restricted && !key.spaces.is_empty();
+    if offer_space || restricted_now {
+        picks.push(Pick {
+            label: ui.t("room_settings.join_space"),
+            hint: Some(ui.t("create.room.access_space_about")),
+            on: restricted_now,
+            pick: pick(JoinRule::Restricted(key.space.clone())),
+        });
+    }
+    if key.knock || s.join_rule == JoinRule::Knock {
+        picks.push(Pick {
+            label: ui.t("room_settings.join_knock"),
+            hint: Some(ui.t("create.room.access_knock_about")),
+            on: s.join_rule == JoinRule::Knock,
+            pick: pick(JoinRule::Knock),
+        });
+    }
+    picks.push(Pick {
+        label: ui.t("room_settings.join_public"),
+        hint: Some(ui.t("create.room.access_public_about")),
+        on: s.join_rule == JoinRule::Public,
+        pick: pick(JoinRule::Public),
+    });
+    let mut column = Column::new()
+        .gap(space::s())
+        .align(Align::Stretch)
+        .child(radios(
+            ui,
+            "room-settings-join",
+            ui.t("room_settings.join"),
+            on,
+            picks,
+        ));
+    if offer_space {
+        // The dropdown says what it picks: the space whose members may join.
+        // Someone who may not change the rule reads the space as words, as the name.
+        let space = if panel.allowed(SettingsField::JoinRule) {
+            space_dropdown(ui, key, on && key.restricted)
+        } else {
+            let current = key
+                .space
+                .as_ref()
+                .and_then(|p| key.spaces.iter().find(|(id, _)| id == p))
+                .map_or_else(|| ui.t("room_settings.unset"), |(_, name)| name.clone());
+            super::common::body_wrapped(current)
+        };
+        column = column.child(super::common::captioned(ui.t("room_settings.space"), space));
+    }
+    if s.join_rule == JoinRule::Other {
+        column = column.child(muted_wrapped(t, ui.t("room_settings.join_other")));
+    }
+    section(
+        ui,
+        t,
+        panel,
+        SettingsField::JoinRule,
+        ui.t("room_settings.join"),
+        boxed(column),
+    )
+}
+
+/// The space the restricted rule names. A pick while the rule is restricted changes the rule.
+fn space_dropdown(ui: &Ui, key: &RoomSettingsKey, on: bool) -> AnyView {
+    let toggle_ui = ui.clone();
+    let current = key
+        .space
+        .as_ref()
+        .and_then(|p| key.spaces.iter().find(|(id, _)| id == p))
+        .map_or_else(String::new, |(_, name)| name.clone());
+    let restricted = matches!(
+        key.panel.settings.as_ref().map(|s| &s.join_rule),
+        Some(JoinRule::Restricted(_))
+    );
+    let mut dropdown = Dropdown::new(ui.t("room_settings.space"))
+        .open(key.spaces_open && on)
+        .text_size(text::body())
+        .min_height(size::field())
+        .min_width(dialog_form())
+        .placeholder(current)
+        .on_toggle(move || {
+            if on {
+                toggle_ui.edit_room_settings(|d| d.spaces_open = !d.spaces_open);
+            }
+        });
+    for (id, name) in &key.spaces {
+        let (pick_ui, pick) = (ui.clone(), id.clone());
+        dropdown = dropdown.option(
+            DropdownOption::new(name.clone())
+                .selected(key.space.as_ref() == Some(id))
+                .on_select(move || {
+                    pick_ui.edit_room_settings(|d| {
+                        d.space = Some(pick.clone());
+                        d.spaces_open = false;
+                    });
+                    if restricted {
+                        pick_ui.change_room_setting(SettingChange::JoinRule(JoinRule::Restricted(
+                            Some(pick.clone()),
+                        )));
+                    }
+                }),
+        );
+    }
+    enabled_if(
+        DropdownRef(dropdown, ui.kept_ref("room-settings/space")),
+        on,
+    )
+}
+
+/// The room's notification mode. Anyone may change their own, so it is never disabled.
+fn notify_section(ui: &Ui, key: &RoomSettingsKey) -> AnyView {
+    use gacast_core::NotificationMode::{AllMessages, MentionsAndKeywords, Mute};
+    let room = key.panel.room.clone();
+    let picks = [
+        (None, "rooms.notify.default"),
+        (Some(AllMessages), "rooms.notify.all"),
+        (Some(MentionsAndKeywords), "rooms.notify.mentions"),
+        (Some(Mute), "rooms.notify.mute"),
+    ]
+    .into_iter()
+    .map(|(mode, id)| {
+        let (pick_ui, room) = (ui.clone(), room.clone());
+        Pick {
+            label: ui.t(id),
+            hint: None,
+            on: key.notify_mode == mode,
+            pick: Box::new(move || {
+                pick_ui.dispatch(gacast_core::Command::SetRoomNotificationMode {
+                    room: room.clone(),
+                    mode,
+                });
+            }),
+        }
+    })
+    .collect();
+    let label = ui.t("room_settings.notifications");
+    let list = radios(ui, "room-settings-notify", label.clone(), true, picks);
+    boxed(
+        Column::new()
+            .gap(space::xs())
+            .align(Align::Stretch)
+            .child(label_line(label))
+            .child(list),
+    )
+}
+
+fn history_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings) -> AnyView {
+    let on = panel.can_change(SettingsField::History);
+    let picks = [
+        (HistoryVisibility::Shared, "room_settings.history_shared"),
+        (HistoryVisibility::Invited, "room_settings.history_invited"),
+        (HistoryVisibility::Joined, "room_settings.history_joined"),
+        (
+            HistoryVisibility::WorldReadable,
+            "room_settings.history_world",
+        ),
+    ]
+    .into_iter()
+    .map(|(h, id)| {
+        let pick_ui = ui.clone();
+        Pick {
+            label: ui.t(id),
+            hint: None,
+            on: s.history == h,
+            pick: Box::new(move || pick_ui.change_room_setting(SettingChange::History(h))),
+        }
+    })
+    .collect();
+    let list = radios(
+        ui,
+        "room-settings-history",
+        ui.t("room_settings.history"),
+        on,
+        picks,
+    );
+    section(
+        ui,
+        t,
+        panel,
+        SettingsField::History,
+        ui.t("room_settings.history"),
+        list,
+    )
+}
+
+fn alias_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings) -> AnyView {
+    let on = panel.can_change(SettingsField::Aliases);
+    let mut column = Column::new().gap(space::xs()).align(Align::Stretch);
+    let all = s.aliases();
+    if all.is_empty() {
+        column = column.child(muted(t, ui.t("room_settings.no_aliases")));
+    }
+    for alias in all {
+        let main = s.canonical_alias.as_deref() == Some(alias.as_str());
+        let (main_ui, remove_ui, a, b) = (ui.clone(), ui.clone(), alias.clone(), alias.clone());
+        let mut row = Row::new().gap(space::s()).align(Align::Center).child(
+            Flex::new()
+                .grow(GROW)
+                .shrink(SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(
+                    Text::new(alias.clone())
+                        .size(text::body())
+                        .wrap(WrapMode::Word),
+                ),
+        );
+        // A member who may not change the addresses reads them, with no buttons.
+        if main {
+            row = row.child(muted(t, ui.t("room_settings.main_alias")));
+        } else if on {
+            // The row names the address: the button says what it does, and its accessible
+            // name says to which address.
+            row = row.child(with_label(
+                enabled_if(
+                    button(ui.t("room_settings.make_main_short"))
+                        .appearance(ButtonAppearance::Ghost)
+                        .on_click(move || {
+                            if on {
+                                main_ui.change_room_setting(SettingChange::SetCanonical(Some(
+                                    a.clone(),
+                                )));
+                            }
+                        }),
+                    on,
+                ),
+                ui.f("room_settings.make_main", &[("alias", &alias)]),
+            ));
+        }
+        if !on {
+            column = column.child(row);
+            continue;
+        }
+        row = row.child(with_label(
+            enabled_if(
+                button(ui.t("room_settings.remove_short"))
+                    .appearance(ButtonAppearance::Ghost)
+                    .on_click(move || {
+                        if on {
+                            remove_ui.change_room_setting(SettingChange::RemoveAlias(b.clone()));
+                        }
+                    }),
+                on,
+            ),
+            ui.f("room_settings.remove_alias", &[("alias", &alias)]),
+        ));
+        column = column.child(row);
+    }
+    if !on {
+        return section(
+            ui,
+            t,
+            panel,
+            SettingsField::Aliases,
+            ui.t("room_settings.aliases"),
+            boxed(column),
+        );
+    }
+    let draft = ui.inner.room_settings_drafts.borrow().alias.clone();
+    let input_ui = ui.clone();
+    column = column
+        .child(text_row(
+            ui,
+            "room-settings/alias",
+            ui.t("room_settings.new_alias"),
+            &draft,
+            ui.t("room_settings.add_alias"),
+            on,
+            true,
+            || true,
+            move |v| input_ui.edit_room_settings(|d| v.clone_into(&mut d.alias)),
+            Ui::add_room_alias,
+        ))
+        .child(muted_wrapped(
+            t,
+            ui.f("room_settings.alias_format", &[("server", &s.server)]),
+        ));
+    section(
+        ui,
+        t,
+        panel,
+        SettingsField::Aliases,
+        ui.t("room_settings.aliases"),
+        boxed(column),
+    )
+}
+
+fn directory_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings) -> AnyView {
+    let on = panel.can_change(SettingsField::Directory);
+    // A member who may not change it reads where the room is listed, as the other settings
+    // read: a switch that does not move looked like a live one.
+    if !on {
+        let words = ui.t(if s.published.unwrap_or(false) {
+            "room_settings.published"
+        } else {
+            "room_settings.not_published"
+        });
+        return section(
+            ui,
+            t,
+            panel,
+            SettingsField::Directory,
+            ui.t("room_settings.publish"),
+            boxed(with_label(
+                super::common::body_wrapped(words.clone()),
+                format!("{}: {words}", ui.t("room_settings.publish")),
+            )),
+        );
+    }
+    let toggle_ui = ui.clone();
+    let switch = with_label(
+        Switch::new(s.published.unwrap_or(false))
+            .on_toggle(move |v| {
+                if on {
+                    toggle_ui.change_room_setting(SettingChange::Published(v));
+                }
+            })
+            .reactive_attr(Attribute::Disabled, move || !on),
+        ui.t("room_settings.publish"),
+    );
+    let row = Row::new()
+        .gap(space::m())
+        .align(Align::Center)
+        .child(AnyViewRef::new(
+            ui.kept_ref("room-settings/publish"),
+            switch,
+        ))
+        .child(
+            Flex::new()
+                .grow(GROW)
+                .shrink(SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(muted_wrapped(t, ui.t("room_settings.publish_about"))),
+        );
+    section(
+        ui,
+        t,
+        panel,
+        SettingsField::Directory,
+        ui.t("room_settings.publish"),
+        boxed(row),
+    )
+}
+
+fn encryption_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings) -> AnyView {
+    let body = if s.encrypted {
+        muted_wrapped(t, ui.t("room_settings.encrypted"))
+    } else {
+        let on = panel.can_change(SettingsField::Encryption);
+        let ask_ui = ui.clone();
+        boxed(
+            Column::new()
+                .gap(space::xs())
+                .align(Align::Start)
+                .child(muted_wrapped(t, ui.t("room_settings.not_encrypted")))
+                .child(enabled_if(
+                    button(ui.t("room_settings.encrypt"))
+                        .appearance(ButtonAppearance::Outline)
+                        .on_click(move || {
+                            if on {
+                                ask_ui.ask_room_encryption(true);
+                            }
+                        }),
+                    on,
+                )),
+        )
+    };
+    section(
+        ui,
+        t,
+        panel,
+        SettingsField::Encryption,
+        ui.t("room_settings.encryption"),
+        body,
+    )
+}

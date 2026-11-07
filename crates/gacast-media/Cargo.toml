@@ -1,0 +1,41 @@
+[package]
+name = "gacast-media"
+description = "Audio and video types for gacast: cpal devices, audio file decoding and playback, video files through the system FFmpeg, video frames, synthetic sources, QR decoding"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aec3 = "0.4"
+# The echo setup finds the echo path of a sine sweep by spectral division.
+rustfft = "6.4"
+cpal = "0.16"
+# Ogg/Opus clips: a pure-Rust Opus decoder for the packets symphonia demuxes.
+opus-rs = "0.1.42"
+# The random path the film server answers under (film::serve).
+getrandom = "0.4.3"
+qrcode = { workspace = true }
+rqrr = "0.11"
+# Audio files in the timeline: MP3, FLAC, WAV, Ogg/Vorbis, all pure Rust. AAC/M4A only with
+# the patented-codecs feature.
+symphonia = { version = "0.5.5", default-features = false, features = ["mp3", "flac", "wav", "pcm", "ogg", "vorbis"] }
+# ffprobe's JSON answer (film::probe).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+
+[features]
+# AAC in MP4/M4A. AAC is still under patent licensing, so builds leave it out by default.
+patented-codecs = ["symphonia/aac", "symphonia/isomp4"]
+
+[dev-dependencies]
+# Integration tests only: the allocation test runs the real noise stage.
+gacast-denoise = { path = "../gacast-denoise" }
+# The film tests write their MP4 to a file, so its index lands at the end.
+tempfile = "3"

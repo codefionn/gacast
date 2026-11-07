@@ -1,0 +1,271 @@
+//! The room list's own state: the filter typed above the rows, the line under a room's name
+//! that says what was said last, and the search of the Explore page.
+
+use gacast_core::{Command, RoomSummary, TimelineBody};
+use schnellui::SubtreeReplacement;
+
+use super::{Ui, set_if};
+use crate::format::Recency;
+use crate::views;
+
+/// The component key of the filter field, so a cleared field keeps the keyboard.
+pub(crate) const ROOM_FILTER_FOCUS: &str = "room-filter";
+/// The component key of the search field of Explore.
+pub(crate) const EXPLORE_SEARCH_FOCUS: &str = "explore-search";
+
+impl Ui {
+    /// What the filter field of the room list holds.
+    #[must_use]
+    pub fn room_filter(&self) -> String {
+        self.inner.room_filter.borrow().clone()
+    }
+
+    /// Narrows the room list to the rooms whose name contains `text`, whatever the case. The
+    /// rows follow at once: core is not asked.
+    pub fn set_room_filter(&self, text: &str) {
+        if *self.inner.room_filter.borrow() == text {
+            return;
+        }
+        text.clone_into(&mut self.inner.room_filter.borrow_mut());
+        self.reconcile_lists();
+    }
+
+    /// Empties the filter and its field. Returns whether there was a filter.
+    pub fn clear_room_filter(&self) -> bool {
+        if self.inner.room_filter.borrow().is_empty() {
+            return false;
+        }
+        self.inner.room_filter.borrow_mut().clear();
+        let serial = &self.inner.room_filter_serial;
+        serial.set(serial.get() + 1);
+        self.reconcile_lists();
+        true
+    }
+
+    /// Enter in the filter opens the first room it leaves, the one at the top of the list, so
+    /// a few letters and Enter switch rooms without the pointer.
+    pub fn open_first_filtered(&self) {
+        if self.inner.room_filter.borrow().trim().is_empty() {
+            return;
+        }
+        let visible = self.with_state(super::visible_rooms);
+        if let Some(room) = self.filtered_rooms(visible).into_iter().next() {
+            self.dispatch(Command::SelectRoom(room.id));
+        }
+    }
+
+    /// `visible` narrowed by the filter. A list other than the one the filter was typed in
+    /// starts with no filter.
+    pub(super) fn filtered_rooms(&self, visible: Vec<RoomSummary>) -> Vec<RoomSummary> {
+        let key = self.list_key();
+        if self.inner.room_filter_list.borrow().as_ref() != Some(&key) {
+            *self.inner.room_filter_list.borrow_mut() = Some(key);
+            self.inner.room_filter.borrow_mut().clear();
+        }
+        let needle = self.inner.room_filter.borrow().trim().to_lowercase();
+        set_if(self.inner.sig.rooms_filtered, !needle.is_empty());
+        if needle.is_empty() {
+            return visible;
+        }
+        visible
+            .into_iter()
+            .filter(|room| {
+                let name = if room.name.trim().is_empty() {
+                    room.id.as_str()
+                } else {
+                    room.name.as_str()
+                };
+                name.to_lowercase().contains(&needle)
+            })
+            .collect()
+    }
+
+    /// The filter field and its clear button, when one of them has to be built again.
+    pub(super) fn filter_updates(&self, out: &mut Vec<SubtreeReplacement>) {
+        let regions = &self.inner.regions;
+        let serial = self.inner.room_filter_serial.get();
+        if let Some(reference) = regions.filter_field.update(&serial) {
+            // The emptied field keeps the keyboard, so the user can type the next filter.
+            out.push(
+                SubtreeReplacement::new(
+                    reference,
+                    views::room_filter_field(self),
+                    "gacast room filter",
+                )
+                .with_focus_after(self.kept_ref(ROOM_FILTER_FOCUS)),
+            );
+        }
+        let filled = !self.inner.room_filter.borrow().is_empty();
+        if let Some(reference) = regions.filter_clear.update(&filled) {
+            // The clear button goes with the text it cleared. The keyboard it had goes to
+            // the field, not to the list around it.
+            out.push(
+                SubtreeReplacement::new(
+                    reference,
+                    views::room_filter_clear(self, filled),
+                    "gacast room filter clear",
+                )
+                .with_focus_after(self.kept_ref(ROOM_FILTER_FOCUS)),
+            );
+        }
+    }
+
+    /// When a room's last message came, as short as the list needs it: the time today, the
+    /// weekday within a week, else the day and the month. In UTC, like every time the app
+    /// shows.
+    #[must_use]
+    pub fn preview_time(&self, timestamp_ms: u64) -> String {
+        let now = (self.inner.clock.borrow())();
+        match crate::format::recency(timestamp_ms, now) {
+            Recency::Today => self.clock(timestamp_ms),
+            Recency::ThisWeek => self.t(&format!(
+                "date.weekday_short.{}",
+                crate::format::weekday(timestamp_ms)
+            )),
+            Recency::Older => {
+                let (_, month, day) = crate::format::day_parts(timestamp_ms);
+                let month = self.t(&format!("date.month_short.{month}"));
+                self.f("rooms.preview.date", &[("day", &day), ("month", &month)])
+            }
+        }
+    }
+
+    /// The line under a room's name: who said what last. `None` for a room with no message
+    /// read yet.
+    #[must_use]
+    pub fn preview_line(&self, room: &RoomSummary) -> Option<String> {
+        let preview = room.preview.as_deref()?;
+        // A change to the room names who did it already.
+        if let TimelineBody::Notice(words) = &preview.body {
+            return Some(self.m(words));
+        }
+        let name = || {
+            preview
+                .sender_name
+                .clone()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| preview.sender.as_str().to_owned())
+        };
+        // An emote names who acts already: "* Alice waves".
+        if let TimelineBody::Rich(rich) = &preview.body
+            && rich.kind == gacast_core::TextKind::Emote
+        {
+            let said = rich.plain.split_whitespace().collect::<Vec<_>>().join(" ");
+            return Some(self.emote_line(&name(), &said));
+        }
+        let said = match &preview.body {
+            // One line, however many the message has.
+            TimelineBody::Text(text) => text.split_whitespace().collect::<Vec<_>>().join(" "),
+            TimelineBody::Rich(rich) => rich.plain.split_whitespace().collect::<Vec<_>>().join(" "),
+            TimelineBody::Encrypted => self.t("rooms.preview.encrypted"),
+            TimelineBody::File(file) => self.f("rooms.preview.file", &[("name", &file.name)]),
+            TimelineBody::Image(_) => self.t("rooms.preview.image"),
+            TimelineBody::Sticker(file) => self.f("rooms.preview.sticker", &[("name", &file.name)]),
+            TimelineBody::Location(location) => crate::views::location_words(self, location),
+            TimelineBody::Audio(audio) => self.audio_preview(audio),
+            TimelineBody::Video(video) => {
+                self.f("rooms.preview.video", &[("name", &video.file.name)])
+            }
+            TimelineBody::Other(kind) if kind.id() == "timeline.kind.deleted" => {
+                self.t("rooms.preview.deleted")
+            }
+            TimelineBody::Poll(poll) => self.f("poll.line", &[("question", &poll.question)]),
+            TimelineBody::Notice(kind) | TimelineBody::Other(kind) => self.m(kind),
+        };
+        let sender = if preview.own {
+            Some(self.t("rooms.preview.you"))
+        } else if room.is_dm {
+            // The row already names the only other person.
+            None
+        } else {
+            Some(name())
+        };
+        Some(match sender {
+            Some(sender) => self.f(
+                "rooms.preview.line",
+                &[("sender", &sender), ("text", &said)],
+            ),
+            None => said,
+        })
+    }
+
+    /// Sends the search typed in Explore to the directory.
+    pub fn search_explore(&self) {
+        let (term, server) = {
+            let forms = self.inner.forms.borrow();
+            (
+                forms.explore_term.trim().to_owned(),
+                forms.explore_server.trim().to_owned(),
+            )
+        };
+        let serial = &self.inner.explore_serial;
+        serial.set(serial.get() + 1);
+        self.dispatch(Command::SearchExplore {
+            term,
+            server: (!server.is_empty()).then_some(server),
+        });
+    }
+
+    /// Drops the search and lists the whole directory of the homeserver again.
+    pub fn clear_explore_search(&self) {
+        {
+            let mut forms = self.inner.forms.borrow_mut();
+            forms.explore_term.clear();
+            forms.explore_server.clear();
+        }
+        let serial = &self.inner.explore_serial;
+        serial.set(serial.get() + 1);
+        self.dispatch(Command::SearchExplore {
+            term: String::new(),
+            server: None,
+        });
+    }
+
+    /// Whether the Explore list answers a search and not the whole directory.
+    #[must_use]
+    pub fn explore_searching(&self) -> bool {
+        self.with_state(|s| !s.explore.term.is_empty() || s.explore.server.is_some())
+    }
+
+    pub(crate) fn explore_search_key(&self) -> (u64, bool) {
+        (self.inner.explore_serial.get(), self.explore_searching())
+    }
+
+    /// The search fields of Explore, when a search or a clear changed them.
+    /// The words of Explore's spinner line, or `None` when nothing is on its way.
+    pub(crate) fn explore_loading_key(&self) -> Option<String> {
+        let sig = self.inner.sig;
+        let term = self.with_state(|s| s.explore.term.clone());
+        if sig.join_pending.get() {
+            Some(self.t("explore.joining"))
+        } else if sig.explore_pending.get() && !term.is_empty() {
+            Some(self.f("explore.searching", &[("term", &term)]))
+        } else if sig.explore_pending.get() || !sig.explore_loaded.get() {
+            Some(self.t("explore.loading"))
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn explore_updates(&self, out: &mut Vec<SubtreeReplacement>) {
+        let loading = self.explore_loading_key();
+        if let Some(reference) = self.inner.regions.explore_loading.update(&loading) {
+            out.push(SubtreeReplacement::new(
+                reference,
+                views::explore_loading(&loading),
+                "gacast explore loading",
+            ));
+        }
+        let key = self.explore_search_key();
+        if let Some(reference) = self.inner.regions.explore_search.update(&key) {
+            out.push(
+                SubtreeReplacement::new(
+                    reference,
+                    views::explore_search(self),
+                    "gacast explore search",
+                )
+                .with_focus_after(self.kept_ref(EXPLORE_SEARCH_FOCUS)),
+            );
+        }
+    }
+}

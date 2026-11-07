@@ -1,0 +1,43 @@
+[package]
+name = "gacast-matrix"
+description = "matrix-sdk adapter for gacast: auth, sliding sync, spaces, timeline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+gacast-core = { path = "../gacast-core" }
+# Decodes audio clips of the timeline.
+gacast-media = { path = "../gacast-media" }
+matrix-sdk = { version = "0.19.1", default-features = false, features = ["e2e-encryption", "qrcode", "markdown", "sqlite", "bundled-sqlite", "rustls-aws-lc-rs", "experimental-send-custom-to-device"] }
+matrix-sdk-ui = { version = "0.19.1", default-features = false }
+matrix-sdk-base = { version = "0.19.1", default-features = false, features = ["e2e-encryption"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+mime = "0.3"
+base64 = "0.22"
+futures-util = "0.3"
+getrandom = "0.4.3"
+httpdate = "1"
+eyeball-im = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util", "fs"] }
+tracing = "0.1"
+url = "2"
+zeroize = "1.9"
+
+[features]
+# `MatrixConfig::force_sync_v2`, to test /sync v2 against a server with sliding sync.
+testing = []
+
+[dev-dependencies]
+gacast-matrix = { path = ".", features = ["testing"] }
+gacast-testbed = { path = "../gacast-testbed" }
+tempfile = "3"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[lints]
+workspace = true

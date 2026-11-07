@@ -1,0 +1,174 @@
+//! The gacast binary: parse the config, set up logging, hand over to
+//! `gacast-app`.
+
+use std::{path::PathBuf, process::ExitCode};
+
+use clap::{Parser, ValueEnum};
+use gacast_app::{AppConfig, SecretStoreChoice};
+use tracing_subscriber::EnvFilter;
+
+/// A native Matrix client.
+#[derive(Debug, Parser)]
+#[command(version, about)]
+struct Cli {
+    /// Where accounts, keys' databases and caches live. Defaults to the
+    /// operating system's per-user data directory.
+    #[arg(long, env = "GACAST_DATA_DIR", value_name = "DIR")]
+    data_dir: Option<PathBuf>,
+
+    /// Where account keys are kept. `auto` uses the OS secret store when it works and asks
+    /// for a passphrase otherwise. `passphrase` never touches the OS secret store, which
+    /// keeps throwaway test accounts out of your keyring.
+    #[arg(long, env = "GACAST_SECRET_STORE", value_enum, default_value_t = KeyStore::Auto)]
+    secret_store: KeyStore,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum KeyStore {
+    Auto,
+    Passphrase,
+}
+
+impl Cli {
+    /// The `--data-dir` value, else the OS default.
+    fn resolve_data_dir(&self) -> Result<PathBuf, String> {
+        match &self.data_dir {
+            Some(dir) if !dir.as_os_str().is_empty() => Ok(dir.clone()),
+            _ => directories::ProjectDirs::from("", "", "gacast")
+                .map(|dirs| dirs.data_dir().to_path_buf())
+                .ok_or_else(|| {
+                    "no home directory found; pass --data-dir or set GACAST_DATA_DIR".to_owned()
+                }),
+        }
+    }
+}
+
+/// What gets logged when `RUST_LOG` is not set. zbus warns about its proxy caching on every
+/// portal call, which floods the terminal and says nothing a user can act on.
+const DEFAULT_LOG_FILTER: &str = "info,zbus=error";
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| DEFAULT_LOG_FILTER.into()),
+        )
+        .init();
+    let data_dir = match cli.resolve_data_dir() {
+        Ok(dir) => dir,
+        Err(message) => {
+            eprintln!("gacast: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    tracing::info!("data dir: {}", data_dir.display());
+    // Before anything else talks to the portal, which takes the id only as a first call.
+    gacast_app::register_app_id();
+    let mut config = AppConfig::new(data_dir);
+    // A data download goes where the user looks for downloads. Without such a folder it
+    // stays in the data dir.
+    if let Some(downloads) = directories::UserDirs::new()
+        .and_then(|dirs| dirs.download_dir().map(std::path::Path::to_path_buf))
+    {
+        config.export_dir = downloads;
+    }
+    // The platform's own check for the app lock: Windows Hello, Touch ID or fprintd.
+    config.verifier = gacast_platform::system_verifier();
+    // Import layout opens the system's own open-file dialog.
+    config.file_picker = std::sync::Arc::new(gacast_platform::SystemFilePicker);
+    // New messages show as OS notifications: the portal or the notification daemon, the
+    // notification center or toasts.
+    config.notifier = gacast_platform::system_notifier(gacast_app::APP_ID);
+    // The language and the layout are the ones stored on this device, or the system's until
+    // the user picks one.
+    config.language = None;
+    config.layout = None;
+    // The first run shows the setup wizard, and a start after quitting mid-way resumes it.
+    config.setup = gacast_app::SetupStart::Stored;
+    config.system_locale = gacast_platform::system_locale();
+    if cli.secret_store == KeyStore::Passphrase {
+        config.secret_store = SecretStoreChoice::None;
+    }
+    let (app, handle) = gacast_app::build(config);
+    match handle.run_windowed(app, "gacast") {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("gacast: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a subscriber with `filter` writes for a warning from each target.
+    fn logged(filter: &str, targets: &[&str]) -> String {
+        use std::sync::{Arc, Mutex};
+        struct Out(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Out {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        let b = buf.clone();
+        let sub = tracing_subscriber::fmt()
+            .with_env_filter(EnvFilter::new(filter))
+            .with_writer(move || Out(b.clone()))
+            .finish();
+        tracing::subscriber::with_default(sub, || {
+            for t in targets {
+                match *t {
+                    "zbus::proxy" => tracing::warn!(target: "zbus::proxy", "Request proxy caching"),
+                    "zbus::info" => tracing::info!(target: "zbus::connection", "zbus chatter"),
+                    _ => tracing::warn!(target: "gacast_app::video", "camera did not open"),
+                }
+            }
+        });
+        let out = buf.lock().unwrap().clone();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn the_default_log_filter_is_info_without_zbus_warnings() {
+        assert_eq!(DEFAULT_LOG_FILTER, "info,zbus=error");
+        let out = logged(DEFAULT_LOG_FILTER, &["zbus::proxy", "zbus::info", "gacast"]);
+        assert!(out.contains("camera did not open"), "{out}");
+        assert!(!out.contains("Request proxy caching"), "{out}");
+        assert!(!out.contains("zbus chatter"), "{out}");
+        // RUST_LOG still decides when it is set: a filter that wants zbus gets it.
+        let out = logged("zbus=warn", &["zbus::proxy"]);
+        assert!(out.contains("Request proxy caching"), "{out}");
+    }
+
+    #[test]
+    fn flag_sets_the_data_dir() {
+        let cli = Cli::try_parse_from(["gacast", "--data-dir", "/tmp/x"]).unwrap();
+        assert_eq!(cli.resolve_data_dir().unwrap(), PathBuf::from("/tmp/x"));
+    }
+
+    #[test]
+    fn the_secret_store_flag_picks_passphrase_or_auto() {
+        let cli = Cli::try_parse_from(["gacast", "--secret-store", "passphrase"]).unwrap();
+        assert_eq!(cli.secret_store, KeyStore::Passphrase);
+        if std::env::var_os("GACAST_SECRET_STORE").is_none() {
+            let cli = Cli::try_parse_from(["gacast"]).unwrap();
+            assert_eq!(cli.secret_store, KeyStore::Auto);
+        }
+    }
+
+    #[test]
+    fn default_is_an_os_directory_named_gacast() {
+        let cli = Cli::try_parse_from(["gacast"]).unwrap();
+        if std::env::var_os("GACAST_DATA_DIR").is_none() {
+            let dir = cli.resolve_data_dir().unwrap();
+            assert!(dir.to_string_lossy().contains("gacast"));
+        }
+    }
+}

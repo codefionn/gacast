@@ -1,0 +1,1348 @@
+//! The open room: header, timeline and composer.
+
+use gacast_core::{Command, MessageTrust, SendState, TimelineBody, TimelineItem};
+use schnellui::layout::EdgeInsets;
+use schnellui::widgets::{
+    Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Flex, HoverWithin, Justify, Pad,
+    Panel, Row, Stack, Text, Theme, View, VirtualList, WrapMode,
+};
+use schnellui_icons_md::{MdIcon, outlined};
+
+use super::common::{boxed, themed};
+use crate::theme::{GROW, SHRINK, size, space, text};
+use crate::ui::{AnyViewRef, HeaderKey, RoomLayout, Ui};
+
+/// Names the tests click and type into.
+pub mod names {
+    /// The composer's accessible name.
+    pub const INPUT: &str = "Message";
+    pub const SEND: &str = "Send";
+    pub const RETRY: &str = "Retry";
+    pub const ENCRYPTED: &str = "Encrypted";
+    pub const NOT_ENCRYPTED: &str = "Not encrypted";
+    pub const SENDING: &str = "Sending";
+    pub const FAILED: &str = "Not sent";
+    /// The button that shows why a message was not sent.
+    pub const DETAILS: &str = "Details";
+    /// The line above the first message the user has not read.
+    pub const UNREAD: &str = "New messages";
+}
+
+/// What the middle of the timeline shows while it has no rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmptyKey {
+    /// The timeline has rows: nothing stands over them.
+    Rows,
+    /// The room has no messages.
+    Empty,
+    /// The room list shows a last message the timeline does not have yet.
+    Loading,
+}
+
+impl Ui {
+    /// What the middle of the open timeline shows.
+    pub(crate) fn timeline_empty_key(&self) -> EmptyKey {
+        self.with_state(|s| match &s.timeline {
+            Some((_, items)) if !items.is_empty() => EmptyKey::Rows,
+            Some((room, _)) => {
+                // A room whose row has a last message has messages: they are still coming.
+                if s.rooms.iter().any(|r| r.id == *room && r.preview.is_some()) {
+                    EmptyKey::Loading
+                } else {
+                    EmptyKey::Empty
+                }
+            }
+            None => EmptyKey::Rows,
+        })
+    }
+}
+
+/// The line and its hint in the middle of an empty list, in the room and in the chat beside
+/// a call: at the top left they read as a message. A room with messages that have not come
+/// yet says they are loading, not that there are none.
+pub(super) fn empty_state(ui: &Ui, t: &Theme, key: EmptyKey) -> AnyView {
+    let column = Column::new()
+        .fill()
+        .gap(space::xs())
+        .align(Align::Center)
+        .justify(Justify::Center);
+    boxed(match key {
+        EmptyKey::Rows => column,
+        EmptyKey::Loading => column.child(super::common::loading_line(
+            t,
+            ui.t("timeline.loading_messages"),
+        )),
+        EmptyKey::Empty => column
+            .child({
+                // Centred, as the hint under it is.
+                let ink = t.text_muted;
+                Text::new(ui.t("timeline.empty"))
+                    .size(text::body())
+                    .wrap(schnellui::widgets::WrapMode::Word)
+                    .align(schnellui::widgets::TextAlign::Center)
+                    .reactive_attr(Attribute::Color, move || ink)
+            })
+            .child(
+                Text::new(ui.t("timeline.empty_hint"))
+                    .size(text::caption())
+                    .reactive_attr(Attribute::Color, {
+                        let ink = t.text_muted;
+                        move || ink
+                    }),
+            ),
+    })
+}
+
+pub(super) fn timeline(ui: &Ui, t: &Theme, layout: RoomLayout) -> AnyView {
+    if !layout.chat() {
+        return call_alone(ui, layout);
+    }
+    let beside = layout == RoomLayout::Beside;
+    let row_ui = ui.clone();
+    let header_key = ui.header_key();
+    let header_ref = ui.inner.regions.header.begin(header_key.clone());
+    let panel_key = ui.call_panel_key();
+    let panel_ref = ui.inner.regions.call_panel.begin(panel_key.clone());
+    let banner_key = ui.room_banner_key();
+    let banner_ref = ui.inner.regions.room_banner.begin(banner_key.clone());
+    let tombstone_key = ui.tombstone_key();
+    let tombstone_ref = ui.inner.regions.tombstone_bar.begin(tombstone_key.clone());
+    let tombstone = AnyViewRef::new(
+        tombstone_ref,
+        themed({
+            let ui = ui.clone();
+            move |t| super::tombstone::bar(&ui, t, &tombstone_key)
+        }),
+    );
+    let pins_key = ui.pins_key();
+    let pins_ref = ui.inner.regions.pinned_bar.begin(pins_key.clone());
+    let pins = AnyViewRef::new(
+        pins_ref,
+        themed({
+            let ui = ui.clone();
+            move |t| super::pins::bar(&ui, t, &pins_key)
+        }),
+    );
+    let composer_ref = ui.inner.regions.composer.begin(ui.composer_key());
+    let head = AnyViewRef::new(header_ref, header(ui, &header_key));
+    let call = AnyViewRef::new(panel_ref, super::calls::call_panel(ui, &panel_key));
+    let banner = AnyViewRef::new(
+        banner_ref,
+        themed({
+            let ui = ui.clone();
+            move |t| super::trust::room_banner(&ui, t, &banner_key)
+        }),
+    );
+    // The messages take what is left and give it all up first: in a short window under a
+    // call card the composer stays whole and the list scrolls in what remains.
+    let messages = Flex::new()
+        .grow(GROW)
+        .shrink(SHRINK)
+        .basis(space::none())
+        .min_height(space::none())
+        .child(
+            // The empty-state line sits over the list, not above it:
+            // a label above would keep its gap when it has no words.
+            Stack::new()
+                .fill()
+                .child(
+                    VirtualList::new(ui.inner.timeline.controller(), move |key| {
+                        message_row(&row_ui, *key, true)
+                    })
+                    .label(ui.t("timeline.list"))
+                    // One Tab stop for the whole conversation, entered at the first message in
+                    // view; the arrow keys walk the names, links and buttons in the messages.
+                    .roving(true)
+                    .scrollbar(true)
+                    // The bar's strip is always there, so the rows and the actions over them
+                    // do not shift when the conversation starts to scroll.
+                    .stable_gutter(true)
+                    .follow_end(true)
+                    // A short conversation sits right above the composer.
+                    .align_end(true)
+                    // Read receipts go out only while the newest message shows.
+                    .on_end_change({
+                        let ui = ui.clone();
+                        move |at_end| ui.set_timeline_at_end(at_end)
+                    })
+                    // An edge with more messages beyond it fades into the page, so a row that
+                    // scrolls out is not cut through. A list at its start or its end has a
+                    // clear edge there.
+                    .edge_fade(t.page, crate::theme::fade_height()),
+                )
+                .child({
+                    // A container is transparent to the pointer, so the
+                    // line covers only its own text, not the list rows.
+                    let key = ui.timeline_empty_key();
+                    let empty_ref = ui.inner.regions.timeline_empty.begin(key);
+                    AnyViewRef::new(empty_ref, empty_state(ui, t, key))
+                }),
+        );
+    let write = AnyViewRef::new(composer_ref, super::composer::composer(ui));
+    // The list keeps a strip at its right edge for its scrollbar. What stands above and under
+    // the list ends where its rows end, so the rules, the rows and the composer share one
+    // right edge and the bar runs in the strip beside them.
+    let edged = |view: AnyView| -> AnyView {
+        boxed(
+            schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                right: size::GUTTER,
+                ..schnellui::layout::EdgeInsets::default()
+            })
+            .child(view),
+        )
+    };
+    let (banner, write) = (edged(boxed(banner)), edged(boxed(write)));
+    let pins = edged(boxed(pins));
+    let tombstone = edged(boxed(tombstone));
+    let rule = || edged(boxed(Divider::new()));
+    if beside {
+        // A wide window gives the call the middle and the chat a column at the right. The
+        // room's bar runs over both, so the chat needs no title of its own. The call has the
+        // whole height of its column: its card ends where the composer ends.
+        // No gap under the bar: the rule between the call and the chat starts on the bar's
+        // own rule. Each column starts with an empty line, so its gap puts the card and the
+        // chat as far under the bar as in a narrow window.
+        return boxed(
+            Column::new()
+                .fill()
+                .align(Align::Stretch)
+                .gap(space::none())
+                .child(head)
+                .child(
+                    Flex::new().grow(GROW).basis(space::none()).child(
+                        Row::new()
+                            .fill()
+                            .gap(space::l())
+                            .align(Align::Stretch)
+                            // The call gives way, so the chat column keeps its width inside
+                            // the pane and its composer ends on the room bar's right edge.
+                            .child(
+                                Flex::new()
+                                    .grow(GROW)
+                                    .shrink(SHRINK)
+                                    .basis(space::none())
+                                    .min_width(space::none())
+                                    .child(
+                                        Column::new()
+                                            .fill()
+                                            .align(Align::Stretch)
+                                            .gap(space::s())
+                                            .child(Column::new().height(space::none()))
+                                            .child(
+                                                Flex::new()
+                                                    .grow(GROW)
+                                                    .basis(space::none())
+                                                    .child(call),
+                                            ),
+                                    ),
+                            )
+                            // A rule from the room's bar down keeps the chat its own column.
+                            // It never gives way: the call's tiles fill their column to the
+                            // pixel.
+                            .child(
+                                Flex::new().shrink(space::none()).child(
+                                    schnellui::widgets::Panel::new()
+                                        .width(size::RULE)
+                                        .padding(space::none())
+                                        .radius(space::none())
+                                        .no_outline()
+                                        .surface(t.separator),
+                                ),
+                            )
+                            .child(
+                                Flex::new().shrink(space::none()).child(
+                                    Column::new()
+                                        .width(size::chat_side())
+                                        .align(Align::Stretch)
+                                        .gap(space::s())
+                                        .child(Column::new().height(space::none()))
+                                        .child(banner)
+                                        .child(tombstone)
+                                        .child(pins)
+                                        .child(messages)
+                                        .child(rule())
+                                        .child(write),
+                                ),
+                            ),
+                    ),
+                ),
+        );
+    }
+    boxed(
+        Column::new()
+            .fill()
+            .align(Align::Stretch)
+            .gap(space::s())
+            .child(head)
+            .child(edged(boxed(call)))
+            .child(banner)
+            .child(tombstone)
+            .child(pins)
+            .child(messages)
+            .child(rule())
+            .child(write),
+    )
+}
+
+/// The pane of a call without the chat: in theater mode the room's bar and the call under it,
+/// and one tile filling the window with no bar at all. The call's card has the call bar's
+/// controls, since the room list column with the bar is gone.
+fn call_alone(ui: &Ui, layout: RoomLayout) -> AnyView {
+    let panel_key = ui.call_panel_key();
+    let panel_ref = ui.inner.regions.call_panel.begin(panel_key.clone());
+    // In theater mode the card ends where the room bar's rule ends, as it does over the chat.
+    let gutter = if layout == RoomLayout::Full {
+        space::none()
+    } else {
+        size::GUTTER
+    };
+    let call = Flex::new()
+        .grow(GROW)
+        .shrink(SHRINK)
+        .basis(space::none())
+        .min_height(space::none())
+        .child(
+            schnellui::widgets::Pad::insets(EdgeInsets {
+                right: gutter,
+                ..EdgeInsets::default()
+            })
+            .child(AnyViewRef::new(
+                panel_ref,
+                super::calls::call_panel(ui, &panel_key),
+            )),
+        );
+    let mut column = Column::new().fill().align(Align::Stretch).gap(space::s());
+    if layout != RoomLayout::Full {
+        let header_key = ui.header_key();
+        let header_ref = ui.inner.regions.header.begin(header_key.clone());
+        column = column.child(AnyViewRef::new(header_ref, header(ui, &header_key)));
+    }
+    boxed(column.child(call))
+}
+
+/// The name, then the lock icon and the words for the encryption state. A
+/// region of its own, so a header change leaves the composer alone.
+pub(crate) fn header(ui: &Ui, key: &HeaderKey) -> AnyView {
+    let (ui, key) = (ui.clone(), key.clone());
+    boxed(themed(move |t| header_view(&ui, t, &key)))
+}
+
+fn header_view(ui: &Ui, t: &Theme, key: &HeaderKey) -> AnyView {
+    let title = if key.name.trim().is_empty() {
+        ui.t("timeline.room")
+    } else {
+        key.name.clone()
+    };
+    let encrypted = key.encrypted;
+    let mut column = Column::new()
+        .gap(space::xs())
+        .child(Text::new(title).size(text::title()).bold().ellipsis());
+    // What is known about the room, on one line under its name: the encryption and, in a
+    // direct message, the other person's identity. The bar keeps its height either way.
+    let mut state = Row::new().gap(space::m()).align(Align::Center);
+    let mut any_state = false;
+    if let Some(encrypted) = encrypted {
+        let (glyph, label) = if encrypted {
+            (
+                MdIcon::outlined("lock", outlined::ICON_LOCK),
+                ui.t("timeline.encrypted"),
+            )
+        } else {
+            (
+                MdIcon::outlined("lock_open", outlined::ICON_LOCK_OPEN),
+                ui.t("timeline.not_encrypted"),
+            )
+        };
+        let color = if encrypted { t.positive } else { t.text_muted };
+        state = state.child(marker(glyph, label, color));
+        any_state = true;
+    }
+    // The actions share one line at the right of the name, the call last so it sits in the
+    // corner. In a pane too narrow for them they wrap, so none reaches into the panel docked
+    // beside the room.
+    let mut actions = Row::new()
+        .gap(space::s())
+        .align(Align::Center)
+        .justify(Justify::End)
+        .wrap();
+    let mut any = false;
+    // The other person of a direct message: their identity mark, and their panel.
+    if let Some((user, name)) = &key.peer {
+        // The banner under the bar says that the identity changed, and what to do about it.
+        // The bar does not say it a second time.
+        let in_banner = key.peer_mark == crate::ui::IdentityMark::Changed
+            && ui
+                .room_banner_key()
+                .warnings
+                .iter()
+                .any(|(warned, ..)| warned == user);
+        let mark = if in_banner {
+            crate::ui::IdentityMark::None
+        } else {
+            key.peer_mark
+        };
+        if let Some(mark) = super::people::mark_view(ui, t, mark) {
+            state = state.child(mark);
+            any_state = true;
+        }
+        actions = actions.child(super::people::person_button(ui, t, user, name));
+        any = true;
+    }
+    // In a narrow pane, Search and Threads are entries of the room's menu.
+    if (key.peer.is_some() || key.members.is_some()) && !key.folded {
+        actions = actions.child(super::search::search_button(ui));
+        actions = actions.child(super::thread::threads_button(ui));
+    }
+    if let Some(count) = key.members {
+        actions = actions.child(super::people::members_button(ui, count));
+        any = true;
+    }
+    if key.members.is_some() && key.can_invite {
+        let invite_ui = ui.clone();
+        actions = actions.child(crate::views::common::icon_button(
+            t,
+            ui.t("invite.button"),
+            MdIcon::outlined("person_add", outlined::ICON_PERSON_ADD),
+            move || invite_ui.open_invite(),
+        ));
+    }
+    if key.peer.is_some() || key.members.is_some() {
+        actions = actions.child(super::members::room_menu_button(
+            ui,
+            t,
+            key,
+            key.members.is_some(),
+        ));
+        any = true;
+    }
+    if let Some(join) = &key.join {
+        actions = actions.child(super::calls::join_button(ui, t, join));
+        any = true;
+    }
+    if any_state {
+        column = column.child(state);
+    } else {
+        // The line's room stays, so the name stands at one height whatever the room's state.
+        column = column.child(Row::new().height(crate::theme::title_marks()));
+    }
+    let mut bar = Row::new()
+        .height(size::header())
+        .gap(space::m())
+        .align(Align::Center)
+        .child(
+            Flex::new()
+                .grow(GROW)
+                .shrink(SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(column),
+        );
+    if any {
+        bar = bar.child(actions);
+    }
+    // One height for the bar, so the rule under it and the one under the room list's bar are
+    // one line whatever the room's state is. Bar and rule end where the timeline's rules and
+    // the composer end, before the strip of the timeline's scrollbar, so the pane has one
+    // right edge.
+    boxed(
+        Pad::insets(EdgeInsets {
+            right: size::GUTTER,
+            ..EdgeInsets::default()
+        })
+        .child(
+            Column::new()
+                .gap(space::m())
+                .align(Align::Stretch)
+                .child(bar)
+                .child(Divider::new()),
+        ),
+    )
+}
+
+/// An icon followed by words, both in `color`. The words carry the meaning.
+pub(super) fn marker(
+    glyph: MdIcon,
+    label: String,
+    color: schnellui::scene::Color,
+) -> impl View + use<> {
+    Row::new()
+        .gap(space::xs())
+        .align(Align::Center)
+        .child(glyph.size(size::glyph_small()).color(color))
+        .child(
+            Text::new(label)
+                .size(text::caption())
+                .reactive_attr(Attribute::Color, move || color),
+        )
+}
+
+/// Like `marker`, for a message row: the words wrap at the row's width, so a long reason cannot
+/// widen the timeline past its pane.
+fn wrapping_marker(
+    glyph: MdIcon,
+    label: String,
+    color: schnellui::scene::Color,
+) -> impl View + use<> {
+    Row::new()
+        .gap(space::xs())
+        .align(Align::Center)
+        .child(glyph.size(size::glyph_small()).color(color))
+        .child(
+            Flex::new()
+                .grow(GROW)
+                .shrink(SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(
+                    Text::new(label)
+                        .size(text::caption())
+                        .wrap(WrapMode::Word)
+                        .reactive_attr(Attribute::Color, move || color),
+                ),
+        )
+}
+
+/// Like `marker`, with the words at body size, for warnings. The words wrap at the width the
+/// parent gives, so a long German heading cannot run out of its card: put it in a container that
+/// stretches its children. The heading is bold.
+pub(super) fn marker_body(
+    glyph: MdIcon,
+    label: String,
+    color: schnellui::scene::Color,
+) -> impl View + use<> {
+    Row::new()
+        .gap(space::xs())
+        .align(Align::Center)
+        .child(glyph.size(size::glyph()).color(color))
+        .child(
+            Flex::new()
+                .grow(GROW)
+                .shrink(SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(
+                    Text::new(label)
+                        .size(text::body())
+                        .wrap(WrapMode::Word)
+                        .bold()
+                        .reactive_attr(Attribute::Color, move || color),
+                ),
+        )
+}
+
+/// The first messages of the preview window, as rows of the timeline.
+pub(super) fn preview_rows(ui: &Ui) -> AnyView {
+    let mut column = Column::new().align(Align::Stretch).gap(space::s());
+    for key in ui
+        .inner
+        .timeline
+        .keys()
+        .into_iter()
+        .take(size::PREVIEW_MESSAGES)
+    {
+        column = column.child(message_row(ui, key, false));
+    }
+    boxed(column)
+}
+
+/// One message of the open room. With `start`, the first one has the line that says where
+/// the conversation starts above it. The preview of a layout has no such line.
+fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
+    let ui = ui.clone();
+    boxed(themed(move |t| {
+        let Some(item) = ui.inner.timeline.get(&key) else {
+            return boxed(Column::new());
+        };
+        let name = sender(&item);
+        // A message right after one of the same sender continues it: no avatar and no name.
+        let before = previous(&ui, key);
+        // Nothing is loaded before the first one.
+        let first = before.is_none();
+        // The first message of a day gets the date above it, and starts a group of its own.
+        let new_day = before
+            .as_ref()
+            .is_none_or(|b| !crate::format::same_day(b.timestamp_ms, item.timestamp_ms));
+        // The first unread message starts a group too, under its line.
+        let unread = ui.unread_starts_at(&item.id);
+        // A change to the room is no message: one after it starts a group again.
+        if let TimelineBody::Notice(words) = &item.body {
+            let after_notice = before
+                .as_ref()
+                .is_some_and(|b| matches!(b.body, TimelineBody::Notice(_)));
+            let line = notice_line(&ui, t, &item, words, after_notice && !new_day && !unread);
+            return framed(&ui, t, &item, start && first, new_day, unread, line);
+        }
+        let continues = !new_day
+            && !unread
+            && before.is_some_and(|before| {
+                !matches!(before.body, TimelineBody::Notice(_))
+                    && before.sender == item.sender
+                    && item.timestamp_ms.saturating_sub(before.timestamp_ms)
+                        <= size::GROUP_WINDOW_MS
+            });
+        let mut column = Column::new().gap(space::xs()).align(Align::Stretch);
+        if !continues {
+            let mark = ui.with_state(|s| crate::ui::identity_mark(s, &item.sender));
+            // Every group of a marked person carries the same icon, so the time after the
+            // name never jumps. Verified is the icon alone. A changed identity is also said
+            // in words, once per person and day: the banner under the room's name has the
+            // rest, and red words on every message drown the room.
+            let mark = match mark {
+                crate::ui::IdentityMark::None => None,
+                crate::ui::IdentityMark::Verified => Some(verified_icon(&ui, t)),
+                crate::ui::IdentityMark::Changed if !said_today(&ui, key, &item) => {
+                    super::people::mark_view(&ui, t, mark)
+                }
+                crate::ui::IdentityMark::Changed => Some(changed_icon(&ui, t)),
+            };
+            column = column.child(sender_line(&ui, t, &item, &name, mark));
+        }
+        // The message this one answers comes first, the way it was said first.
+        if let Some(reply) = &item.reply_to {
+            column = column.child(super::message::quote(&ui, t, reply));
+        }
+        column = column.child(body(&ui, t, &item));
+        if let Some(card) = super::preview::card(&ui, t, &item) {
+            column = column.child(card);
+        }
+        // A message with no name line above it carries the mark itself.
+        if item.edited && continues {
+            column = column.child(super::message::edited(&ui, &item.id));
+        }
+        // A message this device cannot read says so in its body already.
+        if !matches!(item.body, TimelineBody::Encrypted)
+            && let Some(line) = trust_marker(&ui, t, &item.trust)
+        {
+            column = column.child(line);
+        }
+        // A file still on its way says "Uploading" in its own card. "Sending" under it would
+        // say the same thing twice.
+        let uploading = matches!(
+            &item.body,
+            TimelineBody::File(file) | TimelineBody::Image(file) if file.media.is_none()
+        ) && item.send_state == SendState::Sending;
+        if item.own
+            && !uploading
+            && let Some(line) = send_line(&ui, t, &item)
+        {
+            column = column.child(line);
+        }
+        if let Some(line) = super::message::op_line(&ui, t, &item) {
+            column = column.child(line);
+        }
+        if let Some(row) = super::message::reactions(&ui, t, &item) {
+            column = column.child(row);
+        }
+        // A thread's root says how many replies it has and who wrote last.
+        if let Some(thread) = &item.thread {
+            column = column.child(super::thread::summary(&ui, t, &item, thread));
+        }
+        // Who read up to here sits at the end of the message's last line, beside the words
+        // and not on a line of its own.
+        let receipts = super::message::receipts(&ui, t, &item);
+        let lead: AnyView = if continues {
+            boxed(Column::new().width(size::message_avatar()))
+        } else {
+            super::common::face(
+                t,
+                ui.avatar_pixels(item.sender_avatar.as_deref()).as_ref(),
+                item.sender.as_str(),
+                &name,
+                size::message_avatar(),
+            )
+        };
+        // The list has no gap of its own. A new sender gets more air above than a continued
+        // message, so the groups read as groups.
+        // The fill of a row under the pointer starts a little above the sender's name and
+        // ends a little under the words. That room is part of the gap, so the groups stay as
+        // far apart as before. The rows of one group meet, so the fill goes from message to
+        // message under the pointer with no gap where none shows.
+        let inset = if continues {
+            size::ROW_EDGE
+        } else {
+            size::ROW_TOP
+        };
+        let above = if continues {
+            space::none()
+        } else {
+            (space::l() - inset - size::ROW_EDGE).max(space::none())
+        };
+        // The actions float over the row's top right corner, and the row under them has a
+        // faint fill, so it is plain which message they belong to.
+        let hovered = ui.message_hovered(key) && !ui.actions_elsewhere(&item.id);
+        // The message the composer answers or edits keeps the tint too, and an accent rule
+        // at its left edge, so the user sees which one it is while typing, even with the
+        // pointer on another row.
+        let target = ui.composer_target().as_ref() == Some(&item.id);
+        let shown = hovered
+            || ui.message_actions_open(&item.id)
+            || ui.reaction_picker_open(&item.id)
+            || target;
+        // Laid over the page here the way the toolkit lays a row's hover wash, weighed so the
+        // eye gets the mix the alpha says: the renderer blends a see-through fill in linear
+        // light, which made the tint twice as strong on a dark page and half as strong on a
+        // light one as a room row under the pointer.
+        let mention = (!target && item.mentions_me).then(|| mention_ground(t));
+        let ground = if target {
+            schnellui::widgets::wash_over(crate::theme::target_tint(t), t.page)
+        } else if let Some((tint, _)) = mention {
+            if shown {
+                schnellui::widgets::wash_over(crate::theme::row_tint(t), tint)
+            } else {
+                tint
+            }
+        } else if shown {
+            schnellui::widgets::wash_over(crate::theme::row_tint(t), t.page)
+        } else {
+            crate::theme::CLEAR
+        };
+        let hover_ui = ui.clone();
+        // The fill reaches a little past the avatar and the words on both sides.
+        let sides = schnellui::layout::EdgeInsets {
+            left: space::s(),
+            right: space::s(),
+            top: inset,
+            bottom: size::ROW_EDGE,
+        };
+        let mut row = Panel::new()
+            .padding(space::none())
+            .radius(size::ROW_RADIUS)
+            .no_outline()
+            .surface(ground);
+        if target {
+            row = row.rail(t.accent).rail_width(size::QUOTE_RULE);
+        } else if let Some((_, rule)) = mention {
+            row = row.rail(rule).rail_width(size::QUOTE_RULE);
+        }
+        let row = row.child(
+            schnellui::widgets::Pad::insets(sides).child(
+                Row::new()
+                    .gap(space::m())
+                    .align(Align::Start)
+                    .child(lead)
+                    // The words have the whole width: the actions lie over the row
+                    // and take no place in it.
+                    .child(
+                        Flex::new()
+                            .grow(GROW)
+                            .shrink(SHRINK)
+                            .basis(space::none())
+                            .min_width(space::none())
+                            .child(match receipts {
+                                None => boxed(column),
+                                Some(receipts) => boxed(
+                                    Row::new()
+                                        .gap(space::s())
+                                        .align(Align::End)
+                                        .child(
+                                            Flex::new()
+                                                .grow(GROW)
+                                                .shrink(SHRINK)
+                                                .basis(space::none())
+                                                .min_width(space::none())
+                                                .child(column),
+                                        )
+                                        .child(receipts),
+                                ),
+                            }),
+                    ),
+            ),
+        );
+        // The actions float over the row's top right corner. With the pointer elsewhere the
+        // place holds the button that opens them, which shows nothing until the keyboard is
+        // on it.
+        // A small gap in from the row's right end, so the bar stands on the row and is not
+        // glued to its edge.
+        let toolbar = boxed(
+            Pad::insets(EdgeInsets {
+                right: space::s(),
+                ..EdgeInsets::default()
+            })
+            .child(super::message::toolbar(&ui, t, &item, hovered)),
+        );
+        let actions_ui = ui.clone();
+        let actions = super::message::Layer {
+            up: if continues {
+                // No name line to lie on: their bottom edge is a few pixels into the row at
+                // most, so they never lie on its words. The rest is on the end of the row
+                // before, which is the same person's.
+                (size::MESSAGE_ACTION - above - size::ACTIONS_INTO_ROW).max(space::none())
+            } else {
+                // The first row of a group has them inside its fill, on the far end of the
+                // name line, so they plainly belong to this row and stay under a date or a
+                // New messages rule above it. They start a little over the fill's top edge, so
+                // they and their shadow end above the row's first line of words.
+                -(above - size::ACTIONS_OVER_FILL).max(space::none())
+            },
+            height: None,
+            bottom: false,
+            // Shown, they lie over the row before and take the pointer from it: the way from
+            // this row up to them does not hand the actions to that row on the way. The
+            // pointer on them counts as on this message. At rest the button that opens
+            // them shows nothing and leaves the row before alone.
+            level: shown.then_some(crate::theme::FLOAT_LEVEL),
+            // Their right end is a small gap inside the row's: the list keeps its scrollbar in
+            // a strip of its own.
+            child: if shown {
+                boxed(
+                    HoverWithin::new(toolbar)
+                        .on_change(move |inside| actions_ui.hover_message_actions(key, inside)),
+                )
+            } else {
+                toolbar
+            },
+        };
+        // The gap above the row counts as the row for the pointer, so the way up to the
+        // actions does not end the hover.
+        let hot = HoverWithin::new(
+            Column::new()
+                .align(Align::Stretch)
+                // The list sizes a row by its content. A rule claims all the width there is,
+                // so this one, too thin to see, makes the row as wide as the list and the
+                // text beside the avatar wraps inside it.
+                .child(
+                    Column::new()
+                        .height(above)
+                        .align(Align::Stretch)
+                        .child(Divider::new().thickness(space::none())),
+                )
+                .child(
+                    Row::new().align(Align::Start).child(
+                        Flex::new()
+                            .grow(GROW)
+                            .shrink(SHRINK)
+                            .basis(space::none())
+                            .min_width(space::none())
+                            .child(row),
+                    ),
+                )
+                .child(actions),
+        )
+        .on_change(move |inside| hover_ui.hover_message(key, inside));
+        framed(&ui, t, &item, start && first, new_day, unread, boxed(hot))
+    }))
+}
+
+/// A row of the timeline under what stands above it: where the messages start (`top`), the
+/// day, and the line of the first unread message.
+fn framed(
+    ui: &Ui,
+    t: &Theme,
+    item: &TimelineItem,
+    top: bool,
+    new_day: bool,
+    unread: bool,
+    row: AnyView,
+) -> AnyView {
+    // Both lines stand apart from the message above them. The gap under them is the
+    // one every first message of a group has above it.
+    let aired = |line: AnyView| -> AnyView {
+        boxed(
+            schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                top: space::l(),
+                ..schnellui::layout::EdgeInsets::default()
+            })
+            .child(line),
+        )
+    };
+    let mut column = Column::new().align(Align::Stretch);
+    // Nothing older is on this device: the room's name and a line that says so stand
+    // where the messages start, so a short room does not open on a blank pane.
+    if top {
+        column = column.child(started(ui, t));
+    }
+    if new_day {
+        column = column.child(aired(ruled(
+            subdued(t, ui.day_line(item.timestamp_ms)),
+            None,
+        )));
+    }
+    if unread {
+        let color = t.accent;
+        column = column.child(aired(ruled(
+            Text::new(ui.t("timeline.unread"))
+                .size(text::caption())
+                .bold()
+                .reactive_attr(Attribute::Color, move || color),
+            Some(color),
+        )));
+    }
+    boxed(column.child(row))
+}
+
+/// A change to the room or its members: one quiet line, the time first, in the column of the
+/// words, so it reads as something that happened and not as something somebody said. Changes
+/// in a row stand close together.
+fn notice_line(
+    ui: &Ui,
+    t: &Theme,
+    item: &TimelineItem,
+    words: &gacast_core::Message,
+    follows_notice: bool,
+) -> AnyView {
+    let color = t.text_muted;
+    let above = if follows_notice {
+        space::xs()
+    } else {
+        space::m()
+    };
+    let sides = schnellui::layout::EdgeInsets {
+        left: space::s(),
+        right: space::s(),
+        top: above,
+        ..schnellui::layout::EdgeInsets::default()
+    };
+    // The zero-thick rule makes the line as wide as the list, so long words wrap inside it.
+    boxed(
+        Column::new()
+            .align(Align::Stretch)
+            .child(Divider::new().thickness(space::none()))
+            .child(
+                schnellui::widgets::Pad::insets(sides).child(
+                    Row::new()
+                        .gap(space::m())
+                        .align(Align::Start)
+                        .child(Column::new().width(size::message_avatar()))
+                        .child(
+                            Flex::new()
+                                .grow(GROW)
+                                .shrink(SHRINK)
+                                .basis(space::none())
+                                .min_width(space::none())
+                                .child(
+                                    Row::new()
+                                        .gap(space::s())
+                                        .align(Align::Start)
+                                        .child(subdued(t, ui.clock(item.timestamp_ms)))
+                                        .child(
+                                            Flex::new()
+                                                .shrink(SHRINK)
+                                                .min_width(space::none())
+                                                .child(
+                                                    Text::new(ui.m(words))
+                                                        .size(text::caption())
+                                                        .wrap(WrapMode::Word)
+                                                        .reactive_attr(
+                                                            Attribute::Color,
+                                                            move || color,
+                                                        ),
+                                                ),
+                                        ),
+                                ),
+                        ),
+                ),
+            ),
+    )
+}
+
+/// The mark of a verified person without the word: the icon in the color of the mark, named
+/// for a screen reader.
+fn verified_icon(ui: &Ui, t: &Theme) -> AnyView {
+    boxed(super::common::with_label(
+        MdIcon::outlined("verified_user", outlined::ICON_VERIFIED_USER)
+            // A step over the small glyph: alone, without its words, the shape has to tell
+            // a check from a warning.
+            .size(size::glyph_nav())
+            .color(t.positive),
+        ui.t("people.verified_mark"),
+    ))
+}
+
+/// The warning icon alone, named by the words it stands for: a changed identity on a later
+/// group of the day, after the words were said once.
+fn changed_icon(ui: &Ui, t: &Theme) -> AnyView {
+    boxed(super::common::with_label(
+        MdIcon::outlined("gpp_maybe", outlined::ICON_GPP_MAYBE)
+            // A step over the small glyph: alone, without its words, the shape has to tell
+            // a check from a warning.
+            .size(size::glyph_nav())
+            .color(t.attention),
+        ui.t("people.changed_mark"),
+    ))
+}
+
+/// Where the messages start: the room's name and a quiet line under it.
+fn started(ui: &Ui, t: &Theme) -> AnyView {
+    let name = ui.header_key().name;
+    let color = t.text_muted;
+    boxed(
+        Column::new()
+            .gap(space::xs())
+            .align(Align::Start)
+            .child(
+                Text::new(name)
+                    .size(text::lead())
+                    .bold()
+                    .wrap(WrapMode::Word),
+            )
+            .child(
+                Text::new(ui.t("timeline.start"))
+                    .size(text::caption())
+                    .wrap(WrapMode::Word)
+                    .reactive_attr(Attribute::Color, move || color),
+            ),
+    )
+}
+
+/// Words in the middle of a line across the timeline, with a rule on each side: the day, or
+/// the mark of the first unread message. `color` paints the rules, for the unread mark.
+pub(super) fn ruled(words: impl View, color: Option<schnellui::scene::Color>) -> AnyView {
+    let rule = || -> AnyView {
+        match color {
+            Some(color) => boxed(
+                Flex::new().grow(GROW).child(
+                    Panel::new()
+                        .padding(space::none())
+                        .height(size::UNREAD_RULE)
+                        .no_outline()
+                        .surface(color),
+                ),
+            ),
+            None => boxed(Flex::new().grow(GROW).child(Divider::new())),
+        }
+    };
+    boxed(
+        Row::new()
+            .gap(space::m())
+            .align(Align::Center)
+            .child(rule())
+            .child(words)
+            .child(rule()),
+    )
+}
+
+/// Whether an earlier message of the same day in the open timeline is from the sender of
+/// `item`: then the changed identity was already said on that one.
+fn said_today(ui: &Ui, key: u64, item: &TimelineItem) -> bool {
+    let keys = ui.inner.timeline.keys();
+    let Some(at) = keys.iter().position(|k| *k == key) else {
+        return false;
+    };
+    keys[..at]
+        .iter()
+        .rev()
+        .filter_map(|k| ui.inner.timeline.get(k))
+        .take_while(|earlier| crate::format::same_day(earlier.timestamp_ms, item.timestamp_ms))
+        .any(|earlier| {
+            earlier.sender == item.sender && !matches!(earlier.body, TimelineBody::Notice(_))
+        })
+}
+
+/// The message shown before `key`, when there is one.
+fn previous(ui: &Ui, key: u64) -> Option<TimelineItem> {
+    let keys = ui.inner.timeline.keys();
+    let at = keys.iter().position(|k| *k == key)?;
+    let before = keys.get(at.checked_sub(1)?)?;
+    ui.inner.timeline.get(before)
+}
+
+/// The sender's name as a button, their identity mark and the time. A long name gives way in a
+/// narrow timeline instead of widening the row.
+fn sender_line(
+    ui: &Ui,
+    t: &Theme,
+    item: &TimelineItem,
+    name: &str,
+    mark: Option<AnyView>,
+) -> AnyView {
+    let button = super::people::show_button(
+        ui,
+        &item.sender,
+        name,
+        name.to_owned(),
+        ButtonAppearance::Link,
+        text::body(),
+    );
+    // Each person has a color of their own, so the name is not mistaken for a link in the text.
+    let button = schnellui::widgets::ThemeProvider::new(
+        Theme {
+            accent: crate::theme::sender_ink(t, item.sender.as_str()),
+            ..*t
+        },
+        button,
+    );
+    // The name's focus ring stands a few pixels clear of it, so the time keeps a wider gap.
+    let mut row = Row::new().gap(space::m()).align(Align::Center).child(
+        Flex::new()
+            .shrink(SHRINK)
+            .min_width(space::none())
+            .child(button),
+    );
+    // The time stands right after the name, so it keeps its place down a person's groups;
+    // a mark such as "Identity changed" comes after it.
+    row = row.child(subdued(t, ui.clock(item.timestamp_ms)));
+    if item.edited {
+        row = row.child(super::message::edited(ui, &item.id));
+    }
+    if let Some(mark) = mark {
+        row = row.child(mark);
+    }
+    boxed(
+        Flex::new()
+            .shrink(SHRINK)
+            .min_width(space::none())
+            .child(row),
+    )
+}
+
+/// Icon and words for a message that is not plainly encrypted. Grey for
+/// unverified, red for a warning, and always with the words.
+pub(super) fn trust_marker(ui: &Ui, t: &Theme, trust: &MessageTrust) -> Option<AnyView> {
+    let (glyph, word, reason, color) = match trust {
+        MessageTrust::Encrypted => return None,
+        MessageTrust::NotEncrypted => (
+            MdIcon::outlined("lock_open", outlined::ICON_LOCK_OPEN),
+            ui.t("timeline.not_encrypted"),
+            String::new(),
+            t.text_muted,
+        ),
+        MessageTrust::Unverified(reason) => (
+            MdIcon::outlined("shield", outlined::ICON_SHIELD),
+            ui.t("timeline.unverified"),
+            ui.m(reason),
+            t.text_muted,
+        ),
+        MessageTrust::Warning(reason) => (
+            MdIcon::outlined("warning", outlined::ICON_WARNING),
+            ui.t("timeline.warning"),
+            ui.m(reason),
+            t.attention,
+        ),
+    };
+    // On screen the reason alone: the icon and its color already say how bad it is, so
+    // "Unverified:" before it said it twice. A screen reader has no icon, so it hears both.
+    if reason.trim().is_empty() {
+        return Some(boxed(wrapping_marker(glyph, word, color)));
+    }
+    let spoken = format!("{word}: {reason}");
+    Some(boxed(super::common::with_label(
+        wrapping_marker(glyph, reason, color),
+        spoken,
+    )))
+}
+
+/// "Sending", or "Not sent" with Retry and Details beside it. Nothing once sent.
+pub(super) fn send_line(ui: &Ui, t: &Theme, item: &TimelineItem) -> Option<AnyView> {
+    match &item.send_state {
+        SendState::Sent => None,
+        SendState::Sending => Some(boxed(marker(
+            MdIcon::outlined("schedule", outlined::ICON_SCHEDULE),
+            ui.t("timeline.sending"),
+            t.text_muted,
+        ))),
+        SendState::Failed(reason) => {
+            let (color, quiet) = (t.attention, t.text_muted);
+            let why = ui.m(reason);
+            let room = ui.inner.timeline_room.borrow().clone()?;
+            let id = item.id.clone();
+            let retry_ui = ui.clone();
+            // One line: what happened and what to do about it. The reason is a server or OS
+            // text, so it waits behind Details and wraps under the line in the quiet color.
+            // The links stand a wider gap off "Not sent", so they do not read as its words.
+            let mut line = Row::new()
+                .gap(space::m())
+                .align(Align::Center)
+                .wrap()
+                // The icon stands as close to its words as the clock of "Sending" does.
+                .child(marker(
+                    MdIcon::outlined("error", outlined::ICON_ERROR),
+                    ui.t("timeline.failed"),
+                    color,
+                ))
+                // A link, as Details beside it and Dismiss on a failed reaction are: one style
+                // for the actions of a status line. "Not sent" is not bold, so only the links
+                // are.
+                .child(
+                    crate::views::common::inline_button(ui.t("timeline.retry"))
+                        .appearance(ButtonAppearance::Link)
+                        .text_size(text::caption())
+                        .on_click(move || {
+                            retry_ui.dispatch(Command::RetrySend {
+                                room: room.clone(),
+                                item: id.clone(),
+                            });
+                        }),
+                );
+            let has_why = !why.trim().is_empty();
+            if has_why {
+                let (details_ui, details_id) = (ui.clone(), item.id.clone());
+                line = line.child(
+                    crate::views::common::inline_button(ui.t("timeline.details"))
+                        .appearance(ButtonAppearance::Link)
+                        .text_size(text::caption())
+                        .on_click(move || details_ui.toggle_send_details(&details_id)),
+                );
+            }
+            // Last, so a reach for Retry does not land on it: a message the user no longer
+            // wants leaves the room and is never sent.
+            let (discard_ui, discard_room, discard_id) = (
+                ui.clone(),
+                ui.inner.timeline_room.borrow().clone()?,
+                item.id.clone(),
+            );
+            // In the attention color, as every action that takes something away is, behind
+            // a thin rule, as the action bar sets its kinds apart.
+            line = line.child(super::message::action_rule(t)).child(
+                schnellui::widgets::ThemeProvider::new(
+                    Theme {
+                        accent: t.attention,
+                        ..*t
+                    },
+                    crate::views::common::inline_button(ui.t("timeline.discard"))
+                        .appearance(ButtonAppearance::Link)
+                        .text_size(text::caption())
+                        .on_click(move || {
+                            discard_ui.dispatch(Command::DiscardSend {
+                                room: discard_room.clone(),
+                                item: discard_id.clone(),
+                            });
+                        }),
+                ),
+            );
+            let mut lines = Column::new()
+                .gap(space::xs())
+                .align(Align::Stretch)
+                .child(line);
+            if has_why && ui.send_details_open(&item.id) {
+                lines = lines.child(
+                    Text::new(why)
+                        .size(text::caption())
+                        .wrap(WrapMode::Word)
+                        .reactive_attr(Attribute::Color, move || quiet),
+                );
+            }
+            Some(boxed(lines))
+        }
+    }
+}
+
+pub(super) fn sender(item: &TimelineItem) -> String {
+    item.sender_name
+        .clone()
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| item.sender.as_str().to_owned())
+}
+
+pub(super) fn subdued(t: &Theme, content: String) -> impl View + use<> {
+    let color = t.text_muted;
+    Text::new(content)
+        .size(text::caption())
+        .reactive_attr(Attribute::Color, move || color)
+}
+
+pub(super) fn body(ui: &Ui, t: &Theme, item: &TimelineItem) -> AnyView {
+    let view = plain_body(ui, t, item);
+    if !item.mentions_me {
+        return view;
+    }
+    // A message that mentions the user, by a pill, `@room` or `m.mentions` alone, stands out:
+    // its whole row is tinted where it is drawn ([`mention_ground`]), and the words say so to a
+    // screen reader.
+    boxed(super::common::with_label(
+        view,
+        ui.t("timeline.mentions_you"),
+    ))
+}
+
+/// The ground and left rule of a message row that mentions the user: an amber wash, not the
+/// red of an error, over the whole row with avatar, name and time, and an amber rule at its
+/// left edge, so it does not read as a quote or a code block inside the message.
+pub(super) fn mention_ground(t: &Theme) -> (schnellui::scene::Color, schnellui::scene::Color) {
+    let cautioned = crate::theme::cautioned(t);
+    (
+        crate::theme::attention_surface(&cautioned),
+        crate::theme::caution(t),
+    )
+}
+
+pub(super) fn plain_body(ui: &Ui, t: &Theme, item: &TimelineItem) -> AnyView {
+    let color = t.text_muted;
+    match &item.body {
+        // Words the server has not taken yet are muted until it does, so a message on its way
+        // or one that did not go does not read as one the room already has.
+        TimelineBody::Text(content)
+            if item.own && matches!(item.send_state, SendState::Sending | SendState::Failed(_)) =>
+        {
+            boxed(
+                Text::new(content.clone())
+                    .size(text::body())
+                    .wrap(WrapMode::Word)
+                    .reactive_attr(Attribute::Color, move || color),
+            )
+        }
+        TimelineBody::Text(content) if !item.mentions.is_empty() => {
+            super::message::mention_text(ui, t, content, item)
+        }
+        TimelineBody::Text(content) if super::message::has_url(content) => {
+            super::message::linked_text(ui, content)
+        }
+        TimelineBody::Text(content) => boxed(
+            Text::new(content.clone())
+                .size(text::body())
+                .wrap(WrapMode::Word),
+        ),
+        TimelineBody::Rich(rich) => super::message::rich(ui, t, item, rich, &sender(item)),
+        TimelineBody::File(file) => super::message::file(ui, t, item, file),
+        TimelineBody::Image(file) => super::message::image(ui, t, item, file),
+        TimelineBody::Sticker(file) => super::message::sticker(ui, t, file),
+        TimelineBody::Location(location) => super::location::body(ui, t, item, location),
+        TimelineBody::Poll(poll) => super::poll::poll(ui, t, item, poll),
+        TimelineBody::Audio(audio) => super::audio::audio(ui, t, item, audio),
+        TimelineBody::Video(video) => super::film::film(ui, t, item, video),
+        // `message_row` draws a notice as a line of its own and never comes here.
+        TimelineBody::Notice(words) => boxed(subdued(t, ui.m(words))),
+        // A muted key in front of the words, and no second line under them that says
+        // the same thing again: the words say what happened and that it may still change.
+        TimelineBody::Encrypted => boxed(
+            Row::new()
+                .gap(space::xs())
+                .align(Align::Center)
+                // A key that has not come yet is common and mostly fixes itself: a muted key,
+                // not the red triangle of a warning about a device.
+                .child(
+                    MdIcon::outlined("key", outlined::ICON_KEY)
+                        .size(size::glyph_small())
+                        .color(t.text_muted),
+                )
+                .child(
+                    Flex::new()
+                        .grow(GROW)
+                        .shrink(SHRINK)
+                        .basis(space::none())
+                        .min_width(space::none())
+                        .child(
+                            Text::new(ui.t("timeline.undecryptable"))
+                                .size(text::body())
+                                .wrap(WrapMode::Word)
+                                .reactive_attr(Attribute::Color, move || color),
+                        ),
+                ),
+        ),
+        // Something the app cannot draw yet, a poll or a sticker: a muted line with a puzzle
+        // mark, as the encrypted message has its key. A card like a file's read as a file
+        // to open or save.
+        TimelineBody::Other(kind) => boxed(
+            Row::new()
+                .gap(space::xs())
+                .align(Align::Center)
+                .child(
+                    MdIcon::outlined("extension", outlined::ICON_EXTENSION)
+                        .size(size::glyph_small())
+                        .color(t.text_muted),
+                )
+                .child(
+                    Flex::new()
+                        .grow(GROW)
+                        .shrink(SHRINK)
+                        .basis(space::none())
+                        .min_width(space::none())
+                        .child(
+                            Text::new(ui.f("timeline.unknown_kind", &[("kind", &ui.m(kind))]))
+                                .size(text::body())
+                                .wrap(WrapMode::Word)
+                                .reactive_attr(Attribute::Color, move || color),
+                        ),
+                ),
+        ),
+    }
+}

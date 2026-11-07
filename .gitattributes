@@ -1,0 +1,2 @@
+# Keep LF on Windows checkouts, or the hunks no longer match the crates.io sources.
+*.patch -text

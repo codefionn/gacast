@@ -1,0 +1,258 @@
+use std::{collections::HashMap, sync::Arc};
+
+use futures_util::StreamExt;
+use gacast_core::{Event, ListDiff, MediaRef, RoomId, Space, Thumbnail};
+use matrix_sdk::{Client, ruma::events::StateEventType};
+use matrix_sdk_ui::spaces::{SpaceService, room::SpaceRoom};
+use tokio::sync::mpsc;
+
+use crate::{avatar, diff::list_diff, service::EventSink};
+
+/// Whether the user may add children to the space: the power to send `m.space.child` in it.
+async fn can_add_children(client: &Client, id: &matrix_sdk::ruma::RoomId) -> bool {
+    let (Some(me), Some(room)) = (client.user_id(), client.get_room(id)) else {
+        return false;
+    };
+    room.power_levels_or_default()
+        .await
+        .user_can_send_state(me, StateEventType::SpaceChild)
+}
+
+type Perms = HashMap<String, bool>;
+
+fn to_space(r: &SpaceRoom, thumbs: &HashMap<String, Thumbnail>, perms: &Perms) -> Option<Space> {
+    let id = RoomId::new(r.room_id.to_string()).ok()?;
+    let avatar = r.avatar_url.as_ref().map(|u| MediaRef {
+        mxc: u.to_string(),
+        thumbnail: thumbs.get(u.as_str()).cloned(),
+    });
+    Some(Space {
+        id,
+        name: r.display_name.clone(),
+        avatar,
+        can_add_children: perms.get(r.room_id.as_str()).copied().unwrap_or(false),
+    })
+}
+
+/// Streams top-level joined spaces as `SpacesChanged` diffs and fills in
+/// avatar thumbnails with `Set` diffs once they are decoded.
+pub(crate) async fn run(client: Client, service: Arc<SpaceService>, sink: Arc<dyn EventSink>) {
+    // Room names can arrive after the space list entry. The SDK list does not
+    // emit a diff for that, so watch sync updates and refresh names ourselves.
+    let mut updates = Some(client.subscribe_to_all_room_updates());
+    let (initial, mut stream) = service.subscribe_to_top_level_joined_spaces().await;
+    let mut thumbs: HashMap<String, Thumbnail> = HashMap::new();
+    let (done_tx, mut done_rx) = mpsc::unbounded_channel::<(String, Thumbnail)>();
+    let mut requested: std::collections::HashSet<String> = Default::default();
+    // The SDK list may hold rooms whose id is not a valid core id. Those are
+    // skipped, so the mirror keeps the SDK index of each entry to stay aligned.
+    let mut perms = Perms::new();
+    for r in initial.iter() {
+        perms.insert(
+            r.room_id.to_string(),
+            can_add_children(&client, &r.room_id).await,
+        );
+    }
+    let mut mirror: Vec<Option<Space>> = initial
+        .iter()
+        .map(|r| to_space(r, &thumbs, &perms))
+        .collect();
+
+    let visible = |m: &[Option<Space>]| m.iter().flatten().cloned().collect::<Vec<_>>();
+    sink.send(Event::SpacesChanged(ListDiff::Reset(visible(&mirror))));
+    let mut want: Vec<String> = initial
+        .iter()
+        .filter_map(|r| r.avatar_url.as_ref().map(|u| u.to_string()))
+        .collect();
+
+    loop {
+        for mxc in want.drain(..) {
+            if thumbs.contains_key(&mxc) || !requested.insert(mxc.clone()) {
+                continue;
+            }
+            let client = client.clone();
+            let tx = done_tx.clone();
+            tokio::spawn(async move {
+                match avatar::fetch_thumbnail(&client, &mxc).await {
+                    Ok(t) => {
+                        let _ = tx.send((mxc, t));
+                    }
+                    Err(e) => tracing::debug!("avatar {mxc}: {e}"),
+                }
+            });
+        }
+        tokio::select! {
+            batch = stream.next() => {
+                let Some(batch) = batch else { break };
+                for d in batch {
+                    // Collect avatar urls the diff introduces.
+                    let mut urls = Vec::new();
+                    let mut ids = Vec::new();
+                    let mapped = list_diff(d, |r: SpaceRoom| {
+                        if let Some(u) = &r.avatar_url {
+                            urls.push(u.to_string());
+                        }
+                        ids.push(r.room_id.clone());
+                        r
+                    });
+                    want.extend(urls);
+                    for id in ids {
+                        perms.insert(id.to_string(), can_add_children(&client, &id).await);
+                    }
+                    if let Some(out) = apply(&mut mirror, mapped, &thumbs, &perms) {
+                        sink.send(Event::SpacesChanged(out));
+                    }
+                }
+            }
+            upd = async {
+                match updates.as_mut() {
+                    Some(u) => u.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                match upd {
+                    Ok(upd) => {
+                        let mut idx = 0;
+                        for slot in &mut mirror {
+                            let Some(space) = slot else { continue };
+                            let Ok(room_id) =
+                                <&matrix_sdk::ruma::RoomId>::try_from(space.id.as_str())
+                            else {
+                                idx += 1;
+                                continue;
+                            };
+                            if upd.joined.keys().any(|k| k.as_str() == space.id.as_str()) {
+                                let mut changed = false;
+                                if let Some(room) = client.get_room(room_id)
+                                    && let Some(name) = room.cached_display_name()
+                                {
+                                    let name = name.to_string();
+                                    if name != space.name {
+                                        space.name = name;
+                                        changed = true;
+                                    }
+                                }
+                                // Power levels arrive through sync, so a promotion or a
+                                // demotion shows here.
+                                let can = can_add_children(&client, room_id).await;
+                                if can != space.can_add_children {
+                                    space.can_add_children = can;
+                                    perms.insert(space.id.as_str().to_owned(), can);
+                                    changed = true;
+                                }
+                                if changed {
+                                    sink.send(Event::SpacesChanged(ListDiff::Set {
+                                        index: idx,
+                                        value: space.clone(),
+                                    }));
+                                }
+                            }
+                            idx += 1;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => updates = None,
+                }
+            }
+            Some((mxc, thumb)) = done_rx.recv() => {
+                thumbs.insert(mxc.clone(), thumb.clone());
+                let mut idx = 0;
+                for slot in &mut mirror {
+                    let Some(space) = slot else { continue };
+                    if let Some(a) = &mut space.avatar
+                        && a.mxc == mxc
+                        && a.thumbnail.is_none()
+                    {
+                        a.thumbnail = Some(thumb.clone());
+                        sink.send(Event::SpacesChanged(ListDiff::Set {
+                            index: idx,
+                            value: space.clone(),
+                        }));
+                    }
+                    idx += 1;
+                }
+            }
+        }
+    }
+}
+
+/// Applies an SDK-level diff to the mirror and returns the equivalent diff over
+/// the visible (valid) entries.
+fn apply(
+    mirror: &mut Vec<Option<Space>>,
+    d: ListDiff<SpaceRoom>,
+    thumbs: &HashMap<String, Thumbnail>,
+    perms: &Perms,
+) -> Option<ListDiff<Space>> {
+    let conv = |r: &SpaceRoom| to_space(r, thumbs, perms);
+    let vis_idx = |m: &[Option<Space>], i: usize| m.iter().take(i).flatten().count();
+    match d {
+        ListDiff::Append(v) => {
+            let items: Vec<_> = v.iter().map(conv).collect();
+            let out: Vec<_> = items.iter().flatten().cloned().collect();
+            mirror.extend(items);
+            (!out.is_empty()).then_some(ListDiff::Append(out))
+        }
+        ListDiff::Clear => {
+            mirror.clear();
+            Some(ListDiff::Clear)
+        }
+        ListDiff::PushFront(r) => {
+            let s = conv(&r);
+            mirror.insert(0, s.clone());
+            s.map(ListDiff::PushFront)
+        }
+        ListDiff::PushBack(r) => {
+            let s = conv(&r);
+            mirror.push(s.clone());
+            s.map(ListDiff::PushBack)
+        }
+        ListDiff::PopFront => {
+            if mirror.is_empty() {
+                return None;
+            }
+            mirror.remove(0).map(|_| ListDiff::PopFront)
+        }
+        ListDiff::PopBack => mirror.pop().flatten().map(|_| ListDiff::PopBack),
+        ListDiff::Insert { index, value } => {
+            let index = index.min(mirror.len());
+            let s = conv(&value);
+            let vi = vis_idx(mirror, index);
+            mirror.insert(index, s.clone());
+            s.map(|value| ListDiff::Insert { index: vi, value })
+        }
+        ListDiff::Set { index, value } => {
+            let slot = mirror.get_mut(index)?;
+            let old = slot.is_some();
+            let new = conv(&value);
+            *slot = new.clone();
+            let vi = vis_idx(mirror, index);
+            match (old, new) {
+                (true, Some(value)) => Some(ListDiff::Set { index: vi, value }),
+                (true, None) => Some(ListDiff::Remove { index: vi }),
+                (false, Some(value)) => Some(ListDiff::Insert { index: vi, value }),
+                (false, None) => None,
+            }
+        }
+        ListDiff::Remove { index } => {
+            if index >= mirror.len() {
+                return None;
+            }
+            let vi = vis_idx(mirror, index);
+            mirror.remove(index).map(|_| ListDiff::Remove { index: vi })
+        }
+        ListDiff::Truncate { length } => {
+            if length >= mirror.len() {
+                return None;
+            }
+            mirror.truncate(length);
+            Some(ListDiff::Truncate {
+                length: mirror.iter().flatten().count(),
+            })
+        }
+        ListDiff::Reset(v) => {
+            *mirror = v.iter().map(conv).collect();
+            Some(ListDiff::Reset(mirror.iter().flatten().cloned().collect()))
+        }
+    }
+}

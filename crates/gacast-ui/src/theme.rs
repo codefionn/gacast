@@ -1,0 +1,3113 @@
+//! The only place for colors, spacing, radii, type sizes and fixed sizes.
+//!
+//! Views never write a color or a size literal. They read a token from here, or
+//! a color field of the schnellui [`Theme`] the window runs under.
+//! A test fails when a view file contains a numeric or color literal.
+//!
+//! The tokens are not constants. They are fields of a [`Layout`], and `space::s()`,
+//! `text::body()` and `size::row()` read the layout the window shows now. A [`Layout`] is a
+//! colour set plus the spacing, type and fixed sizes, and [`LayoutId`] names the built-in ones.
+//! The [`crate::Ui`] installs its layout for the thread it lives on, so a view reads it the way
+//! it reads the theme, without a handle. Switching the layout rebuilds the window.
+
+use std::cell::RefCell;
+
+use schnellui::ThemeMode;
+use schnellui::scene::Color;
+use schnellui::widgets::{
+    ComponentInteractions, InteractionStates, InteractionStyle, Shape, Theme,
+};
+
+/// Ultramarine on a dark page, lightened only as far as it must be: it is link text on the
+/// dark surface (4.5:1) and the fill under the dark ink of a filled button. A paler blue made
+/// the filled buttons and the unread pills look washed out.
+pub const ACCENT_DARK: Color = Color::rgb(0x7A, 0x8B, 0xFF);
+/// Ultramarine on a light page. The accent is blue so it never sits next to the green and red
+/// that say whether something is encrypted or verified and get mistaken for one of them.
+pub const ACCENT_LIGHT: Color = Color::rgb(0x1B, 0x3B, 0xCB);
+
+/// The fill of the hang-up button in every layout: a saturated red that white reads on at
+/// 5.7 to 1. Made from a dark layout's light attention color, the fill came out maroon and
+/// looked disabled.
+pub const HANG_UP: Color = Color::rgb(0xC6, 0x28, 0x28);
+/// Dark modules of a QR code. Both palettes use the pair below: a scanner
+/// reads dark modules on a light ground, so the code does not follow the
+/// window into dark mode. The ink is the light palette's text color.
+pub const QR_INK: Color = Color::rgb(0x10, 0x15, 0x28);
+/// The light ground and quiet zone of a QR code: the light palette's surface.
+pub const QR_PAPER: Color = Color::rgb(0xFF, 0xFF, 0xFF);
+
+/// What a dialog lays over a dark window: black. A scrim in the text color would lighten a
+/// dark window. Strong enough that its bright parts, a video tile or a filled button, drop
+/// well under the dialog. The views take [`scrim`], which picks by the theme.
+pub const SCRIM: Color = Color::rgba(0x00, 0x00, 0x00, 0xC4);
+/// What a dialog lays over a light window: the rail's own ink, so the page behind turns a dim
+/// blue-grey and the rail stays as dark as it was. A lighter navy lifted the rail, which then
+/// looked lit behind the dialog. The renderer mixes in linear light, where 83% leaves a white
+/// page at a little under half of its brightness.
+const SCRIM_LIGHT: Color = Color::rgba(0x08, 0x0B, 0x19, 0xD4);
+
+/// Whether `t` is light text on a dark ground.
+#[must_use]
+pub fn is_dark(t: &Theme) -> bool {
+    let sum = |c: Color| u16::from(c.r) + u16::from(c.g) + u16::from(c.b);
+    sum(t.text) > sum(t.page)
+}
+
+/// The height of a tall form's loading body in a window `window_h` high: the form's height
+/// less the air over and under it, so the dialog opens at the size it keeps.
+#[must_use]
+pub fn loading_body(window_h: f32) -> f32 {
+    (room_form_height(window_h) - 2.0 * space::m()).max(size::status_line())
+}
+
+/// How far a button beside a person's large avatar stands down, so it sits on the avatar's
+/// middle with its top fixed.
+#[must_use]
+pub fn beside_avatar_drop() -> f32 {
+    ((size::PERSON_AVATAR - size::field()) / 2.0).max(space::none())
+}
+
+/// The ink of a glyph whose button is switched off: halfway from the muted text to the
+/// ground, as the toolkit pales the label of a switched-off button.
+#[must_use]
+pub fn off_ink(t: &Theme) -> Color {
+    let mid = |a: u8, b: u8| ((u16::from(a) + u16::from(b)) / 2) as u8;
+    Color::rgb(
+        mid(t.text_muted.r, t.surface.r),
+        mid(t.text_muted.g, t.surface.g),
+        mid(t.text_muted.b, t.surface.b),
+    )
+}
+
+/// What lies over a list whose rows answer the last search while the next one runs: the
+/// page's own color, two thirds strong, so the old rows read as on their way out.
+#[must_use]
+pub fn stale_veil(t: &Theme) -> Color {
+    Color {
+        a: STALE_VEIL,
+        ..t.page
+    }
+}
+const STALE_VEIL: u8 = 0xAA;
+
+/// What a dialog lays over the whole window behind it, the rail included.
+#[must_use]
+pub fn scrim(t: &Theme) -> Color {
+    if is_dark(t) { SCRIM } else { SCRIM_LIGHT }
+}
+
+/// The ground of the room list column. In a dark window it is halfway between the rail and
+/// the page, so the columns step up from the rail to the list, the page and the cards. In a
+/// light window it is halfway between the page and the white of the cards: a tone of its
+/// own, on which the white filter field and a white panel still stand out.
+#[must_use]
+pub fn list_surface(t: &Theme) -> Color {
+    let mid = |a: u8, b: u8| ((u16::from(a) + u16::from(b)) / 2) as u8;
+    if !is_dark(t) {
+        return Color::rgb(
+            mid(t.surface.r, t.page.r),
+            mid(t.surface.g, t.page.g),
+            mid(t.surface.b, t.page.b),
+        );
+    }
+    let strip = current(|l| l.rail.strip);
+    Color::rgb(
+        mid(strip.r, t.page.r),
+        mid(strip.g, t.page.g),
+        mid(strip.b, t.page.b),
+    )
+}
+
+/// The ink for text on `fill`, a pill or a badge in any color: the dark ink or white,
+/// whichever reads better.
+#[must_use]
+pub fn ink_on(fill: Color) -> Color {
+    let white = Color::rgb(0xFF, 0xFF, 0xFF);
+    if schnellui::widgets::contrast_ratio(QR_INK, fill)
+        >= schnellui::widgets::contrast_ratio(white, fill)
+    {
+        QR_INK
+    } else {
+        white
+    }
+}
+
+/// A fill made from `accent` that carries small bold text, and the ink for that text. An
+/// accent that white reads on is used as it is. A pale accent keeps the dark ink only when the
+/// pair reaches 7:1, because thin dark digits on a mid tone look washed out at 12px. Any other
+/// accent is deepened, its strongest channel kept, until white reads on it at 4.5:1.
+#[must_use]
+pub fn strong_fill(accent: Color) -> (Color, Color) {
+    use schnellui::widgets::contrast_ratio;
+    let white = Color::rgb(0xFF, 0xFF, 0xFF);
+    if contrast_ratio(white, accent) >= 4.5 {
+        return (accent, white);
+    }
+    if contrast_ratio(QR_INK, accent) >= 7.0 {
+        return (accent, QR_INK);
+    }
+    white_ink_fill(accent)
+}
+
+/// `color` darkened, its strongest channel kept, until white reads on it at 4.5 to 1, with
+/// white as the ink: a saturated fill in a dark layout too, where a light tint with dark ink
+/// looked softer than the buttons around it. The hang-up button has it.
+#[must_use]
+pub fn white_ink_fill(accent: Color) -> (Color, Color) {
+    use schnellui::widgets::contrast_ratio;
+    let white = Color::rgb(0xFF, 0xFF, 0xFF);
+    if contrast_ratio(white, accent) >= 4.5 {
+        return (accent, white);
+    }
+    let top = accent.r.max(accent.g).max(accent.b);
+    let mut percent = 96_u16;
+    loop {
+        let scale = |c: u8| {
+            if c == top && percent >= 40 {
+                c
+            } else {
+                (u16::from(c) * percent.min(100) / 100) as u8
+            }
+        };
+        let fill = Color::rgb(scale(accent.r), scale(accent.g), scale(accent.b));
+        if contrast_ratio(white, fill) >= 4.5 || percent <= 4 {
+            return (fill, white);
+        }
+        percent -= 4;
+    }
+}
+
+/// The amber of a caution: advice to be careful, such as keeping an exported file safe or
+/// a room without encryption. Red stays for what failed, an identity that changed and what
+/// takes something away, so the user tells "something broke" from "take care". 5.5:1 or
+/// more on the cards, the muted surface and the caution's own tint in every layout.
+#[must_use]
+pub fn caution(t: &Theme) -> Color {
+    if !is_dark(t) {
+        Color::rgb(0x7A, 0x4F, 0x00)
+    } else if t.page == Color::rgb(0x00, 0x00, 0x00) {
+        Color::rgb(0xFF, 0xD4, 0x79)
+    } else if t.page.r > t.page.b {
+        Color::rgb(0xE8, 0xC4, 0x6A)
+    } else {
+        Color::rgb(0xE6, 0xB4, 0x50)
+    }
+}
+
+/// `t` with the caution's amber in place of the attention red, for a view that draws a
+/// warning with the attention color: the same box, mark and tint, in amber.
+#[must_use]
+pub fn cautioned(t: &Theme) -> Theme {
+    Theme {
+        attention: caution(t),
+        ..*t
+    }
+}
+
+/// Fill and words of a member badge, "Verified" or "Identity changed": a thin tint of
+/// `accent` on `ground` with the words in `accent`, stepped toward the text color until they
+/// read at `MARK_INK` on the tint. Both marks are this kind of pill and differ in hue.
+#[must_use]
+pub fn mark_tint(t: &Theme, accent: Color, ground: Color) -> (Color, Color) {
+    use schnellui::widgets::contrast_ratio;
+    let alpha = if is_dark(t) {
+        MARK_TINT_DARK
+    } else {
+        MARK_TINT
+    };
+    // A dark layout's attention color is a light salmon, whose thin tint over the blue
+    // ground read as a dull mauve. There the fill is the hang-up red, laid thicker, as on a
+    // muted call control, so the warning keeps its red.
+    let fill = if is_dark(t) && accent == t.attention {
+        laid_over(
+            Color::rgba(HANG_UP.r, HANG_UP.g, HANG_UP.b, OFF_TINT_DARK),
+            ground,
+        )
+    } else {
+        laid_over(Color::rgba(accent.r, accent.g, accent.b, alpha), ground)
+    };
+    let steps = 10_u32;
+    let toward = |a: u8, b: u8, step: u32| {
+        ((u32::from(a) * (steps - step) + u32::from(b) * step) / steps) as u8
+    };
+    for step in 0..=steps {
+        let ink = Color::rgb(
+            toward(accent.r, t.text.r, step),
+            toward(accent.g, t.text.g, step),
+            toward(accent.b, t.text.b, step),
+        );
+        if contrast_ratio(ink, fill) >= MARK_INK {
+            return (fill, ink);
+        }
+    }
+    (fill, t.text)
+}
+
+/// Fill and glyph of a call control that means nobody hears you, or you hear nobody: muted or
+/// deafened. In a light layout it is the attention tint of the badges. A dark layout's
+/// attention color is a light salmon, whose thin tint read as a dull mauve beside the grey
+/// controls, so there the fill is the hang-up red, laid thicker over the surface, with a light
+/// glyph.
+#[must_use]
+pub fn off_tint(t: &Theme) -> (Color, Color) {
+    if !is_dark(t) {
+        return mark_tint(t, t.attention, t.surface);
+    }
+    let fill = laid_over(
+        Color::rgba(HANG_UP.r, HANG_UP.g, HANG_UP.b, OFF_TINT_DARK),
+        t.surface,
+    );
+    let ink = if schnellui::widgets::contrast_ratio(t.text, fill) >= 4.5 {
+        t.text
+    } else {
+        Color::WHITE
+    };
+    (fill, ink)
+}
+
+/// How much of the hang-up red the fill of a muted control has in a dark layout, of 255.
+const OFF_TINT_DARK: u8 = 0x70;
+
+/// How much of its color the fill of a calm member badge has on a light ground, of 255.
+const MARK_TINT: u8 = 0x26;
+/// Contrast the words of a tinted mark reach on its tint. The marks are small and bold, so
+/// they keep a margin over the 4.5 to 1 of body text.
+const MARK_INK: f32 = 6.0;
+/// Strength of the edge of a tinted control: its glyph's color at this alpha over its fill.
+/// Strong enough for 3:1 on the page, so a muted control's edge is not the weakest of the row.
+const TINT_EDGE: u8 = 0xB3;
+
+/// The edge of a tinted control, a call button that is muted or sends the camera: its
+/// glyph's color thinned over its fill, so the disc has an edge as the neutral ones have.
+#[must_use]
+pub fn tint_edge(ink: Color, fill: Color) -> Color {
+    laid_over(Color::rgba(ink.r, ink.g, ink.b, TINT_EDGE), fill)
+}
+/// The same on a dark ground.
+const MARK_TINT_DARK: u8 = 0x38;
+
+/// Fill and digits of an unread pill, a filled round answer button and a selected rail entry
+/// in the window's palette.
+#[must_use]
+pub fn badge(t: &Theme) -> (Color, Color) {
+    strong_fill(t.accent)
+}
+
+/// Fill and digits of the unread pill on the rail, and of the rail's selected entry: made
+/// from the rail's accent, so they follow the layout like the rest of the rail.
+#[must_use]
+pub fn rail_badge() -> (Color, Color) {
+    strong_fill(current(|l| l.rail.accent))
+}
+
+/// The least contrast between two panes side by side that keeps them apart with no rule.
+/// At 1.07 the room list and the chat of the dark layouts ran into each other.
+pub const PANE_STEP: f32 = 1.15;
+
+/// The least contrast between the rail and the room list beside it that keeps them apart with
+/// no rule. The rail is a narrow strip, so it needs a clearer step than two panes.
+pub const RAIL_STEP: f32 = 1.2;
+
+/// Whether a panel on the muted ground inside a card needs a hairline to stand apart from
+/// the card: in a dark layout where the two are close, as in high contrast where both are
+/// near black. On a light card the muted ground is step enough.
+#[must_use]
+pub fn inset_needs_edge(t: &Theme) -> bool {
+    is_dark(t) && schnellui::widgets::contrast_ratio(t.surface_muted, t.surface) < INSET_STEP
+}
+
+/// The fill of the selected row of a list where the theme's selection is hardly a step off
+/// the list's ground, as on high contrast's black: the selection stepped toward the accent
+/// until the row's edge reads at 3 to 1 on the list, while the text on it keeps 4.5 to 1.
+/// `None` where the selection reads as it is.
+#[must_use]
+pub fn selected_row_fill(t: &Theme) -> Option<Color> {
+    use schnellui::widgets::contrast_ratio;
+    let ground = list_surface(t);
+    if !is_dark(t) || contrast_ratio(t.selection, ground) >= SELECTION_STEP {
+        return None;
+    }
+    let steps = 20_u32;
+    let toward = |a: u8, b: u8, step: u32| {
+        ((u32::from(a) * (steps - step) + u32::from(b) * step) / steps) as u8
+    };
+    let mut best = t.selection;
+    for step in 1..=steps {
+        let fill = Color::rgb(
+            toward(t.selection.r, t.accent.r, step),
+            toward(t.selection.g, t.accent.g, step),
+            toward(t.selection.b, t.accent.b, step),
+        );
+        if contrast_ratio(t.text, fill) < 4.5 {
+            break;
+        }
+        best = fill;
+        if contrast_ratio(fill, ground) >= SELECTED_ROW_EDGE {
+            break;
+        }
+    }
+    Some(best)
+}
+
+/// The edge of a selected row in a dark layout whose fill stays under 3 to 1 on the list, as on
+/// high contrast's black, where white words on it cap how far it can lift: the outline's
+/// grey, so the selection holds without the bar, and the keyboard's accent ring on the row
+/// still differs from it by color. `None` where the fill alone reads.
+#[must_use]
+pub fn selected_row_edge(t: &Theme) -> Option<Color> {
+    use schnellui::widgets::contrast_ratio;
+    let fill = selected_nav_fill(t);
+    (is_dark(t) && contrast_ratio(fill, list_surface(t)) < SELECTED_ROW_EDGE).then_some(t.outline)
+}
+
+/// The least contrast between the selection fill and a dark list that marks the row as it
+/// is.
+const SELECTION_STEP: f32 = 1.5;
+
+/// The contrast a lifted selection fill reaches against the list: the least for a shape
+/// that has to be seen.
+const SELECTED_ROW_EDGE: f32 = 3.0;
+
+/// The least contrast between a dark card and a panel inside it that keeps them apart with
+/// no hairline.
+const INSET_STEP: f32 = 1.25;
+
+/// A level of a meter at its top: levels and marks run from 0 to this.
+pub const LEVEL_FULL: f32 = 100.0;
+
+/// No paint at all, for a part that only takes room.
+pub const CLEAR: Color = Color::rgba(0x00, 0x00, 0x00, 0x00);
+
+/// The hues avatars without a picture take. Each is mixed into the surface, so the initials
+/// keep the text color's contrast in a light and in a dark window.
+/// Eight, so neighbours in a list of a few rows seldom share one.
+const AVATAR_HUES: [Color; 8] = [
+    Color::rgb(0x3B, 0x6F, 0xE0),
+    Color::rgb(0x8A, 0x4F, 0xD6),
+    Color::rgb(0xD0, 0x4F, 0x8B),
+    Color::rgb(0xD9, 0x7A, 0x2B),
+    Color::rgb(0x2F, 0x9E, 0x7A),
+    Color::rgb(0x2B, 0x97, 0xC4),
+    Color::rgb(0x7A, 0x8C, 0x1F),
+    Color::rgb(0xB0, 0x6A, 0x4A),
+];
+
+/// How much of its hue an avatar's disc has on a light surface, of 100.
+const AVATAR_HUE: u16 = 44;
+/// The same on a dark surface.
+const AVATAR_HUE_DARK: u16 = 48;
+
+/// The hue of `seed` in the palette `t`. A warm palette, one whose page has more red than
+/// blue as Night has, pulls every hue part of the way to its accent, so the names and discs
+/// are not the only cold colors on an amber screen. They stay eight hues apart.
+fn person_hue(t: &Theme, seed: &str) -> Color {
+    let hue = avatar_hue(seed);
+    if t.page.r <= t.page.b {
+        return hue;
+    }
+    let mix =
+        |a: u8, b: u8| ((u16::from(a) * (100 - WARM_PULL) + u16::from(b) * WARM_PULL) / 100) as u8;
+    Color::rgb(
+        mix(hue.r, t.accent.r),
+        mix(hue.g, t.accent.g),
+        mix(hue.b, t.accent.b),
+    )
+}
+
+/// How far a warm palette pulls the people's hues to its accent, of 100.
+const WARM_PULL: u16 = 30;
+
+/// The hue of `seed`.
+fn avatar_hue(seed: &str) -> Color {
+    // FNV-1a with a last mix. Ids that differ in a few letters and share a long tail, as the
+    // rooms of one server do, landed on one hue with a plain polynomial sum.
+    let mut sum = seed.bytes().fold(0x811C_9DC5_u32, |sum, b| {
+        (sum ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    });
+    sum ^= sum >> 15;
+    sum = sum.wrapping_mul(0x2C1B_3C6D);
+    sum ^= sum >> 12;
+    AVATAR_HUES[sum as usize % AVATAR_HUES.len()]
+}
+
+/// The fill of the avatar of `seed` (a user id or a room id): always the same hue for the same
+/// seed, so a person keeps their color from the list to the timeline.
+pub fn avatar_tint(t: &Theme, seed: &str) -> Color {
+    let hue = person_hue(t, seed);
+    // More of the hue in a dark window: a pale tint of a dark card is close to the selection
+    // and to a row under the pointer, and the disc sank into both.
+    let mut share = if is_dark(t) {
+        AVATAR_HUE_DARK
+    } else {
+        AVATAR_HUE
+    };
+    loop {
+        let mix =
+            |a: u8, b: u8| ((u16::from(a) * share + u16::from(b) * (100 - share)) / 100) as u8;
+        let disc = Color::rgb(
+            mix(hue.r, t.surface.r),
+            mix(hue.g, t.surface.g),
+            mix(hue.b, t.surface.b),
+        );
+        // A blue disc on the blue of a selected row has no edge. It takes more of its hue
+        // until it has one. Another hue alone is not enough there: the disc is lighter or
+        // darker than the selection by `SELECTED_EDGE`.
+        if share >= 100 || schnellui::widgets::contrast_ratio(disc, t.selection) >= SELECTED_EDGE {
+            return disc;
+        }
+        share = (share + AVATAR_HUE_STEP).min(100);
+    }
+}
+
+/// How much more of its hue a disc takes at a time while it has no edge on the selection.
+const AVATAR_HUE_STEP: u16 = 8;
+/// The least contrast between a disc and the selected row under it.
+const SELECTED_EDGE: f32 = 1.5;
+#[cfg(test)]
+/// The least contrast between a disc and the row under it for the eye to find its edge.
+const EDGE_CONTRAST: f32 = 1.15;
+#[cfg(test)]
+/// The least distance of one color channel, of 255, that does the same by hue.
+const EDGE_CHANNEL: u8 = 32;
+
+/// Whether a disc in `disc` shows its edge on `ground`: lighter or darker than it, or another
+/// hue. One of the two is enough.
+#[cfg(test)]
+fn has_edge(disc: Color, ground: Color) -> bool {
+    let apart = disc
+        .r
+        .abs_diff(ground.r)
+        .max(disc.g.abs_diff(ground.g))
+        .max(disc.b.abs_diff(ground.b));
+    schnellui::widgets::contrast_ratio(disc, ground) >= EDGE_CONTRAST || apart >= EDGE_CHANNEL
+}
+
+/// The letters on the avatar of `seed`: a shade of its hue, moved most of the way to the text
+/// color, so they belong to the disc. Where that shade does not reach 4.5:1 on the disc it
+/// moves further, down to the text color itself.
+pub fn avatar_ink(t: &Theme, seed: &str) -> Color {
+    use schnellui::widgets::contrast_ratio;
+    let hue = person_hue(t, seed);
+    let disc = avatar_tint(t, seed);
+    // High contrast holds its text at 7:1, the initials too.
+    let need = if current(|l| l.id == LayoutId::HighContrast) {
+        7.0
+    } else {
+        4.5
+    };
+    let mut percent = 30_u16;
+    loop {
+        let mix =
+            |a: u8, b: u8| ((u16::from(a) * percent + u16::from(b) * (100 - percent)) / 100) as u8;
+        let ink = Color::rgb(
+            mix(hue.r, t.text.r),
+            mix(hue.g, t.text.g),
+            mix(hue.b, t.text.b),
+        );
+        if percent == 0 || contrast_ratio(ink, disc) >= need {
+            return ink;
+        }
+        percent -= 10;
+    }
+}
+
+/// The ink of a title or label on the selection fill and on the selected settings tab: the
+/// accent where it reads on both at 4.5:1 in a light window, else the text color. A dark
+/// window asks 7:1: there the pale accent on a mid fill read faint, at 4.55:1 on the tab of
+/// the high contrast layout.
+#[must_use]
+pub fn on_selection(t: &Theme) -> Color {
+    use schnellui::widgets::contrast_ratio;
+    let floor = if is_dark(t) { 7.0 } else { 4.5 };
+    if contrast_ratio(t.accent, t.selection) >= floor
+        && contrast_ratio(t.accent, selected_nav_fill(t)) >= floor
+    {
+        t.accent
+    } else {
+        t.text
+    }
+}
+
+/// `hue` mixed with the text color in steps of a tenth until it reads at 5.5:1 on `ground`:
+/// a status color such as the green of "In a call" on the selection fill, where the hue alone
+/// is about 3:1. 5.5 and not 4.5: the line is small text, and the other greens of the app
+/// read at 5.5:1 or more.
+#[must_use]
+pub fn readable_on(t: &Theme, hue: Color, ground: Color) -> Color {
+    use schnellui::widgets::contrast_ratio;
+    let mut percent = 100_u16;
+    loop {
+        let mix =
+            |a: u8, b: u8| ((u16::from(a) * percent + u16::from(b) * (100 - percent)) / 100) as u8;
+        let ink = Color::rgb(
+            mix(hue.r, t.text.r),
+            mix(hue.g, t.text.g),
+            mix(hue.b, t.text.b),
+        );
+        if percent == 0 || contrast_ratio(ink, ground) >= 5.5 {
+            return ink;
+        }
+        percent -= 10;
+    }
+}
+
+/// The color of the name of `seed` (a user id) over a message: always the same hue for the
+/// same person, so the eye finds who wrote what. The hue is mixed with the text color in
+/// steps until it reaches `SENDER_FLOOR` on the page, on the surface and on a tinted row, so it
+/// reads in every layout.
+#[must_use]
+pub fn sender_ink(t: &Theme, seed: &str) -> Color {
+    use schnellui::widgets::contrast_ratio;
+    // The hue of the person's avatar, so the name and the disc beside it go together.
+    let hue = person_hue(t, seed);
+    let mut percent = 100_u16;
+    loop {
+        let mix =
+            |a: u8, b: u8| ((u16::from(a) * percent + u16::from(b) * (100 - percent)) / 100) as u8;
+        let ink = Color::rgb(
+            mix(hue.r, t.text.r),
+            mix(hue.g, t.text.g),
+            mix(hue.b, t.text.b),
+        );
+        // The row whose actions show has a tint under the name, and the row the composer
+        // answers a stronger one. The name reads on both.
+        let tinted = laid_over(target_tint(t), t.page);
+        if percent == 0
+            || (contrast_ratio(ink, t.page) >= SENDER_FLOOR
+                && contrast_ratio(ink, t.surface) >= SENDER_FLOOR
+                && contrast_ratio(ink, tinted) >= SENDER_FLOOR)
+        {
+            return ink;
+        }
+        percent -= 10;
+    }
+}
+
+/// The least contrast a sender's name has on the page, a card and a tinted row. A little over
+/// the 4.5 to 1 of body text: a bold name in a hue reads paler than grey ink of the same ratio.
+const SENDER_FLOOR: f32 = 5.0;
+
+/// The height of the Invite dialog's list of people: whole rows of a field's height.
+#[must_use]
+pub fn invite_list() -> f32 {
+    (size::dialog_list() / size::field()).floor() * size::field()
+}
+
+/// The height of the Invite dialog's search: the field, the gap and the list. The preview of
+/// the picked person takes at least this much, so the buttons stay put between the steps.
+#[must_use]
+pub fn invite_picker() -> f32 {
+    size::field() + space::m() + invite_list()
+}
+
+/// The ground of the pinned strip over the timeline: the muted ground a file card has, so
+/// the pins read as a block of their own and not as the first messages under them.
+#[must_use]
+pub fn pinned_ground(t: &Theme) -> Color {
+    t.surface_muted
+}
+
+/// The faint fill behind the message whose actions show: the accent, thin enough that a
+/// quote or a file card on that row still stands apart from it, and plain on the page of a
+/// light window as well as a dark one.
+#[must_use]
+pub fn row_tint(t: &Theme) -> Color {
+    let alpha = if is_dark(t) {
+        ROW_TINT_ALPHA_DARK
+    } else {
+        ROW_TINT_ALPHA
+    };
+    Color::rgba(t.accent.r, t.accent.g, t.accent.b, alpha)
+}
+
+/// The fill behind the message the composer replies to or edits: the row tint one and three
+/// quarter times as strong, so with the pointer on another row the two do not look alike, and
+/// still weaker than the open room's row in the list. The accent rule at its left edge says
+/// the rest.
+#[must_use]
+pub fn target_tint(t: &Theme) -> Color {
+    let tint = row_tint(t);
+    Color::rgba(
+        tint.r,
+        tint.g,
+        tint.b,
+        (u16::from(tint.a) * 7 / 4).min(255) as u8,
+    )
+}
+
+/// How much of the accent the fill behind a message with its actions has on a light page:
+/// as much as a list row under the pointer, 1.2:1 from the page.
+const ROW_TINT_ALPHA: u8 = HOVER_TINT;
+/// The same on a dark page.
+const ROW_TINT_ALPHA_DARK: u8 = 0x26;
+
+/// A dot nobody sees: it keeps a presence dot's room in a row without presence, so the avatars
+/// of rows with and without a dot start at one x.
+#[must_use]
+pub fn no_presence_dot() -> Color {
+    Color::TRANSPARENT
+}
+
+/// The dot of a presence state: green online, amber away, the muted text color offline. The
+/// words always go with it, so the color only repeats them.
+#[must_use]
+pub fn presence_dot(t: &Theme, kind: gacast_core::PresenceKind) -> Color {
+    match kind {
+        gacast_core::PresenceKind::Online => t.positive,
+        gacast_core::PresenceKind::Unavailable => {
+            if is_dark(t) {
+                AWAY_DARK
+            } else {
+                AWAY_LIGHT
+            }
+        }
+        gacast_core::PresenceKind::Offline => t.text_muted,
+    }
+}
+
+/// The shape of a presence dot, so it does not tell the states apart by color alone: online
+/// is a full disc, away a disc with a ring round its core, offline a hollow ring.
+#[must_use]
+pub fn presence_shape(kind: gacast_core::PresenceKind) -> schnellui::widgets::DotShape {
+    use schnellui::widgets::DotShape;
+    match kind {
+        gacast_core::PresenceKind::Online => DotShape::Filled,
+        gacast_core::PresenceKind::Unavailable => DotShape::Ringed,
+        gacast_core::PresenceKind::Offline => DotShape::Hollow,
+    }
+}
+
+/// Amber for away on a dark page.
+const AWAY_DARK: Color = Color::rgb(0xF2, 0xB1, 0x3B);
+/// Amber for away on a light page, dark enough to stand on white (3:1).
+const AWAY_LIGHT: Color = Color::rgb(0xB8, 0x6E, 0x00);
+
+/// Flex weight of a part that takes all leftover space.
+pub const GROW: f32 = 1.0;
+/// A flex child's share of the overflow it gives up.
+pub const SHRINK: f32 = 1.0;
+/// The share of a part that keeps its size when the column overflows: none.
+pub const KEEP: f32 = 0.0;
+
+macro_rules! tokens {
+    (
+        $(#[$sdoc:meta])* spaces $Spaces:ident / $space:ident { $($(#[$sd:meta])* $sf:ident = $sv:expr;)* }
+        $(#[$tdoc:meta])* texts $Texts:ident / $text:ident { $($(#[$td:meta])* $tf:ident = $tv:expr;)* }
+        $(#[$zdoc:meta])* sizes $Sizes:ident / $size:ident { $($(#[$zd:meta])* $zf:ident = $zv:expr;)* }
+    ) => {
+        $(#[$sdoc])*
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        pub struct $Spaces { $(pub $sf: f32,)* }
+        impl $Spaces {
+            pub const BASE: $Spaces = $Spaces { $($sf: $sv,)* };
+            /// The name of every field, in order.
+            pub const NAMES: &'static [&'static str] = &[$(stringify!($sf),)*];
+            /// The field called `name`.
+            #[must_use]
+            pub fn get(&self, name: &str) -> Option<f32> {
+                $(if name == stringify!($sf) { return Some(self.$sf); })*
+                None
+            }
+            /// Sets the field called `name`. False when there is none.
+            pub fn set(&mut self, name: &str, value: f32) -> bool {
+                $(if name == stringify!($sf) { self.$sf = value; return true; })*
+                false
+            }
+        }
+        $(#[$sdoc])*
+        pub mod $space {
+            $($(#[$sd])* #[must_use] pub fn $sf() -> f32 { super::current(|l| l.space.$sf) })*
+        }
+        $(#[$tdoc])*
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        pub struct $Texts { $(pub $tf: f32,)* }
+        impl $Texts {
+            pub const BASE: $Texts = $Texts { $($tf: $tv,)* };
+            /// The name of every field, in order.
+            pub const NAMES: &'static [&'static str] = &[$(stringify!($tf),)*];
+            /// The field called `name`.
+            #[must_use]
+            pub fn get(&self, name: &str) -> Option<f32> {
+                $(if name == stringify!($tf) { return Some(self.$tf); })*
+                None
+            }
+            /// Sets the field called `name`. False when there is none.
+            pub fn set(&mut self, name: &str, value: f32) -> bool {
+                $(if name == stringify!($tf) { self.$tf = value; return true; })*
+                false
+            }
+        }
+        $(#[$tdoc])*
+        pub mod $text {
+            $($(#[$td])* #[must_use] pub fn $tf() -> f32 { super::current(|l| l.text.$tf) })*
+        }
+        $(#[$zdoc])*
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        pub struct $Sizes { $(pub $zf: f32,)* }
+        impl $Sizes {
+            pub const BASE: $Sizes = $Sizes { $($zf: $zv,)* };
+            /// The name of every field, in order.
+            pub const NAMES: &'static [&'static str] = &[$(stringify!($zf),)*];
+            /// The field called `name`.
+            #[must_use]
+            pub fn get(&self, name: &str) -> Option<f32> {
+                $(if name == stringify!($zf) { return Some(self.$zf); })*
+                None
+            }
+            /// Sets the field called `name`. False when there is none.
+            pub fn set(&mut self, name: &str, value: f32) -> bool {
+                $(if name == stringify!($zf) { self.$zf = value; return true; })*
+                false
+            }
+        }
+        $(#[$zdoc])*
+        pub mod $size {
+            $($(#[$zd])* #[must_use] pub fn $zf() -> f32 { super::current(|l| l.size.$zf) })*
+
+            // The sizes that are not a layout's to change.
+            /// Thickness of the ring around a participant's avatar in a call.
+            pub const RING_WIDTH: f32 = 2.0;
+            /// Thickness of a bar of the microphone meter.
+            pub const METER_HEIGHT: f32 = 10.0;
+            /// The edge of a drawn check box: the toolkit checkbox's own, so a list of rooms
+            /// to grant and the sign-up page's box are one size.
+            pub const CHECK_EDGE: f32 = 18.0;
+            /// The corners of a call tile: square. A camera picture is drawn edge to edge
+            /// and cannot be rounded, so a tile with no picture is square as well, and the
+            /// strip has one shape.
+            pub const TILE_RADIUS: f32 = 0.0;
+            /// How far a slider's track starts in from its box: half its thumb. A meter in a
+            /// slider's column stands in by as much, so the two tracks share their ends.
+            pub const SLIDER_TRACK_INSET: f32 = 8.0;
+            /// Width of the mark on the meter where the voice gate opens.
+            pub const METER_MARK: f32 = 3.0;
+            /// Width of a color's hex field in the layout editor.
+            pub const HEX_WIDTH: f32 = 184.0;
+            /// Width of the name of a color in the layout editor, before its hex field: most
+            /// names fit on one line, a long one wraps.
+            pub const COLOR_NAME: f32 = 144.0;
+            /// Width of the layout name field.
+            pub const NAME_WIDTH: f32 = 320.0;
+            /// Width of the name of a token beside its slider or field.
+            pub const TOKEN_LABEL: f32 = 150.0;
+            /// Width of the value shown beside a slider.
+            pub const TOKEN_VALUE: f32 = 56.0;
+            /// A slider's step for sizes in pixels.
+            pub const STEP_PX: f32 = 1.0;
+            /// A slider's step for factors.
+            pub const STEP_FINE: f32 = 0.05;
+            /// Rooms the layout editor's preview lists.
+            pub const PREVIEW_ROOMS: usize = 3;
+            /// Groups of four characters a line of the recovery key shows.
+            pub const KEY_GROUPS_PER_LINE: usize = 4;
+            /// Columns of colors in the layout editor where the page is wide.
+            pub const COLOR_COLUMNS: usize = 2;
+            /// Round icons the layout editor's preview draws on the rail.
+            pub const PREVIEW_DISCS: usize = 3;
+            /// Round icons a setup preview draws on its rail: with three the rail set the
+            /// card's height, and the Size group did not fit a window 700 pixels high.
+            pub const SETUP_PREVIEW_DISCS: usize = 2;
+            /// Messages the layout editor's preview shows.
+            pub const PREVIEW_MESSAGES: usize = 1;
+            /// Edge of a preset color button.
+            pub const PRESET: f32 = 28.0;
+            /// Corner radius of a card, a banner and a tile.
+            pub const CARD_RADIUS: f32 = 10.0;
+            /// Corner radius of a list row's selection and of a small chip.
+            pub const ROW_RADIUS: f32 = 6.0;
+            /// Width of the name column of a name and value line, wide enough for the German
+            /// names.
+            pub const FACT_NAME: f32 = 150.0;
+            /// Width of the ring in the rail's color around an unread pill, so the pill stays
+            /// apart from a selected entry that has the pill's own color.
+            pub const BADGE_RING: f32 = 2.0;
+            /// Edge of a read receipt's avatar under a message.
+            pub const RECEIPT_AVATAR: f32 = 20.0;
+            /// How many read receipt avatars show under a message before "+n".
+            pub const RECEIPTS_SHOWN: usize = 5;
+            /// Edge of the avatar at the top of a person's panel.
+            pub const PERSON_AVATAR: f32 = 72.0;
+            /// Edge of one picture of the verification emoji: large enough to tell seven
+            /// pictures apart at a glance.
+            pub const SAS_EMOJI: f32 = 44.0;
+            /// Size of the emoji inside that box.
+            pub const SAS_FACE: f32 = 36.0;
+            /// Edge of the large check that says a verification is done.
+            pub const VERIFY_DONE: f32 = 56.0;
+            /// Width one more letter adds to the pill of a reaction that is letters, not an emoji.
+            pub const REACTION_LETTER: f32 = 7.0;
+            /// Cells in one row of the emoji picker.
+            pub const EMOJI_COLUMNS: usize = 8;
+            /// Rows of the emoji picker that show at once.
+            pub const EMOJI_ROWS: usize = 6;
+            /// Edge of one cell of the emoji picker.
+            pub const EMOJI_PICK: f32 = 32.0;
+            /// Size of the emoji inside such a cell.
+            pub const EMOJI_FACE: f32 = 24.0;
+            /// Size of an emoji in the quick reactions over a message: smaller than in the
+            /// picker, so each sits in its cell with air around it and reads as its own button.
+            pub const QUICK_FACE: f32 = 20.0;
+            /// The most emoji the picker remembers as recently used: one row.
+            pub const EMOJI_RECENT: usize = EMOJI_COLUMNS;
+            /// Height of a line of text over its size.
+            pub const LINE: f32 = 1.4;
+            /// The most text rows the composer shows before it scrolls.
+            pub const COMPOSER_MAX_ROWS: f32 = 6.0;
+            /// Edge of a small icon button beside a message: its actions and its reactions.
+            /// Short enough that the bar on a group's first row ends above the first line
+            /// of its words.
+            pub const MESSAGE_ACTION: f32 = 28.0;
+            /// Height of a small button inside a row or a line: Retry, Dismiss, the answers
+            /// to an invite.
+            pub const SMALL: f32 = 28.0;
+            /// Width of a reaction pill: the picture and a count of up to three digits.
+            pub const REACTION: f32 = 52.0;
+            /// Width of the rule in front of the quote of an answered message.
+            pub const QUOTE_RULE: f32 = 3.0;
+            /// Thickness of the rule down the left edge of a docked side panel.
+            pub const RULE: f32 = 1.0;
+            /// Thickness of the rules beside "New messages" in the timeline.
+            pub const UNREAD_RULE: f32 = 2.0;
+            /// The most a picture in a message takes across.
+            pub const IMAGE_MAX_W: f32 = 360.0;
+            /// The most a picture in a message takes down.
+            pub const IMAGE_MAX_H: f32 = 280.0;
+            /// The most the picture of a link preview takes across.
+            pub const PREVIEW_IMAGE_MAX_W: f32 = 320.0;
+            /// The most the picture of a link preview takes down.
+            pub const PREVIEW_IMAGE_MAX_H: f32 = 160.0;
+            /// Edge of the place of a picture whose sender gave no size.
+            pub const IMAGE_UNKNOWN: f32 = 160.0;
+            /// Width and height of the place of a video whose sender gave no size: 16 by 9.
+            pub const VIDEO_UNKNOWN_W: f32 = 320.0;
+            pub const VIDEO_UNKNOWN_H: f32 = 180.0;
+            /// Edge of the round Play button over a video's picture.
+            pub const VIDEO_PLAY: f32 = 48.0;
+            /// The most a sticker takes across and down: smaller than a picture.
+            pub const STICKER_MAX: f32 = 200.0;
+            /// A picture is never drawn larger than its own pixels.
+            pub const IMAGE_SCALE_MAX: f32 = 1.0;
+            /// Width of the card of a file in a message.
+            pub const FILE_CARD: f32 = 340.0;
+            /// Width of the seek bar of an audio clip, and of a voice message's waveform.
+            pub const AUDIO_SEEK_W: f32 = 220.0;
+            /// Height of the seek bar of an audio clip: the tallest bar of a waveform.
+            pub const AUDIO_SEEK_H: f32 = 28.0;
+            /// Bars a voice message's waveform is drawn with.
+            pub const AUDIO_BARS: usize = 40;
+            /// Width of one bar of a waveform.
+            pub const AUDIO_BAR_W: f32 = 3.0;
+            /// Height of the bar of a silent stretch, so it still shows.
+            pub const AUDIO_BAR_MIN: f32 = 3.0;
+            /// Corner radius of a waveform bar.
+            pub const AUDIO_BAR_RADIUS: f32 = 1.5;
+            /// Height of a waveform bar whose stretch is `share` of the loudest.
+            #[must_use] pub fn audio_bar_h(share: f32) -> f32 { AUDIO_BAR_MIN + share.clamp(0.0, 1.0) * (AUDIO_SEEK_H - AUDIO_BAR_MIN) }
+            /// Gap between two bars of a waveform: the bars fill the seek bar's width.
+            #[must_use] pub fn audio_bar_gap() -> f32 { (AUDIO_SEEK_W - AUDIO_BARS as f32 * AUDIO_BAR_W) / (AUDIO_BARS - 1) as f32 }
+            /// Width of the pill of a reaction whose key has `letters` letters: the pill of
+            /// one emoji, and room for every letter past the first two.
+            #[must_use] pub fn reaction_w(letters: usize) -> f32 { REACTION + letters.saturating_sub(2) as f32 * REACTION_LETTER }
+            /// Padding that centers a small glyph in a message's icon button.
+            #[must_use] pub fn message_action_inset() -> f32 { (MESSAGE_ACTION - glyph_small()) / 2.0 }
+            /// Messages of one sender this many milliseconds apart or less share one heading.
+            pub const GROUP_WINDOW_MS: u64 = 300_000;
+            /// Height of the composer's Send button and of the room header's buttons.
+            pub const ACTION: f32 = 36.0;
+            /// Corner radius of a drawn checkbox, as the toolkit rounds its own.
+            pub const CHECK_RADIUS: f32 = 3.0;
+            /// Rows the empty composer reserves.
+            pub const COMPOSER_ROWS: u32 = 1;
+            /// The toolkit's padding above and below the text of a text area.
+            pub const AREA_PAD: f32 = 12.0;
+            /// Rows the recovery key field reserves.
+            pub const KEY_ROWS: u32 = 2;
+            /// Emoji in one row of the verification grid.
+            pub const EMOJI_PER_ROW: usize = 4;
+            /// Roundness multiplier that turns a button into a circle.
+            pub const ROUND: f32 = 64.0;
+            /// Size of the avatar bitmap the adapter decodes (matches gacast-matrix).
+            pub const AVATAR_PX: f32 = 64.0;
+            /// Letters of a device name a dropdown shows before it cuts the name short.
+            pub const DEVICE_NAME: usize = 32;
+            /// The longest label, in characters, that fits under an icon of the narrow settings
+            /// list at its natural width. A longer one ends in an ellipsis.
+            pub const NAV_LABEL: usize = 10;
+            /// Room the page keeps free at its right edge for the scrollbar, which paints over content.
+            pub const SCROLLBAR: f32 = 16.0;
+            /// Width of the strip a list with a steady gutter keeps free at its right edge for its
+            /// scrollbar: the toolkit's. What stands beside such a list ends this far from the
+            /// pane's edge too, so the rows and their neighbours share one right edge.
+            pub const GUTTER: f32 = 12.0;
+            /// The small gaps across the rail and the room list of the layout preview: the
+            /// rail's padding at each side, the gap between the two, the list's padding at
+            /// each side.
+            pub const PREVIEW_INSETS: f32 = 5.0;
+            /// The most the floating actions of a message reach into its row: they sit in the gap
+            /// above it and on the end of the row before.
+            pub const ACTIONS_INTO_ROW: f32 = 4.0;
+            /// How far over the top of its fill the floating actions of the first row of a
+            /// group start, so they and their shadow end above the row's first line of words.
+            pub const ACTIONS_OVER_FILL: f32 = 2.0;
+            /// Room between the top of a message row's hover fill and the sender's name.
+            pub const ROW_TOP: f32 = 6.0;
+            /// Room between a message row's hover fill and its words below them, and above
+            /// the words of a message that continues its sender's group.
+            pub const ROW_EDGE: f32 = 3.0;
+            /// The most letters of the path of a saved file a message shows: a longer one
+            /// loses its middle.
+            pub const SAVED_PATH: usize = 40;
+            /// Window width from which the chat sits beside the call it belongs to: the call
+            /// keeps about as much width as the chat beside it.
+            pub const CALL_WIDE: f32 = 1360.0;
+            /// Camera tiles in one row of the video grid.
+            pub const TILES_PER_ROW: usize = 3;
+            /// Such tiles in one row.
+            pub const THUMBS_PER_ROW: usize = 5;
+            /// Window width under which the settings tab list shows icons only, and an open docked
+            /// panel takes the room's place as well as the list's: `SIDEBAR + MAIN_BESIDE_DOCK + DOCK`.
+            pub const NARROW: f32 = 720.0;
+            /// The widest window that still counts as narrow.
+            pub const NARROW_MAX: f32 = 719.99;
+            /// A viewport width no window has: a view limited to it takes no room and no gap.
+            pub const NO_WINDOW: f32 = -1.0;
+            /// The least width of a layout card in the setup wizard. Three share a row of the
+            /// wizard's column, two in a narrow window, and they stack under that.
+            pub const SETUP_CARD: f32 = 200.0;
+            /// Width of a thin outline.
+            pub const HAIRLINE: f32 = 1.0;
+            /// The most layout cards of the setup wizard in one row. Empty cells fill a group's
+            /// count up to a multiple of this, so the cards of its last row are as wide as the others.
+            pub const SETUP_ROWS_OF: usize = 3;
+            /// Edge of a radio mark (schnellui draws it 18 logical pixels wide).
+            pub const RADIO: f32 = 18.0;
+            /// Rows the Topic field reserves.
+            pub const TOPIC_ROWS: u32 = 2;
+            /// Smallest passphrase the create dialog accepts.
+            pub const MIN_PASSPHRASE: usize = 8;
+
+            /// Height of the composer's Send button: as tall as the empty composer.
+            #[must_use] pub fn composer_send() -> f32 { field() - super::space::xs() + super::space::s() }
+            /// Height of a status line: one line of body text, rounded up to a whole pixel,
+            /// so a line with a spinner and one with an error mark are as tall.
+            #[must_use] pub fn status_line() -> f32 { (super::text::body() * LINE).ceil() }
+            /// Least room between a button's label and each of its sides.
+            #[must_use] pub fn button_pad() -> f32 { super::space::m() + super::space::xs() / 2.0 }
+            /// Height of the unread pill on the rail, without its ring.
+            #[must_use] pub fn rail_badge() -> f32 { glyph_small() + BADGE_RING }
+            /// Edge of the icon over a small label in the narrow settings list: between the
+            /// rail's icon and the small one.
+            /// Height of the pill in the rail's strip beside a space with unread messages: a
+            /// short piece of the selected entry's bar.
+            #[must_use] pub fn unread_pill() -> f32 { super::space::s() + super::space::xs() }
+            #[must_use] pub fn glyph_nav() -> f32 { (glyph() + glyph_small()) / 2.0 }
+            /// Width of the grid of the emoji picker, with room for its scrollbar. No gap
+            /// before the bar: with one the cells stood off-centre under the search field.
+            #[must_use] pub fn emoji_grid_w() -> f32 { EMOJI_COLUMNS as f32 * EMOJI_PICK + SCROLLBAR }
+            /// Height of the grid of the emoji picker when it has `rows` rows: as tall as they
+            /// are, up to `EMOJI_ROWS` of them. More rows scroll.
+            #[must_use] pub fn emoji_grid_h(rows: usize) -> f32 { rows.min(EMOJI_ROWS) as f32 * EMOJI_PICK }
+            /// Pane width under which the composer folds Attach, Location and Poll into one menu.
+            #[must_use] pub fn composer_fold() -> f32 { 560.0 }
+            /// Below this width of the room's pane, Search, Threads and Settings fold into
+            /// the room's menu, so the room's name keeps room to be read.
+            #[must_use] pub fn header_fold() -> f32 { 420.0 }
+            /// The tallest the composer's text gets before it scrolls.
+            #[must_use] pub fn composer_max() -> f32 { COMPOSER_MAX_ROWS * super::text::body() * LINE }
+            /// How far the composer's buttons stand off the bottom of the field, so they sit
+            /// on the middle of the first line of text: the text area is taller than they are.
+            #[must_use] pub fn composer_lift() -> f32 {
+                ((super::text::body() * LINE + 2.0 * AREA_PAD - ACTION) / 2.0).max(0.0)
+            }
+            /// How far an error line's mark stands below the line's top, so it sits on the
+            /// middle of the first line of words.
+            #[must_use] pub fn error_mark_drop() -> f32 {
+                ((super::text::body() * LINE - glyph_small()) / 2.0).max(0.0)
+            }
+            /// Padding that centers a glyph inside a rail icon.
+            #[must_use] pub fn glyph_inset() -> f32 { (icon() - glyph()) / 2.0 }
+            /// Corner radius that turns a rail icon into a circle.
+            #[must_use] pub fn icon_radius() -> f32 { icon() / 2.0 }
+            /// Window width under which the rail, the room list, a pane of `main_comfortable` and an
+            /// open side panel no longer fit side by side. Under it the panel lies over the right
+            /// side of a pane that shows a room or a page, and the list stays.
+            #[must_use] pub fn dock_beside() -> f32 { sidebar() + room_list() + main_comfortable() + dock() }
+            /// Window width under which the rail, the room list, a pane of `main_beside_dock` and an
+            /// open docked panel no longer fit side by side. A pane that shows no room gives its
+            /// place to the panel under this.
+            #[must_use] pub fn pane_fits() -> f32 { sidebar() + room_list() + main_beside_dock() + dock() }
+            /// Window width under which the room list no longer fits beside a docked panel of
+            /// `dock_narrow_min`.
+            #[must_use] pub fn list_alone() -> f32 { sidebar() + room_list() + dock_narrow_min() }
+            /// Window width under which the call card's encryption line leaves its title row
+            /// for a line of its own: the room's pane is then narrower than the composer's
+            /// fold, and the title, count, mark and fold button no longer fit on one line.
+            #[must_use] pub fn call_mark_inline() -> f32 { sidebar() + room_list() + composer_fold() }
+            /// The widest window that puts the call card's encryption line on its own line.
+            #[must_use] pub fn call_mark_alone() -> f32 { call_mark_inline() - 0.01 }
+            /// Padding that centers a glyph inside a call bar control.
+            #[must_use] pub fn call_glyph_inset() -> f32 { (call_button() - glyph()) / 2.0 }
+            /// Width of the call bar's Leave control: a pill a step wider than the round
+            /// controls, so ending the call never reads as one more toggle.
+            #[must_use] pub fn call_leave() -> f32 { call_button() + super::space::s() }
+            /// The most room above the sign-in and lock card. The card's top stays put from
+            /// step to step and only its bottom grows, unless the window is too short for that.
+            #[must_use] pub fn auth_top() -> f32 { 4.0 * super::space::l() }
+            /// Height of the bar at the top of the room pane: the room's name and its actions.
+            #[must_use] pub fn header() -> f32 { ACTION + super::space::m() }
+            /// Height of the bar at the top of the room list, so the rule under it lines up
+            /// with the rule under the room pane's bar. The list's padding and gap are
+            /// smaller than the pane's, and the bar makes up for both.
+            #[must_use] pub fn list_header() -> f32 {
+                // The pane has its padding and its bar's gap of `m` over the rule; the list has
+                // its padding and its own gap of `s`.
+                header() + super::space::l() + super::space::m() - 2.0 * super::space::s()
+            }
+            /// Padding that centers a glyph in a header's icon button.
+            #[must_use] pub fn action_inset() -> f32 { (ACTION - glyph()) / 2.0 }
+            /// The least width of a device dropdown: a device card less its padding.
+            #[must_use] pub fn device_pick() -> f32 { device_card() - 2.0 * super::space::l() }
+        }
+    };
+}
+
+tokens! {
+    /// Spacing scale in logical pixels.
+    spaces Spaces / space {
+        none = 0.0;
+        xs = 4.0;
+        s = 8.0;
+        m = 12.0;
+        l = 16.0;
+        xl = 24.0;
+        xxl = 32.0;
+    }
+    /// Type sizes in logical pixels.
+    texts Texts / text {
+        /// The small text: times, previews, marks, captions. One step under the body, and
+        /// never under 12 in the default layout.
+        caption = 13.0;
+        body = 14.0;
+        /// Label of a button, a field and a drop-down.
+        control = 14.0;
+        lead = 16.0;
+        title = 22.0;
+        display = 30.0;
+    }
+    /// Fixed sizes of the window's parts.
+    sizes Sizes / size {
+        /// Width of the sidebar rail.
+        sidebar = 64.0;
+        /// Edge of a round sidebar icon.
+        icon = 44.0;
+        /// Text size inside a sidebar icon.
+        icon_text = 15.0;
+        /// Edge of a Material icon in the rail and the account menu.
+        glyph = 24.0;
+        /// Edge of the small icon in a trust marker.
+        glyph_small = 16.0;
+        /// Padding inside the unread badge.
+        badge_pad = 3.0;
+        /// Width of the room list column.
+        room_list = 264.0;
+        /// Edge of the round mark in front of a room or a person in a list row.
+        row_mark = 32.0;
+        /// Edge of the round mark of a mention suggestion: a short row.
+        mention_mark = 24.0;
+        /// Edge of the sender's avatar in the timeline.
+        message_avatar = 36.0;
+        /// Edge of a person's avatar in the member list.
+        member_avatar = 32.0;
+        /// Height of a room list row: the round mark and air above and under it.
+        row = 44.0;
+        /// Edge of a sign-in QR code on screen, quiet zone included.
+        qr = 264.0;
+        /// Width of the login card and of other centered forms.
+        form = 380.0;
+        /// Width of a dialog.
+        dialog = 440.0;
+        /// Width of the docked side panel on the right of the window. Beside the room it always
+        /// has this much. Under `NARROW` it has the window to itself, next to the rail.
+        dock = 320.0;
+        /// The least width the docked panel keeps when it has the window to itself (the emoji grid
+        /// and the buttons need about this much).
+        dock_narrow_min = 300.0;
+        /// The least width the main pane keeps in any window.
+        main_min = 160.0;
+        /// The least width the main pane has beside a docked panel: enough for a message line and
+        /// the room's header buttons. A window with less gives the pane's or the list's place to
+        /// the panel.
+        main_beside_dock = 320.0;
+        /// The width a room keeps beside a docked panel while the room list still shows. A
+        /// window with less hides the list, so the messages are not squeezed into a strip.
+        main_comfortable = 400.0;
+        /// Width of one emoji cell in the verification panel.
+        emoji_cell = 56.0;
+        /// Width of the wide content column (explore, profile).
+        content = 640.0;
+        /// Estimated height of a virtual list row before it is measured.
+        row_estimate = 56.0;
+        /// Height of a control: a one-line text input, a button, a dropdown. One value, so
+        /// the controls of one row line up.
+        field = 36.0;
+        /// Width of the folder field in Profile, Extensions.
+        ext_path = 360.0;
+        /// Height of the room list in the room picker.
+        picker_list = 330.0;
+        /// Height of a scrolling list in a dialog with more under it (Forward, Invite, a
+        /// space's rooms, a poll's answers, power levels, edit history), so the dialog keeps
+        /// its buttons inside the window in every layout.
+        dialog_list = 240.0;
+        /// Height of the create-poll form's scroll: the question, three answers and the
+        /// results choice at once.
+        dialog_list_tall = 400.0;
+        /// Outer size of a participant's avatar ring in a call.
+        ring = 40.0;
+        /// Edge of a round control in the call bar.
+        call_button = 40.0;
+        /// Outer size of the avatar ring on a call tile without a picture.
+        tile_ring = 64.0;
+        /// Edge of the round mark in front of an account on the home page.
+        account_mark = 36.0;
+        /// Width of the participant rows in a call.
+        participant = 480.0;
+        /// The least width of a device card. Two of them share a row once the page has room for
+        /// both, and stack under that.
+        device_card = 320.0;
+        /// Width of the chat column beside a call: wide enough that the chat reads as half of
+        /// the room, not a strip beside the call.
+        chat_side = 480.0;
+        /// The largest avatar ring on a call tile.
+        tile_ring_max = 128.0;
+        /// Width of the Call server field.
+        call_server = 360.0;
+        /// Width of a camera tile in the call's video grid.
+        tile_w = 224.0;
+        /// Height of a camera tile, about 16 to 9.
+        tile_h = 126.0;
+        /// Width of a screen share's tile, the large one.
+        screen_w = 400.0;
+        /// Height of a screen share's tile, 16 to 9.
+        screen_h = 225.0;
+        /// Width of a camera tile while someone shares a screen: the screen gets the room.
+        thumb_w = 120.0;
+        /// Height of such a tile, about 16 to 9.
+        thumb_h = 68.0;
+        /// Width of the camera preview in Profile.
+        preview_w = 320.0;
+        /// Height of the camera preview in Profile, 16 to 9.
+        preview_h = 180.0;
+        /// Width of a scanner's camera view.
+        scan_w = 320.0;
+        /// Height of a scanner's camera view.
+        scan_h = 240.0;
+        /// Width of the settings tab list with icons and labels.
+        settings_tabs = 200.0;
+        /// Height of one settings tab.
+        tab = 44.0;
+        /// Width of the settings tab list when it shows icons only.
+        settings_tabs_narrow = 76.0;
+        /// Height of one row of a radio list.
+        radio_row = 28.0;
+        /// Edge of one square of a layout's swatch in the Appearance card.
+        swatch = 16.0;
+        /// Height of the part of the New room dialog that scrolls.
+        room_form = 400.0;
+        /// Width of the address field of a public room, between the # and the server.
+        room_address = 200.0;
+    }
+}
+
+/// Shape tokens shared by both palettes.
+pub(crate) const SHAPE: Shape = Shape {
+    roundness: 2.0,
+    density: 1.0,
+    frame: 0.0,
+    shadow: 0.0,
+};
+
+/// How much accent a row, tab or radio under the pointer gets on a light ground, of 255. Less
+/// than the selection's fill has, and thin enough that an icon and label laid under a tab
+/// show through. On white it steps 1.2:1 from the ground. At 1.3:1 it sat too close to the
+/// selection, which steps 1.49:1 from the page, and reviewers read the two as one state.
+const HOVER_TINT: u8 = 0x1C;
+/// The same on a dark ground, where a tint that thin does not show.
+const HOVER_TINT_DARK: u8 = 0x22;
+/// How much accent an outline, ghost or link button gets under the pointer, of 255.
+const TINT_HOVER: u8 = 0x24;
+/// The same on a dark ground, where that tint steps less than 1.25:1 and a Join button on a
+/// card showed no change.
+const TINT_HOVER_DARK: u8 = 0x30;
+/// The wash of a rail entry under the pointer: a sixth of the rail's light ink over the
+/// entry's dark disc. Neutral, not the accent: an accent wash of two fifths read stronger
+/// than the selected entry's bar and frame.
+const TINT_HOVER_RAIL: u8 = 0x2A;
+/// A pressed rail entry: a clear step past its hover.
+const TINT_PRESSED_RAIL: u8 = 0x48;
+/// The same while pressed.
+const TINT_PRESSED: u8 = 0x47;
+/// How much of the page's ink a filled button gets under the pointer, of 255. The fill
+/// changes its lightness by 8 points of 100 or more in a light and in a dark window.
+const FILLED_HOVER: u8 = 0x48;
+/// The same while pressed.
+const FILLED_PRESSED: u8 = 0x80;
+/// The same two on a dark ground. The accent there is pale already, with one channel full,
+/// so it takes more of the light ink to move as far.
+const FILLED_HOVER_DARK: u8 = 0x80;
+const FILLED_PRESSED_DARK: u8 = 0xB8;
+
+pub(crate) const fn interactions(accent: Color, text: Color, wash: Color) -> InteractionStates {
+    // Light text means a dark ground.
+    let tint = if text.r as u16 + text.g as u16 + text.b as u16 > 384 {
+        HOVER_TINT_DARK
+    } else {
+        HOVER_TINT
+    };
+    InteractionStates {
+        // A thin accent tint and no border. It is the selection's color at less strength, so
+        // a hovered row stays lighter than a selected one, and a selected row under the
+        // pointer only deepens a little. A border around a hovered row or tab reads as
+        // keyboard focus.
+        hover: InteractionStyle {
+            background: Some(Color::rgba(accent.r, accent.g, accent.b, tint)),
+            foreground: Some(text),
+            border: None,
+        },
+        focus: InteractionStyle::border(accent),
+        active: InteractionStyle::background(wash),
+    }
+}
+
+/// What an outline, ghost or link button does under the pointer and while pressed: a pale
+/// accent tint. Grey on such a button reads as disabled.
+pub(crate) const fn button_interactions(accent: Color, text: Color) -> InteractionStates {
+    // Light text means a dark ground.
+    let hover = if text.r as u16 + text.g as u16 + text.b as u16 > 384 {
+        TINT_HOVER_DARK
+    } else {
+        TINT_HOVER
+    };
+    InteractionStates {
+        hover: InteractionStyle {
+            background: Some(Color::rgba(accent.r, accent.g, accent.b, hover)),
+            foreground: None,
+            border: None,
+        },
+        focus: InteractionStyle::border(accent),
+        active: InteractionStyle::background(Color::rgba(
+            accent.r,
+            accent.g,
+            accent.b,
+            TINT_PRESSED,
+        )),
+    }
+}
+
+/// What a filled button does under the pointer and while pressed. The wash is the ink of the
+/// page, so it darkens the fill on a light page and lightens it on a dark one: an accent wash
+/// on an accent fill shows nothing.
+pub(crate) const fn filled_button_interactions(accent: Color, text: Color) -> InteractionStates {
+    // Light text means a dark ground.
+    let (hover, pressed) = if text.r as u16 + text.g as u16 + text.b as u16 > 384 {
+        (FILLED_HOVER_DARK, FILLED_PRESSED_DARK)
+    } else {
+        (FILLED_HOVER, FILLED_PRESSED)
+    };
+    InteractionStates {
+        hover: InteractionStyle {
+            background: Some(Color::rgba(text.r, text.g, text.b, hover)),
+            foreground: None,
+            border: None,
+        },
+        focus: InteractionStyle::border(accent),
+        active: InteractionStyle::background(Color::rgba(text.r, text.g, text.b, pressed)),
+    }
+}
+
+/// The per-control overrides every palette uses.
+pub(crate) const fn components(accent: Color, text: Color) -> ComponentInteractions {
+    ComponentInteractions {
+        button: Some(button_interactions(accent, text)),
+        filled_button: Some(filled_button_interactions(accent, text)),
+        ..ComponentInteractions::NONE
+    }
+}
+
+/// The light palette: blue-black ink on cool paper, white cards, the ultramarine accent.
+pub const fn light() -> Theme {
+    let text = Color::rgb(0x10, 0x15, 0x28);
+    // Deep enough that a selected row is plainly more than a row under the pointer, and
+    // pale enough that the muted text of a selected row keeps 4.5:1 on it.
+    let wash = Color::rgb(0xBC, 0xC9, 0xF8);
+    Theme {
+        text,
+        // 4.5:1 or more on the page, the cards, the muted surface and the selection.
+        text_muted: Color::rgb(0x4E, 0x55, 0x6E),
+        surface: Color::rgb(0xFF, 0xFF, 0xFF),
+        surface_muted: Color::rgb(0xEC, 0xEE, 0xF5),
+        separator: Color::rgb(0xDA, 0xDD, 0xE8),
+        // 3:1 or more on the cards, the page and the muted surface, so a field or an outline
+        // button on a raised part of a card still shows its edge.
+        outline: Color::rgb(0x7E, 0x85, 0x9E),
+        accent: ACCENT_LIGHT,
+        on_accent: Color::rgb(0xFF, 0xFF, 0xFF),
+        selection: wash,
+        interactions: interactions(ACCENT_LIGHT, text, wash),
+        component_interactions: components(ACCENT_LIGHT, text),
+        text_selection: Color::rgb(0xB9, 0xC4, 0xF5),
+        // Pale, so the muted label of a disabled filled button still reads on it.
+        disabled: Color::rgb(0xD6, 0xDA, 0xE6),
+        // 5.6:1 on the page: at 4.6:1 the small "Encrypted" under a room's name only just
+        // passed.
+        positive: Color::rgb(0x15, 0x70, 0x42),
+        attention: Color::rgb(0xB3, 0x26, 0x1E),
+        media: Color::rgb(0xC6, 0xCA, 0xD8),
+        page: Color::rgb(0xF3, 0xF4, 0xF9),
+        shape: SHAPE,
+    }
+}
+
+/// The dark palette: the same ink as the ground, the accent lightened.
+pub const fn dark() -> Theme {
+    let text = Color::rgb(0xE7, 0xE9, 0xF3);
+    let wash = Color::rgb(0x33, 0x40, 0x80);
+    Theme {
+        text,
+        text_muted: Color::rgb(0xAE, 0xB5, 0xCF),
+        // Four steps up from the rail's ink: the room list (see `list_surface`), the page,
+        // the cards, the raised parts of a card.
+        surface: Color::rgb(0x21, 0x28, 0x49),
+        surface_muted: Color::rgb(0x2B, 0x33, 0x59),
+        separator: Color::rgb(0x39, 0x41, 0x68),
+        // 3:1 or more on the page, the cards and the muted surface.
+        outline: Color::rgb(0x78, 0x80, 0xA6),
+        accent: ACCENT_DARK,
+        on_accent: Color::rgb(0x0B, 0x10, 0x30),
+        selection: wash,
+        interactions: interactions(ACCENT_DARK, text, wash),
+        component_interactions: components(ACCENT_DARK, text),
+        text_selection: Color::rgb(0x34, 0x41, 0x8A),
+        disabled: Color::rgb(0x45, 0x4B, 0x66),
+        positive: Color::rgb(0x3F, 0xB9, 0x6E),
+        // 5:1 on the cards, so a 13 px warning under a call tile reads.
+        attention: Color::rgb(0xF0, 0x76, 0x6F),
+        media: Color::rgb(0x3A, 0x40, 0x60),
+        page: Color::rgb(0x17, 0x1C, 0x36),
+        shape: SHAPE,
+    }
+}
+
+/// High contrast: white on black, every text pair at 7:1 or more (WCAG AAA), light on dark.
+pub const fn high_contrast() -> Theme {
+    let text = Color::rgb(0xFF, 0xFF, 0xFF);
+    let accent = Color::rgb(0xA9, 0xBA, 0xFF);
+    let wash = Color::rgb(0x1A, 0x24, 0x70);
+    Theme {
+        text,
+        // A step under white, so a placeholder does not read as typed text, and still 7:1 on
+        // the selection.
+        text_muted: Color::rgb(0xBC, 0xC1, 0xD0),
+        surface: Color::rgb(0x00, 0x00, 0x00),
+        surface_muted: Color::rgb(0x12, 0x14, 0x1E),
+        separator: Color::rgb(0x8E, 0x95, 0xB0),
+        outline: Color::rgb(0xB4, 0xBB, 0xD4),
+        accent,
+        on_accent: Color::rgb(0x00, 0x00, 0x00),
+        selection: wash,
+        interactions: interactions(accent, text, wash),
+        component_interactions: components(accent, text),
+        text_selection: Color::rgb(0x34, 0x48, 0xB8),
+        // Dark enough that the muted label of a button that is off reads on it at 5:1: in
+        // this layout a disabled label stays readable, and the dim fill says it is off.
+        disabled: Color::rgb(0x36, 0x3A, 0x4C),
+        positive: Color::rgb(0x62, 0xE6, 0x98),
+        attention: Color::rgb(0xFF, 0x90, 0x8A),
+        media: Color::rgb(0x2A, 0x2D, 0x3C),
+        page: Color::rgb(0x00, 0x00, 0x00),
+        shape: SHAPE,
+    }
+}
+
+/// Night: a dark, warm palette with little blue, and an accent dimmed to match.
+pub const fn night() -> Theme {
+    let text = Color::rgb(0xEA, 0xDD, 0xC6);
+    let accent = Color::rgb(0xCF, 0x9A, 0x58);
+    let wash = Color::rgb(0x4D, 0x3A, 0x20);
+    Theme {
+        text,
+        text_muted: Color::rgb(0xBC, 0xAE, 0x98),
+        surface: Color::rgb(0x26, 0x20, 0x1A),
+        surface_muted: Color::rgb(0x30, 0x29, 0x21),
+        // 2:1 on the cards and the page, so a card's edge shows on the dark ground.
+        separator: Color::rgb(0x5E, 0x52, 0x42),
+        outline: Color::rgb(0x7E, 0x72, 0x60),
+        accent,
+        on_accent: Color::rgb(0x1A, 0x11, 0x06),
+        selection: wash,
+        interactions: interactions(accent, text, wash),
+        component_interactions: components(accent, text),
+        text_selection: Color::rgb(0x58, 0x43, 0x22),
+        disabled: Color::rgb(0x4C, 0x44, 0x38),
+        positive: Color::rgb(0x84, 0xB4, 0x6C),
+        attention: Color::rgb(0xEE, 0x8A, 0x78),
+        media: Color::rgb(0x3A, 0x32, 0x28),
+        page: Color::rgb(0x1C, 0x17, 0x12),
+        shape: SHAPE,
+    }
+}
+
+/// The colors of the rail. The rail is the same ink strip in the light and the dark window: the
+/// one part of gacast that looks the same wherever it runs. A layout may change the strip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rail {
+    pub text: Color,
+    pub text_muted: Color,
+    /// The discs of the entries.
+    pub disc: Color,
+    /// The strip itself.
+    pub strip: Color,
+    pub separator: Color,
+    pub outline: Color,
+    pub accent: Color,
+    pub on_accent: Color,
+    pub selection: Color,
+}
+
+impl Rail {
+    /// The ink strip of the Light and Dark layouts.
+    pub const INK: Rail = Rail {
+        text: Color::rgb(0xE7, 0xE9, 0xF3),
+        text_muted: Color::rgb(0x9A, 0xA1, 0xBC),
+        // No lighter: the unread badge's accent needs 3:1 on it.
+        disc: Color::rgb(0x22, 0x28, 0x41),
+        strip: Color::rgb(0x08, 0x0B, 0x19),
+        separator: Color::rgb(0x2E, 0x35, 0x54),
+        outline: Color::rgb(0x5C, 0x64, 0x88),
+        accent: ACCENT_DARK,
+        on_accent: Color::rgb(0x0B, 0x10, 0x30),
+        // Deep enough that the accent glyph of the home entry reads on it at 4.5:1.
+        selection: Color::rgb(0x20, 0x2A, 0x56),
+    };
+    pub(crate) const HIGH_CONTRAST: Rail = Rail {
+        text: Color::rgb(0xFF, 0xFF, 0xFF),
+        text_muted: Color::rgb(0xD2, 0xD7, 0xE6),
+        // Light enough to stand off the black strip at 2:1: darker, the entries were dim
+        // shapes in the one layout that is for seeing things clearly.
+        disc: Color::rgb(0x3A, 0x3F, 0x55),
+        strip: Color::rgb(0x00, 0x00, 0x00),
+        separator: Color::rgb(0x8E, 0x95, 0xB0),
+        outline: Color::rgb(0xB4, 0xBB, 0xD4),
+        accent: Color::rgb(0xA9, 0xBA, 0xFF),
+        on_accent: Color::rgb(0x00, 0x00, 0x00),
+        selection: Color::rgb(0x1A, 0x24, 0x70),
+    };
+    pub(crate) const NIGHT: Rail = Rail {
+        text: Color::rgb(0xEA, 0xDD, 0xC6),
+        text_muted: Color::rgb(0xB0, 0xA2, 0x8C),
+        disc: Color::rgb(0x40, 0x36, 0x2C),
+        strip: Color::rgb(0x08, 0x06, 0x04),
+        separator: Color::rgb(0x3C, 0x34, 0x2A),
+        outline: Color::rgb(0x72, 0x66, 0x54),
+        accent: Color::rgb(0xCF, 0x9A, 0x58),
+        on_accent: Color::rgb(0x1A, 0x11, 0x06),
+        // Deep enough that the accent glyph of the home entry reads on it at 4.5:1.
+        selection: Color::rgb(0x46, 0x34, 0x1C),
+    };
+}
+
+/// The rail's own palette: the current layout's rail colors on `base`, which gives the shape and
+/// the colors that carry meaning.
+pub fn spine(base: Theme) -> Theme {
+    let rail = current(|l| l.rail);
+    Theme {
+        text: rail.text,
+        text_muted: rail.text_muted,
+        surface: rail.disc,
+        surface_muted: rail.strip,
+        // The rail's ground is its strip in every layout. The toolkit lays a wash under the
+        // pointer over the page color; with the window's page under it, the dark layouts'
+        // hover on the rail came out a third as strong as the light ones'.
+        page: rail.strip,
+        separator: rail.separator,
+        outline: rail.outline,
+        accent: rail.accent,
+        on_accent: rail.on_accent,
+        selection: rail.selection,
+        interactions: interactions(rail.accent, rail.text, rail.selection),
+        component_interactions: rail_components(rail.accent, rail.text),
+        ..base
+    }
+}
+
+/// The rail's buttons under the pointer: a lightening of the entry in the rail's ink, stronger
+/// than the page's wash, which was barely a step on the small dark disc, and weaker than the
+/// selected entry's accent.
+const fn rail_components(accent: Color, text: Color) -> ComponentInteractions {
+    let mut states = button_interactions(accent, text);
+    states.hover.background = Some(Color::rgba(text.r, text.g, text.b, TINT_HOVER_RAIL));
+    states.active.background = Some(Color::rgba(text.r, text.g, text.b, TINT_PRESSED_RAIL));
+    ComponentInteractions {
+        button: Some(states),
+        ..components(accent, text)
+    }
+}
+
+/// The ink of an icon that does nothing now: a third of the way from the muted text to the
+/// page, so a disabled arrow is paler than anything that can be read or clicked and its shape
+/// still reads at 3:1. Half way was 2.3:1 and looked broken.
+pub fn pale_ink(t: &Theme) -> Color {
+    let mix = |a: u8, b: u8| ((u16::from(a) * 2 + u16::from(b)) / 3) as u8;
+    Color::rgb(
+        mix(t.text_muted.r, t.page.r),
+        mix(t.text_muted.g, t.page.g),
+        mix(t.text_muted.b, t.page.b),
+    )
+}
+
+/// A red tint of the theme's attention color on its surface, for panels that
+/// must stand out. Words and an icon still carry the meaning.
+pub fn attention_surface(t: &Theme) -> Color {
+    let mix = |a: u8, b: u8| ((u16::from(a) * 10 + u16::from(b) * 90) / 100) as u8;
+    Color::rgb(
+        mix(t.attention.r, t.surface.r),
+        mix(t.attention.g, t.surface.g),
+        mix(t.attention.b, t.surface.b),
+    )
+}
+
+/// The drawing level of a layer that floats over a neighbour, as a message's actions do over
+/// the row before. The toolkit draws every control that has a tooltip at level 5, so a layer
+/// below that would have the timeline's message buttons on top of it and lose presses to
+/// them. Dialogs start at 10 and stay above.
+pub const FLOAT_LEVEL: u8 = 6;
+
+/// The drawing level of a panel that opens over the timeline, as the emoji picker does. One
+/// above [`FLOAT_LEVEL`]: within a level the layer that came last is on top, and the actions
+/// of the row under the pointer come after the picker opened. The picker must cover them and
+/// take the pointer from them, or the row keeps its hover while the pointer is on the picker.
+pub const POPOVER_LEVEL: u8 = 7;
+
+/// The page color in steps from solid to almost clear, for the strips that fade the top edge
+/// of the timeline: a row that scrolls out goes pale there and is not cut through.
+#[must_use]
+pub fn page_fade(t: &Theme) -> [Color; 8] {
+    fade(t.page)
+}
+
+/// `ground` in steps from solid to almost clear, for the strips that fade an edge of a scroll
+/// area that lies on it.
+#[must_use]
+pub fn fade(ground: Color) -> [Color; 8] {
+    // The first strips are all but solid, so a sliver of a line that scrolls out is gone,
+    // and what is left of a taller piece thins away.
+    [0xFF, 0xF8, 0xE4, 0xC0, 0x94, 0x64, 0x38, 0x14]
+        .map(|alpha| Color::rgba(ground.r, ground.g, ground.b, alpha))
+}
+
+/// Width of a header icon button that carries a count of `digits` digits right of its glyph:
+/// the glyph's square, the digits and the air after them.
+#[must_use]
+pub fn counted_action(digits: usize) -> f32 {
+    if digits == 0 {
+        return size::ACTION;
+    }
+    size::ACTION + digits as f32 * text::body() * DIGIT_WIDTH + space::s()
+}
+
+/// Width of a digit of the UI font, as a share of the text size.
+const DIGIT_WIDTH: f32 = 0.6;
+
+/// Height of the fade at an edge of a scroll area that has more content beyond it: tall
+/// enough that a row cut by the edge fades out and does not read as clipped by the rule, and
+/// short enough that a button half under it does not look switched off. At an end of the
+/// content there is no fade, so a control there is never under it.
+#[must_use]
+pub fn fade_height() -> f32 {
+    space::l()
+}
+
+/// The fade at the cut of the rail's space list: twice the page's, about half a tile, so a
+/// tile cut in half reads as going on under the rule and not as clipped.
+#[must_use]
+pub fn rail_fade() -> f32 {
+    fade_height() * 2.0
+}
+
+/// Height of one strip of the fade at the top of the timeline. Eight of them are as tall as
+/// a line of small text, so the fade never lies on more than one line of a row.
+pub const TIMELINE_FADE_STRIP: f32 = 2.0;
+
+/// How many steps the fill of the microphone glyph rises in, from empty to full.
+pub const MIC_FILL_STEPS: u8 = 16;
+
+/// The head of the microphone glyph (`mic` of the Material icons) in its own viewBox
+/// `0 -960 960 960`: a capsule from x 360 to 600 and y -880 to -400 with round ends.
+const MIC_LEFT: f32 = 360.0;
+const MIC_RIGHT: f32 = 600.0;
+const MIC_TOP: f32 = -880.0;
+const MIC_BOTTOM: f32 = -400.0;
+const MIC_RADIUS: f32 = 120.0;
+
+/// The color of one step of the microphone's fill: none unless it is the step the level is
+/// at, then grey for sound and the green of the speaking mark for speech. The accent means
+/// "sends something extra" on the call bar.
+#[must_use]
+pub fn mic_fill_color(t: &Theme, lit: bool, speaking: bool) -> Color {
+    match (lit, speaking) {
+        (false, _) => Color::TRANSPARENT,
+        (true, false) => t.text_muted,
+        (true, true) => t.positive,
+    }
+}
+
+/// The SVG of the microphone's head filled from the bottom up to `step` of
+/// [`MIC_FILL_STEPS`], in the viewBox of the Material icon so it lies on the glyph.
+#[must_use]
+pub fn mic_fill_svg(step: u8) -> String {
+    let middle = (MIC_LEFT + MIC_RIGHT) / 2.0;
+    let (top_centre, bottom_centre) = (MIC_TOP + MIC_RADIUS, MIC_BOTTOM - MIC_RADIUS);
+    let step = f32::from(step.min(MIC_FILL_STEPS));
+    let cut = MIC_BOTTOM - (MIC_BOTTOM - MIC_TOP) * step / f32::from(MIC_FILL_STEPS);
+    // Half the head's width at the height of the cut.
+    let half = |centre: f32| {
+        (MIC_RADIUS * MIC_RADIUS - (cut - centre).powi(2))
+            .max(0.0)
+            .sqrt()
+    };
+    let w = if cut < top_centre {
+        half(top_centre)
+    } else if cut > bottom_centre {
+        half(bottom_centre)
+    } else {
+        MIC_RADIUS
+    };
+    let r = MIC_RADIUS;
+    let arc = |x: f32, y: f32| format!("A{r} {r} 0 0 1 {x} {y}");
+    let mut d = format!("M{} {cut}L{} {cut}", middle - w, middle + w);
+    if cut > bottom_centre {
+        // Only the round bottom is filled.
+        d += &arc(middle, MIC_BOTTOM);
+        d += &arc(middle - w, cut);
+    } else {
+        if cut < top_centre {
+            d += &arc(MIC_RIGHT, top_centre);
+        }
+        d += &format!("L{MIC_RIGHT} {bottom_centre}");
+        d += &arc(middle, MIC_BOTTOM);
+        d += &arc(MIC_LEFT, bottom_centre);
+        d += &format!("L{MIC_LEFT} {}", cut.max(top_centre));
+        if cut < top_centre {
+            d += &arc(middle - w, cut);
+        }
+    }
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 -960 960 960" width="24"><path d="{d}Z"/></svg>"#
+    )
+}
+
+/// The fill of the selected settings entry: the selected room row's, so the two lists show one
+/// selection.
+#[must_use]
+pub fn selected_nav_fill(t: &Theme) -> Color {
+    selected_row_fill(t).unwrap_or(t.selection)
+}
+
+/// `wash` laid over `ground`, as the eye sees it.
+#[must_use]
+pub fn laid_over(wash: Color, ground: Color) -> Color {
+    let mix = |w: u8, g: u8| {
+        ((u32::from(w) * u32::from(wash.a) + u32::from(g) * (255 - u32::from(wash.a))) / 255) as u8
+    };
+    Color::rgb(
+        mix(wash.r, ground.r),
+        mix(wash.g, ground.g),
+        mix(wash.b, ground.b),
+    )
+}
+
+/// Four colors that show a layout in a list: page, surface, text and accent.
+pub type Swatch = [Color; 4];
+/// Where a split swatch (two layouts' colors) breaks: after the first layout's pair.
+pub const SWATCH_HALF: usize = 2;
+
+/// The name of a layout, as it is stored (`ui.layout`) and typed on the scenario runner's
+/// `--layout` flag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, strum::EnumIter)]
+pub enum LayoutId {
+    /// Light or Dark, as the operating system says. The default.
+    #[default]
+    System,
+    Light,
+    Dark,
+    HighContrast,
+    Compact,
+    Large,
+    Night,
+}
+
+impl LayoutId {
+    /// The stored id.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            LayoutId::System => "system",
+            LayoutId::Light => "light",
+            LayoutId::Dark => "dark",
+            LayoutId::HighContrast => "high-contrast",
+            LayoutId::Compact => "compact",
+            LayoutId::Large => "large",
+            LayoutId::Night => "night",
+        }
+    }
+
+    /// The layout a stored id names. An id this build does not know is `None`.
+    #[must_use]
+    pub fn from_code(code: &str) -> Option<LayoutId> {
+        let code = code.trim();
+        <LayoutId as strum::IntoEnumIterator>::iter().find(|id| id.code() == code)
+    }
+
+    /// The layout's id in the catalog: `appearance.layout.<key>`.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            LayoutId::System => "system",
+            LayoutId::Light => "light",
+            LayoutId::Dark => "dark",
+            LayoutId::HighContrast => "high_contrast",
+            LayoutId::Compact => "compact",
+            LayoutId::Large => "large",
+            LayoutId::Night => "night",
+        }
+    }
+}
+
+/// Everything a view reads from the theme: colors, spacing, type and the fixed sizes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Layout {
+    pub id: LayoutId,
+    /// The window's colors: one theme, or a light and a dark one that follow the system.
+    pub colors: ThemeMode,
+    /// The colors of the rail.
+    pub rail: Rail,
+    pub space: Spaces,
+    pub text: Texts,
+    pub size: Sizes,
+}
+
+impl Layout {
+    /// The built-in layout `id` names.
+    #[must_use]
+    pub const fn of(id: LayoutId) -> Layout {
+        let (colors, rail, space, text, size) = match id {
+            LayoutId::System => (
+                ThemeMode::system(light(), dark()),
+                Rail::INK,
+                Spaces::BASE,
+                Texts::BASE,
+                Sizes::BASE,
+            ),
+            LayoutId::Light => (
+                ThemeMode::Fixed(light()),
+                Rail::INK,
+                Spaces::BASE,
+                Texts::BASE,
+                Sizes::BASE,
+            ),
+            LayoutId::Dark => (
+                ThemeMode::Fixed(dark()),
+                Rail::INK,
+                Spaces::BASE,
+                Texts::BASE,
+                Sizes::BASE,
+            ),
+            LayoutId::HighContrast => (
+                ThemeMode::Fixed(high_contrast()),
+                Rail::HIGH_CONTRAST,
+                Spaces::BASE,
+                Texts::BASE,
+                Sizes::BASE,
+            ),
+            LayoutId::Compact => (
+                ThemeMode::Fixed(light()),
+                Rail::INK,
+                Spaces::BASE.scaled(0.75),
+                Texts::BASE,
+                Sizes::BASE.compact(),
+            ),
+            LayoutId::Large => (
+                ThemeMode::Fixed(light()),
+                Rail::INK,
+                Spaces::BASE,
+                Texts::BASE.scaled(1.25),
+                Sizes::BASE.scaled(1.25),
+            ),
+            LayoutId::Night => (
+                ThemeMode::Fixed(night()),
+                Rail::NIGHT,
+                Spaces::BASE,
+                Texts::BASE,
+                Sizes::BASE,
+            ),
+        };
+        let density = match id {
+            LayoutId::Compact => 0.9,
+            LayoutId::Large => 1.25,
+            _ => 1.0,
+        };
+        let colors = match colors {
+            ThemeMode::Fixed(t) => ThemeMode::Fixed(dense(t, density)),
+            ThemeMode::System { light, dark } => ThemeMode::System {
+                light: dense(light, density),
+                dark: dense(dark, density),
+            },
+        };
+        Layout {
+            id,
+            colors,
+            rail,
+            space,
+            text,
+            size,
+        }
+    }
+
+    /// The theme the layout has under `scheme`, the window's light or dark setting.
+    #[must_use]
+    pub fn theme(&self, scheme_dark: bool) -> Theme {
+        match self.colors {
+            ThemeMode::Fixed(theme) => theme,
+            ThemeMode::System { light, dark } => {
+                if scheme_dark {
+                    dark
+                } else {
+                    light
+                }
+            }
+        }
+    }
+
+    /// Every theme the layout can show.
+    #[must_use]
+    pub fn themes(&self) -> Vec<Theme> {
+        match self.colors {
+            ThemeMode::Fixed(theme) => vec![theme],
+            ThemeMode::System { light, dark } => vec![light, dark],
+        }
+    }
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Layout::of(LayoutId::System)
+    }
+}
+
+/// `t` with the padding of its controls scaled by `density`.
+const fn dense(t: Theme, density: f32) -> Theme {
+    Theme {
+        shape: Shape { density, ..t.shape },
+        ..t
+    }
+}
+
+/// `value` times `factor`, to whole pixels.
+const fn whole(value: f32, factor: f32) -> f32 {
+    (value * factor + 0.5) as i32 as f32
+}
+
+/// `value` times `factor`, to half pixels.
+const fn half(value: f32, factor: f32) -> f32 {
+    ((value * factor * 2.0 + 0.5) as i32) as f32 / 2.0
+}
+
+impl Spaces {
+    /// Every step scaled by `factor`, to whole pixels except the zero step.
+    #[must_use]
+    pub const fn scaled(self, factor: f32) -> Spaces {
+        Spaces {
+            none: self.none,
+            xs: whole(self.xs, factor),
+            s: whole(self.s, factor),
+            m: whole(self.m, factor),
+            l: whole(self.l, factor),
+            xl: whole(self.xl, factor),
+            xxl: whole(self.xxl, factor),
+        }
+    }
+}
+
+impl Texts {
+    /// Every size scaled by `factor`, to half pixels.
+    #[must_use]
+    pub const fn scaled(self, factor: f32) -> Texts {
+        Texts {
+            caption: half(self.caption, factor),
+            body: half(self.body, factor),
+            control: half(self.control, factor),
+            lead: half(self.lead, factor),
+            title: half(self.title, factor),
+            display: half(self.display, factor),
+        }
+    }
+}
+
+impl Sizes {
+    /// The sizes of things the user points at or reads, scaled by `factor`: the rail, the rows,
+    /// the controls, the icons and the room list that holds larger text. Widths of forms,
+    /// dialogs and pages stay.
+    #[must_use]
+    pub const fn scaled(self, factor: f32) -> Sizes {
+        Sizes {
+            sidebar: whole(self.sidebar, factor),
+            icon: whole(self.icon, factor),
+            icon_text: whole(self.icon_text, factor),
+            glyph: whole(self.glyph, factor),
+            glyph_small: whole(self.glyph_small, factor),
+            room_list: whole(self.room_list, factor),
+            row: whole(self.row, factor),
+            row_estimate: whole(self.row_estimate, factor),
+            field: whole(self.field, factor),
+            call_button: whole(self.call_button, factor),
+            account_mark: whole(self.account_mark, factor),
+            settings_tabs: whole(self.settings_tabs, factor),
+            settings_tabs_narrow: whole(self.settings_tabs_narrow, factor),
+            tab: whole(self.tab, factor),
+            radio_row: whole(self.radio_row, factor),
+            emoji_cell: whole(self.emoji_cell, factor),
+            // The avatars grow with the names beside them.
+            row_mark: whole(self.row_mark, factor),
+            message_avatar: whole(self.message_avatar, factor),
+            member_avatar: whole(self.member_avatar, factor),
+            ..self
+        }
+    }
+
+    /// Smaller rows and controls with the same type.
+    #[must_use]
+    pub const fn compact(self) -> Sizes {
+        Sizes {
+            row: 30.0,
+            row_estimate: 46.0,
+            field: 32.0,
+            tab: 38.0,
+            radio_row: 24.0,
+            account_mark: 32.0,
+            // Smaller avatars, so the rows are tighter than the standard ones.
+            row_mark: 28.0,
+            message_avatar: 28.0,
+            member_avatar: 28.0,
+            ..self
+        }
+    }
+}
+
+thread_local! {
+    static CURRENT: RefCell<Layout> = const { RefCell::new(Layout::of(LayoutId::System)) };
+    static WINDOW_WIDTH: std::cell::Cell<f32> = const { std::cell::Cell::new(f32::MAX) };
+}
+
+/// Below this window width the room's column is too narrow for the message actions at
+/// their full size: at the 628px minimum the bar was cut at the pane's left edge.
+const COMPACT_BAR_BELOW: f32 = 700.0;
+/// The square of one message action in a narrow window.
+const COMPACT_ACTION: f32 = 22.0;
+
+/// Notes the window's width for the sizes that follow it. True when the message actions
+/// change size with it, so the rows that show them are built again.
+pub(crate) fn note_window_width(width: f32) -> bool {
+    let before = compact_bar();
+    WINDOW_WIDTH.with(|w| w.set(width));
+    before != compact_bar()
+}
+
+/// The square of one button of the message actions: smaller in a narrow window, so the
+/// whole bar fits the room's column.
+#[must_use]
+pub fn message_action() -> f32 {
+    if compact_bar() {
+        COMPACT_ACTION
+    } else {
+        size::MESSAGE_ACTION
+    }
+}
+
+/// The glyph in a message action's square: the small one in the narrow window's squares.
+#[must_use]
+pub fn message_action_glyph() -> f32 {
+    if compact_bar() {
+        size::glyph_small()
+    } else {
+        size::glyph_nav()
+    }
+}
+
+fn compact_bar() -> bool {
+    WINDOW_WIDTH.with(std::cell::Cell::get) < COMPACT_BAR_BELOW
+}
+
+/// Reads the layout this thread's window shows now.
+pub fn current<R>(read: impl FnOnce(&Layout) -> R) -> R {
+    CURRENT.with(|layout| read(&layout.borrow()))
+}
+
+/// The layout this thread's window shows now.
+#[must_use]
+pub fn layout() -> Layout {
+    current(|l| *l)
+}
+
+/// Makes `layout` the one the views of this thread read. The [`crate::Ui`] does this when its
+/// layout is set and before it builds.
+pub(crate) fn install(layout: Layout) {
+    // gacast's text areas hold prose (the composer, a topic), so they use the face the rest of
+    // the window uses and not the mono face of a source editor.
+    schnellui::widgets::set_text_area_face(schnellui::text::FontFace::Sans);
+    CURRENT.with(|current| {
+        let mut current = current.borrow_mut();
+        if *current != layout {
+            *current = layout;
+        }
+    });
+}
+
+/// `base` for the rows of a list. A list row is a button to schnellui. It gets the hover of a
+/// tab and not a button's: a thin accent tint that stays lighter than a selected row.
+pub const fn rows(base: Theme) -> Theme {
+    Theme {
+        // The wash alone marks the row under the pointer. Its texts keep their own colors,
+        // so the digits of an unread pill stay light on the pill.
+        interactions: InteractionStates {
+            hover: InteractionStyle {
+                foreground: None,
+                ..base.interactions.hover
+            },
+            ..base.interactions
+        },
+        component_interactions: ComponentInteractions::NONE,
+        ..base
+    }
+}
+
+/// `base` for a field that sits inside a container which draws the outline: the field has no
+/// outline of its own, at rest or with the keyboard in it. A border around the text inside the
+/// container's own border made two boxes, one in the other. The caret says where the keyboard
+/// is, as in every chat composer.
+pub const fn bare_field(base: Theme) -> Theme {
+    Theme {
+        outline: base.surface,
+        accent: base.surface,
+        interactions: InteractionStates {
+            // Not the surface color: the toolkit takes a focus border in the accent's color
+            // for the accent and darkens it until it shows, which drew a dark box.
+            focus: InteractionStyle::border(CLEAR),
+            ..base.interactions
+        },
+        ..base
+    }
+}
+
+/// `base` with circle-making roundness, for the round sidebar icons.
+pub const fn round(base: Theme) -> Theme {
+    Theme {
+        shape: Shape {
+            roundness: size::ROUND,
+            ..base.shape
+        },
+        ..base
+    }
+}
+
+/// `base` with the roundness of a space's icon in the rail: a rounded square. The button
+/// over the icon takes it, so the wash under the pointer and the focus ring have the shape.
+pub fn squared(base: Theme) -> Theme {
+    Theme {
+        shape: Shape {
+            roundness: space_radius() / BUTTON_RADIUS,
+            ..base.shape
+        },
+        ..base
+    }
+}
+
+/// Width of a field for a short code, such as the two digits of a sign-in check: room for
+/// its label and no more, so the field does not look as if it wanted a sentence.
+#[must_use]
+pub fn code_field() -> f32 {
+    size::dock() / 2.0
+}
+
+/// Corner radius of a space's icon in the rail.
+#[must_use]
+pub fn space_radius() -> f32 {
+    (size::icon() * crate::server::SPACE_CORNER).round()
+}
+
+/// The corner radius the toolkit gives a button at roundness 1.
+const BUTTON_RADIUS: f32 = 4.0;
+
+/// The bar of a poll answer that neither won nor has the user's vote: the accent, halfway to
+/// the card, so it reads as the same measure as the strong bar and not as a second, darker one.
+#[must_use]
+pub fn share_rest(t: &Theme) -> Color {
+    let mid = |a: u8, b: u8| ((u16::from(a) + u16::from(b)) / 2) as u8;
+    Color::rgb(
+        mid(t.accent.r, t.surface.r),
+        mid(t.accent.g, t.surface.g),
+        mid(t.accent.b, t.surface.b),
+    )
+}
+
+/// The chip under a verification emoji: half way from the muted surface to the muted text in
+/// a dark layout, where a black emoji (the top hat) vanished on the panel, and the muted
+/// surface in a light one.
+#[must_use]
+pub fn emoji_chip(t: &Theme) -> Color {
+    if !is_dark(t) {
+        return t.surface_muted;
+    }
+    // A third of the way from the card to the muted text: a black emoji still reads on it, and
+    // halfway made the chips the brightest blocks of a dark window.
+    let mid = |a: u8, b: u8| ((2 * u16::from(a) + u16::from(b)) / 3) as u8;
+    Color::rgb(
+        mid(t.surface_muted.r, t.text_muted.r),
+        mid(t.surface_muted.g, t.text_muted.g),
+        mid(t.surface_muted.b, t.text_muted.b),
+    )
+}
+
+/// The glyph and count of an open header button on the selection fill: the accent where it
+/// reads at 4.5:1 on that fill, the text color where it does not (the pale accent of a dark
+/// layout on its blue selection).
+#[must_use]
+pub fn open_ink(t: &Theme) -> Color {
+    if schnellui::widgets::contrast_ratio(t.accent, t.selection) >= 4.5 {
+        t.accent
+    } else {
+        t.text
+    }
+}
+
+/// Padding that centers a glyph inside a settings tab.
+#[must_use]
+pub fn tab_inset() -> f32 {
+    (size::tab() - size::glyph()) / 2.0
+}
+/// Width of one sidebar entry: the selection bar, a gap, the round icon.
+#[must_use]
+pub fn rail_item() -> f32 {
+    2.0 * space::xs() + size::icon()
+}
+/// Width of a rail entry with its unread pill: the pill hangs over the entry's right edge
+/// into the rail's padding, so it sits on the rim of the disc and clear of the glyph. It
+/// stops one ring short of the rail's edge, so the pill's fill keeps the width of a small
+/// gap to the room list and is not cut off by it.
+#[must_use]
+pub fn rail_item_badged() -> f32 {
+    rail_item() + 2.0 * space::xs() - size::BADGE_RING
+}
+/// Width of the trust banner in the DM list, and of its text.
+#[must_use]
+pub fn banner_list() -> f32 {
+    room_row()
+}
+#[must_use]
+pub fn banner_list_body() -> f32 {
+    // Less the card's padding at both sides.
+    room_row() - 2.0 * space::m()
+}
+/// Width of the content of the login card.
+#[must_use]
+pub fn form_body() -> f32 {
+    size::form() - 2.0 * space::l()
+}
+/// Width of what the layout editor's preview shows: the rail and the room list side by side,
+/// as wide as in the window.
+#[must_use]
+pub fn preview_inner() -> f32 {
+    size::icon() + space::s() * size::PREVIEW_INSETS + room_row()
+}
+/// Width of the layout editor's preview column: the preview's card and nothing more, so no
+/// blank strip stands at its right before the page's edge.
+#[must_use]
+pub fn preview_column() -> f32 {
+    preview_inner() + 2.0 * space::m() + 2.0 * size::HAIRLINE
+}
+/// Width of the card of a file in a message: `size::FILE_CARD` at the base text size, and
+/// wider as the text grows, so a file name in the Large layout breaks no sooner.
+#[must_use]
+pub fn file_card() -> f32 {
+    size::FILE_CARD * text::body() / Texts::BASE.body
+}
+/// Width of the words of a poll in a message: wider than a file card, as a poll's rows carry
+/// an answer and its count side by side. Fixed, so the answers wrap at one width and the card
+/// does not collapse round rows whose words may wrap.
+#[must_use]
+pub fn poll_card() -> f32 {
+    file_card() * 1.4
+}
+/// Width of a field or a dropdown in a settings card: every one is as wide, so their right
+/// edges line up down the page.
+#[must_use]
+pub fn settings_field() -> f32 {
+    size::device_pick()
+}
+/// A menu's row: as tall as a field less the small gap, a target the size of a button's.
+#[must_use]
+pub fn menu_row() -> f32 {
+    size::field() - space::xs()
+}
+/// The smallest window: the rail, the room list and a room pane that still holds its header.
+/// Narrower, the pane was cut at the window's edge.
+#[must_use]
+pub fn window_min() -> (f32, f32) {
+    (size::list_alone(), WINDOW_MIN_H)
+}
+/// The smallest window height: a dialog and its buttons still fit.
+const WINDOW_MIN_H: f32 = 480.0;
+/// Width of the number field of a power level requirement: room for four digits, and never
+/// under the toolkit's narrowest field (120 and its two side pads), which the field takes
+/// anyway. The read-only value's column has this width too, so both start at one x.
+#[must_use]
+pub fn level_field() -> f32 {
+    (size::field() * 2.0).max(LEVEL_FIELD_MIN)
+}
+/// The toolkit's narrowest text field with its side pads.
+const LEVEL_FIELD_MIN: f32 = 136.0;
+/// Width of the content of the profile card.
+#[must_use]
+pub fn content_body() -> f32 {
+    size::content() - 2.0 * space::l()
+}
+/// Width of a room row inside the room list column.
+#[must_use]
+pub fn room_row() -> f32 {
+    size::room_list() - 2.0 * space::s()
+}
+/// Height of the name line of a room row that has a second line under it: the last message
+/// or the call marker. The second line adds its own height.
+#[must_use]
+pub fn row_title() -> f32 {
+    text::body() + space::l()
+}
+/// Width of the filter field above the room list: the whole row. The button that empties it
+/// sits inside its right end.
+#[must_use]
+pub fn room_filter() -> f32 {
+    room_row()
+}
+/// Width of each button of the welcome pane: the longest of the three labels fits in every
+/// language, and all three are as wide.
+#[must_use]
+pub fn welcome_action() -> f32 {
+    size::settings_tabs() + 1.5 * size::field()
+}
+/// Width of the column of a page that has the pane to itself, Home and Explore: the head, the
+/// cards, the search row and the list all take it, so both pages start at one left edge.
+#[must_use]
+pub fn page_column() -> f32 {
+    size::content()
+}
+
+/// Most width of the Explore page: the page column and the strip its list keeps free for
+/// the scrollbar.
+#[must_use]
+pub fn explore_page() -> f32 {
+    page_column() + size::GUTTER
+}
+/// Width of the search field of Explore: what the page column has left beside "on", the
+/// Server field and Search, with one small gap between each.
+#[must_use]
+pub fn explore_search() -> f32 {
+    page_column() - explore_server() - button_min() - 2.0 * space::s()
+}
+/// Width of the Server field beside the search field of Explore.
+#[must_use]
+pub fn explore_server() -> f32 {
+    size::dock() / 2.0 + space::xxl()
+}
+/// Least width of a button that stands alone at the end of a row, so a short word such as
+/// Join is not a square.
+#[must_use]
+pub fn button_min() -> f32 {
+    2.0 * size::field() + space::l()
+}
+/// How far under a header's icon button its tooltip stands: past the rule under the header,
+/// which crossed the tooltip's top edge at the toolkit's own gap.
+#[must_use]
+pub fn header_tip_clear() -> f32 {
+    space::l() + space::s()
+}
+/// Least width of the buttons at the right of an extension's permissions, so a column of them
+/// has one left edge and not a ragged one.
+#[must_use]
+pub fn grant_button() -> f32 {
+    5.0 * size::field() - space::s()
+}
+/// Height of the line of small marks under a title: a small glyph beside a caption.
+#[must_use]
+pub fn title_marks() -> f32 {
+    size::glyph_small()
+}
+/// Most width of a list that has the page to itself. Wider, and the eye loses the line
+/// between a name on the left and its button on the right.
+#[must_use]
+pub fn page_list() -> f32 {
+    size::content() + size::dock()
+}
+/// Width of an invite's text: a room row less the inset a `ListRow` keeps.
+#[must_use]
+pub fn invite_body() -> f32 {
+    room_row() - 2.0 * space::m()
+}
+/// Width of a text column inside the dialog.
+#[must_use]
+pub fn dialog_body() -> f32 {
+    size::dialog() - 2.0 * space::l()
+}
+/// Width of a source in the screen picker: two to a row of the dialog body. The core gives no
+/// picture of a source, so the tile carries its kind as a large glyph and its name under it.
+#[must_use]
+pub fn picker_tile_w() -> f32 {
+    ((dialog_body() - space::s()) / 2.0).floor()
+}
+/// A call tile narrower than this is a thumbnail and its avatar gets the small ring. Tiles
+/// stretched or shrunk a few pixels to fill the card keep the ring of their size.
+#[must_use]
+pub fn thumb_tile_below() -> f32 {
+    ((size::thumb_w() + size::tile_w()) / 2.0).floor()
+}
+/// Height of a source in the screen picker: a screen's shape.
+#[must_use]
+pub fn picker_tile_h() -> f32 {
+    (picker_tile_w() * 9.0 / 16.0).floor()
+}
+/// The glyph that names a source's kind in the screen picker.
+#[must_use]
+pub fn picker_glyph() -> f32 {
+    2.0 * size::glyph()
+}
+/// Width of the fields of the New room form: the dialog body less the strip of the scrollbar
+/// and the air that keeps the bar 8 px off the fields.
+#[must_use]
+pub fn dialog_form() -> f32 {
+    dialog_body() - size::SCROLLBAR - space::xs()
+}
+/// Width of a text field in a dialog form that has its Save button beside it on the same
+/// line.
+pub fn dialog_form_field_with_button() -> f32 {
+    dialog_form() - size::field() * 3.0
+}
+/// Width of the Save button beside such a field: the rest of the line, so every Save of a
+/// form has one width and one right edge.
+#[must_use]
+pub fn dialog_form_save() -> f32 {
+    dialog_form() - dialog_form_field_with_button() - space::s()
+}
+/// Height of the scroll area of the New room form in a window `window_h` high. The dialog
+/// grows with the window, between half the layout's form height and a height past which the
+/// form has nothing more to show. A window of unknown height gets the layout's form height.
+#[must_use]
+pub fn room_form_height(window_h: f32) -> f32 {
+    if window_h <= 0.0 {
+        return size::room_form();
+    }
+    // What the dialog has around the form: its title, the line under it, the paddings, the
+    // row of buttons, which is one control high, and air between the dialog and the window.
+    // The air is small: in a short window every choice of a group should fit at once.
+    // The forms are as tall as their content up to this, so a tall window shows them whole.
+    (window_h - 144.0 - size::field()).clamp(size::room_form() / 2.0, 1400.0)
+}
+/// Width of the call bar: a room row, the full width of the room list column inside its padding.
+#[must_use]
+pub fn call_bar() -> f32 {
+    room_row()
+}
+/// The outer edge of a ring of `RING_WIDTH` around something `inner` wide or high.
+#[must_use]
+pub fn ringed(inner: f32) -> f32 {
+    inner + 2.0 * size::RING_WIDTH
+}
+/// How far a focus ring reaches past the edge of the control it marks: its width and its
+/// gap. A control at the end of a ruled bar stands in by this much, so its ring ends on the
+/// rule's line.
+#[must_use]
+pub fn focus_reach() -> f32 {
+    schnellui::widgets::FOCUS_RING_W + schnellui::widgets::FOCUS_RING_GAP
+}
+/// The page-colored middle of a setup step dot still to come: the dot less its hairline ring.
+#[must_use]
+pub fn step_dot_hole() -> f32 {
+    space::s() - 2.0 * size::HAIRLINE
+}
+/// Inner size of a picture `outer` across in a ring that stands `inset` in from its edge.
+#[must_use]
+pub fn framed_inner(outer: f32, inset: f32) -> f32 {
+    ring_inner(outer) - 2.0 * inset
+}
+/// Inner size of an avatar disc `outer` across, inside its ring.
+#[must_use]
+pub fn ring_inner(outer: f32) -> f32 {
+    outer - 2.0 * size::RING_WIDTH
+}
+#[cfg(test)]
+mod level_tests {
+    use super::*;
+
+    /// The numbers of the one path in a fill's SVG, in order.
+    fn numbers(step: u8) -> Vec<f32> {
+        let svg = mic_fill_svg(step);
+        let d = svg.split(" d=\"").nth(1).expect("a path");
+        d.split(|c: char| c.is_ascii_alphabetic() || c == ' ' || c == '"')
+            .filter_map(|n| n.parse().ok())
+            .collect()
+    }
+
+    #[test]
+    fn the_microphone_fill_rises_inside_the_head() {
+        let mut last = MIC_BOTTOM;
+        for step in 1..=MIC_FILL_STEPS {
+            // The path starts at the left end of the cut and runs to its right end.
+            let n = numbers(step);
+            let (left, cut, right) = (n[0], n[1], n[2]);
+            assert!(cut < last, "step {step}: {cut} after {last}");
+            assert_eq!(n[3], cut);
+            assert!(MIC_LEFT <= left && left <= right && right <= MIC_RIGHT);
+            assert_eq!(left + right, MIC_LEFT + MIC_RIGHT, "step {step}: centred");
+            last = cut;
+        }
+        // Full, the fill reaches the top of the head, where it is one point wide.
+        assert_eq!(last, MIC_TOP);
+        assert_eq!(numbers(MIC_FILL_STEPS)[0], (MIC_LEFT + MIC_RIGHT) / 2.0);
+        // Half way, it is as wide as the head.
+        let half = numbers(MIC_FILL_STEPS / 2);
+        assert_eq!((half[0], half[2]), (MIC_LEFT, MIC_RIGHT));
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use schnellui::widgets::contrast_ratio;
+    use strum::IntoEnumIterator as _;
+
+    /// The least contrast ratio of body text on the grounds it sits on, by layout.
+    fn body_floor(id: LayoutId) -> f32 {
+        if id == LayoutId::HighContrast {
+            7.0
+        } else {
+            4.5
+        }
+    }
+
+    fn check(what: &str, ratio: f32, floor: f32, failures: &mut Vec<String>) {
+        if ratio < floor {
+            failures.push(format!("{what}: {ratio:.2}:1, needs {floor}:1"));
+        }
+    }
+
+    #[test]
+    fn every_built_in_layout_passes_its_contrast_rules() {
+        let mut failures = Vec::new();
+        for id in LayoutId::iter() {
+            let layout = Layout::of(id);
+            let floor = body_floor(id);
+            for (n, t) in layout.themes().into_iter().enumerate() {
+                let at = |what: &str| format!("{} #{n} {what}", id.code());
+                for (ground, name) in [
+                    (t.surface, "surface"),
+                    (t.surface_muted, "muted surface"),
+                    (t.page, "page"),
+                ] {
+                    check(
+                        &at(&format!("text on {name}")),
+                        contrast_ratio(t.text, ground),
+                        floor,
+                        &mut failures,
+                    );
+                    check(
+                        &at(&format!("muted text on {name}")),
+                        contrast_ratio(t.text_muted, ground),
+                        floor,
+                        &mut failures,
+                    );
+                }
+                check(
+                    &at("text on the selection"),
+                    contrast_ratio(t.text, t.selection),
+                    floor,
+                    &mut failures,
+                );
+                // The preview line of a selected room row.
+                check(
+                    &at("muted text on the selection"),
+                    contrast_ratio(t.text_muted, t.selection),
+                    4.5,
+                    &mut failures,
+                );
+                // A selected settings tab's label and a banner's title on the selection.
+                check(
+                    &at("selected label on the selection"),
+                    contrast_ratio(on_selection(&t), t.selection),
+                    4.5,
+                    &mut failures,
+                );
+                check(
+                    &at("selected label on the selected tab"),
+                    contrast_ratio(on_selection(&t), selected_nav_fill(&t)),
+                    4.5,
+                    &mut failures,
+                );
+                let (fill, ink) = badge(&t);
+                check(
+                    &at("unread pill"),
+                    contrast_ratio(ink, fill),
+                    4.5,
+                    &mut failures,
+                );
+                check(
+                    &at("unread pill on the surface"),
+                    contrast_ratio(fill, t.surface),
+                    3.0,
+                    &mut failures,
+                );
+                let (fill, ink) = strong_fill(t.attention);
+                check(
+                    &at("mention pill"),
+                    contrast_ratio(ink, fill),
+                    4.5,
+                    &mut failures,
+                );
+                for seed in [
+                    "@a:x", "@b:x", "@c:x", "@d:x", "@e:x", "@f:x", "@g:x", "@h:x", "@i:x",
+                ] {
+                    for (ground, on) in [
+                        (t.page, "page"),
+                        (t.surface, "surface"),
+                        (laid_over(row_tint(&t), t.page), "a tinted row"),
+                    ] {
+                        check(
+                            &at(&format!("sender name of {seed} on {on}")),
+                            contrast_ratio(sender_ink(&t, seed), ground),
+                            4.5,
+                            &mut failures,
+                        );
+                    }
+                    // The disc of an avatar keeps an edge on a selected row and on a row
+                    // under the pointer, on a card and on the room list.
+                    for (surface, place) in [(t.surface, "a card"), (list_surface(&t), "the list")]
+                    {
+                        let on = Theme { surface, ..t };
+                        let disc = avatar_tint(&on, seed);
+                        for (ground, what) in [
+                            (t.selection, "the selection"),
+                            (laid_over(row_tint(&t), surface), "a tinted row"),
+                            (
+                                over(
+                                    t.interactions.hover.background.expect("a hover wash"),
+                                    surface,
+                                ),
+                                "a row under the pointer",
+                            ),
+                        ] {
+                            if !has_edge(disc, ground) {
+                                failures.push(at(&format!(
+                                    "avatar of {seed} of {place} on {what}: no edge"
+                                )));
+                            }
+                        }
+                        // On the selection the disc is lighter or darker, not only another
+                        // hue. A disc that is all hue already cannot take more.
+                        let step = contrast_ratio(disc, t.selection);
+                        if step < SELECTED_EDGE && disc != person_hue(&on, seed) {
+                            failures.push(at(&format!(
+                                "avatar of {seed} of {place} on the selection: {step:.2}:1"
+                            )));
+                        }
+                    }
+                }
+                check(
+                    &at("on_accent on accent"),
+                    contrast_ratio(t.on_accent, t.accent),
+                    floor,
+                    &mut failures,
+                );
+                for (color, name) in [
+                    (t.accent, "accent"),
+                    (t.positive, "positive"),
+                    (t.attention, "attention"),
+                    (t.outline, "outline"),
+                ] {
+                    check(
+                        &at(&format!("{name} on surface")),
+                        contrast_ratio(color, t.surface),
+                        3.0,
+                        &mut failures,
+                    );
+                }
+                check(
+                    &at("accent on page"),
+                    contrast_ratio(t.accent, t.page),
+                    3.0,
+                    &mut failures,
+                );
+            }
+            let rail = layout.rail;
+            for (color, name) in [(rail.text, "text"), (rail.text_muted, "muted text")] {
+                for (ground, on) in [(rail.strip, "strip"), (rail.disc, "disc")] {
+                    check(
+                        &format!("{} rail {name} on {on}", id.code()),
+                        contrast_ratio(color, ground),
+                        floor,
+                        &mut failures,
+                    );
+                }
+            }
+            check(
+                &format!("{} rail accent on strip", id.code()),
+                contrast_ratio(rail.accent, rail.strip),
+                3.0,
+                &mut failures,
+            );
+            check(
+                &format!("{} rail on_accent on accent", id.code()),
+                contrast_ratio(rail.on_accent, rail.accent),
+                floor,
+                &mut failures,
+            );
+            // The rail's unread pill and its selected entry.
+            let (fill, ink) = strong_fill(rail.accent);
+            check(
+                &format!("{} rail badge digits on the badge", id.code()),
+                contrast_ratio(ink, fill),
+                4.5,
+                &mut failures,
+            );
+            for (ground, on) in [(rail.strip, "strip"), (rail.disc, "disc")] {
+                check(
+                    &format!("{} rail badge on the {on}", id.code()),
+                    contrast_ratio(fill, ground),
+                    3.0,
+                    &mut failures,
+                );
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// `wash` laid over `ground`, as the eye sees it.
+    fn over(wash: Color, ground: Color) -> Color {
+        let mix = |w: u8, g: u8| {
+            ((u32::from(w) * u32::from(wash.a) + u32::from(g) * (255 - u32::from(wash.a))) / 255)
+                as u8
+        };
+        Color::rgb(
+            mix(wash.r, ground.r),
+            mix(wash.g, ground.g),
+            mix(wash.b, ground.b),
+        )
+    }
+
+    /// The colors of every built-in layout, and of its rail as a theme.
+    fn every_theme() -> Vec<(String, Theme)> {
+        let mut all = Vec::new();
+        for id in LayoutId::iter() {
+            let layout = Layout::of(id);
+            for (n, t) in layout.themes().into_iter().enumerate() {
+                all.push((format!("{} #{n}", id.code()), t));
+            }
+        }
+        all
+    }
+
+    /// A row, tab or radio under the pointer shows on its ground, has the tint of the
+    /// accent and not a grey, and is lighter than a selected one. A selected row still
+    /// reads as selected under the pointer.
+    #[test]
+    fn hover_is_a_lighter_tint_of_the_selection_in_every_layout() {
+        let mut failures = Vec::new();
+        for (name, t) in every_theme() {
+            let wash = t.interactions.hover.background.expect("a hover wash");
+            for (ground, on) in [(t.surface, "surface"), (t.page, "page")] {
+                let hover = over(wash, ground);
+                let step = contrast_ratio(hover, ground);
+                let selected = contrast_ratio(t.selection, ground);
+                // On a light ground the step is 1.2:1: at 1.3:1 reviewers read it as the
+                // selection. A dark ground shows a smaller step.
+                let floor = if is_dark(&t) { 1.18 } else { 1.2 };
+                if step < floor {
+                    failures.push(format!("{name} hover on {on} is too faint: {step:.2}:1"));
+                }
+                if step * 1.15 > selected {
+                    failures.push(format!(
+                        "{name} hover on {on} ({step:.2}:1) is not lighter than the selection ({selected:.2}:1)"
+                    ));
+                }
+                let spread = hover.r.max(hover.g).max(hover.b) - hover.r.min(hover.g).min(hover.b);
+                let ground_spread =
+                    ground.r.max(ground.g).max(ground.b) - ground.r.min(ground.g).min(ground.b);
+                if spread <= ground_spread {
+                    failures.push(format!("{name} hover on {on} is a grey, not a tint"));
+                }
+            }
+            // Under the pointer a selected row deepens a little and stays the selection.
+            let both = over(wash, t.selection);
+            if contrast_ratio(both, t.selection) > 1.35
+                || contrast_ratio(both, t.surface) < contrast_ratio(t.selection, t.surface)
+            {
+                failures.push(format!(
+                    "{name} hover makes a selected row read as something else"
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// The glyphs of the rail's entries that are not selected read at 4.5:1 or more: the
+    /// accent house on the home entry's fill, and the text color on a plain disc.
+    #[test]
+    fn rail_glyphs_read_on_their_discs_in_every_layout() {
+        let mut failures = Vec::new();
+        for id in LayoutId::iter() {
+            let rail = Layout::of(id).rail;
+            for (what, ink, disc) in [
+                ("home glyph", rail.accent, rail.selection),
+                ("glyph", rail.text, rail.disc),
+            ] {
+                check(
+                    &format!("{} rail {what}", id.code()),
+                    contrast_ratio(ink, disc),
+                    4.5,
+                    &mut failures,
+                );
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// The member badges, "Verified" and "Identity changed": their words read at 4.5:1 on
+    /// their tints, on a card and on the room list.
+    #[test]
+    fn the_member_badges_are_tints_with_readable_words_in_every_layout() {
+        let mut failures = Vec::new();
+        for (name, t) in every_theme() {
+            for ground in [t.surface, list_surface(&t)] {
+                for (hue, what) in [(t.positive, "verified"), (t.attention, "changed")] {
+                    let (fill, ink) = mark_tint(&t, hue, ground);
+                    let words = contrast_ratio(ink, fill);
+                    if words < 4.5 {
+                        failures.push(format!(
+                            "{name}: the {what} words read {words:.2}:1 on the tint"
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// A settings tab under the pointer is plainly lighter than the selected one: the selected
+    /// tab's step from the page is at least twice the hovered tab's, so the two never read
+    /// as two selections.
+    #[test]
+    fn a_hovered_tab_is_much_lighter_than_the_selected_tab() {
+        let mut failures = Vec::new();
+        for (name, t) in every_theme() {
+            let wash = t.interactions.hover.background.expect("a hover wash");
+            let step = |c: Color| contrast_ratio(c, t.page) - 1.0;
+            let hover = step(over(wash, t.page));
+            let selected = step(selected_nav_fill(&t));
+            if selected < 2.0 * hover {
+                failures.push(format!(
+                    "{name}: the selected tab steps {selected:.2}, a hovered one {hover:.2}"
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// The label of a button that is off still reads: 3:1 on its fill, filled and outlined.
+    /// The mixes are the toolkit's (`button_colors`): the muted text 12% toward the disabled
+    /// fill on that fill, and 30% toward the surface on the surface.
+    #[test]
+    fn a_disabled_button_keeps_a_readable_label_in_every_layout() {
+        let mix = |a: Color, b: Color, share: f32| {
+            let ch = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * share) as u8;
+            Color::rgb(ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b))
+        };
+        let mut failures = Vec::new();
+        for (name, t) in every_theme() {
+            let filled = contrast_ratio(mix(t.text_muted, t.disabled, 0.12), t.disabled);
+            if filled < 3.0 {
+                failures.push(format!("{name} filled and off: {filled:.2}:1"));
+            }
+            for (ground, on) in [(t.surface, "surface"), (t.page, "page")] {
+                let bare = contrast_ratio(mix(t.text_muted, t.surface, 0.30), ground);
+                if bare < 3.0 {
+                    failures.push(format!("{name} outlined and off on the {on}: {bare:.2}:1"));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// An outline, ghost or link button keeps a readable label on its hover and pressed tint.
+    /// A filled button takes a clear step, darker on a light page and lighter on a dark one,
+    /// a stronger one while pressed, and its label stays readable.
+    #[test]
+    fn button_hover_keeps_the_label_readable_and_filled_buttons_take_a_clear_step() {
+        let black = Color::rgb(0, 0, 0);
+        let light = |c: Color| contrast_ratio(c, black);
+        let mut failures = Vec::new();
+        for (name, t) in every_theme() {
+            let plain = t.component_interactions.button.expect("button states");
+            let filled = t
+                .component_interactions
+                .filled_button
+                .expect("filled button states");
+            for (state, style) in [("hover", plain.hover), ("pressed", plain.active)] {
+                let tint = over(style.background.expect("a tint"), t.surface);
+                // An outline or ghost button's label is the text color. A link's is the
+                // accent, which only has to reach the 3:1 it has to reach on the surface.
+                for (label, what, floor) in [(t.text, "text", 4.5), (t.accent, "accent", 3.0)] {
+                    check(
+                        &format!("{name} {what} label on an outline button's {state}"),
+                        contrast_ratio(label, tint),
+                        floor,
+                        &mut failures,
+                    );
+                }
+                // A Join button on a white card showed no change under the pointer at 1.1.
+                if contrast_ratio(tint, t.surface) < 1.25 {
+                    failures.push(format!("{name} outline button {state} is too faint"));
+                }
+            }
+            let hover = over(filled.hover.background.expect("a wash"), t.accent);
+            let pressed = over(filled.active.background.expect("a wash"), t.accent);
+            let page_is_light = light(t.surface) > light(t.text);
+            if page_is_light != (light(hover) < light(t.accent)) {
+                failures.push(format!("{name} filled hover steps the wrong way"));
+            }
+            let step = contrast_ratio(hover, t.accent);
+            if step < 1.15 {
+                failures.push(format!("{name} filled hover is too faint: {step:.2}:1"));
+            }
+            // The fill's lightness, the mean of its strongest and weakest channel, moves
+            // by 8 points of 100 or more.
+            let lightness = |c: Color| {
+                f32::from(u16::from(c.r.max(c.g).max(c.b)) + u16::from(c.r.min(c.g).min(c.b))) / 5.1
+            };
+            let moved = (lightness(hover) - lightness(t.accent)).abs();
+            if moved < 8.0 {
+                failures.push(format!("{name} filled hover moves only {moved:.1} points"));
+            }
+            if contrast_ratio(pressed, t.accent) <= step {
+                failures.push(format!("{name} filled pressed is not stronger than hover"));
+            }
+            for (state, fill) in [("hover", hover), ("pressed", pressed)] {
+                check(
+                    &format!("{name} on_accent on a filled button's {state}"),
+                    contrast_ratio(t.on_accent, fill),
+                    4.5,
+                    &mut failures,
+                );
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// The digits of an unread pill, the words of a member's mark and the letters of an
+    /// avatar are small, so each needs the contrast of body text on its own fill.
+    #[test]
+    fn badges_pills_and_avatar_letters_read_on_their_fills_in_every_layout() {
+        let mut failures = Vec::new();
+        for id in LayoutId::iter() {
+            let layout = Layout::of(id);
+            install(layout);
+            let floor = body_floor(id);
+            for (n, t) in layout.themes().into_iter().enumerate() {
+                let at = |what: &str| format!("{} #{n} {what}", id.code());
+                for (fill, name) in [
+                    (t.accent, "unread pill"),
+                    (t.attention, "mention pill and changed mark"),
+                    (t.positive, "verified mark"),
+                ] {
+                    check(
+                        &at(name),
+                        contrast_ratio(ink_on(fill), fill),
+                        floor,
+                        &mut failures,
+                    );
+                }
+                // A member's two marks are one kind of pill: colored words on a tint.
+                for (accent, name) in [(t.positive, "verified"), (t.attention, "changed")] {
+                    let (fill, ink) = mark_tint(&t, accent, t.surface);
+                    check(
+                        &at(&format!("{name} mark")),
+                        contrast_ratio(ink, fill),
+                        4.5,
+                        &mut failures,
+                    );
+                }
+                check(
+                    &at("muted text on the room list"),
+                    contrast_ratio(t.text_muted, list_surface(&t)),
+                    floor,
+                    &mut failures,
+                );
+                check(
+                    &at("text on the room list"),
+                    contrast_ratio(t.text, list_surface(&t)),
+                    floor,
+                    &mut failures,
+                );
+                for seed in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"] {
+                    // The disc sits on a card or on the room list.
+                    for ground in [t.surface, list_surface(&t)] {
+                        let on = Theme {
+                            surface: ground,
+                            ..t
+                        };
+                        check(
+                            &at(&format!("avatar letters of {seed}")),
+                            contrast_ratio(avatar_ink(&on, seed), avatar_tint(&on, seed)),
+                            4.5,
+                            &mut failures,
+                        );
+                    }
+                }
+            }
+        }
+        install(Layout::of(LayoutId::System));
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// A dark window steps up from the rail: the room list, the page, the cards, the raised
+    /// parts. Each step is one the eye can see.
+    #[test]
+    fn a_dark_window_has_a_lighter_ground_at_every_step_from_the_rail() {
+        for id in [LayoutId::Dark, LayoutId::Night] {
+            let layout = Layout::of(id);
+            install(layout);
+            let t = layout.theme(true);
+            assert!(is_dark(&t));
+            let steps = [
+                layout.rail.strip,
+                list_surface(&t),
+                t.page,
+                t.surface,
+                t.surface_muted,
+            ];
+            for pair in steps.windows(2) {
+                assert!(
+                    contrast_ratio(pair[1], pair[0]) >= 1.04,
+                    "{}: {:?} is not lighter than {:?}",
+                    id.code(),
+                    pair[1],
+                    pair[0]
+                );
+            }
+        }
+        install(Layout::of(LayoutId::System));
+        assert!(!is_dark(&Layout::of(LayoutId::Light).theme(false)));
+        assert_eq!(scrim(&light()), SCRIM_LIGHT);
+        assert_eq!(scrim(&dark()), SCRIM);
+        assert_eq!(scrim(&night()), SCRIM);
+    }
+
+    #[test]
+    fn high_contrast_body_text_reaches_seven_to_one_everywhere() {
+        let t = Layout::of(LayoutId::HighContrast).theme(false);
+        for ground in [t.surface, t.surface_muted, t.page, t.selection] {
+            assert!(contrast_ratio(t.text, ground) >= 7.0);
+            assert!(contrast_ratio(t.text_muted, ground) >= 7.0);
+        }
+        // Light on dark: the text is the lighter of the pair.
+        assert!(t.text.r > t.surface.r);
+    }
+
+    #[test]
+    fn layout_ids_round_trip_and_unknown_ids_are_refused() {
+        for id in LayoutId::iter() {
+            assert_eq!(LayoutId::from_code(id.code()), Some(id));
+            assert_eq!(Layout::of(id).id, id);
+        }
+        assert_eq!(LayoutId::from_code("  night "), Some(LayoutId::Night));
+        assert_eq!(LayoutId::from_code("custom:123"), None);
+        assert_eq!(LayoutId::from_code(""), None);
+        assert_eq!(LayoutId::default(), LayoutId::System);
+    }
+
+    #[test]
+    fn the_built_ins_differ_where_they_should() {
+        let base = Layout::of(LayoutId::Light);
+        let compact = Layout::of(LayoutId::Compact);
+        let large = Layout::of(LayoutId::Large);
+        assert!(compact.space.l < base.space.l && compact.size.row < base.size.row);
+        assert_eq!(compact.text, base.text);
+        assert!(large.text.body > base.text.body && large.size.row > base.size.row);
+        assert!(Layout::of(LayoutId::Night).theme(false).text != base.theme(false).text);
+    }
+
+    /// At 0.8 the padding of a button was so small that a German label touched its border.
+    #[test]
+    fn compact_keeps_a_button_padding_of_nine_tenths() {
+        let density = |id: LayoutId| Layout::of(id).theme(false).shape.density;
+        assert_eq!(density(LayoutId::Compact), 0.9);
+        assert_eq!(density(LayoutId::Light), 1.0);
+        assert!(density(LayoutId::Large) > 1.0);
+    }
+
+    #[test]
+    fn the_views_read_the_layout_the_thread_shows() {
+        install(Layout::of(LayoutId::Large));
+        assert_eq!(text::body(), Layout::of(LayoutId::Large).text.body);
+        assert_eq!(room_row(), size::room_list() - 2.0 * space::s());
+        install(Layout::of(LayoutId::System));
+        assert_eq!(text::body(), Texts::BASE.body);
+    }
+}
+
+/// The quietest level the media chain's gauge shows, in dBFS: its 0.
+pub const GAUGE_FLOOR_DB: f32 = -60.0;
+/// The level that fills the media chain's gauge, in dBFS: its 100.
+pub const GAUGE_FULL_DB: f32 = -12.0;
+
+/// A level on the media chain's gauge scale, 0 to 100 from [`GAUGE_FLOOR_DB`] to
+/// [`GAUGE_FULL_DB`], on the gate threshold slider's scale instead: 0 to 100 from its least to
+/// its most dB. Louder than the slider's top is full.
+#[must_use]
+pub fn gate_scale(gauge: u8) -> u8 {
+    let (low, high) = (
+        f32::from(gacast_core::VoiceGate::MIN_THRESHOLD_DB),
+        f32::from(gacast_core::VoiceGate::MAX_THRESHOLD_DB),
+    );
+    let db = GAUGE_FLOOR_DB + f32::from(gauge.min(100)) / 100.0 * (GAUGE_FULL_DB - GAUGE_FLOOR_DB);
+    ((db - low) / (high - low) * 100.0)
+        .round()
+        .clamp(0.0, 100.0) as u8
+}
+
+#[cfg(test)]
+mod gate_scale_tests {
+    use super::gate_scale;
+
+    #[test]
+    fn the_gauge_maps_onto_the_threshold_slider() {
+        // -60 dB is the bottom of both scales.
+        assert_eq!(gate_scale(0), 0);
+        // -40 dB: 41.7 on the gauge, the middle of the slider.
+        assert_eq!(gate_scale(42), 50);
+        // -20 dB and louder fill the bar.
+        assert_eq!(gate_scale(84), 100);
+        assert_eq!(gate_scale(100), 100);
+    }
+}
+
+/// The grow factors of a share bar's fill and of the rest of its track, out of a hundred.
+#[must_use]
+pub fn share_split(percent: u32) -> (f32, f32) {
+    let filled = percent.min(100) as f32;
+    (filled, 100.0 - filled)
+}

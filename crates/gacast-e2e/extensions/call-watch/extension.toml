@@ -1,0 +1,6 @@
+id = "org.gacast.call-watch"
+name = "Call watch"
+version = "1.0.0"
+description = "Shows who is in the calls of the rooms you choose."
+api = 1
+capabilities = ["calls.read", "panel"]

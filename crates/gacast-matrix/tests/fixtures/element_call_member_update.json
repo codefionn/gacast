@@ -1,0 +1,20 @@
+{
+  "application": "m.call",
+  "call_id": "",
+  "scope": "m.room",
+  "device_id": "ABCDEFGHIJ",
+  "membershipID": "@alice:example.org:ABCDEFGHIJ",
+  "expires": 21600000,
+  "created_ts": 1700000000000,
+  "focus_active": {
+    "type": "livekit",
+    "focus_selection": "multi_sfu"
+  },
+  "foci_preferred": [
+    {
+      "type": "livekit",
+      "livekit_service_url": "https://livekit-jwt.example.org",
+      "livekit_alias": "!room:example.org"
+    }
+  ]
+}

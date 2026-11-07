@@ -1,0 +1,1083 @@
+//! Video in the views: the grid of tiles above a call's timeline, the camera picker with its
+//! preview, the camera view of the QR scanner and gacast's own screen picker.
+//!
+//! Every picture is a live image over a [`PictureSpot`]. The regions that hold one are keyed by
+//! what decides which images exist, never by the pictures, so a new frame redraws the image and
+//! nothing else.
+
+use gacast_core::{CallParticipant, Command, ScreenSource, VideoSettings, space_initials};
+use schnellui::widgets::{
+    Align, AnyView, Attribute, ButtonAppearance, Column, Dialog, Flex, Justify, Pad, Panel, Row,
+    Stack, Theme, View as _,
+};
+use schnellui_icons_md::{MdIcon, outlined};
+
+use super::calls::{avatar_disc, names as call_names, who};
+use super::common::{
+    Choice, boxed, error_line, muted, muted_wrapped, radio_list_keyed, titled, with_label,
+};
+use crate::pictures::{PictureKind, PictureSpot, live_image};
+use crate::theme::{SHRINK, dialog_body, ring_inner, ringed, size, space, text};
+use crate::ui::{PanelCall, RoomLayout, ScanKey, TileId, Ui, is_own_device};
+
+/// Names the tests click and read.
+pub mod names {
+    pub const CAMERA_ON: &str = "Turn camera on";
+    pub const CAMERA_OFF: &str = "Turn camera off";
+    pub const SHARE: &str = "Share screen";
+    pub const STOP_SHARE: &str = "Stop sharing";
+    /// Our own camera tile, mirrored like a mirror.
+    pub const OWN_CAMERA: &str = "Your camera";
+    pub const SHARING_NOW: &str = "You are sharing your screen.";
+    pub const PICKER_TITLE: &str = "Choose what to share";
+    pub const PICKER_CANCEL: &str = "Cancel sharing";
+    pub const PICKER_SHARE: &str = "Share";
+    pub const PREVIEW: &str = "Camera preview";
+    pub const SHOW_PREVIEW: &str = "Show preview";
+    pub const HIDE_PREVIEW: &str = "Hide preview";
+    /// The scanner's picture.
+    pub const SCAN_VIEW: &str = "Camera view";
+    pub const SCAN_THEIRS: &str = "Scan the code on their device";
+    pub const STOP_SCAN: &str = "Stop scanning";
+
+    /// A person's camera tile.
+    #[must_use]
+    pub fn camera_tile(who: &str) -> String {
+        format!("{who}'s camera")
+    }
+
+    /// A person's screen tile.
+    #[must_use]
+    pub fn screen_tile(who: &str) -> String {
+        format!("{who}'s screen")
+    }
+
+    /// The button over the tile `name` that makes it larger than the rest.
+    #[must_use]
+    pub fn focus(name: &str) -> String {
+        format!("Show {name} larger")
+    }
+
+    /// The button over the larger tile `name` that gives it the size of the rest again.
+    #[must_use]
+    pub fn unfocus(name: &str) -> String {
+        format!("Show {name} at the size of the others")
+    }
+
+    /// The card that chooses `source` in gacast's own picker.
+    #[must_use]
+    pub fn share_source(source: &str) -> String {
+        format!("Choose {source}")
+    }
+
+    /// The button that picks `device` as the camera.
+    #[must_use]
+    pub fn camera(device: &str) -> String {
+        format!("Camera {device}")
+    }
+}
+
+/// Whether the call has a picture to show: someone on camera or sharing, our own camera on, or
+/// us sharing a screen.
+fn has_video(call: &PanelCall) -> bool {
+    call.camera_on || call.sharing || call.participants.iter().any(|p| p.camera || p.screen)
+}
+
+/// The words under a tile: the name and the markers the participant row would show. The row is
+/// as wide as the tile, and a name that is longer ends in an ellipsis, so a long name never
+/// spreads the grid.
+///
+/// `heard` is how loud the user hears the tile's sound, for its mark; `None` for our own tile.
+fn label(
+    ui: &Ui,
+    t: &Theme,
+    name: &str,
+    p: Option<&CallParticipant>,
+    heard: Option<gacast_core::Volume>,
+    width: f32,
+) -> AnyView {
+    // As tall as the tallest marker, so a row with the muted badge sits where the others do.
+    let mut row = Row::new()
+        .width(width)
+        .height(size::glyph_nav() + space::xs())
+        .gap(space::s())
+        .align(Align::Center)
+        .child(
+            Flex::new().shrink(SHRINK).child(
+                schnellui::widgets::Text::new(name.to_owned())
+                    .size(text::caption())
+                    .ellipsis(),
+            ),
+        );
+    if let Some(p) = p {
+        if p.speaking {
+            row = row.child(icon_marker(
+                MdIcon::outlined("graphic_eq", outlined::ICON_GRAPHIC_EQ),
+                &ui.t("call.speaking"),
+                t.positive,
+            ));
+        }
+        if p.muted {
+            row = row.child(muted_badge(t, &ui.t("call.muted")));
+        }
+    }
+    if let Some(mark) = heard.and_then(|v| super::call_volume::marker(ui, t, v)) {
+        row = row.child(mark);
+    }
+    if let Some(p) = p {
+        // The card's title says the call is encrypted. A tile speaks up only when its device
+        // is not.
+        if !p.encrypted {
+            let words = ui.t("call.not_encrypted");
+            if width > size::thumb_w() + size::thumb_h() {
+                // A tile with room says it in words beside the triangle. The words are the
+                // name, so the icon has none. Amber: a caution, nothing is lost.
+                let color = crate::theme::caution(t);
+                row = row
+                    .child(
+                        MdIcon::outlined("warning", outlined::ICON_WARNING)
+                            .size(size::glyph_small())
+                            .color(color),
+                    )
+                    .child(
+                        schnellui::widgets::Text::new(words)
+                            .size(text::caption())
+                            .reactive_attr(Attribute::Color, move || color),
+                    );
+            } else {
+                // A thumbnail has room for the triangle alone. The words are its name.
+                row = row.child(icon_marker(
+                    MdIcon::outlined("warning", outlined::ICON_WARNING),
+                    &words,
+                    crate::theme::caution(t),
+                ));
+            }
+        }
+    }
+    boxed(row)
+}
+
+/// A caption marker: the icon alone, with the words as its accessible name. Words next to
+/// the icon took the width the name needs, so a long name ended in an ellipsis too early.
+fn icon_marker(glyph: MdIcon, name: &str, color: schnellui::scene::Color) -> AnyView {
+    boxed(with_label(
+        // A step over the small glyph: alone, the shape is all that tells muted from speaking.
+        glyph.size(size::glyph_nav()).color(color),
+        name.to_owned(),
+    ))
+}
+
+/// The mark of a muted microphone: the microphone with a slash, as the muted control of the
+/// call bar shows it. The words are its name.
+fn muted_badge(t: &Theme, name: &str) -> AnyView {
+    icon_marker(
+        MdIcon::outlined("mic_off", outlined::ICON_MIC_OFF),
+        name,
+        // Red, as the muted mic control is: the others cannot hear this person.
+        t.attention,
+    )
+}
+
+/// A picture in its tile's slot, with a green ring at its edge while `speaking`. The ring
+/// takes the picture's outer pixels, so a speaking tile has the size and the edges of a quiet
+/// one. `inner` makes the picture at the size it gets. Pictures draw over every box, so the
+/// ring cannot lie on the picture: the picture gets smaller inside it. An accent ring read as
+/// keyboard focus.
+fn ring_around(
+    t: &Theme,
+    speaking: bool,
+    width: f32,
+    height: f32,
+    inner: impl FnOnce(f32, f32) -> AnyView,
+) -> AnyView {
+    let edge = size::RING_WIDTH;
+    let stack = Stack::new().size(ringed(width), ringed(height));
+    let stack = if speaking {
+        stack
+            .child(
+                Pad::all(edge).child(
+                    Panel::new()
+                        .width(width)
+                        .height(height)
+                        .no_outline()
+                        .radius(size::TILE_RADIUS)
+                        .surface(t.positive),
+                ),
+            )
+            // A gap of the card's colour between the ring and the picture, as the focus ring
+            // has: on a picture of the same darkness the green alone did not show.
+            .child(
+                Pad::all(edge).child(
+                    Pad::all(edge).child(
+                        Panel::new()
+                            .width(ring_inner(width))
+                            .height(ring_inner(height))
+                            .no_outline()
+                            .radius(size::TILE_RADIUS)
+                            .surface(t.surface),
+                    ),
+                ),
+            )
+            .child(
+                Pad::all(edge).child(Pad::all(edge).child(Pad::all(edge).child(inner(
+                    ring_inner(ring_inner(width)),
+                    ring_inner(ring_inner(height)),
+                )))),
+            )
+    } else {
+        stack.child(Pad::all(edge).child(inner(width, height)))
+    };
+    boxed(stack)
+}
+
+/// The name line under a tile, on the left edge of its picture.
+fn under_tile(caption: impl schnellui::widgets::View) -> AnyView {
+    boxed(
+        Pad::insets(schnellui::layout::EdgeInsets {
+            left: size::RING_WIDTH,
+            ..schnellui::layout::EdgeInsets::default()
+        })
+        .child(caption),
+    )
+}
+
+/// A picture inside a ring of `ring`.
+fn ring_in(
+    ring: schnellui::scene::Color,
+    width: f32,
+    height: f32,
+    inner: impl schnellui::widgets::View,
+) -> AnyView {
+    let (outer_w, outer_h) = (ringed(width), ringed(height));
+    boxed(
+        Stack::new()
+            .size(outer_w, outer_h)
+            .child(
+                // Square like the tile inside it, so the speaking ring follows the corner.
+                Panel::new()
+                    .width(outer_w)
+                    .height(outer_h)
+                    .no_outline()
+                    .radius(size::TILE_RADIUS)
+                    .surface(ring),
+            )
+            .child(Pad::all(size::RING_WIDTH).child(inner)),
+    )
+}
+
+/// The tile of someone whose camera is off: their avatar on a quiet ground.
+fn avatar_tile(
+    ui: &Ui,
+    t: &Theme,
+    name: &str,
+    shown: &str,
+    p: &CallParticipant,
+    heard: Option<gacast_core::Volume>,
+    (width, height): (f32, f32),
+) -> AnyView {
+    // The quiet ground is hardly a step off the card, in light and in dark (1.2:1): a
+    // hairline gives the tile its edge, as a speaking tile has its ring.
+    let ground = Panel::new()
+        .radius(size::TILE_RADIUS)
+        .surface(t.surface_muted)
+        .outline(t.separator);
+    // The ring follows the tile: small on a thumbnail next to a shared screen, large on the
+    // tiles of a wide window.
+    let ring = if width < crate::theme::thumb_tile_below() {
+        size::ring()
+    } else if width < size::screen_w() {
+        size::tile_ring()
+    } else {
+        size::tile_ring_max()
+    };
+    // A tile of a narrow card can be lower than the disc: the disc keeps a small gap inside.
+    let ring = ring
+        .min(height - space::xs() - space::xs())
+        .max(space::none());
+    let face = Column::new()
+        .size(width, height)
+        .align(Align::Center)
+        .justify(Justify::Center)
+        .child(avatar_disc(
+            t,
+            &space_initials(name),
+            p.user.as_str(),
+            p.speaking,
+            ring,
+        ));
+    boxed(
+        Column::new()
+            .gap(space::xs())
+            .align(Align::Start)
+            .child(ring_around(t, p.speaking, width, height, |w, h| {
+                boxed(
+                    Stack::new()
+                        .size(w, h)
+                        .child(ground.width(w).height(h))
+                        .child(face.size(w, h)),
+                )
+            }))
+            .child(under_tile(label(ui, t, shown, Some(p), heard, width))),
+    )
+}
+
+/// Our own name under our tile, with "(you)" after it, so the own tile is found at a glance.
+fn own_name(ui: &Ui, name: &str) -> String {
+    ui.f("video.own_name", &[("name", &name)])
+}
+
+/// One live picture with its name under it.
+#[allow(clippy::too_many_arguments)]
+fn picture_tile(
+    ui: &Ui,
+    t: &Theme,
+    spot: PictureSpot,
+    mirrored: bool,
+    alt: String,
+    caption: AnyView,
+    speaking: bool,
+    (width, height): (f32, f32),
+    letterbox: bool,
+) -> AnyView {
+    boxed(
+        Column::new()
+            .gap(space::xs())
+            .align(Align::Start)
+            .child(ring_around(t, speaking, width, height, |w, h| {
+                boxed(live_image(ui, spot, mirrored, alt, w, h, letterbox))
+            }))
+            .child(under_tile(caption)),
+    )
+}
+
+/// The video grid of the open call: screen shares first and large, then one tile per device,
+/// ours first: the mirrored picture while our camera is on, our avatar while it is off.
+/// Without any picture it is a grid of avatars. A tile the user clicked is the one large tile,
+/// and every other one, screens too, is a thumbnail under or beside it. A click on any tile
+/// makes it the large one; a click on the large one gives every tile its own size again.
+/// `None` when there is nobody and nothing to show.
+pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
+    if call.participants.is_empty() && !has_video(call) {
+        return None;
+    }
+    // Ours is one device of ours. Another device of the same user is a participant like any
+    // other. While our device is not known, the user decides.
+    let mine =
+        |p: &CallParticipant| is_own_device(call.me.as_deref(), call.me_device.as_deref(), p);
+    let own = call.participants.iter().find(|p| mine(p));
+    let screens: Vec<TileId> = call
+        .participants
+        .iter()
+        .filter(|p| p.screen && !mine(p))
+        .map(|p| TileId::Screen {
+            user: p.user.as_str().to_owned(),
+            device: p.device.clone(),
+        })
+        .collect();
+    let mut people: Vec<TileId> = Vec::new();
+    if call.camera_on || own.is_some() {
+        people.push(TileId::Own);
+    }
+    people.extend(
+        call.participants
+            .iter()
+            .filter(|p| !mine(p))
+            .map(|p| TileId::Person {
+                user: p.user.as_str().to_owned(),
+                device: p.device.clone(),
+            }),
+    );
+    // While someone shares a screen, or a tile was clicked, one block is large and the
+    // people are thumbnails, so the large one and the people fit above the timeline. Beside
+    // the chat, and in theater mode, the sizes follow the window.
+    let focus = call.focus.clone();
+    let (large, small, count) = match &focus {
+        Some(focus) => {
+            let small: Vec<TileId> = screens
+                .into_iter()
+                .chain(people)
+                .filter(|tile| tile != focus)
+                .collect();
+            let count = small.len();
+            (vec![focus.clone()], small, count)
+        }
+        None => (screens, people, call.participants.len()),
+    };
+    let shared = !large.is_empty();
+    let theater = matches!(call.layout, RoomLayout::Theater { .. });
+    let sizes = match call.stage {
+        Some(stage) if theater => crate::stage::theater(stage, count, shared),
+        Some(stage) => crate::stage::layout(stage, count, shared),
+        None => crate::stage::stacked_in(
+            shared,
+            call.stacked_screen,
+            call.stacked_room,
+            call.stacked_tall,
+            count,
+        ),
+    };
+    let (tile, per_row) = (sizes.tile, sizes.per_row);
+    // Stacked over the chat, and in theater mode, the people stand beside a large tile, not
+    // under it.
+    let beside = shared
+        && (theater || call.stage.is_none() && crate::stage::stacked_beside(call.stacked_room));
+    // Every block of tiles starts on the line of the card's title: centered, a screen and
+    // the row of people under or beside it each had a left edge of their own.
+    let mut column = Column::new().gap(space::m()).align(Align::Start);
+    for id in &large {
+        if let Some(view) = tile_view(ui, t, call, id, sizes.screen) {
+            column = column.child(view);
+        }
+    }
+    if call.sharing {
+        column = column.child(muted(t, ui.t("video.sharing_now")));
+    }
+    let tiles: Vec<AnyView> = small
+        .iter()
+        .filter_map(|id| tile_view(ui, t, call, id, tile))
+        .collect();
+    let mut people = Column::new().gap(space::m()).align(Align::Start);
+    let mut tiles = tiles.into_iter().peekable();
+    while tiles.peek().is_some() {
+        let mut row = Row::new().gap(space::s()).align(Align::Start);
+        for tile in tiles.by_ref().take(per_row) {
+            row = row.child(tile);
+        }
+        people = people.child(row);
+    }
+    if beside {
+        return Some(boxed(
+            Row::new()
+                .gap(space::l())
+                .align(Align::Start)
+                .justify(Justify::Start)
+                .child(column)
+                .child(people),
+        ));
+    }
+    Some(boxed(column.child(people)))
+}
+
+/// What a tile of the call shows: its picture with the picture's name, or `None` while it
+/// shows an avatar.
+struct Shown {
+    spot: PictureSpot,
+    mirrored: bool,
+    alt: String,
+    /// A screen keeps its own shape inside the tile; a camera fills it.
+    letterbox: bool,
+}
+
+/// The picture of `id` in `call`, if it shows one.
+fn picture_of(ui: &Ui, call: &PanelCall, id: &TileId) -> Option<Shown> {
+    let person = |user: &str, device: &str| {
+        call.participants
+            .iter()
+            .find(|p| p.user.as_str() == user && p.device == device)
+    };
+    match id {
+        TileId::Own => call.camera_on.then(|| Shown {
+            spot: PictureSpot::Own(PictureKind::Camera),
+            mirrored: true,
+            alt: ui.t("video.own_camera"),
+            letterbox: false,
+        }),
+        TileId::Person { user, device } => {
+            let p = person(user, device).filter(|p| p.camera)?;
+            Some(Shown {
+                spot: PictureSpot::Participant {
+                    user: user.clone(),
+                    device: device.clone(),
+                    kind: PictureKind::Camera,
+                },
+                mirrored: false,
+                alt: ui.f("video.camera_tile", &[("who", &who(p))]),
+                letterbox: false,
+            })
+        }
+        TileId::Screen { user, device } => {
+            let p = person(user, device)?;
+            Some(Shown {
+                spot: PictureSpot::Participant {
+                    user: user.clone(),
+                    device: device.clone(),
+                    kind: PictureKind::Screen,
+                },
+                mirrored: false,
+                alt: ui.f("video.screen_tile", &[("who", &who(p))]),
+                letterbox: true,
+            })
+        }
+    }
+}
+
+/// Whether the tile `id` shows a picture, not an avatar.
+pub(super) fn has_picture(ui: &Ui, call: &PanelCall, id: &TileId) -> bool {
+    picture_of(ui, call, id).is_some()
+}
+
+/// The name of the tile `id`: its picture's name, else the person's. Our own tile is our
+/// name with "(you)", camera or not.
+pub(super) fn tile_name(ui: &Ui, call: &PanelCall, id: &TileId) -> String {
+    if !matches!(id, TileId::Own)
+        && let Some(picture) = picture_of(ui, call, id)
+    {
+        return picture.alt;
+    }
+    let mine =
+        |p: &CallParticipant| is_own_device(call.me.as_deref(), call.me_device.as_deref(), p);
+    match id {
+        TileId::Own => call
+            .participants
+            .iter()
+            .find(|p| mine(p))
+            .map_or_else(|| ui.t("video.own_camera"), |p| own_name(ui, &who(p))),
+        TileId::Person { user, device } | TileId::Screen { user, device } => call
+            .participants
+            .iter()
+            .find(|p| p.user.as_str() == user && p.device == *device)
+            .map(who)
+            .unwrap_or_default(),
+    }
+}
+
+/// The tile of `id` at `size`, with a button over it that makes it the large one, or gives
+/// every tile its own size again while it is. `None` when the tile is gone from the call.
+fn tile_view(
+    ui: &Ui,
+    t: &Theme,
+    call: &PanelCall,
+    id: &TileId,
+    size: (f32, f32),
+) -> Option<AnyView> {
+    let mine =
+        |p: &CallParticipant| is_own_device(call.me.as_deref(), call.me_device.as_deref(), p);
+    let own = call.participants.iter().find(|p| mine(p));
+    let face = match (id, picture_of(ui, call, id)) {
+        (TileId::Screen { user, device }, Some(picture)) => {
+            let name = picture.alt.clone();
+            let heard = call
+                .participants
+                .iter()
+                .find(|p| p.user.as_str() == user && p.device == *device)
+                .map(|p| super::call_volume::heard(call, &p.user, gacast_core::CallAudio::Screen));
+            picture_tile(
+                ui,
+                t,
+                picture.spot,
+                picture.mirrored,
+                picture.alt,
+                label(ui, t, &name, None, heard, size.0),
+                false,
+                size,
+                picture.letterbox,
+            )
+        }
+        (TileId::Own, Some(picture)) => picture_tile(
+            ui,
+            t,
+            picture.spot,
+            picture.mirrored,
+            picture.alt,
+            // Under the own name, as the own tile without a camera is: the picture's
+            // accessible name still says whose camera it is.
+            label(
+                ui,
+                t,
+                &own.map_or_else(|| ui.t("video.own_camera"), |p| own_name(ui, &who(p))),
+                own,
+                None,
+                size.0,
+            ),
+            own.is_some_and(|p| p.speaking),
+            size,
+            picture.letterbox,
+        ),
+        (TileId::Own, None) => {
+            let p = own?;
+            let name = who(p);
+            avatar_tile(ui, t, &name, &own_name(ui, &name), p, None, size)
+        }
+        (TileId::Person { user, device }, picture) => {
+            let p = call
+                .participants
+                .iter()
+                .find(|p| p.user.as_str() == user && p.device == *device)?;
+            let name = who(p);
+            let heard = Some(super::call_volume::heard(
+                call,
+                &p.user,
+                gacast_core::CallAudio::Microphone,
+            ));
+            match picture {
+                Some(picture) => picture_tile(
+                    ui,
+                    t,
+                    picture.spot,
+                    picture.mirrored,
+                    picture.alt,
+                    label(ui, t, &name, Some(p), heard, size.0),
+                    p.speaking,
+                    size,
+                    picture.letterbox,
+                ),
+                None => avatar_tile(ui, t, &name, &name, p, heard, size),
+            }
+        }
+        (TileId::Screen { .. }, None) => return None,
+    };
+    let focused = call.focus.as_ref() == Some(id);
+    let name = tile_name(ui, call, id);
+    let words = if focused {
+        ui.f("video.unfocus", &[("name", &name)])
+    } else {
+        ui.f("video.focus", &[("name", &name)])
+    };
+    // The picture and the line under it, as the tile has them.
+    let (width, height) = (
+        ringed(size.0),
+        ringed(size.1) + space::xs() + size::glyph_nav() + space::xs(),
+    );
+    let (click_ui, clicked) = (ui.clone(), id.clone());
+    let button = crate::views::common::button(words)
+        .icon_only()
+        .appearance(ButtonAppearance::Ghost)
+        .width(width)
+        .height(height)
+        .on_click(move || click_ui.focus_tile(clicked.clone()));
+    let tile = Stack::new()
+        .size(width, height)
+        .child(face)
+        .child(crate::ui::AnyViewRef::new(
+            ui.kept_ref(&id.kept_key()),
+            boxed(button),
+        ));
+    // Someone else's tile has a volume menu: a right click anywhere on it opens it, and the
+    // menu key or Shift+F10 on its button, which sits inside. Its kept reference lets the
+    // open menu follow the tile when a slider's move rebuilds the call.
+    Some(match super::call_volume::menu(ui, call, id) {
+        Some((title, menu)) => boxed(crate::ui::AnyViewRef::new(
+            ui.kept_ref(&format!("{}/volume", id.kept_key())),
+            schnellui::widgets::DragSource::new(title)
+                .child(tile)
+                .context_menu(menu),
+        )),
+        None => boxed(tile),
+    })
+}
+
+/// The focused tile's picture filling the box the call has, with its way back above it.
+/// `None` when the tile shows no picture.
+pub(super) fn full_picture(ui: &Ui, call: &PanelCall) -> Option<(String, AnyView)> {
+    let id = call.focus.as_ref()?;
+    let picture = picture_of(ui, call, id)?;
+    let (width, height) = call.stage?;
+    let alt = picture.alt.clone();
+    // Whatever its shape, the whole picture shows: a camera of another shape than the window
+    // gets bars, as a screen does.
+    let image = live_image(
+        ui,
+        picture.spot,
+        picture.mirrored,
+        picture.alt,
+        width as f32,
+        height as f32,
+        true,
+    );
+    Some((alt, boxed(image)))
+}
+
+/// The cameras of the QR scanner as a radio list, the chosen one checked and marked "in use".
+pub(super) fn camera_picker(ui: &Ui, t: &Theme, video: &VideoSettings) -> AnyView {
+    if video.cameras.is_empty() {
+        return muted(t, ui.t("video.none"));
+    }
+    // Named in a caption, as every radio group of a form is, so the list does not read as
+    // more of the picture's text.
+    let mut column = Column::new()
+        .gap(space::xs())
+        .align(Align::Start)
+        .child(super::common::caption(ui.t("call.camera")));
+    if video.camera.is_none() {
+        column = column.child(muted(t, ui.t("video.first")));
+    }
+    let choices = video
+        .cameras
+        .iter()
+        .map(|camera| {
+            let on = video.camera.as_ref() == Some(camera);
+            let (click_ui, pick) = (ui.clone(), camera.clone());
+            Choice {
+                swatch: None,
+                split: false,
+                name: ui.f("video.camera_named", &[("device", camera)]),
+                label: camera.clone(),
+                detail: on.then(|| super::calls::device_detail(ui, &ui.t("call.in_use"))),
+                on,
+                pick: Box::new(move || click_ui.dispatch(Command::SelectCamera(pick.clone()))),
+            }
+        })
+        .collect();
+    // Air over the caption, as a form's captions have, so it stands off the picture.
+    boxed(
+        schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+            top: space::xs(),
+            ..schnellui::layout::EdgeInsets::default()
+        })
+        .child(column.child(radio_list_keyed(
+            ui,
+            t,
+            call_names::CAMERA,
+            &ui.t("call.camera"),
+            false,
+            choices,
+        ))),
+    )
+}
+
+/// Profile, the camera part: the picker and the preview the user can turn on.
+pub(super) fn camera_section(
+    ui: &Ui,
+    t: &Theme,
+    video: &VideoSettings,
+    open: Option<crate::ui::DevicePick>,
+    preview: bool,
+    preview_error: Option<&str>,
+) -> AnyView {
+    let toggle_ui = ui.clone();
+    let mut column = Column::new()
+        .gap(space::s())
+        .align(Align::Stretch)
+        // A dropdown like the microphone's and the speakers'. The scanner keeps its radio
+        // list: it sits in a narrow panel where an open list would cover the picture.
+        .child(super::calls::devices(
+            ui,
+            t,
+            &video.cameras,
+            video.camera.as_deref(),
+            crate::ui::DevicePick::Camera,
+            open,
+        ));
+    if video.camera.is_none() && !video.cameras.is_empty() {
+        column = column.child(muted(t, ui.t("video.first")));
+    }
+    // With no camera there is nothing to show and nothing that turns one on: the button and
+    // the note about when the camera runs stay away until one shows up. A preview that runs
+    // can still be turned off.
+    let no_camera = video.cameras.is_empty() && !preview;
+    if no_camera {
+        if let Some(error) = preview_error {
+            column = column.child(error_line(t, error));
+        }
+        return boxed(column);
+    }
+    column = column.child(
+        Row::new().child(
+            crate::views::common::button(ui.t(if preview {
+                "video.hide_preview"
+            } else {
+                "video.show_preview"
+            }))
+            .appearance(ButtonAppearance::Outline)
+            .on_click(move || toggle_ui.dispatch(Command::PreviewCamera(!preview))),
+        ),
+    );
+    if let Some(error) = preview_error {
+        column = column.child(error_line(t, error));
+    }
+    if preview {
+        column = column.child(boxed(Row::new().child(live_image(
+            ui,
+            PictureSpot::Preview,
+            true,
+            ui.t("video.preview"),
+            size::preview_w(),
+            size::preview_h(),
+            false,
+        ))));
+    }
+    column = column.child(muted_wrapped(t, ui.t("video.camera_note")));
+    boxed(column)
+}
+
+/// The camera view of the QR scanner: the picture with a frame guide, the cameras to pick
+/// from, and why it failed, if it did. The caller adds its own way out.
+pub(super) fn scan_view(ui: &Ui, t: &Theme, key: &ScanKey) -> AnyView {
+    scan_view_within(ui, t, key, ringed(size::scan_w()))
+}
+
+/// Like `scan_view`, for a parent `room` wide: the picture and its ring shrink to fit, and keep
+/// their shape.
+pub(super) fn scan_view_within(ui: &Ui, t: &Theme, key: &ScanKey, room: f32) -> AnyView {
+    let width = size::scan_w().min(ring_inner(room)).max(space::none());
+    let height = width * size::scan_h() / size::scan_w();
+    let picture = live_image(
+        ui,
+        PictureSpot::Scanner,
+        false,
+        ui.t("video.scan_view"),
+        width,
+        height,
+        false,
+    );
+    // Images draw over every box, so the frame guide is a ring around the picture, in the
+    // grey of a field's outline: in the accent it read as keyboard focus.
+    let frame = ring_in(t.outline, width, height, picture);
+    let mut column = Column::new()
+        .gap(space::s())
+        .align(Align::Start)
+        // The instruction is in body text, as the emoji comparison's is.
+        .child(super::common::body_wrapped(ui.t("video.scan_hint")))
+        .child(frame);
+    if let Some(error) = &key.error {
+        column = column.child(error_line(t, &ui.why(error)));
+    }
+    if let Some(refusal) = &key.refusal {
+        column = column.child(error_line(t, &ui.why(refusal)));
+    }
+    boxed(column.child(camera_picker(ui, t, &key.video)))
+}
+
+/// gacast's own picker of what to share, for platforms that list screens and windows.
+pub(super) fn screen_picker(ui: &Ui, t: &Theme, sources: &[ScreenSource]) -> AnyView {
+    let (cancel_ui, share_ui) = (ui.clone(), ui.clone());
+    // What is chosen. A click on a card chooses it, and Share sends the choice, so a slip of
+    // the pointer shows nobody the wrong window.
+    let choice = ui.inner.sig.screen_choice;
+    if choice
+        .get()
+        .is_some_and(|chosen| !sources.iter().any(|s| s.id == chosen))
+    {
+        choice.set(None);
+    }
+    // A card per source: a preview area with what kind it is, the name under it. The core
+    // gives no picture of a source, so the area shows a screen or a window.
+    // The cards start at the dialog's left edge, under the title and the line above them.
+    let mut list = Row::new()
+        .width(dialog_body())
+        .gap(space::s())
+        .align(Align::Start)
+        .justify(Justify::Start)
+        .wrap();
+    for source in sources {
+        let (id, mine) = (source.id.clone(), source.id.clone());
+        // The border of the chosen card: an accent panel between two fills of the preview
+        // area, the lower one of the card's full size and the upper one a border's width
+        // smaller. The panel has no size until the card is chosen, so every card has the same
+        // size and the border lies inside it. It follows the choice without the card being
+        // built again, so the keyboard stays on the card.
+        let ring_w = move || {
+            if choice.get().as_ref() == Some(&mine) {
+                crate::theme::picker_tile_w()
+            } else {
+                space::none()
+            }
+        };
+        let mine = source.id.clone();
+        let ring_h = move || {
+            if choice.get().as_ref() == Some(&mine) {
+                crate::theme::picker_tile_h()
+            } else {
+                space::none()
+            }
+        };
+        // The fill of the chosen card: the selection's tint inside the border, as a chosen
+        // setup card has. With the border alone the chosen card read as a focus ring.
+        let (inner_w, inner_h) = (
+            crate::theme::picker_tile_w() - size::BADGE_RING - size::BADGE_RING,
+            crate::theme::picker_tile_h() - size::BADGE_RING - size::BADGE_RING,
+        );
+        let mine = source.id.clone();
+        let tint_w = move || {
+            if choice.get().as_ref() == Some(&mine) {
+                inner_w
+            } else {
+                space::none()
+            }
+        };
+        let mine = source.id.clone();
+        let tint_h = move || {
+            if choice.get().as_ref() == Some(&mine) {
+                inner_h
+            } else {
+                space::none()
+            }
+        };
+        let tint = crate::theme::laid_over(crate::theme::row_tint(t), t.surface_muted);
+        // A check in the chosen card's corner says it in one more way than color.
+        let mine = source.id.clone();
+        let accent = t.accent;
+        let check = move || {
+            if choice.get().as_ref() == Some(&mine) {
+                accent
+            } else {
+                crate::theme::CLEAR
+            }
+        };
+        let name = ui.m(&source.name);
+        let glyph = if source.name.id() == "video.source_screen" {
+            MdIcon::outlined("desktop_windows", outlined::ICON_DESKTOP_WINDOWS)
+        } else {
+            MdIcon::outlined("web_asset", outlined::ICON_WEB_ASSET)
+        };
+        let card_height = crate::theme::picker_tile_h() + space::xl();
+        let face = Column::new()
+            .width(crate::theme::picker_tile_w())
+            .gap(space::xs())
+            .align(Align::Start)
+            .child(
+                Stack::new()
+                    .size(crate::theme::picker_tile_w(), crate::theme::picker_tile_h())
+                    // A card is a control, so it has the outline's edge as every control
+                    // has; the chosen card's accent border lies over it.
+                    .child(
+                        Panel::new()
+                            .width(crate::theme::picker_tile_w())
+                            .height(crate::theme::picker_tile_h())
+                            .outline(t.outline)
+                            .frame(size::HAIRLINE)
+                            .radius(size::ROW_RADIUS)
+                            .surface(t.surface_muted),
+                    )
+                    .child(
+                        // A stack stretches its children. The row and the column keep the
+                        // ring at its own size, which is none until the card is chosen.
+                        Column::new().align(Align::Start).child(
+                            Row::new().align(Align::Start).child(
+                                Panel::new()
+                                    .padding(space::none())
+                                    .no_outline()
+                                    .radius(size::ROW_RADIUS)
+                                    .surface(t.accent)
+                                    .child(
+                                        Column::new()
+                                            .reactive_attr(Attribute::MinWidth, ring_w)
+                                            .reactive_attr(Attribute::MinHeight, ring_h),
+                                    ),
+                            ),
+                        ),
+                    )
+                    .child(
+                        Pad::all(size::BADGE_RING).child(
+                            Panel::new()
+                                .width(
+                                    crate::theme::picker_tile_w()
+                                        - size::BADGE_RING
+                                        - size::BADGE_RING,
+                                )
+                                .height(
+                                    crate::theme::picker_tile_h()
+                                        - size::BADGE_RING
+                                        - size::BADGE_RING,
+                                )
+                                .no_outline()
+                                .radius(size::ROW_RADIUS)
+                                .surface(t.surface_muted),
+                        ),
+                    )
+                    .child(
+                        Pad::all(size::BADGE_RING).child(
+                            Column::new().align(Align::Start).child(
+                                Row::new().align(Align::Start).child(
+                                    Panel::new()
+                                        .padding(space::none())
+                                        .no_outline()
+                                        .radius(size::ROW_RADIUS)
+                                        .surface(tint)
+                                        .child(
+                                            Column::new()
+                                                .reactive_attr(Attribute::MinWidth, tint_w)
+                                                .reactive_attr(Attribute::MinHeight, tint_h),
+                                        ),
+                                ),
+                            ),
+                        ),
+                    )
+                    .child(
+                        Column::new()
+                            .size(crate::theme::picker_tile_w(), crate::theme::picker_tile_h())
+                            .align(Align::Center)
+                            .justify(Justify::Center)
+                            .child(glyph.size(crate::theme::picker_glyph()).color(t.text_muted)),
+                    )
+                    .child(
+                        Column::new()
+                            .size(crate::theme::picker_tile_w(), crate::theme::picker_tile_h())
+                            .align(Align::End)
+                            .justify(Justify::Start)
+                            .child(
+                                Pad::all(space::s()).child(
+                                    MdIcon::outlined("check_circle", outlined::ICON_CHECK_CIRCLE)
+                                        .size(size::glyph())
+                                        .reactive_attr(Attribute::Color, check),
+                                ),
+                            ),
+                    ),
+            )
+            .child(
+                Row::new().width(crate::theme::picker_tile_w()).child(
+                    Flex::new().shrink(SHRINK).child(
+                        schnellui::widgets::Text::new(name.clone())
+                            .size(text::body())
+                            .ellipsis(),
+                    ),
+                ),
+            );
+        list = list.child(
+            Stack::new()
+                .size(crate::theme::picker_tile_w(), card_height)
+                .child(face)
+                .child(
+                    crate::views::common::button(ui.f("video.share_source", &[("source", &name)]))
+                        .icon_only()
+                        .appearance(ButtonAppearance::Ghost)
+                        .width(crate::theme::picker_tile_w())
+                        .height(card_height)
+                        .on_click(move || choice.set(Some(id.clone()))),
+                ),
+        );
+    }
+    let body = Column::new()
+        .gap(space::m())
+        .width(dialog_body())
+        .child(super::common::body_wrapped(ui.t("video.picker_hint")))
+        .child(list)
+        // A second gap over the buttons, so the tiles' names do not read as the footer's.
+        .child(Column::new().height(space::none()))
+        .child(crate::views::common::dialog_footer(
+            dialog_body(),
+            None,
+            vec![
+                boxed(
+                    crate::views::common::cancel_button(ui.t("video.picker_cancel"))
+                        .display(ui.t("dialog.cancel"))
+                        .on_click(move || {
+                            choice.set(None);
+                            cancel_ui.dispatch(Command::StopScreenShare);
+                        }),
+                ),
+                // Share has nothing to send until a card is chosen.
+                boxed(
+                    crate::views::common::button(ui.t("video.picker_share"))
+                        .on_click(move || {
+                            if let Some(id) = choice.get() {
+                                choice.set(None);
+                                share_ui.dispatch(Command::StartScreenShare(Some(id)));
+                            }
+                        })
+                        .reactive_attr(Attribute::Disabled, move || choice.get().is_none()),
+                ),
+            ],
+        ));
+    boxed(
+        Dialog::new(ui.t("video.picker_title"))
+            .undecorated()
+            .backdrop(crate::theme::scrim(t))
+            .modal()
+            .non_fixed()
+            .persistent()
+            .width(size::dialog())
+            .padding(space::l())
+            .child(titled(ui.t("video.picker_title"), body)),
+    )
+}

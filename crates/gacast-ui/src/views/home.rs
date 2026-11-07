@@ -1,0 +1,665 @@
+//! The home page: what needs the user (notices) and the accounts. The home server entry
+//! at the top of the rail opens it. It takes the room list's place too. Nothing covers the
+//! window.
+
+use gacast_core::{Command, InviteAnswer, NoticeKind, space_initials};
+use schnellui::a11y::Role;
+use schnellui::layout::EdgeInsets;
+use schnellui::widgets::{
+    Align, AnyView, Attribute, Button, ButtonAppearance, Column, Divider, Flex, Justify, Pad,
+    Panel, Row, Scroll, Stack, Text, Theme, View as _, WrapMode,
+};
+use schnellui_icons_md::{MdIcon, outlined};
+
+use super::common::{
+    boxed, card_grow, error_line, muted, muted_wrapped, with_label, with_role, with_value,
+};
+use crate::theme::{GROW, size, space, text};
+use crate::ui::{HomeAccount, HomeKey, HomeNotice, SettingsTab, Ui};
+
+/// Names the e2e tests click and read.
+pub mod names {
+    pub const PAGE: &str = "Home";
+    pub const NOTIFICATIONS: &str = "Notifications";
+    pub const NOTHING_NEW: &str = "Nothing new in notices or invites";
+    pub const ACCOUNTS: &str = "Accounts";
+    /// The accessible value of the active account's button.
+    pub const ACTIVE: &str = "Active";
+    pub const ADD_ACCOUNT: &str = "Add account";
+    pub const SETTINGS: &str = "Account settings";
+    pub const SIGN_OUT: &str = "Sign out";
+    pub const JOIN: &str = "Join";
+    pub const DECLINE: &str = "Decline";
+    pub const ACCEPT: &str = "Accept";
+    pub const OK: &str = "OK";
+    pub const VERIFY: &str = "Verify";
+    pub const VERIFY_AGAIN: &str = "Verify again";
+    pub const WITHDRAW: &str = "Withdraw verification";
+    pub const SET_UP_RECOVERY: &str = "Set up recovery";
+    pub const DISMISS: &str = "Dismiss";
+
+    // Each card's buttons say what they act on, so several cards stay apart.
+    pub fn join(room: &str) -> String {
+        format!("{JOIN} {room}")
+    }
+    pub fn decline_invite(room: &str) -> String {
+        format!("{DECLINE} invite to {room}")
+    }
+    pub fn ok(user: &str) -> String {
+        format!("{OK} {user}")
+    }
+    pub fn withdraw(user: &str) -> String {
+        format!("{WITHDRAW} {user}")
+    }
+    pub fn verify_again(user: &str) -> String {
+        format!("{VERIFY_AGAIN} {user}")
+    }
+    pub fn verify_session() -> &'static str {
+        "Verify this session"
+    }
+    /// The notice id keeps two finished verifications with the same user apart.
+    pub fn dismiss(user: &str, notice: u64) -> String {
+        format!("{DISMISS} verification with {user}, notice {notice}")
+    }
+
+    /// The Dismiss button of the notice that the user was removed from `room`.
+    pub fn dismiss_removed(room: &str, notice: u64) -> String {
+        format!("{DISMISS} the removal from {room}, notice {notice}")
+    }
+}
+
+/// The page: the Notifications section, then Accounts. With nothing new Accounts comes first.
+pub(super) fn home(ui: &Ui, t: &Theme, key: &HomeKey) -> AnyView {
+    let mut cards = Column::new().gap(space::m()).align(Align::Stretch);
+    // A changed identity is the one warning among them: it comes first, the rest keep the
+    // order they came in.
+    let warning = |n: &&HomeNotice| matches!(n.kind, NoticeKind::IdentityChange { .. });
+    for notice in key.notices.iter().filter(warning) {
+        cards = cards.child(notice_card(ui, t, notice));
+    }
+    for notice in key.notices.iter().filter(|n| !warning(n)) {
+        cards = cards.child(notice_card(ui, t, notice));
+    }
+    // Nothing to act on is one quiet line, not an empty card.
+    let notifications: AnyView = if key.notices.is_empty() {
+        muted(t, ui.t("home.nothing_new"))
+    } else {
+        boxed(cards)
+    };
+    let track = ui.clone();
+    let notifications = section(ui.t("home.notifications"), notifications);
+    let accounts = section(ui.t("home.accounts"), accounts(ui, t, &key.accounts));
+    // Something to act on heads the page. With nothing new the accounts do, and the quiet
+    // line comes after them.
+    let (first, second) = if key.notices.is_empty() {
+        (accounts, notifications)
+    } else {
+        (notifications, accounts)
+    };
+    let body = Column::new()
+        .gap(space::xl())
+        .align(Align::Stretch)
+        .child(first)
+        .child(second);
+    // Air under the head's rule, and room under the last card, so it does not end at the
+    // window's edge.
+    let page = Pad::insets(EdgeInsets {
+        top: space::m(),
+        bottom: space::xxl(),
+        ..EdgeInsets::default()
+    })
+    .child(
+        // The column sits in the middle of the page, so a wide window has the same air on
+        // both sides of it.
+        centered(body),
+    );
+    boxed(
+        Column::new()
+            .fill()
+            .align(Align::Stretch)
+            // The head stays while the cards scroll under its rule. It is as wide as the
+            // cards. They are centered in what the scrollbar leaves, so the head keeps the
+            // same strip free and stands right over them.
+            .child(
+                Row::new()
+                    .align(Align::Start)
+                    .child(
+                        Flex::new().grow(GROW).basis(space::none()).child(centered(
+                            Column::new()
+                                .align(Align::Stretch)
+                                .child(super::common::page_header(ui.t("home.page"))),
+                        )),
+                    )
+                    // As wide as the strip the scroll under it keeps free for its bar, so the
+                    // head and the cards have the same middle.
+                    .child(Column::new().width(size::GUTTER)),
+            )
+            .child(
+                // A card that scrolls out fades at the edge and is not cut through.
+                Flex::new()
+                    .grow(GROW)
+                    .basis(space::none())
+                    .child(super::common::scroll_edges(
+                        t.page,
+                        Scroll::new()
+                            .label(ui.t("home.page"))
+                            .scrollbar(true)
+                            // The cards take the pane's width, not their own: a narrow
+                            // window shrinks them instead of cutting their buttons off.
+                            .fit_width()
+                            // The strip for the bar is always there, so the cards do not
+                            // move sideways when the page grows past the window.
+                            .stable_gutter(true)
+                            .initial_offset(ui.scroll_start(&ui.inner.home_scroll))
+                            .on_scroll(move |y| track.inner.home_scroll.set(y))
+                            .child(page),
+                    )),
+            ),
+    )
+}
+
+fn section(title: String, body: AnyView) -> AnyView {
+    boxed(
+        Column::new()
+            .gap(space::s())
+            .align(Align::Stretch)
+            // A label over a group of cards, small and bold as the group headings of the room
+            // list, so the cards' own titles lead and the label does not compete with them.
+            .child(Text::new(title).size(text::caption()).bold())
+            .child(body),
+    )
+}
+
+/// The accounts in one card: a row each with the user, the homeserver and a button, then what
+/// applies to the active one.
+fn accounts(ui: &Ui, t: &Theme, list: &[HomeAccount]) -> AnyView {
+    let mut column = Column::new().gap(space::m()).align(Align::Stretch);
+    for account in list {
+        let (pick_ui, id) = (ui.clone(), account.id.clone());
+        // The person's own avatar colors, as everywhere else they appear. "Active account"
+        // says which account is active.
+        let seed = account.id.as_str();
+        let (disc, ink) = (
+            crate::theme::avatar_tint(t, seed),
+            crate::theme::avatar_ink(t, seed),
+        );
+        let mark = Stack::new()
+            .size(size::account_mark(), size::account_mark())
+            .child(
+                Panel::new()
+                    .width(size::account_mark())
+                    .height(size::account_mark())
+                    .no_outline()
+                    .radius(size::ROUND)
+                    .surface(disc),
+            )
+            .child(
+                Column::new()
+                    .size(size::account_mark(), size::account_mark())
+                    .align(Align::Center)
+                    .justify(Justify::Center)
+                    .child(
+                        Text::new(space_initials(account.id.as_str()))
+                            .size(text::body())
+                            .bold()
+                            .reactive_attr(Attribute::Color, move || ink),
+                    ),
+            );
+        let mut words = Column::new()
+            .gap(space::none())
+            .align(Align::Start)
+            .child(
+                Text::new(account.id.as_str().to_owned())
+                    .size(text::body())
+                    .bold(),
+            )
+            .child(muted(t, account.host.clone()));
+        if account.active {
+            let color = t.positive;
+            words = words.child(
+                Row::new()
+                    .gap(space::xs())
+                    .align(Align::Center)
+                    .child(
+                        MdIcon::outlined("check", outlined::ICON_CHECK)
+                            .size(size::glyph_small())
+                            .color(color),
+                    )
+                    .child(
+                        Text::new(ui.t("home.signed_in_here"))
+                            .size(text::caption())
+                            .reactive_attr(Attribute::Color, move || color),
+                    ),
+            );
+        }
+        // The button is named by the account, so two rows stay apart. The active one leaves
+        // the page for the chats, the others switch.
+        let button = crate::views::common::button(account.id.as_str().to_owned())
+            .display(if account.active {
+                ui.t("home.open")
+            } else {
+                ui.t("home.switch")
+            })
+            // Go to chats is the card's task, filled as each card's own task is; Switch to
+            // another account stays outlined.
+            .appearance(if account.active {
+                ButtonAppearance::Solid
+            } else {
+                ButtonAppearance::Outline
+            })
+            .on_click(move || pick_ui.dispatch(Command::SwitchAccount(id.clone())));
+        let button: AnyView = if account.active {
+            boxed(with_value(button, ui.t("home.active")))
+        } else {
+            boxed(button)
+        };
+        // The buttons of a row stand as close as the buttons under the list do. The row's
+        // own action (Go to chats, Switch) stands at the right edge on every row, so the
+        // rows line up; Sign out stands before it.
+        let mut actions = Row::new().gap(space::s()).align(Align::Center);
+        // Sign out stands in the row of the account it signs out of, outlined in the
+        // attention color as every action that takes something away is. Under all the
+        // accounts it read as if it signed out of every one.
+        if account.active {
+            let out_ui = ui.clone();
+            actions = actions.child(crate::views::common::danger(
+                t,
+                crate::views::common::button(ui.t("home.sign_out"))
+                    .on_click(move || out_ui.dispatch(Command::SignOut)),
+            ));
+        }
+        let actions = actions.child(button);
+        let row = Row::new()
+            .gap(space::m())
+            .align(Align::Center)
+            .child(mark)
+            .child(Flex::new().grow(GROW).child(words))
+            .child(actions);
+        column = column.child(row);
+    }
+    let (add_ui, settings_ui) = (ui.clone(), ui.clone());
+    column = column.child(Divider::new()).child(
+        Row::new()
+            .gap(space::s())
+            .align(Align::Center)
+            .child(
+                crate::views::common::button(ui.t("home.add_account"))
+                    .appearance(ButtonAppearance::Outline)
+                    .on_click(move || add_ui.dispatch(Command::AddAccount)),
+            )
+            .child(
+                crate::views::common::button(ui.t("home.settings"))
+                    .appearance(ButtonAppearance::Outline)
+                    .on_click(move || settings_ui.open_settings(SettingsTab::Account)),
+            ),
+    );
+    boxed(card_grow(t, column))
+}
+
+/// A button that reads `shown` and is named `name`.
+fn action(name: impl Into<String>, shown: String, outline: bool) -> Button {
+    crate::views::common::button(name.into())
+        .display(shown)
+        .appearance(if outline {
+            ButtonAppearance::Outline
+        } else {
+            ButtonAppearance::Solid
+        })
+}
+
+fn notice_card(ui: &Ui, t: &Theme, n: &HomeNotice) -> AnyView {
+    let mut actions = Row::new().gap(space::s());
+    let mut lines: Vec<String> = Vec::new();
+    let title: String;
+    match &n.kind {
+        NoticeKind::VerificationRequest {
+            user,
+            self_verification,
+        } => {
+            title = if *self_verification {
+                ui.t("notice.verify.title_self")
+            } else {
+                ui.f("notice.verify.title", &[("name", &n.name)])
+            };
+            if !*self_verification && n.name != user.as_str() {
+                lines.push(user.as_str().to_owned());
+            }
+            lines.push(ui.t(if *self_verification {
+                "notice.verify.body_self"
+            } else {
+                "notice.verify.body"
+            }));
+            let (accept_ui, decline_ui) = (ui.clone(), ui.clone());
+            actions = actions
+                .child(
+                    action(
+                        ui.t("notice.verify.accept_name"),
+                        ui.t("home.accept"),
+                        false,
+                    )
+                    .on_click(move || accept_ui.dispatch(Command::AcceptVerification)),
+                )
+                .child(
+                    action(
+                        ui.t("notice.verify.decline_name"),
+                        ui.t("home.decline"),
+                        true,
+                    )
+                    .on_click(move || decline_ui.dispatch(Command::CancelVerification)),
+                );
+        }
+        NoticeKind::Invite {
+            room,
+            name,
+            inviter,
+        } => {
+            title = ui.f("notice.invite.title", &[("name", name)]);
+            lines.push(ui.f("notice.invite.by", &[("inviter", inviter)]));
+            let in_flight = n.answer.as_ref().is_some_and(|a| a.error.is_none());
+            match &n.answer {
+                Some(InviteAnswer {
+                    error: None,
+                    accept,
+                }) => {
+                    lines.push(ui.t(if *accept {
+                        "notice.invite.joining"
+                    } else {
+                        "notice.invite.declining"
+                    }));
+                }
+                Some(InviteAnswer {
+                    error: Some(error), ..
+                }) => lines.push(ui.m(error)),
+                None => {}
+            }
+            let (join_ui, decline_ui) = (ui.clone(), ui.clone());
+            let (join_room, decline_room) = (room.clone(), room.clone());
+            actions = actions
+                .child(
+                    action(
+                        ui.f("home.join_named", &[("room", name)]),
+                        ui.t("home.join"),
+                        false,
+                    )
+                    .disabled(in_flight)
+                    .on_click(move || {
+                        join_ui.dispatch(Command::AcceptInvite {
+                            room: join_room.clone(),
+                        });
+                    }),
+                )
+                .child(
+                    action(
+                        ui.f("home.decline_invite", &[("room", name)]),
+                        ui.t("home.decline"),
+                        true,
+                    )
+                    .disabled(in_flight)
+                    .on_click(move || {
+                        decline_ui.dispatch(Command::DeclineInvite {
+                            room: decline_room.clone(),
+                        });
+                    }),
+                );
+        }
+        NoticeKind::IdentityChange { user, was_verified } => {
+            title = ui.f("notice.identity.title", &[("name", &n.name)]);
+            if n.name != user.as_str() {
+                lines.push(user.as_str().to_owned());
+            }
+            let (ui_a, user_a) = (ui.clone(), user.clone());
+            if *was_verified {
+                lines.push(ui.t("notice.identity.body_verified"));
+                let (ui_b, user_b) = (ui.clone(), user.clone());
+                // Verify again is the safe answer, so it is first and filled. Withdrawing
+                // takes the verification away and stays outlined.
+                actions = actions
+                    .child(
+                        action(
+                            ui.f("home.verify_again_named", &[("user", &user.as_str())]),
+                            ui.t("home.verify_again"),
+                            false,
+                        )
+                        .on_click(move || {
+                            ui_b.dispatch(Command::RequestUserVerification {
+                                user: user_b.clone(),
+                            });
+                        }),
+                    )
+                    // A wider gap before the action that takes something away, so a slip
+                    // off Verify again does not land on it.
+                    .child(Column::new().width(space::xs()))
+                    .child(crate::views::common::danger(
+                        t,
+                        action(
+                            ui.f("home.withdraw_named", &[("user", &user.as_str())]),
+                            ui.t("home.withdraw"),
+                            true,
+                        )
+                        .on_click(move || {
+                            ui_a.dispatch(Command::WithdrawVerification {
+                                user: user_a.clone(),
+                            });
+                        }),
+                    ));
+            } else {
+                lines.push(ui.t("notice.identity.body"));
+                actions = actions.child(
+                    action(
+                        ui.f("home.ok_named", &[("user", &user.as_str())]),
+                        ui.t("home.ok"),
+                        false,
+                    )
+                    .on_click(move || {
+                        ui_a.dispatch(Command::PinIdentity {
+                            user: user_a.clone(),
+                        });
+                    }),
+                );
+            }
+        }
+        NoticeKind::SessionNotVerified => {
+            title = ui.t("notice.session.title");
+            lines.push(ui.t("notice.session.body"));
+            let verify_ui = ui.clone();
+            actions = actions.child(
+                action(ui.t("home.verify_session"), ui.t("home.verify"), false)
+                    .on_click(move || verify_ui.dispatch(Command::RequestSelfVerification)),
+            );
+        }
+        NoticeKind::SetUpRecovery => {
+            title = ui.t("notice.recovery.title");
+            lines.push(ui.t("notice.recovery.body"));
+            let settings_ui = ui.clone();
+            actions = actions.child(
+                action(
+                    ui.t("home.set_up_recovery"),
+                    ui.t("home.set_up_recovery"),
+                    false,
+                )
+                .on_click(move || settings_ui.open_settings(SettingsTab::Security)),
+            );
+        }
+        NoticeKind::VerificationEnded {
+            user,
+            self_verification,
+            cancelled,
+        } => {
+            if !*self_verification && n.name != user.as_str() {
+                lines.push(user.as_str().to_owned());
+            }
+            match cancelled {
+                None => {
+                    // A line under the title says what the verification changed, so the
+                    // card is not a title over a lone button.
+                    let (heading, body) = if *self_verification {
+                        (
+                            ui.t("notice.verify.done_self"),
+                            ui.t("notice.verify.done_body_self"),
+                        )
+                    } else {
+                        (
+                            ui.f("notice.verify.done", &[("who", &n.name)]),
+                            ui.t("notice.verify.done_body"),
+                        )
+                    };
+                    title = heading;
+                    lines.push(body);
+                }
+                Some(reason) => {
+                    title = ui.t("notice.verify.cancelled");
+                    lines.push(ui.m(reason));
+                }
+            }
+            let (dismiss_ui, id) = (ui.clone(), n.id);
+            actions = actions.child(
+                action(
+                    ui.f(
+                        "home.dismiss_named",
+                        &[("user", &user.as_str()), ("id", &n.id)],
+                    ),
+                    ui.t("home.dismiss"),
+                    true,
+                )
+                .on_click(move || dismiss_ui.dispatch(Command::DismissNotice(id))),
+            );
+        }
+        NoticeKind::RemovedFromRoom {
+            name,
+            by,
+            reason,
+            banned,
+            ..
+        } => {
+            let id = if *banned {
+                "notice.removed.banned"
+            } else {
+                "notice.removed.kicked"
+            };
+            title = ui.f(id, &[("room", name), ("who", by)]);
+            if let Some(reason) = reason {
+                lines.push(ui.f("notice.removed.reason", &[("reason", reason)]));
+            }
+            let (dismiss_ui, id) = (ui.clone(), n.id);
+            actions = actions.child(
+                action(
+                    ui.f(
+                        "home.dismiss_removed_named",
+                        &[("room", name), ("id", &n.id)],
+                    ),
+                    ui.t("home.dismiss"),
+                    true,
+                )
+                .on_click(move || dismiss_ui.dispatch(Command::DismissNotice(id))),
+            );
+        }
+    }
+    // A changed identity is a trust warning, so it looks like the warning in the room: the
+    // attention tint with its outline and the warning icon before the title.
+    let warning = matches!(n.kind, NoticeKind::IdentityChange { .. });
+    // Every card starts with an icon of its kind, in the same place, so the list reads as
+    // one list: a shield for a verification, an envelope for an invitation, the warning
+    // triangle in the attention color for a changed identity, the green check for good news.
+    let (glyph, ink) = match &n.kind {
+        NoticeKind::IdentityChange { .. } => (
+            MdIcon::outlined("warning", outlined::ICON_WARNING),
+            t.attention,
+        ),
+        NoticeKind::VerificationEnded {
+            cancelled: None, ..
+        } => (
+            MdIcon::outlined("check_circle", outlined::ICON_CHECK_CIRCLE),
+            t.positive,
+        ),
+        NoticeKind::VerificationEnded { .. } => {
+            (MdIcon::outlined("info", outlined::ICON_INFO), t.text_muted)
+        }
+        NoticeKind::Invite { .. } => (MdIcon::outlined("mail", outlined::ICON_MAIL), t.text),
+        // The way out of a room, as the timeline marks a leave.
+        NoticeKind::RemovedFromRoom { .. } => {
+            (MdIcon::outlined("logout", outlined::ICON_LOGOUT), t.text)
+        }
+        NoticeKind::SetUpRecovery => (MdIcon::outlined("key", outlined::ICON_KEY), t.text),
+        NoticeKind::VerificationRequest { .. } | NoticeKind::SessionNotVerified => {
+            (MdIcon::outlined("shield", outlined::ICON_SHIELD), t.text)
+        }
+    };
+    // A warning's title has the attention color too, as the room's banner has it.
+    let title_ink = if warning { t.attention } else { t.text };
+    let head = Row::new()
+        .gap(space::s())
+        .align(Align::Center)
+        .child(glyph.size(size::glyph()).color(ink))
+        .child(
+            Text::new(title.clone())
+                .size(text::lead())
+                .bold()
+                .reactive_attr(Attribute::Color, move || title_ink),
+        );
+    let mut column = Column::new()
+        .gap(space::s())
+        .align(Align::Start)
+        .child(head);
+    for line in lines {
+        // On the warning's tint the muted grey is hard to read: the text color carries it.
+        column = column.child(if warning {
+            boxed(Text::new(line).size(text::body()).wrap(WrapMode::Word))
+        } else {
+            muted_wrapped(t, line)
+        });
+    }
+    if let Some(error) = &n.error {
+        column = column.child(error_line(t, &ui.why(error)));
+    }
+    column = column.child(actions);
+    let card: AnyView = if warning {
+        boxed(
+            Panel::new()
+                .padding(space::l())
+                .radius(size::CARD_RADIUS)
+                .surface(crate::theme::attention_surface(t))
+                .outline(t.attention)
+                .child(column),
+        )
+    } else {
+        card_grow(t, column)
+    };
+    boxed(with_label(with_role(card, Role::Group), title))
+}
+
+/// `child` in the page column, in the middle of the pane: as wide as the column where the
+/// pane has room, as wide as the pane where it has not, so a narrow window never cuts a
+/// card's buttons off.
+fn centered(child: impl schnellui::widgets::View + 'static) -> Column {
+    // Too thin to see: a rule claims all the width there is, so the row is as wide as the
+    // page and has a middle to put the column in.
+    Column::new()
+        .align(Align::Stretch)
+        .child(Divider::new().thickness(space::none()))
+        .child(centered_row(child))
+}
+
+fn centered_row(child: impl schnellui::widgets::View + 'static) -> Row {
+    Row::new()
+        .align(Align::Start)
+        .child(
+            Flex::new()
+                .grow(GROW)
+                .basis(space::none())
+                .child(Column::new()),
+        )
+        .child(
+            Flex::new()
+                .shrink(crate::theme::SHRINK)
+                .basis(crate::theme::page_column())
+                .min_width(space::none())
+                .max_width(crate::theme::page_column())
+                .child(child),
+        )
+        .child(
+            Flex::new()
+                .grow(GROW)
+                .basis(space::none())
+                .child(Column::new()),
+        )
+}

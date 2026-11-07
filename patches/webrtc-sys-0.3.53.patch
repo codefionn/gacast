@@ -1,0 +1,124 @@
+webrtc-sys 0.3.53 from crates.io (Apache-2.0), patched so the patent-pooled video codecs are
+opt-in. LiveKit's prebuilt libwebrtc carries an OpenH264 encoder and an FFmpeg H.264 decoder,
+and webrtc-sys compiles NVENC, VAAPI and Jetson encoders for H.264 and H.265 when their headers
+are on the build machine.
+
+- Cargo.toml: a new `patented-codecs` feature, off by default. gacast-rtc forwards it.
+- build.rs: without the feature, WEBRTC_USE_H264 is dropped from the defines and the NVENC,
+  VAAPI and Jetson sources are not compiled.
+- video_decoder_factory.cpp: the H.264 decoder calls sit behind WEBRTC_USE_H264, so nothing
+  references the FFmpeg decoder and the SDP does not offer H.264.
+
+With nothing referencing them, the linker leaves the H.264 objects of libwebrtc.a out of the
+binary. Calls use VP8, VP9 and AV1.
+
+scripts/patch-crates.sh applies this to the crates.io tarball. Everything above the first
+"diff" line is ignored by patch.
+
+sha256: dbfe2c11c98bfd4839242abf9a4b8ddb16a7ff3cbf87416f40928a06886eb5c7
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -30,6 +30,8 @@
+ 
+ [features]
+ default = []
++# gacast: H.264, H.265 and the NVENC, VAAPI and Jetson encoders. Off by default.
++patented-codecs = []
+ 
+ [lib]
+ name = "webrtc_sys"
+diff -ruN a/build.rs b/build.rs
+--- a/build.rs
++++ b/build.rs
+@@ -127,7 +127,14 @@
+ 
+     println!("cargo:rustc-link-search=native={}", webrtc_lib.to_str().unwrap());
+ 
++    // gacast: H.264 and H.265 are patent-pooled. Without the patented-codecs feature the
++    // OpenH264 encoder, the FFmpeg H.264 decoder and the hardware encoders stay unreferenced,
++    // so the linker leaves them out of the binary. VP8, VP9 and AV1 remain.
++    let patented = env::var_os("CARGO_FEATURE_PATENTED_CODECS").is_some();
+     for (key, value) in webrtc_sys_build::webrtc_defines() {
++        if !patented && key == "WEBRTC_USE_H264" {
++            continue;
++        }
+         let value = value.as_deref();
+         builder.define(key.as_str(), value);
+     }
+@@ -200,7 +207,7 @@
+             let x86 = target_arch == "x86_64" || target_arch == "i686";
+             let arm = target_arch == "aarch64" || target_arch.contains("arm");
+ 
+-            if x86 {
++            if x86 && patented {
+                 if let Some(libva_include) = pkg_config::get_variable("libva", "includedir").ok() {
+                     // Do not use pkg_config::probe_library because libva is dlopened
+                     // and pkg_config::probe_library would link it.
+@@ -222,7 +229,7 @@
+                 }
+             }
+ 
+-            if arm {
++            if arm && patented {
+                 println!("cargo:rerun-if-env-changed=LK_JETSON_MMAPI_DIR");
+                 let jetson_mmapi_dir = PathBuf::from(match env::var("LK_JETSON_MMAPI_DIR") {
+                     Ok(p) => p,
+@@ -277,7 +284,7 @@
+                 }
+             }
+ 
+-            if x86 || arm {
++            if (x86 || arm) && patented {
+                 let cuda_home = PathBuf::from(match env::var("CUDA_HOME") {
+                     Ok(p) => p,
+                     Err(_) => "/usr/local/cuda".to_owned(),
+diff -ruN a/src/video_decoder_factory.cpp b/src/video_decoder_factory.cpp
+--- a/src/video_decoder_factory.cpp
++++ b/src/video_decoder_factory.cpp
+@@ -48,6 +48,10 @@
+ // found"). Probe once so the SDP does not advertise decode support the
+ // internal decoder cannot deliver.
+ bool IsInternalH264DecoderAvailable() {
++#if !defined(WEBRTC_USE_H264)
++  // gacast: built without the patented-codecs feature.
++  return false;
++#else
+   if (!webrtc::H264Decoder::IsSupported()) {
+     RTC_LOG(LS_WARNING) << "Internal H264 decoder not compiled in "
+                            "(WEBRTC_USE_H264 off)";
+@@ -66,6 +70,7 @@
+     return false;
+   }
+   return true;
++#endif
+ }
+ }  // namespace
+ 
+@@ -105,12 +110,14 @@
+   for (const webrtc::SdpVideoFormat& format :
+        webrtc::SupportedVP9DecoderCodecs())
+     formats.push_back(format);
++#if defined(WEBRTC_USE_H264)
+   if (internal_h264_decoder_works_) {
+     for (const webrtc::SdpVideoFormat& h264_format :
+          webrtc::SupportedH264DecoderCodecs()) {
+       formats.push_back(h264_format);
+     }
+   }
++#endif
+ 
+   formats.push_back(webrtc::SdpVideoFormat(
+       webrtc::SdpVideoFormat::AV1Profile0(),
+@@ -168,9 +175,11 @@
+     return webrtc::CreateVp8Decoder(env);
+   if (absl::EqualsIgnoreCase(format.name, webrtc::kVp9CodecName))
+     return webrtc::VP9Decoder::Create();
++#if defined(WEBRTC_USE_H264)
+   if (absl::EqualsIgnoreCase(format.name, webrtc::kH264CodecName) &&
+       internal_h264_decoder_works_)
+     return webrtc::H264Decoder::Create();
++#endif
+ 
+ 
+ #if defined(RTC_DAV1D_IN_INTERNAL_DECODER_FACTORY)

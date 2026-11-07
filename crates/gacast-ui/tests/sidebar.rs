@@ -1,0 +1,645 @@
+//! The SOUL section 4 sidebar: order, server names, tooltips, initials.
+
+mod common;
+
+use common::{button_names, click, flatten, mentions, serial, settle, start};
+use gacast_core::{Command, Event, ListDiff, MediaRef, Space, Thumbnail};
+use gacast_ui::{Face, ServerIcon, Symbol, fixtures};
+use schnellui::UiKey;
+use schnellui::a11y::Role;
+
+#[test]
+fn sidebar_order_is_homeserver_dms_servers_explore_add_profile() {
+    let _guard = serial();
+    let (_ui, sim, _sink) = start(fixtures::signed_in_with_spaces());
+    let names = button_names(&sim);
+    let position = |name: &str| {
+        names
+            .iter()
+            .position(|n| n == name)
+            .unwrap_or_else(|| panic!("no button {name:?} in {names:?}"))
+    };
+    let homeserver = names
+        .iter()
+        .position(|n| n.starts_with("Homeserver "))
+        .unwrap_or_else(|| panic!("no homeserver button in {names:?}"));
+    let dms = position("Direct messages");
+    let servers: Vec<usize> = fixtures::spaces()
+        .iter()
+        .map(|s| position(&s.name))
+        .collect();
+    let explore = position("Explore");
+    let add = position("Add");
+    let profile = position("Profile");
+
+    assert_eq!(homeserver, 0, "homeserver is first: {names:?}");
+    assert!(homeserver < dms, "{names:?}");
+    assert!(
+        servers.iter().all(|&s| dms < s),
+        "servers follow Direct messages: {names:?}"
+    );
+    assert!(
+        servers.windows(2).all(|w| w[0] < w[1]),
+        "servers keep server order: {names:?}"
+    );
+    assert!(servers.iter().all(|&s| s < explore), "{names:?}");
+    assert!(explore < add, "{names:?}");
+    assert!(add < profile, "{names:?}");
+    // The homeserver is the first of the servers.
+    let rooms = position(&fixtures::homeserver_rooms_button());
+    assert!(dms < rooms, "{names:?}");
+    assert!(servers.iter().all(|&s| rooms < s), "{names:?}");
+    // Room rows of the list column come after the rail in tree order: the rail
+    // is the home entry, DMs, the homeserver, the spaces, Explore, Add and Profile.
+    let rail = &names[..=profile];
+    assert_eq!(rail.len(), 3 + servers.len() + 3, "{rail:?}");
+}
+
+/// The homeserver's entry lists the rooms no space holds, and a room opened from it keeps that
+/// list beside it.
+#[test]
+fn the_homeserver_entry_lists_the_rooms_in_no_space() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_with_homeserver_rooms());
+    // The rooms are nowhere until the entry is opened.
+    assert!(!button_names(&sim).contains(&"Lobby".to_owned()));
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &fixtures::homeserver_rooms_button(),
+    );
+    assert!(ui.with_state(|s| s.selection == gacast_core::Selection::Homeserver));
+    let names = button_names(&sim);
+    for room in ["Lobby", "off-topic"] {
+        assert!(names.contains(&room.to_owned()), "{room}: {names:?}");
+    }
+    for other in ["general", "Bob"] {
+        assert!(!names.contains(&other.to_owned()), "{other}: {names:?}");
+    }
+    assert!(mentions(&sim, "synapse.test"));
+
+    click(&ui, &mut sim, Role::Button, "Lobby");
+    let names = button_names(&sim);
+    assert!(names.contains(&"off-topic".to_owned()), "{names:?}");
+    assert!(!names.contains(&"Bob".to_owned()), "{names:?}");
+
+    // Direct messages take the list back.
+    click(&ui, &mut sim, Role::Button, "Direct messages");
+    let names = button_names(&sim);
+    assert!(names.contains(&"Bob".to_owned()), "{names:?}");
+    assert!(!names.contains(&"Lobby".to_owned()), "{names:?}");
+}
+
+/// A homeserver with no such room says so.
+#[test]
+fn an_empty_homeserver_list_says_so() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &fixtures::homeserver_rooms_button(),
+    );
+    assert!(mentions(&sim, gacast_ui::names::rooms::NONE_OUTSIDE_SPACES));
+}
+
+#[test]
+fn profile_sits_below_every_other_entry_on_screen() {
+    let _guard = serial();
+    let (_ui, sim, _sink) = start(fixtures::signed_in_with_spaces());
+    let top = |name: &str| {
+        let id = sim.find(Role::Button, Some(name)).expect("button");
+        sim.app().scene().layout(id).expect("layout").rect.y
+    };
+    let profile = top("Profile");
+    for name in ["Direct messages", "Rust Lang", "Explore", "Add"] {
+        assert!(top(name) < profile, "{name} should be above Profile");
+    }
+}
+
+#[test]
+fn server_button_name_and_tooltip_are_the_full_space_name() {
+    let _guard = serial();
+    let long = Space {
+        name: "The Rust Programming Language Community".to_owned(),
+        ..fixtures::space("long", "x", None)
+    };
+    let icon = ServerIcon::from_space(&long);
+    assert_eq!(icon.name, long.name);
+    assert_eq!(icon.tooltip, long.name);
+
+    // The mounted button carries the same name.
+    let mut core = fixtures::signed_in_empty();
+    core.apply(Event::SpacesChanged(ListDiff::Reset(vec![long.clone()])));
+    let (_ui, sim, _sink) = start(core);
+    assert!(
+        sim.find(Role::Button, Some(&long.name)).is_ok(),
+        "no button named {:?} in {:?}",
+        long.name,
+        button_names(&sim)
+    );
+    assert!(
+        !button_names(&sim).iter().any(|n| n == "Th"),
+        "initials must not be the name"
+    );
+}
+
+#[test]
+fn initials_show_when_there_is_no_avatar() {
+    let _guard = serial();
+    let plain = fixtures::space("books", "Book Club", None);
+    assert_eq!(
+        ServerIcon::from_space(&plain).face,
+        Face::Initials("Bo".to_owned())
+    );
+
+    let pending_thumbnail = Space {
+        avatar: Some(MediaRef {
+            mxc: "mxc://x/y".to_owned(),
+            thumbnail: None,
+        }),
+        ..plain.clone()
+    };
+    assert_eq!(
+        ServerIcon::from_space(&pending_thumbnail).face,
+        Face::Initials("Bo".to_owned()),
+        "an avatar that is not decoded yet still shows initials"
+    );
+
+    let broken = Space {
+        avatar: Some(MediaRef {
+            mxc: "mxc://x/y".to_owned(),
+            thumbnail: Some(Thumbnail {
+                rgba: vec![0; 3],
+                width: 8,
+                height: 8,
+            }),
+        }),
+        ..plain.clone()
+    };
+    assert_eq!(
+        ServerIcon::from_space(&broken).face,
+        Face::Initials("Bo".to_owned()),
+        "bad pixel data falls back to initials"
+    );
+
+    let with_avatar = fixtures::space(
+        "rust",
+        "Rust Lang",
+        Some(fixtures::thumbnail([1, 2, 3], [4, 5, 6])),
+    );
+    assert!(matches!(
+        ServerIcon::from_space(&with_avatar).face,
+        Face::Avatar { .. }
+    ));
+}
+
+#[test]
+fn mounted_icons_show_initials_without_avatar_and_an_image_with_one() {
+    let _guard = serial();
+    let (_ui, sim, _sink) = start(fixtures::signed_in_with_spaces());
+    let nodes = flatten(&sim.tree())
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    let value_of = |name: &str| {
+        nodes
+            .iter()
+            .find(|n| n.role == "button" && n.name.as_deref() == Some(name))
+            .and_then(|n| n.value.clone())
+    };
+    assert_eq!(value_of("Book Club").as_deref(), Some("Bo"));
+    assert_eq!(value_of("Gardeners").as_deref(), Some("Ga"));
+    assert_eq!(
+        value_of("Rust Lang"),
+        None,
+        "an avatar icon paints the picture, not initials"
+    );
+    let images = nodes.iter().filter(|n| n.role == "image").count();
+    // Two avatars, the Material icons of home, DMs, Explore and Add, and the plus that
+    // makes a room in the list header. The filter field has no glyph: it spans the row.
+    assert_eq!(
+        images,
+        2 + 4 + 1,
+        "two avatars, four rail icons and the plus"
+    );
+}
+
+#[test]
+fn dm_badge_shows_unread_total() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
+    let badge = |sim: &schnellui::testing::Simulator| {
+        flatten(&sim.tree())
+            .into_iter()
+            .filter(|n| n.role == "status")
+            .filter_map(|n| n.value.clone())
+            .find(|v| v == "3" || v == "4")
+    };
+    assert_eq!(badge(&sim).as_deref(), Some("3"));
+    let mut room = fixtures::room("dm-dave", "Dave", true, 1, &[]);
+    room.unread = 1;
+    ui.apply_event(Event::RoomsChanged(ListDiff::Set {
+        index: 2,
+        value: room,
+    }));
+    sim.frame();
+    assert_eq!(badge(&sim).as_deref(), Some("4"));
+}
+
+#[test]
+fn rail_entries_draw_material_icons() {
+    let _guard = serial();
+    let icon = ServerIcon {
+        name: "x".to_owned(),
+        tooltip: "x".to_owned(),
+        face: Face::Symbol(Symbol::Chat),
+    };
+    assert_eq!(icon.face, Face::Symbol(Symbol::Chat));
+    let (_ui, sim, _sink) = start(fixtures::signed_in_with_spaces());
+    // Symbol faces carry no initials value: they paint an icon, not letters.
+    let tree = sim.tree();
+    let nodes = flatten(&tree);
+    for name in [
+        "Direct messages",
+        "Explore",
+        "Add",
+        "Homeserver synapse.test",
+    ] {
+        let node = nodes
+            .iter()
+            .find(|n| n.role == "button" && n.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("no button {name:?}"));
+        assert_eq!(node.value, None, "{name} must not show letters");
+    }
+}
+
+#[test]
+fn homeserver_entry_is_named_by_host_and_set_apart() {
+    let _guard = serial();
+    let (_ui, sim, _sink) = start(fixtures::signed_in_with_spaces());
+    let name = fixtures::homeserver_button();
+    let home = sim
+        .find(Role::Button, Some(&name))
+        .expect("home server entry");
+    let dms = sim
+        .find(Role::Button, Some("Direct messages"))
+        .expect("dms");
+    let rect = |id| sim.app().scene().layout(id).expect("layout").rect;
+    let (home, dms) = (rect(home), rect(dms));
+    // A separator sits between the home entry and Direct messages.
+    assert!(dms.y - (home.y + home.height) > 8.0, "{home:?} {dms:?}");
+}
+
+#[test]
+fn home_entry_opens_the_home_page_and_an_account_row_switches() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = start(fixtures::signed_in_two_accounts());
+    assert!(!ui.home_is_open());
+    assert!(!mentions(&sim, "Nothing new"));
+    click(&ui, &mut sim, Role::Button, &fixtures::homeserver_button());
+    assert!(ui.home_is_open());
+    // The page is the main pane, not a dialog.
+    assert!(sim.find(Role::Dialog, None).is_err());
+    assert!(mentions(&sim, "Accounts"));
+    assert!(mentions(&sim, "Nothing new"));
+
+    let tree = sim.tree();
+    let nodes = flatten(&tree);
+    let row = |id: &str| {
+        nodes
+            .iter()
+            .find(|n| n.role == "button" && n.name.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("no row {id:?}"))
+    };
+    assert_eq!(row("@alice:synapse.test").value.as_deref(), Some("Active"));
+    assert_eq!(row("@carol:other.test").value, None);
+
+    // Clicking the active account sends nothing and leaves the page.
+    click(&ui, &mut sim, Role::Button, "@alice:synapse.test");
+    assert!(!ui.home_is_open());
+    assert!(sink.commands().is_empty(), "{:?}", sink.commands());
+
+    click(&ui, &mut sim, Role::Button, &fixtures::homeserver_button());
+    click(&ui, &mut sim, Role::Button, "@carol:other.test");
+    assert!(!ui.home_is_open());
+    match sink.commands().as_slice() {
+        [Command::SwitchAccount(id)] => assert_eq!(id.as_str(), "@carol:other.test"),
+        other => panic!("expected one SwitchAccount, got {other:?}"),
+    }
+    // The home server entry now names the other host.
+    assert!(
+        sim.find(Role::Button, Some("Homeserver other.test"))
+            .is_ok(),
+        "{:?}",
+        button_names(&sim)
+    );
+}
+
+#[test]
+fn keyboard_opens_the_home_page_and_keeps_the_focus_on_the_entry() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_with_two_notices());
+    let name = fixtures::homeserver_button_with(2);
+    sim.focus(Role::Button, Some(&name)).expect("focus");
+    sim.key(UiKey::Enter);
+    settle(&ui, &mut sim);
+    assert!(ui.home_is_open());
+    assert!(mentions(&sim, "Notifications"));
+    // The badge emptied, the entry lost its count, and the keyboard is still on it.
+    let focused = sim.focused().expect("focus stays");
+    assert_eq!(
+        focused.name.as_deref(),
+        Some(fixtures::homeserver_button().as_str())
+    );
+}
+
+#[test]
+fn home_page_lists_the_one_account_and_the_account_actions() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = start(fixtures::signed_in_empty());
+    click(&ui, &mut sim, Role::Button, &fixtures::homeserver_button());
+    let names = button_names(&sim);
+    let rows: Vec<&String> = names.iter().filter(|n| n.starts_with('@')).collect();
+    assert_eq!(rows, ["@alice:synapse.test"]);
+    for name in ["Add account", "Account settings", "Sign out"] {
+        assert!(names.iter().any(|n| n == name), "{name} in {names:?}");
+    }
+    click(&ui, &mut sim, Role::Button, "Sign out");
+    assert_eq!(sink.commands(), [Command::SignOut]);
+}
+
+#[test]
+fn home_page_settings_and_add_account_leave_the_page() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_empty());
+    click(&ui, &mut sim, Role::Button, &fixtures::homeserver_button());
+    click(&ui, &mut sim, Role::Button, "Account settings");
+    assert!(!ui.home_is_open());
+    assert_eq!(
+        ui.with_state(|s| s.selection.clone()),
+        gacast_core::Selection::Profile
+    );
+
+    click(&ui, &mut sim, Role::Button, &fixtures::homeserver_button());
+    click(&ui, &mut sim, Role::Button, "Add account");
+    assert!(!ui.home_is_open());
+    // The sign-in screen shows, with a way back to the account that is signed in.
+    assert!(sim.find(Role::Button, Some("Continue")).is_ok());
+    click(&ui, &mut sim, Role::Button, "Cancel");
+    assert_eq!(
+        ui.with_state(|s| s.auth.clone()),
+        gacast_core::AuthState::Ready
+    );
+}
+
+#[test]
+fn dm_badge_is_a_themed_status_on_the_dm_button() {
+    let _guard = serial();
+    let (_ui, sim, _sink) = start(fixtures::signed_in_with_spaces());
+    let names = button_names(&sim);
+    let tree = sim.tree();
+    let nodes = flatten(&tree);
+    let dms = nodes
+        .iter()
+        .position(|n| n.role == "button" && n.name.as_deref() == Some("Direct messages"))
+        .expect("dm button");
+    let badge = nodes
+        .iter()
+        .position(|n| n.role == "status" && n.value.as_deref() == Some("3"))
+        .expect("badge");
+    assert!(badge > dms, "badge follows the DM button: {names:?}");
+    // It sits right beside the button: the next button in tree order is a server.
+    let next_button = nodes[dms + 1..]
+        .iter()
+        .position(|n| n.role == "button")
+        .map(|i| i + dms + 1)
+        .expect("next button");
+    assert!(badge < next_button, "badge sits between DMs and servers");
+}
+
+fn rect_of(
+    sim: &schnellui::testing::Simulator,
+    role: Role,
+    name: Option<&str>,
+) -> schnellui::scene::Rect {
+    let id = sim
+        .find(role, name)
+        .unwrap_or_else(|e| panic!("{role:?} {name:?}: {e}"));
+    sim.app().scene().layout(id).expect("layout").rect
+}
+
+#[test]
+fn dm_badge_sits_on_the_dm_button_corner() {
+    let _guard = serial();
+    let (_ui, sim, _sink) = start(fixtures::signed_in_with_spaces());
+    let badge = badge_rect(&sim, "3");
+    let dm = rect_of(&sim, Role::Button, Some("Direct messages"));
+    let (bx, by) = (badge.x + badge.width, badge.y);
+    assert!(
+        badge.x < dm.x + dm.width
+            && dm.x < bx
+            && badge.y < dm.y + dm.height
+            && dm.y < by + badge.height,
+        "badge {badge:?} overlaps button {dm:?}"
+    );
+    // Top-right: the badge text ends within its padding of the right edge and
+    // it starts in the button's upper half.
+    assert!((bx - (dm.x + dm.width)).abs() < 6.0, "{badge:?} {dm:?}");
+    assert!(by < dm.y + dm.height / 2.0, "{badge:?} {dm:?}");
+}
+
+#[test]
+fn dm_badge_stays_in_the_tree_and_swaps_colours_when_dms_is_selected() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
+    // The fixture selects the DMs: the badge is on the accent button.
+    let value = |sim: &schnellui::testing::Simulator| {
+        flatten(&sim.tree())
+            .into_iter()
+            .any(|n| n.role == "status" && n.value.as_deref() == Some("3"))
+    };
+    assert!(value(&sim), "badge with DMs selected");
+    click(&ui, &mut sim, Role::Button, "Rust Lang");
+    assert!(value(&sim), "badge with a server selected");
+    click(&ui, &mut sim, Role::Button, "Direct messages");
+    assert!(value(&sim), "badge after selecting DMs again");
+    let badge = badge_rect(&sim, "3");
+    let dm = rect_of(&sim, Role::Button, Some("Direct messages"));
+    assert!(
+        badge.x + badge.width > dm.x + dm.width - 6.0,
+        "{badge:?} {dm:?}"
+    );
+}
+
+/// The badge text of the home entry or the DM entry: the status node holding `value`.
+fn badge_rect(sim: &schnellui::testing::Simulator, value: &str) -> schnellui::scene::Rect {
+    let app = sim.app();
+    let id = app
+        .scene()
+        .preorder()
+        .find(|id| {
+            app.scene().a11y(*id).is_some_and(|a| {
+                a.role == Role::Status.as_u16() && a.value.as_deref() == Some(value)
+            })
+        })
+        .unwrap_or_else(|| panic!("no status with {value:?}"));
+    app.scene().layout(id).expect("layout").rect
+}
+
+#[test]
+fn home_badge_counts_unread_notices_and_names_them() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_with_two_notices());
+    // The count is in the accessible name, and the badge sits on the entry's corner.
+    let name = fixtures::homeserver_button_with(2);
+    assert_eq!(name, "Homeserver synapse.test, 2 new notifications");
+    let home = rect_of(&sim, Role::Button, Some(&name));
+    let badge = badge_rect(&sim, "2");
+    assert!(
+        badge.x < home.x + home.width && home.x < badge.x + badge.width,
+        "{badge:?} {home:?}"
+    );
+    assert!(badge.y < home.y + home.height / 2.0, "{badge:?} {home:?}");
+    assert!(
+        ((badge.x + badge.width) - (home.x + home.width)).abs() < 6.0,
+        "{badge:?} {home:?}"
+    );
+    // One notice reads in the singular.
+    assert_eq!(
+        fixtures::homeserver_button_with(1),
+        "Homeserver synapse.test, 1 new notification"
+    );
+    // Opening the page reads them: no count, no badge text.
+    click(&ui, &mut sim, Role::Button, &name);
+    assert!(
+        sim.find(Role::Button, Some(&fixtures::homeserver_button()))
+            .is_ok()
+    );
+    assert!(
+        !flatten(&sim.tree())
+            .into_iter()
+            .any(|n| n.role == "status" && n.value.as_deref() == Some("2"))
+    );
+}
+
+#[test]
+fn home_badge_caps_at_9_plus_and_is_empty_at_zero() {
+    let _guard = serial();
+    let mut core = fixtures::signed_in_with_spaces();
+    let invites: Vec<_> = (0..11)
+        .map(|i| fixtures::invited(&format!("inv{i}"), &format!("Room {i}"), false, "Dana"))
+        .collect();
+    core.apply(Event::RoomsChanged(ListDiff::Append(invites)));
+    let (_ui, sim, _sink) = start(core);
+    assert!(
+        sim.find(Role::Button, Some(&fixtures::homeserver_button_with(11)))
+            .is_ok(),
+        "{:?}",
+        button_names(&sim)
+    );
+    let nodes_with = |value: &str| {
+        flatten(&sim.tree())
+            .into_iter()
+            .filter(|n| n.role == "status" && n.value.as_deref() == Some(value))
+            .count()
+    };
+    assert_eq!(nodes_with("9+"), 1);
+    // With nothing new there is no count in the name and no text in the badge.
+    let (_ui, sim, _sink) = start(fixtures::signed_in_with_spaces());
+    assert!(
+        sim.find(Role::Button, Some(&fixtures::homeserver_button()))
+            .is_ok()
+    );
+    assert_eq!(nodes_with("0"), 0);
+}
+
+fn focused_name(sim: &schnellui::testing::Simulator) -> Option<String> {
+    sim.focused().and_then(|n| n.name)
+}
+
+#[test]
+fn a_notice_arriving_in_the_background_leaves_keyboard_focus_on_direct_messages() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
+    assert!(sim.focus(Role::Button, Some("Direct messages")).unwrap());
+    ui.apply_event(Event::RoomsChanged(ListDiff::PushBack(fixtures::invited(
+        "late",
+        "Latecomers",
+        false,
+        "Dana",
+    ))));
+    settle(&ui, &mut sim);
+    assert_eq!(ui.with_state(|s| s.unread_notices()), 1);
+    assert_eq!(focused_name(&sim).as_deref(), Some("Direct messages"));
+}
+
+#[test]
+fn a_notice_arriving_in_the_background_leaves_keyboard_focus_on_the_home_entry() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
+    let name = fixtures::homeserver_button();
+    assert!(sim.focus(Role::Button, Some(&name)).unwrap());
+    ui.apply_event(Event::RoomsChanged(ListDiff::PushBack(fixtures::invited(
+        "late",
+        "Latecomers",
+        false,
+        "Dana",
+    ))));
+    settle(&ui, &mut sim);
+    assert_eq!(
+        focused_name(&sim).as_deref(),
+        Some(fixtures::homeserver_button_with(1).as_str())
+    );
+}
+
+/// Clearing the room filter from the keyboard leaves the keyboard in the field, ready for the
+/// next filter, not on the list around it.
+#[test]
+fn clearing_the_filter_with_the_keyboard_keeps_the_field_focused() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
+    click(&ui, &mut sim, Role::Button, "Rust Lang");
+    common::type_into(&ui, &mut sim, gacast_ui::names::rooms::FILTER, "async");
+    let clear = sim
+        .find(Role::Button, Some(gacast_ui::names::rooms::CLEAR_FILTER))
+        .expect("clear button");
+    sim.app_mut().focus(Some(clear));
+    sim.app_mut().dispatch_key(UiKey::Enter);
+    settle(&ui, &mut sim);
+    let tree = sim.tree();
+    let focus = tree.focus.expect("something has focus");
+    let node = flatten(&tree)
+        .into_iter()
+        .find(|n| n.id == focus)
+        .expect("focused node");
+    assert_eq!(
+        (node.role.as_str(), node.name.as_deref()),
+        ("text_input", Some(gacast_ui::names::rooms::FILTER)),
+        "focus after the clear"
+    );
+}
+
+/// Enter in the room filter opens the room at the top of what it leaves.
+#[test]
+fn enter_in_the_filter_opens_the_first_match() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = start(fixtures::signed_in_with_spaces());
+    click(&ui, &mut sim, Role::Button, "Rust Lang");
+    common::type_into(&ui, &mut sim, gacast_ui::names::rooms::FILTER, "async");
+    let field = sim
+        .find(Role::TextInput, Some(gacast_ui::names::rooms::FILTER))
+        .expect("filter field");
+    sim.app_mut().focus(Some(field));
+    sim.app_mut().dispatch_key(UiKey::Enter);
+    settle(&ui, &mut sim);
+    assert!(
+        sink.commands()
+            .iter()
+            .any(|c| matches!(c, Command::SelectRoom(id) if id.as_str() == "!async:synapse.test")),
+        "{:?}",
+        sink.commands()
+    );
+}

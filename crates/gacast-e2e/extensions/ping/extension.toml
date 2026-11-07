@@ -1,0 +1,6 @@
+id = "org.gacast.ping"
+name = "Ping"
+version = "1.0.0"
+description = "Answers !ping with pong in the rooms you choose."
+api = 1
+capabilities = ["messages.read", "messages.send"]

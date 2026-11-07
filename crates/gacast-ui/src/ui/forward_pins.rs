@@ -1,0 +1,234 @@
+//! Forwarding a message to another room, and the pinned messages of the open room: the
+//! Pin and Unpin actions, the pinned bar and the jump to a pinned message.
+
+use gacast_core::{
+    Command, EventId, ForwardState, PinnedMessage, TimelineBody, TimelineId, excerpt,
+};
+
+use super::{ForwardKey, ForwardRowsKey, PinsKey, Ui};
+
+impl Ui {
+    /// Rebuilds every loaded message row, for a change each row may show.
+    pub(crate) fn refresh_all_messages(&self) {
+        let timeline = &self.inner.timeline;
+        for key in timeline.keys() {
+            timeline.refresh(&key);
+        }
+    }
+
+    /// Opens the Forward dialog for the message `id`, with an empty filter.
+    pub fn open_forward(&self, id: &TimelineId) {
+        if let Some(room) = self.inner.timeline_room.borrow().clone() {
+            self.inner.forward_filter.borrow_mut().clear();
+            self.inner.sig.forward_pick.set(None);
+            self.dispatch(Command::OpenForward {
+                room,
+                item: id.clone(),
+            });
+        }
+        self.close_message_actions();
+    }
+
+    /// Closes the Forward dialog. A copy already on its way still goes.
+    pub fn close_forward(&self) {
+        self.dispatch(Command::CloseForward);
+    }
+
+    /// Sends a copy of the message of the Forward dialog to `to`.
+    pub fn forward_to(&self, to: &gacast_core::RoomId) {
+        let Some(dialog) = self.with_state(|s| s.forward.clone()) else {
+            return;
+        };
+        self.dispatch(Command::ForwardMessage {
+            room: dialog.room,
+            item: dialog.item,
+            to: to.clone(),
+        });
+    }
+
+    /// Picks the room of the Forward dialog that gets the copy. Nothing goes before Forward.
+    pub fn pick_forward_room(&self, to: &gacast_core::RoomId) {
+        self.inner.sig.forward_pick.set(Some(to.clone()));
+    }
+
+    /// Sends the copy to the room picked in the Forward dialog.
+    pub fn forward_picked(&self) {
+        if let Some(to) = self.inner.sig.forward_pick.peek(Clone::clone) {
+            self.forward_to(&to);
+        }
+    }
+
+    /// What the filter of the Forward dialog holds.
+    #[must_use]
+    pub fn forward_filter(&self) -> String {
+        self.inner.forward_filter.borrow().clone()
+    }
+
+    /// Narrows the rooms of the Forward dialog to those whose name contains `text`, whatever
+    /// the case.
+    pub fn set_forward_filter(&self, text: &str) {
+        text.clone_into(&mut self.inner.forward_filter.borrow_mut());
+    }
+
+    /// The Forward dialog that shows.
+    pub(crate) fn forward_key(&self) -> Option<ForwardKey> {
+        let dialog = self.with_state(|s| s.forward.clone())?;
+        let excerpt = self
+            .message(&dialog.item)
+            .map(|(_, i)| match &i.body {
+                TimelineBody::Text(text) => excerpt(text),
+                TimelineBody::Rich(rich) => excerpt(&rich.plain),
+                TimelineBody::File(a) | TimelineBody::Image(a) => a.name.clone(),
+                TimelineBody::Audio(a) => a.file.name.clone(),
+                TimelineBody::Video(v) => v.file.name.clone(),
+                _ => String::new(),
+            })
+            .unwrap_or_default();
+        Some(ForwardKey {
+            item: dialog.item,
+            excerpt,
+            state: dialog.state,
+        })
+    }
+
+    /// The joined rooms the Forward dialog lists under its filter, in the room list's order.
+    /// The room the message is in is not one of them: a copy into it is a slip.
+    pub(crate) fn forward_rows_key(&self) -> ForwardRowsKey {
+        let needle = self.forward_filter().trim().to_lowercase();
+        let source = self.inner.timeline_room.borrow().clone();
+        self.with_state(|s| ForwardRowsKey {
+            rooms: {
+                let mut rooms: Vec<_> = s
+                    .rooms
+                    .iter()
+                    .filter(|r| !r.is_invited())
+                    .filter(|r| source.as_ref() != Some(&r.id))
+                    .filter(|r| needle.is_empty() || r.name.to_lowercase().contains(&needle))
+                    .map(|r| {
+                        let seed = r
+                            .dm_peer
+                            .as_ref()
+                            .map_or_else(|| r.id.as_str().to_owned(), |p| p.as_str().to_owned());
+                        (r.id.clone(), r.name.clone(), r.encrypted, r.is_dm, seed)
+                    })
+                    .collect();
+                // Direct messages first, each group in the list's order.
+                rooms.sort_by_key(|r| !r.3);
+                rooms
+            },
+            busy: matches!(
+                s.forward.as_ref().map(|f| &f.state),
+                Some(ForwardState::Sending(_))
+            ),
+            picked: self.inner.sig.forward_pick.peek(Clone::clone),
+        })
+    }
+
+    /// The user may pin and unpin messages of the open room.
+    #[must_use]
+    pub fn can_pin(&self) -> bool {
+        let Some(room) = self.inner.timeline_room.borrow().clone() else {
+            return false;
+        };
+        self.with_state(|s| s.rooms.iter().any(|r| r.id == room && r.can_pin))
+    }
+
+    /// The message with the event `event` is pinned in the open room.
+    #[must_use]
+    pub fn is_pinned(&self, event: &EventId) -> bool {
+        self.with_state(|s| s.is_pinned(event))
+    }
+
+    /// Pins the message `id`, or unpins it when it is pinned.
+    pub fn toggle_pin(&self, id: &TimelineId) {
+        let room = self.inner.timeline_room.borrow().clone();
+        let event = self.message(id).and_then(|(_, i)| i.event_id);
+        if let (Some(room), Some(event)) = (room, event) {
+            let command = if self.is_pinned(&event) {
+                Command::UnpinMessage { room, event }
+            } else {
+                Command::PinMessage { room, event }
+            };
+            self.dispatch(command);
+        }
+        self.close_message_actions();
+    }
+
+    /// Shows every pin in the bar, or only the newest one again.
+    /// Hides the pinned bar's failure line, `why` being the failure it shows.
+    pub fn dismiss_pin_error(&self, why: gacast_core::Message) {
+        *self.inner.pins_dismissed.borrow_mut() = Some(why);
+    }
+
+    pub fn toggle_pins_expanded(&self) {
+        let shown = self.inner.pins_expanded.get();
+        self.inner.pins_expanded.set(!shown);
+    }
+
+    /// The line the pinned bar shows for `pin`: who said what.
+    pub(crate) fn pin_line(&self, pin: &PinnedMessage) -> String {
+        let Some(body) = &pin.body else {
+            return self.t("pins.not_loaded");
+        };
+        let said = match body {
+            TimelineBody::Text(text) => text.split_whitespace().collect::<Vec<_>>().join(" "),
+            TimelineBody::Rich(rich) => rich.plain.split_whitespace().collect::<Vec<_>>().join(" "),
+            TimelineBody::Encrypted => self.t("rooms.preview.encrypted"),
+            TimelineBody::File(file) => self.f("rooms.preview.file", &[("name", &file.name)]),
+            TimelineBody::Image(_) => self.t("rooms.preview.image"),
+            TimelineBody::Sticker(file) => self.f("rooms.preview.sticker", &[("name", &file.name)]),
+            TimelineBody::Location(location) => crate::views::location_words(self, location),
+            TimelineBody::Poll(poll) => self.f("poll.line", &[("question", &poll.question)]),
+            TimelineBody::Audio(audio) => self.audio_preview(audio),
+            TimelineBody::Video(video) => {
+                self.f("rooms.preview.video", &[("name", &video.file.name)])
+            }
+            TimelineBody::Notice(kind) | TimelineBody::Other(kind) => self.m(kind),
+        };
+        let said = excerpt(&said);
+        match &pin.sender {
+            Some(sender) => self.f("rooms.preview.line", &[("sender", sender), ("text", &said)]),
+            None => said,
+        }
+    }
+
+    /// The pinned bar of the open room.
+    pub(crate) fn pins_key(&self) -> PinsKey {
+        let room = self.inner.timeline_room.borrow().clone();
+        let (pins, loading, error, jump_failed) = self.with_state(|s| {
+            let pins = s.pins.as_ref().filter(|p| Some(&p.room) == room.as_ref());
+            let list = pins.map(|p| p.list.clone()).unwrap_or_default();
+            // The jump shows here when it goes to one of the pins.
+            let jump = s.jump.as_ref().filter(|j| {
+                Some(&j.room) == room.as_ref() && list.iter().any(|p| *p.jump_target() == j.event)
+            });
+            let pin_error = pins.and_then(|p| p.error.clone());
+            (
+                list,
+                jump.is_some_and(|j| j.error.is_none()),
+                pin_error
+                    .clone()
+                    .or_else(|| jump.and_then(|j| j.error.clone())),
+                pin_error.is_none() && jump.is_some_and(|j| j.error.is_some()),
+            )
+        });
+        // A dismissed failure stays hidden while it lasts; the next one shows again.
+        let error = {
+            let mut dismissed = self.inner.pins_dismissed.borrow_mut();
+            if error.is_none() {
+                *dismissed = None;
+            }
+            error.filter(|e| dismissed.as_ref() != Some(e))
+        };
+        PinsKey {
+            pins: pins
+                .iter()
+                .map(|p| (p.jump_target().clone(), self.pin_line(p)))
+                .collect(),
+            expanded: self.inner.pins_expanded.get(),
+            loading,
+            error,
+            jump_failed,
+        }
+    }
+}

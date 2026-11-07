@@ -1,0 +1,409 @@
+//! The Kick, Ban and Unban dialog of a member and the Report dialog of a message or the room.
+//! Each takes an optional reason. The dialog shows its request on the way and the server's
+//! refusal; it closes once the server took it.
+
+use gacast_core::{Command, DialogState, ModerationAction, ReportTarget, TimelineId, UserId};
+use schnellui::widgets::{
+    AnyView, Attribute, ButtonAppearance, Column, Dialog, Row, Spacer, TextInput, Theme, View as _,
+};
+
+use super::common::{body_wrapped, boxed, button, error_line, muted_wrapped, titled};
+use crate::theme::{dialog_body, size, space, text};
+use crate::ui::Ui;
+
+/// Names the tests look for.
+pub mod names {
+    pub const REASON: &str = "Reason (optional)";
+    pub const REPORT_MESSAGE: &str = "Report message";
+    pub const REPORT_ROOM: &str = "Report room";
+    pub const SEND_REPORT: &str = "Send report";
+    pub const REPORT_FAILED: &str = "The report could not be sent";
+    pub const MODERATION_FAILED: &str = "That did not go through.";
+
+    /// The headline of a ban the server refused.
+    pub fn failed_ban(name: &str) -> String {
+        format!("{name} could not be banned.")
+    }
+
+    /// The headline of an unban the server refused.
+    pub fn failed_unban(name: &str) -> String {
+        format!("The ban on {name} could not be lifted.")
+    }
+
+    /// The dialog's title, which is also its confirm button.
+    pub fn kick(name: &str) -> String {
+        format!("Kick {name}")
+    }
+    pub fn ban(name: &str) -> String {
+        format!("Ban {name}")
+    }
+    pub fn unban(name: &str) -> String {
+        format!("Unban {name}")
+    }
+}
+
+/// The moderation dialog that shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ModerationKey {
+    pub name: String,
+    pub action: ModerationAction,
+    pub state: DialogState,
+}
+
+/// The Report dialog that shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReportKey {
+    pub room: bool,
+    pub state: DialogState,
+}
+
+impl Ui {
+    /// Opens the Kick, Ban or Unban dialog for `user` of the open room, with no reason yet.
+    pub fn open_moderation(&self, user: &UserId, action: ModerationAction) {
+        let Some(room) = self.inner.timeline_room.borrow().clone() else {
+            return;
+        };
+        self.inner.moderation_reason.borrow_mut().clear();
+        self.dispatch(Command::OpenModeration {
+            room,
+            user: user.clone(),
+            action,
+        });
+    }
+
+    pub fn close_moderation(&self) {
+        self.dispatch(Command::CloseModeration);
+    }
+
+    /// What the reason field of the moderation dialog holds.
+    #[must_use]
+    pub fn moderation_reason(&self) -> String {
+        self.inner.moderation_reason.borrow().clone()
+    }
+
+    pub fn set_moderation_reason(&self, text: &str) {
+        text.clone_into(&mut self.inner.moderation_reason.borrow_mut());
+    }
+
+    /// Sends the kick, ban or unban of the open dialog with its reason.
+    pub fn confirm_moderation(&self) {
+        let Some(d) = self.with_state(|s| s.moderation_dialog.clone()) else {
+            return;
+        };
+        if d.state == DialogState::Sending {
+            return;
+        }
+        self.dispatch(Command::Moderate {
+            room: d.room,
+            user: d.user,
+            action: d.action,
+            reason: self.moderation_reason().trim().to_owned(),
+        });
+    }
+
+    /// Opens the Report dialog for the message `id` of the open room.
+    pub fn open_report_message(&self, id: &TimelineId) {
+        let room = self.inner.timeline_room.borrow().clone();
+        let event = self.with_state(|s| {
+            s.timeline.as_ref().and_then(|(_, items)| {
+                items
+                    .iter()
+                    .find(|i| i.id == *id)
+                    .and_then(|i| i.event_id.clone())
+            })
+        });
+        if let (Some(room), Some(event)) = (room, event) {
+            self.inner.report_reason.borrow_mut().clear();
+            self.dispatch(Command::OpenReport {
+                room,
+                target: ReportTarget::Event(event),
+            });
+        }
+        self.close_message_actions();
+    }
+
+    /// Opens the Report dialog for the open room.
+    pub fn open_report_room(&self) {
+        let room = self.inner.timeline_room.borrow().clone();
+        if let Some(room) = room {
+            self.open_report_of(room);
+        }
+    }
+
+    /// Opens the Report dialog for `room`, open or not: the room list's menu has it too.
+    pub fn open_report_of(&self, room: gacast_core::RoomId) {
+        self.inner.report_reason.borrow_mut().clear();
+        self.dispatch(Command::OpenReport {
+            room,
+            target: ReportTarget::Room,
+        });
+    }
+
+    pub fn close_report(&self) {
+        self.dispatch(Command::CloseReport);
+    }
+
+    #[must_use]
+    pub fn report_reason(&self) -> String {
+        self.inner.report_reason.borrow().clone()
+    }
+
+    pub fn set_report_reason(&self, text: &str) {
+        text.clone_into(&mut self.inner.report_reason.borrow_mut());
+    }
+
+    /// Sends the report of the open dialog with its reason.
+    pub fn send_report(&self) {
+        let Some(d) = self.with_state(|s| s.report.clone()) else {
+            return;
+        };
+        if d.state == DialogState::Sending {
+            return;
+        }
+        self.dispatch(Command::Report {
+            room: d.room,
+            target: d.target,
+            reason: self.report_reason().trim().to_owned(),
+        });
+    }
+
+    pub(crate) fn moderation_key(&self) -> Option<ModerationKey> {
+        let d = self.with_state(|s| s.moderation_dialog.clone())?;
+        Some(ModerationKey {
+            name: d
+                .name
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| d.user.as_str().to_owned()),
+            action: d.action,
+            state: d.state,
+        })
+    }
+
+    pub(crate) fn report_key(&self) -> Option<ReportKey> {
+        let d = self.with_state(|s| s.report.clone())?;
+        Some(ReportKey {
+            room: d.target == ReportTarget::Room,
+            state: d.state,
+        })
+    }
+}
+
+/// The reason field under the caption that names it, as the fields of other forms are, so
+/// it still says what it is once typed into. Enter sends.
+fn reason_field(
+    name: String,
+    value: String,
+    sending: bool,
+    on_input: impl FnMut(&str) + 'static,
+    on_submit: impl FnMut() + 'static,
+) -> AnyView {
+    super::common::named_caption(
+        name,
+        TextInput::new(value)
+            .text_size(text::body())
+            .height(size::field())
+            .width(dialog_body())
+            .on_input(on_input)
+            .on_submit(on_submit)
+            .reactive_attr(Attribute::Disabled, move || sending),
+    )
+}
+
+/// Whether the confirm button is off: the request is on its way, or the server refused in a
+/// way that asking again cannot change.
+pub(super) fn blocked(state: &DialogState) -> bool {
+    match state {
+        DialogState::Editing => false,
+        DialogState::Sending => true,
+        DialogState::Failed(why) => crate::i18n::final_refusal(why),
+    }
+}
+
+/// The status of a dialog under its field: on the way, or refused with the server's words.
+pub(super) fn state_lines(
+    ui: &Ui,
+    t: &Theme,
+    state: &DialogState,
+    sending: &str,
+    failed: String,
+) -> Column {
+    let mut body = Column::new().gap(space::s());
+    match state {
+        DialogState::Editing => {}
+        DialogState::Sending => body = body.child(super::common::loading_line(t, ui.t(sending))),
+        DialogState::Failed(why) => {
+            body = body
+                .child(error_line(t, &failed))
+                .child(muted_wrapped(t, ui.why(why)));
+        }
+    }
+    body
+}
+
+pub(super) fn frame(
+    t: &Theme,
+    title: String,
+    body: Column,
+    on_dismiss: impl FnMut() + 'static,
+) -> AnyView {
+    boxed(
+        Dialog::new(title.clone())
+            .undecorated()
+            .backdrop(crate::theme::scrim(t))
+            .modal()
+            .non_fixed()
+            .width(size::dialog())
+            .padding(space::l())
+            .child(titled(title, body))
+            .on_dismiss(on_dismiss),
+    )
+}
+
+/// The buttons at the bottom: Cancel and the confirm button.
+/// `takes` is the theme when the step takes something away (kick, ban, ignore): the
+/// confirm button is then the red outline every such action has. While `sending` the confirm
+/// button is greyed, so a second click cannot send again.
+/// After a refusal that asking again cannot change, the confirm button goes and Cancel
+/// becomes Close: the one thing left to do is to leave.
+pub(super) fn buttons(
+    ui: &Ui,
+    confirm: String,
+    state: &DialogState,
+    takes: Option<&Theme>,
+    on_cancel: impl FnMut() + 'static,
+    mut on_confirm: impl FnMut() + 'static,
+) -> Row {
+    let sending = blocked(state);
+    let refused = matches!(state, DialogState::Failed(why) if crate::i18n::final_refusal(why));
+    let row = Row::new()
+        .gap(space::s())
+        .width(dialog_body())
+        .child(Spacer::new())
+        .child(
+            button(ui.t(if refused {
+                "dialog.close"
+            } else {
+                "dialog.cancel"
+            }))
+            .appearance(if refused {
+                ButtonAppearance::Solid
+            } else {
+                ButtonAppearance::Outline
+            })
+            .on_click(on_cancel),
+        );
+    if refused {
+        return row;
+    }
+    let go = button(confirm).disabled(sending).on_click(move || {
+        if !sending {
+            on_confirm();
+        }
+    });
+    row.child(match takes {
+        Some(t) => boxed(super::common::danger(t, go)),
+        None => boxed(go),
+    })
+}
+
+/// The Kick, Ban or Unban dialog: what the step does, the optional reason, and the button
+/// that sends it.
+pub(super) fn moderation_dialog(ui: &Ui, t: &Theme, key: &ModerationKey) -> AnyView {
+    let (ask_key, title_key, about_key) = match key.action {
+        ModerationAction::Kick => (
+            "moderation.ask_kick",
+            "moderation.kick_title",
+            "moderation.kick_about",
+        ),
+        ModerationAction::Ban => (
+            "moderation.ask_ban",
+            "moderation.ban_title",
+            "moderation.ban_about",
+        ),
+        ModerationAction::Unban => (
+            "moderation.ask_unban",
+            "moderation.unban_title",
+            "moderation.unban_about",
+        ),
+    };
+    // The title asks, as every confirmation does; the button says what it does.
+    let ask = ui.f(ask_key, &[("name", &key.name)]);
+    let title = ui.f(title_key, &[("name", &key.name)]);
+    let (input_ui, submit_ui, cancel_ui, confirm_ui, dismiss_ui) =
+        (ui.clone(), ui.clone(), ui.clone(), ui.clone(), ui.clone());
+    let body = Column::new()
+        .align(schnellui::widgets::Align::Stretch)
+        .gap(space::m())
+        .width(dialog_body())
+        .child(body_wrapped(ui.f(about_key, &[("name", &key.name)])))
+        .child(reason_field(
+            ui.t("moderation.reason"),
+            ui.moderation_reason(),
+            blocked(&key.state),
+            move |typed| input_ui.set_moderation_reason(typed),
+            move || submit_ui.confirm_moderation(),
+        ))
+        .child(state_lines(
+            ui,
+            t,
+            &key.state,
+            "moderation.sending",
+            // The headline names what failed and whom.
+            ui.f(
+                match key.action {
+                    ModerationAction::Kick => "moderation.failed_kick",
+                    ModerationAction::Ban => "moderation.failed_ban",
+                    ModerationAction::Unban => "moderation.failed_unban",
+                },
+                &[("name", &key.name)],
+            ),
+        ))
+        .child(buttons(
+            ui,
+            title.clone(),
+            &key.state,
+            (key.action != ModerationAction::Unban).then_some(t),
+            move || cancel_ui.close_moderation(),
+            move || confirm_ui.confirm_moderation(),
+        ));
+    frame(t, ask, body, move || dismiss_ui.close_moderation())
+}
+
+/// The Report dialog for a message or the room: who gets the report, the reason and Send.
+pub(super) fn report_dialog(ui: &Ui, t: &Theme, key: &ReportKey) -> AnyView {
+    let (title, about) = if key.room {
+        (ui.t("report.room_title"), ui.t("report.about_room"))
+    } else {
+        (ui.t("report.message_title"), ui.t("report.about_message"))
+    };
+    let (input_ui, submit_ui, cancel_ui, confirm_ui, dismiss_ui) =
+        (ui.clone(), ui.clone(), ui.clone(), ui.clone(), ui.clone());
+    let body = Column::new()
+        .align(schnellui::widgets::Align::Stretch)
+        .gap(space::m())
+        .width(dialog_body())
+        .child(body_wrapped(about))
+        .child(reason_field(
+            ui.t("moderation.reason"),
+            ui.report_reason(),
+            blocked(&key.state),
+            move |typed| input_ui.set_report_reason(typed),
+            move || submit_ui.send_report(),
+        ))
+        .child(state_lines(
+            ui,
+            t,
+            &key.state,
+            "report.sending",
+            ui.t("report.failed"),
+        ))
+        .child(buttons(
+            ui,
+            ui.t("report.send"),
+            &key.state,
+            None,
+            move || cancel_ui.close_report(),
+            move || confirm_ui.send_report(),
+        ));
+    frame(t, title, body, move || dismiss_ui.close_report())
+}

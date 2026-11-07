@@ -1,0 +1,1273 @@
+//! What a message row offers: reactions, the actions, the Delete question, saving an
+//! attachment and loading a picture.
+
+mod common;
+
+use common::{button_names, click, mentions, serial, settle, start};
+use gacast_core::{Command, Event, ItemOpKind, ListDiff, Message, TimelineId, TimelineItem};
+use gacast_ui::names::message as names;
+use gacast_ui::{RecordingSink, Ui, fixtures};
+use schnellui::a11y::Role;
+use schnellui::raw_keyboard::{Key, KeyCode, KeyLocation, NamedKey, PhysicalKey};
+use schnellui::testing::Simulator;
+use schnellui::{FocusedInputEvent, RawInputState, RawKeyEvent, RawModifiers};
+
+/// A key pressed in a multiline field, as the window reports it.
+fn raw_key(named: NamedKey, code: KeyCode) -> FocusedInputEvent {
+    FocusedInputEvent::Key(RawKeyEvent {
+        logical_key: Key::Named(named),
+        physical_key: PhysicalKey::Code(code),
+        key_without_modifiers: Key::Named(named),
+        location: KeyLocation::Standard,
+        modifiers: RawModifiers::default(),
+        state: RawInputState::Pressed,
+        repeat: false,
+        text: None,
+        text_with_all_modifiers: None,
+    })
+}
+
+fn open_help(items: Vec<TimelineItem>) -> (Ui, Simulator, RecordingSink) {
+    let (ui, mut sim, sink) = start(fixtures::signed_in_with_spaces());
+    click(&ui, &mut sim, Role::Button, "Rust Lang");
+    click(&ui, &mut sim, Role::Button, "help");
+    ui.apply_event(Event::TimelineChanged {
+        room: fixtures::room_id("help"),
+        diff: ListDiff::Reset(items),
+    });
+    settle(&ui, &mut sim);
+    (ui, sim, sink)
+}
+
+fn help() -> gacast_core::RoomId {
+    fixtures::room_id("help")
+}
+
+/// The id of the first fixture message, and of the last.
+fn ends(items: &[TimelineItem]) -> (TimelineId, TimelineId) {
+    let first = items.first().expect("a first message").id.clone();
+    let last = items.last().expect("a last message").id.clone();
+    (first, last)
+}
+
+fn count(sim: &Simulator, name: &str) -> usize {
+    button_names(sim).iter().filter(|n| *n == name).count()
+}
+
+#[test]
+fn a_reaction_pill_toggles_the_reaction() {
+    let _guard = serial();
+    let items = fixtures::reaction_messages();
+    let (reacted, _) = ends(&items);
+    let key = items[0].reactions[0].key.clone();
+    let (ui, mut sim, sink) = open_help(items);
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &names::reaction("Thumbs up", 3),
+    );
+    assert_eq!(
+        sink.commands().last(),
+        Some(&Command::ToggleReaction {
+            room: help(),
+            item: reacted,
+            key,
+        })
+    );
+    // On its way until the server answers.
+    assert!(mentions(&sim, "Sending the reaction…"));
+}
+
+#[test]
+fn a_key_without_a_picture_shows_as_text() {
+    let _guard = serial();
+    let (_ui, sim, _sink) = open_help(fixtures::reaction_messages());
+    assert_eq!(count(&sim, &names::reaction("gg", 2)), 1);
+    assert!(mentions(&sim, names::EDITED));
+}
+
+#[test]
+fn the_picker_adds_a_reaction() {
+    let _guard = serial();
+    let items = fixtures::action_messages();
+    let (own, _) = ends(&items);
+    let (ui, mut sim, sink) = open_help(items);
+    assert_eq!(count(&sim, names::REACT), 0, "no actions show at first");
+    click(&ui, &mut sim, Role::Button, names::ACTIONS);
+    click(&ui, &mut sim, Role::Button, names::REACT);
+    click(&ui, &mut sim, Role::Button, &names::pick("Heart"));
+    assert!(matches!(
+        sink.commands().last(),
+        Some(Command::ToggleReaction { room, item, key })
+            if *room == help() && *item == own && key.starts_with('\u{2764}')
+    ));
+    assert_eq!(
+        count(&sim, &names::pick("Heart")),
+        0,
+        "the picker closes after a pick"
+    );
+}
+
+#[test]
+fn reply_and_edit_hand_the_message_to_the_composer() {
+    let _guard = serial();
+    let items = fixtures::action_messages();
+    let (own, _) = ends(&items);
+    let (ui, mut sim, _sink) = open_help(items);
+    click(&ui, &mut sim, Role::Button, names::ACTIONS);
+    click(&ui, &mut sim, Role::Button, names::REPLY);
+    assert_eq!(ui.composing_reply(), Some(own.clone()));
+    assert_eq!(count(&sim, names::COPY), 0, "the actions close");
+
+    click(&ui, &mut sim, Role::Button, names::ACTIONS);
+    click(&ui, &mut sim, Role::Button, names::EDIT);
+    assert_eq!(ui.composing_edit(), Some(own));
+}
+
+#[test]
+fn a_message_of_somebody_else_has_no_edit_and_no_delete() {
+    let _guard = serial();
+    let items = fixtures::action_messages();
+    let (_, other) = ends(&items);
+    let (ui, mut sim, _sink) = open_help(items);
+    ui.toggle_message_actions(&other);
+    settle(&ui, &mut sim);
+    assert_eq!(count(&sim, names::REPLY), 1);
+    assert_eq!(count(&sim, names::COPY), 1);
+    assert_eq!(count(&sim, names::EDIT), 0);
+    assert_eq!(count(&sim, names::DELETE), 0);
+}
+
+#[test]
+fn delete_asks_first_and_then_deletes() {
+    let _guard = serial();
+    let items = fixtures::action_messages();
+    let (own, _) = ends(&items);
+    let (ui, mut sim, sink) = open_help(items);
+    let deletes = |sink: &RecordingSink| {
+        sink.commands()
+            .iter()
+            .filter(|c| matches!(c, Command::DeleteMessage { .. }))
+            .count()
+    };
+
+    click(&ui, &mut sim, Role::Button, names::ACTIONS);
+    click(&ui, &mut sim, Role::Button, names::DELETE);
+    assert!(mentions(&sim, names::DELETE_TITLE));
+    assert_eq!(deletes(&sink), 0, "the question deletes nothing");
+    click(&ui, &mut sim, Role::Button, names::CANCEL);
+    assert!(!mentions(&sim, names::DELETE_TITLE));
+    assert_eq!(deletes(&sink), 0);
+
+    click(&ui, &mut sim, Role::Button, names::ACTIONS);
+    click(&ui, &mut sim, Role::Button, names::DELETE);
+    // The dialog's Delete is the only one: the actions closed when the question opened.
+    click(&ui, &mut sim, Role::Button, names::DELETE);
+    assert_eq!(
+        sink.commands().last(),
+        Some(&Command::DeleteMessage {
+            room: help(),
+            item: own,
+        })
+    );
+    assert!(!mentions(&sim, names::DELETE_TITLE));
+}
+
+#[test]
+fn a_failed_reaction_says_why_and_can_be_dismissed() {
+    let _guard = serial();
+    let items = fixtures::action_messages();
+    let (_, other) = ends(&items);
+    let (ui, mut sim, sink) = open_help(items);
+    ui.react(&other, "\u{1F525}");
+    ui.apply_event(Event::ItemOpFinished {
+        room: help(),
+        item: other.clone(),
+        kind: ItemOpKind::React,
+        error: Some(Message::new("err.rate_limited")),
+    });
+    settle(&ui, &mut sim);
+    assert!(mentions(&sim, "The reaction was not sent"));
+    assert!(mentions(&sim, "Too many attempts"));
+    click(&ui, &mut sim, Role::Button, names::DISMISS);
+    // Core drops the error itself: the server hears nothing of it.
+    assert!(ui.item_op(&other).is_none());
+    assert!(matches!(
+        sink.commands().last(),
+        Some(Command::ToggleReaction { .. })
+    ));
+    assert!(!mentions(&sim, "The reaction was not sent"));
+}
+
+#[test]
+fn the_plus_after_the_quick_reactions_reacts_with_any_emoji() {
+    let _guard = serial();
+    let items = fixtures::action_messages();
+    let (own, _) = ends(&items);
+    let (ui, mut sim, sink) = open_help(items);
+    let field = sim
+        .find(Role::MultilineTextInput, Some("Message"))
+        .expect("composer");
+    sim.app_mut().set_text_value(field, "half a thought");
+    settle(&ui, &mut sim);
+    click(&ui, &mut sim, Role::Button, names::ACTIONS);
+    click(&ui, &mut sim, Role::Button, names::REACT);
+    click(&ui, &mut sim, Role::Button, names::MORE_REACTIONS);
+    assert!(ui.emoji_open(), "the emoji picker opens");
+    assert_eq!(ui.emoji_reacts_to(), Some(own.clone()));
+    assert_eq!(
+        count(&sim, &names::pick("Heart")),
+        0,
+        "the quick ones close"
+    );
+    // An emoji that is not among the quick reactions.
+    let glyph = gacast_ui::emoji::GROUPS[0].emoji[3].glyph;
+    click(&ui, &mut sim, Role::Button, glyph);
+    assert!(matches!(
+        sink.commands().last(),
+        Some(Command::ToggleReaction { room, item, key })
+            if *room == help() && *item == own && key == glyph
+    ));
+    assert!(!ui.emoji_open(), "the picker closes after the pick");
+    assert_eq!(ui.emoji_reacts_to(), None);
+    let draft = common::flatten(&sim.tree())
+        .into_iter()
+        .find(|n| n.role == "multiline_text_input" && n.name.as_deref() == Some("Message"))
+        .and_then(|n| n.value.clone());
+    assert_eq!(draft.as_deref(), Some("half a thought"), "the draft stays");
+}
+
+#[test]
+fn a_long_saved_path_loses_its_middle_on_screen() {
+    let _guard = serial();
+    let items = fixtures::attachment_messages();
+    let (file, _) = ends(&items);
+    let (ui, mut sim, _sink) = open_help(items);
+    let path = "/home/alice/Documents/work/2026/releases/candidates/release-notes.pdf";
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &names::save("release-notes.pdf"),
+    );
+    ui.apply_event(Event::AttachmentSaved {
+        room: help(),
+        item: file,
+        result: Ok(path.to_owned()),
+    });
+    settle(&ui, &mut sim);
+    // The start of the folder and the file's name stay, with one ellipsis between them.
+    assert!(mentions(
+        &sim,
+        "Saved as /home/alice/\u{2026}/release-notes.pdf"
+    ));
+    // A screen reader gets the whole path.
+    assert!(mentions(&sim, path));
+}
+
+#[test]
+fn save_writes_the_attachment_and_names_the_path() {
+    let _guard = serial();
+    let items = fixtures::attachment_messages();
+    let (file, _) = ends(&items);
+    let (ui, mut sim, sink) = open_help(items);
+    assert!(mentions(&sim, "1.4 MB"));
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &names::save("release-notes.pdf"),
+    );
+    assert_eq!(
+        sink.commands().last(),
+        Some(&Command::SaveAttachment {
+            room: help(),
+            item: file.clone(),
+        })
+    );
+    assert!(mentions(&sim, names::SAVING));
+    ui.apply_event(Event::AttachmentSaved {
+        room: help(),
+        item: file,
+        result: Ok("/home/alice/Downloads/release-notes.pdf".to_owned()),
+    });
+    settle(&ui, &mut sim);
+    assert!(mentions(&sim, "/home/alice/Downloads/release-notes.pdf"));
+}
+
+#[test]
+fn an_own_file_on_its_way_has_no_save_button() {
+    let _guard = serial();
+    let (_ui, sim, _sink) = open_help(fixtures::attachment_messages());
+    assert!(mentions(&sim, "Uploading"));
+    assert_eq!(count(&sim, &names::save("server-log.txt")), 0);
+}
+
+#[test]
+fn a_picture_row_asks_for_its_pixels_once() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = open_help(fixtures::attachment_messages());
+    let loads = |sink: &RecordingSink| {
+        sink.commands()
+            .iter()
+            .filter(|c| {
+                matches!(c, Command::LoadMedia { room, media }
+                    if *room == help() && *media == fixtures::picture_media())
+            })
+            .count()
+    };
+    assert_eq!(loads(&sink), 1);
+    assert!(mentions(&sim, names::PICTURE_LOADING));
+    // More frames and a rebuilt row ask for nothing new.
+    settle(&ui, &mut sim);
+    assert_eq!(loads(&sink), 1);
+
+    ui.apply_event(Event::MediaLoaded {
+        media: fixtures::picture_media(),
+        result: Ok(fixtures::picture_pixels()),
+    });
+    settle(&ui, &mut sim);
+    assert!(!mentions(&sim, names::PICTURE_LOADING));
+    assert!(mentions(&sim, "Picture sync-flow.png"));
+    assert_eq!(loads(&sink), 1);
+}
+
+#[test]
+fn a_picture_that_failed_can_be_asked_for_again() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = open_help(fixtures::attachment_messages());
+    ui.apply_event(Event::MediaLoaded {
+        media: fixtures::picture_media(),
+        result: Err(Message::new("err.rate_limited")),
+    });
+    settle(&ui, &mut sim);
+    assert!(mentions(&sim, "The picture could not be loaded"));
+    sink.clear();
+    click(&ui, &mut sim, Role::Button, names::PICTURE_RETRY);
+    assert!(matches!(
+        sink.commands().last(),
+        Some(Command::LoadMedia { media, .. }) if *media == fixtures::picture_media()
+    ));
+}
+
+#[test]
+fn a_reply_shows_what_it_answers() {
+    let _guard = serial();
+    let (_ui, sim, _sink) = open_help(fixtures::reply_messages());
+    assert!(mentions(&sim, "I will look at it after lunch."));
+    assert!(mentions(&sim, names::QUOTE_MISSING));
+}
+
+/// The middle of the first label that says `text`, where it is drawn.
+fn middle_of(sim: &Simulator, text: &str) -> schnellui::scene::Point {
+    let id = sim.find(Role::Label, Some(text)).expect("the message");
+    let rect = sim.app().scene().composited_rect(id);
+    schnellui::scene::Point {
+        x: rect.x + rect.width / 2.0,
+        y: rect.y + rect.height / 2.0,
+    }
+}
+
+fn point_at(ui: &Ui, sim: &mut Simulator, point: schnellui::scene::Point) {
+    sim.app_mut().update_pointer_proximity(point);
+    settle(ui, sim);
+}
+
+#[test]
+fn the_row_under_the_pointer_shows_its_actions() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = open_help(fixtures::action_messages());
+    assert!(sim.find(Role::Group, Some(names::ACTIONS)).is_err());
+    // Every row keeps the button that opens them, for the keyboard.
+    assert_eq!(count(&sim, names::ACTIONS), 2);
+
+    let own = middle_of(&sim, "The build is green again, merging now.");
+    point_at(&ui, &mut sim, own);
+    assert!(sim.find(Role::Group, Some(names::ACTIONS)).is_ok());
+    for name in [
+        names::REACT,
+        names::REPLY,
+        names::EDIT,
+        names::COPY,
+        names::DELETE,
+    ] {
+        assert_eq!(count(&sim, name), 1, "{name}");
+    }
+    // The actions float at the row's top right: right of the words, and no lower than them.
+    let group = sim.find(Role::Group, Some(names::ACTIONS)).unwrap();
+    let bar = sim.app().scene().composited_rect(group);
+    assert!(bar.x > own.x, "{bar:?} is not right of {own:?}");
+    assert!(bar.y <= own.y, "{bar:?} is under {own:?}");
+    // Each action is a target of 28 px.
+    let reply = sim.find(Role::Button, Some(names::REPLY)).unwrap();
+    let target = sim.app().scene().composited_rect(reply);
+    assert!(target.width >= 28.0 && target.height >= 28.0, "{target:?}");
+
+    // On the other row they follow the pointer, without Edit and Delete.
+    let other = middle_of(&sim, "Thanks. I will tag it tonight.");
+    point_at(&ui, &mut sim, other);
+    assert_eq!(count(&sim, names::REPLY), 1);
+    assert_eq!(count(&sim, names::EDIT), 0);
+
+    // Off the rows they go.
+    point_at(&ui, &mut sim, schnellui::scene::Point { x: 1.0, y: 1.0 });
+    assert!(sim.find(Role::Group, Some(names::ACTIONS)).is_err());
+}
+
+/// The emoji picker lies over the end of the timeline. The actions of a row beside it come
+/// after the picker opened, and must still go under it: the pointer on the picker is on the
+/// picker, not on the actions, and the row loses its hover.
+#[test]
+fn the_emoji_picker_covers_the_actions_of_a_row_under_it() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = open_help(fixtures::action_messages());
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        gacast_ui::names::composer::EMOJI,
+    );
+    let picker = sim
+        .find(Role::Group, Some(gacast_ui::names::composer::PICKER))
+        .expect("the emoji picker");
+    let panel = sim.app().scene().composited_rect(picker);
+
+    // The pointer on the words of the last row, left of the picker, shows its actions.
+    let words = middle_of(&sim, "Thanks. I will tag it tonight.");
+    assert!(!panel.contains(words), "{words:?} is under {panel:?}");
+    point_at(&ui, &mut sim, words);
+    let group = sim
+        .find(Role::Group, Some(names::ACTIONS))
+        .expect("the actions show");
+    let bar = sim.app().scene().composited_rect(group);
+    let shared = bar.intersect(&panel);
+    assert!(
+        shared.width > 0.0 && shared.height > 0.0,
+        "the actions {bar:?} do not reach under the picker {panel:?}"
+    );
+
+    // The pointer moves onto the picker, where the actions are under it.
+    let on_both = schnellui::scene::Point {
+        x: shared.x + shared.width / 2.0,
+        y: shared.y + shared.height / 2.0,
+    };
+    point_at(&ui, &mut sim, on_both);
+    assert!(
+        sim.find(Role::Group, Some(names::ACTIONS)).is_err(),
+        "the row keeps its actions under the picker"
+    );
+}
+
+#[test]
+fn the_actions_of_a_continued_message_stay_on_the_way_up_to_them() {
+    let _guard = serial();
+    let items = fixtures::grouped_own_messages();
+    let (ui, mut sim, _sink) = open_help(items.clone());
+    let middle = items[1].id.clone();
+
+    // The middle message has no name line: its actions lie mostly over the message before.
+    let words = middle_of(&sim, "Then the tests.");
+    point_at(&ui, &mut sim, words);
+    let edit = sim.find(Role::Button, Some(names::EDIT)).unwrap();
+    let target = sim.app().scene().composited_rect(edit);
+    let first = sim
+        .find(Role::Label, Some("First I fixed the parser."))
+        .unwrap();
+    let above = sim.app().scene().composited_rect(first);
+    let row_top = above.y + above.height;
+    assert!(
+        target.y < row_top,
+        "{target:?} does not reach over the row before"
+    );
+
+    // The pointer goes up to Edit, over the row before, and the actions stay where they are.
+    let on_edit = schnellui::scene::Point {
+        x: target.x + target.width / 2.0,
+        y: target.y + target.height / 2.0,
+    };
+    point_at(&ui, &mut sim, on_edit);
+    assert_eq!(count(&sim, names::EDIT), 1);
+    let still = sim.find(Role::Button, Some(names::EDIT)).unwrap();
+    assert_eq!(sim.app().scene().composited_rect(still), target);
+
+    // A click there edits the middle message, not the one under the actions.
+    assert!(sim.click_at(on_edit));
+    settle(&ui, &mut sim);
+    assert_eq!(ui.composing_edit(), Some(middle));
+}
+
+#[test]
+fn the_rows_of_a_group_meet_so_the_pointer_never_falls_between_them() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = open_help(fixtures::grouped_own_messages());
+    let first = middle_of(&sim, "First I fixed the parser.");
+    let second = middle_of(&sim, "Then the tests.");
+    // Every point on the way down from one message to the next is on one of them.
+    let mut y = first.y;
+    while y <= second.y {
+        point_at(&ui, &mut sim, schnellui::scene::Point { x: first.x, y });
+        assert!(
+            sim.find(Role::Group, Some(names::ACTIONS)).is_ok(),
+            "no message under the pointer at y {y}"
+        );
+        y += 1.0;
+    }
+}
+
+#[test]
+fn react_swaps_the_actions_for_the_quick_reactions_in_place() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = open_help(fixtures::action_messages());
+    click(&ui, &mut sim, Role::Button, names::ACTIONS);
+    let group = sim.find(Role::Group, Some(names::ACTIONS)).unwrap();
+    let before = sim.app().scene().composited_rect(group);
+    let words = middle_of(&sim, "Thanks. I will tag it tonight.");
+
+    click(&ui, &mut sim, Role::Button, names::REACT);
+    let picker = sim.find(Role::Group, Some(names::PICKER)).unwrap();
+    let strip = sim.app().scene().composited_rect(picker);
+    // Where the actions were: same top and same right edge, and nothing under it moved.
+    assert!((strip.y - before.y).abs() < 0.5, "{strip:?} {before:?}");
+    assert!(
+        (strip.x + strip.width - before.x - before.width).abs() < 0.5,
+        "{strip:?} {before:?}"
+    );
+    assert_eq!(middle_of(&sim, "Thanks. I will tag it tonight."), words);
+    assert_eq!(count(&sim, names::REPLY), 0);
+
+    // No button closes them: Escape does, and the actions go with them.
+    sim.key(schnellui::UiKey::Escape);
+    settle(&ui, &mut sim);
+    assert!(sim.find(Role::Group, Some(names::PICKER)).is_err());
+    assert_eq!(count(&sim, names::REPLY), 0);
+}
+
+#[test]
+fn the_name_in_a_quote_scrolls_to_the_answered_message() {
+    let _guard = serial();
+    let items = fixtures::reply_messages();
+    let answered = items
+        .iter()
+        .find_map(|i| i.reply_to.as_ref().filter(|r| r.quoted.is_some()))
+        .expect("a reply fixture")
+        .event_id
+        .clone();
+    let (ui, sim, _sink) = open_help(items);
+    // The quote of a loaded message has the link, the one of a missing message has not.
+    assert_eq!(count(&sim, names::QUOTE_SHOW), 1);
+    assert!(mentions(&sim, names::QUOTE_MISSING));
+    assert!(ui.show_message(&answered));
+}
+
+#[test]
+fn edited_opens_the_edit_history_which_loads_then_lists_the_versions() {
+    use gacast_ui::names::edit_history as history;
+    let _guard = serial();
+    let (ui, mut sim, sink) = open_help(fixtures::edited_messages());
+    click(&ui, &mut sim, Role::Button, names::EDITED);
+    assert_eq!(
+        sink.commands().last(),
+        Some(&Command::OpenEditHistory {
+            room: help(),
+            item: fixtures::edited_message(),
+            event: gacast_core::EventId::new("$fixture-alice-32").unwrap(),
+        })
+    );
+    assert!(mentions(&sim, history::TITLE));
+    assert!(mentions(&sim, history::LOADING));
+
+    ui.apply_event(Event::EditHistoryLoaded {
+        room: help(),
+        item: fixtures::edited_message(),
+        result: Ok(fixtures::edit_versions()),
+    });
+    settle(&ui, &mut sim);
+    assert!(!mentions(&sim, history::LOADING));
+    assert!(mentions(&sim, history::ORIGINAL));
+    assert!(mentions(&sim, "Changelog is up, with the fix."));
+
+    click(&ui, &mut sim, Role::Button, history::CLOSE);
+    assert!(!mentions(&sim, history::TITLE));
+}
+
+#[test]
+fn a_failed_edit_history_says_so() {
+    use gacast_ui::names::edit_history as history;
+    let _guard = serial();
+    let (ui, mut sim, _sink) = open_help(fixtures::edited_messages());
+    click(&ui, &mut sim, Role::Button, names::EDITED);
+    ui.apply_event(Event::EditHistoryLoaded {
+        room: help(),
+        item: fixtures::edited_message(),
+        result: Err(Message::new("err.unknown_message")),
+    });
+    settle(&ui, &mut sim);
+    assert!(mentions(&sim, history::FAILED));
+}
+
+#[test]
+fn reply_in_thread_opens_the_messages_thread_in_the_panel() {
+    let _guard = serial();
+    let items = fixtures::action_messages();
+    let root = items[0]
+        .event_id
+        .clone()
+        .expect("the first message is remote");
+    let (ui, mut sim, sink) = open_help(items);
+    click(&ui, &mut sim, Role::Button, names::ACTIONS);
+    click(&ui, &mut sim, Role::Button, "Reply in thread");
+    assert_eq!(
+        sink.commands().last(),
+        Some(&Command::OpenThread {
+            room: help(),
+            root: root.clone(),
+        })
+    );
+    // The panel shows the thread with its own composer, and the room's composer is untouched.
+    assert!(mentions(&sim, "Loading the thread…"));
+    ui.apply_event(Event::ThreadTimelineChanged {
+        room: help(),
+        root: root.clone(),
+        diff: ListDiff::Reset(vec![fixtures::action_messages().remove(0)]),
+    });
+    settle(&ui, &mut sim);
+    assert_eq!(ui.composing_reply(), None);
+    // A send from the thread composer goes into the thread.
+    ui.set_thread_draft("in the thread");
+    ui.send_thread_reply();
+    assert_eq!(
+        sink.commands().last(),
+        Some(&Command::SendThreadReply {
+            room: help(),
+            root,
+            body: "in the thread".into(),
+            mentions: Vec::new(),
+        })
+    );
+    assert_eq!(ui.thread_draft(), "");
+}
+
+#[test]
+fn a_thread_of_a_replaced_room_takes_no_reply() {
+    let _guard = serial();
+    let items = fixtures::action_messages();
+    let root = items[0]
+        .event_id
+        .clone()
+        .expect("the first message is remote");
+    let (ui, mut sim, sink) = open_help(items);
+    click(&ui, &mut sim, Role::Button, names::ACTIONS);
+    click(&ui, &mut sim, Role::Button, "Reply in thread");
+    ui.apply_event(Event::ThreadTimelineChanged {
+        room: help(),
+        root,
+        diff: ListDiff::Reset(vec![fixtures::action_messages().remove(0)]),
+    });
+    ui.apply_event(Event::ReplacementChanged {
+        room: help(),
+        replacement: gacast_core::Replacement {
+            successor: Some(fixtures::room_id("help-v2")),
+            predecessor: None,
+            via: vec!["example.org".into()],
+        },
+    });
+    settle(&ui, &mut sim);
+    // The thread says why, as the room's composer does, and its field is off.
+    assert!(mentions(&sim, gacast_ui::names::tombstone::COMPOSER));
+    assert!(
+        sim.has_state(
+            Role::MultilineTextInput,
+            Some("Reply in thread"),
+            "disabled"
+        ),
+        "the thread's field takes no text"
+    );
+    let before = sink.commands().len();
+    ui.set_thread_draft("still here");
+    ui.send_thread_reply();
+    assert_eq!(sink.commands().len(), before, "nothing is sent");
+    assert_eq!(ui.thread_draft(), "still here");
+}
+
+#[test]
+fn a_thread_list_row_opens_a_thread_whose_root_is_not_loaded() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = open_help(fixtures::thread_messages());
+    click(&ui, &mut sim, Role::Button, "Threads");
+    ui.apply_event(Event::ThreadsChanged {
+        room: help(),
+        threads: fixtures::thread_rows(),
+    });
+    settle(&ui, &mut sim);
+    let dave = button_names(&sim)
+        .into_iter()
+        .find(|n| n.starts_with("Dave: Release notes"))
+        .expect("the old thread's row");
+    click(&ui, &mut sim, Role::Button, &dave);
+    assert_eq!(
+        sink.commands().last(),
+        Some(&Command::OpenThread {
+            room: help(),
+            root: gacast_core::EventId::new("$fixture-thread-old").unwrap(),
+        })
+    );
+    assert!(button_names(&sim).iter().any(|n| n == "Close thread"));
+}
+
+/// The summary under the thread's root in the room.
+const THREAD_SUMMARY: &str = "Open thread, 2 replies";
+/// The thread composer.
+const THREAD_INPUT: &str = "Reply in thread";
+
+fn thread_root() -> gacast_core::EventId {
+    fixtures::thread_root()
+        .event_id
+        .expect("the root has an event id")
+}
+
+/// Opens the help room's thread and fills it with `items`.
+fn open_thread(items: Vec<TimelineItem>) -> (Ui, Simulator, RecordingSink) {
+    let (ui, mut sim, sink) = open_help(fixtures::thread_messages());
+    click(&ui, &mut sim, Role::Button, THREAD_SUMMARY);
+    ui.apply_event(Event::ThreadTimelineChanged {
+        room: help(),
+        root: thread_root(),
+        diff: ListDiff::Reset(items),
+    });
+    settle(&ui, &mut sim);
+    (ui, sim, sink)
+}
+
+/// The root of the open thread, then `more` as its replies.
+fn thread_with(more: Vec<TimelineItem>) -> Vec<TimelineItem> {
+    let mut root = fixtures::thread_root();
+    root.thread = None;
+    let mut items = vec![root];
+    items.extend(more);
+    items
+}
+
+fn thread_reads(sink: &RecordingSink) -> Vec<Option<gacast_core::EventId>> {
+    sink.commands()
+        .into_iter()
+        .filter_map(|c| match c {
+            Command::MarkThreadRead { up_to, .. } => Some(up_to),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_thread_shows_its_spoiler_and_its_picture_once_they_change() {
+    let _guard = serial();
+    let spoiler = fixtures::formatted_messages()
+        .into_iter()
+        .find(|i| i.id == fixtures::spoiler_message())
+        .expect("the spoiler message");
+    let picture = TimelineItem {
+        id: TimelineId::new("fixture-thread-picture"),
+        ..fixtures::attachment_messages().remove(1)
+    };
+    let (ui, mut sim, _sink) = open_thread(thread_with(vec![spoiler, picture]));
+    assert!(!mentions(&sim, "the butler did it"));
+    click(&ui, &mut sim, Role::Link, names::SPOILER);
+    assert!(ui.spoiler_shown(&fixtures::spoiler_message(), 0));
+    assert!(mentions(&sim, "the butler did it"), "the words show");
+    assert!(!mentions(&sim, names::SPOILER));
+
+    assert!(mentions(&sim, names::PICTURE_LOADING));
+    ui.apply_event(Event::MediaLoaded {
+        media: fixtures::picture_media(),
+        result: Ok(fixtures::picture_pixels()),
+    });
+    settle(&ui, &mut sim);
+    assert!(!mentions(&sim, names::PICTURE_LOADING));
+    assert!(mentions(&sim, "Picture sync-flow.png"));
+}
+
+#[test]
+fn a_failed_thread_send_shows_why_after_details() {
+    let _guard = serial();
+    let failed = TimelineItem {
+        id: TimelineId::new("fixture-thread-failed"),
+        own: true,
+        event_id: None,
+        send_state: gacast_core::SendState::Failed(Message::new("err.rate_limited")),
+        ..fixtures::message("alice", "Alice", "lost in thread", 60)
+    };
+    let (ui, mut sim, _sink) = open_thread(thread_with(vec![failed.clone()]));
+    assert!(!mentions(&sim, "Too many attempts"));
+    click(&ui, &mut sim, Role::Button, "Details");
+    assert!(ui.send_details_open(&failed.id));
+    assert!(mentions(&sim, "Too many attempts"), "the row shows why");
+}
+
+#[test]
+fn a_thread_reply_that_came_while_away_is_read_on_focus() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = open_thread(fixtures::thread_replies());
+    let read = fixtures::thread_replies()
+        .last()
+        .and_then(|i| i.event_id.clone());
+    assert_eq!(thread_reads(&sink), vec![read]);
+    ui.set_window_focused(false);
+    let late = fixtures::message("carol", "Carol", "one more thing", 80);
+    ui.apply_event(Event::ThreadTimelineChanged {
+        room: help(),
+        root: thread_root(),
+        diff: ListDiff::PushBack(late.clone()),
+    });
+    settle(&ui, &mut sim);
+    assert_eq!(thread_reads(&sink).len(), 1, "not read while away");
+    ui.set_window_focused(true);
+    assert_eq!(thread_reads(&sink).last(), Some(&late.event_id));
+}
+
+#[test]
+fn a_thread_is_read_once_the_receipt_setting_loads() {
+    let _guard = serial();
+    let mut core = gacast_core::Core::new();
+    core.apply(Event::SignedIn(fixtures::account()));
+    core.apply(Event::SpacesChanged(ListDiff::Reset(fixtures::spaces())));
+    core.apply(Event::RoomsChanged(ListDiff::Reset(fixtures::rooms())));
+    let (ui, mut sim, sink) = common::start(core);
+    click(&ui, &mut sim, Role::Button, "Rust Lang");
+    click(&ui, &mut sim, Role::Button, "help");
+    ui.apply_event(Event::TimelineChanged {
+        room: help(),
+        diff: ListDiff::Reset(fixtures::thread_messages()),
+    });
+    settle(&ui, &mut sim);
+    click(&ui, &mut sim, Role::Button, THREAD_SUMMARY);
+    ui.apply_event(Event::ThreadTimelineChanged {
+        room: help(),
+        root: thread_root(),
+        diff: ListDiff::Reset(fixtures::thread_replies()),
+    });
+    settle(&ui, &mut sim);
+    assert!(
+        thread_reads(&sink).is_empty(),
+        "held back until the setting"
+    );
+    ui.apply_event(Event::SendReadReceipts(true));
+    assert_eq!(
+        sink.commands()
+            .into_iter()
+            .filter(|c| matches!(c, Command::MarkThreadRead { .. }))
+            .collect::<Vec<_>>(),
+        vec![Command::MarkThreadRead {
+            room: help(),
+            root: thread_root(),
+            up_to: fixtures::thread_replies()
+                .last()
+                .and_then(|i| i.event_id.clone()),
+            private: false,
+        }]
+    );
+}
+
+#[test]
+fn the_thread_composer_offers_mentions_and_sends_the_pill() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = open_thread(fixtures::thread_replies());
+    ui.apply_event(Event::MembersChanged {
+        room: help(),
+        members: fixtures::mention_members(),
+    });
+    settle(&ui, &mut sim);
+    sim.focus(Role::MultilineTextInput, Some(THREAD_INPUT))
+        .expect("the thread composer");
+    let id = sim
+        .find(Role::MultilineTextInput, Some(THREAD_INPUT))
+        .expect("the thread composer");
+    sim.app_mut().set_text_value(id, "Hi @");
+    settle(&ui, &mut sim);
+    let rows: Vec<String> = ui
+        .mention_key()
+        .map(|(rows, _)| rows.into_iter().map(|r| r.label).collect())
+        .unwrap_or_default();
+    assert_eq!(rows, ["@room", "Bob", "Carol"]);
+    assert!(sim.find(Role::List, Some("Mention suggestions")).is_ok());
+    // Down moves over the list while the keyboard stays in the field.
+    sim.app_mut()
+        .dispatch_focused_input(raw_key(NamedKey::ArrowDown, KeyCode::ArrowDown));
+    settle(&ui, &mut sim);
+    assert_eq!(ui.mention_key().map(|(_, at)| at), Some(1));
+    // Enter takes the row and sends nothing.
+    sim.app_mut()
+        .dispatch_focused_input(raw_key(NamedKey::Enter, KeyCode::Enter));
+    settle(&ui, &mut sim);
+    assert_eq!(ui.thread_draft(), "Hi Bob ");
+    assert!(!ui.mention_open());
+    assert!(
+        !sink
+            .commands()
+            .iter()
+            .any(|c| matches!(c, Command::SendThreadReply { .. }))
+    );
+    // The field kept the keyboard: the next Enter sends the reply with its pill.
+    sim.app_mut()
+        .dispatch_focused_input(raw_key(NamedKey::Enter, KeyCode::Enter));
+    settle(&ui, &mut sim);
+    assert_eq!(
+        sink.commands().last(),
+        Some(&Command::SendThreadReply {
+            room: help(),
+            root: thread_root(),
+            body: "Hi Bob".to_owned(),
+            mentions: vec![gacast_core::Mention {
+                start: 3,
+                end: 6,
+                target: gacast_core::MentionTarget::User(fixtures::user_id("bob")),
+            }],
+        })
+    );
+    assert_eq!(ui.thread_draft(), "");
+}
+
+#[test]
+fn forward_opens_a_room_picker_and_a_room_click_sends_the_copy() {
+    use gacast_ui::names::forward;
+    let _guard = serial();
+    let items = fixtures::action_messages();
+    let (own, _) = ends(&items);
+    let (ui, mut sim, sink) = open_help(items);
+    click(&ui, &mut sim, Role::Button, names::ACTIONS);
+    click(&ui, &mut sim, Role::Button, names::FORWARD);
+    assert!(mentions(&sim, forward::TITLE));
+    // Rooms of every space are offered, not only the open space's.
+    assert_eq!(count(&sim, "this-months-book"), 1);
+    assert_eq!(count(&sim, "Dave"), 1);
+    common::type_into(&ui, &mut sim, forward::FILTER, "BOOK");
+    assert_eq!(count(&sim, "this-months-book"), 1);
+    assert_eq!(count(&sim, "Dave"), 0, "the filter leaves it out");
+    // A click picks the room and sends nothing; Forward sends the copy.
+    let before = sink.commands().len();
+    click(&ui, &mut sim, Role::Button, "this-months-book");
+    assert!(
+        !sink.commands()[before..]
+            .iter()
+            .any(|c| matches!(c, Command::ForwardMessage { .. })),
+        "a click on a room only picks it"
+    );
+    click(&ui, &mut sim, Role::Button, forward::SEND);
+    assert_eq!(
+        sink.commands().last(),
+        Some(&Command::ForwardMessage {
+            room: help(),
+            item: own.clone(),
+            to: fixtures::room_id("reading"),
+        })
+    );
+    assert!(mentions(&sim, &forward::sending("this-months-book")));
+    ui.apply_event(Event::Forwarded {
+        room: help(),
+        item: own,
+        to: fixtures::room_id("reading"),
+        result: Ok(()),
+    });
+    settle(&ui, &mut sim);
+    assert!(
+        !mentions(&sim, forward::TITLE),
+        "the dialog closes once sent"
+    );
+}
+
+#[test]
+fn a_failed_forward_says_so_and_cancel_closes() {
+    use gacast_ui::names::forward;
+    let _guard = serial();
+    let items = fixtures::action_messages();
+    let (own, _) = ends(&items);
+    let (ui, mut sim, _sink) = open_help(items);
+    click(&ui, &mut sim, Role::Button, names::ACTIONS);
+    click(&ui, &mut sim, Role::Button, names::FORWARD);
+    click(&ui, &mut sim, Role::Button, "this-months-book");
+    click(&ui, &mut sim, Role::Button, forward::SEND);
+    ui.apply_event(Event::Forwarded {
+        room: help(),
+        item: own,
+        to: fixtures::room_id("reading"),
+        result: Err(Message::new("err.rate_limited")),
+    });
+    settle(&ui, &mut sim);
+    assert!(mentions(&sim, forward::FAILED));
+    click(&ui, &mut sim, Role::Button, "Cancel");
+    assert!(!mentions(&sim, forward::TITLE));
+}
+
+#[test]
+fn pin_and_unpin_follow_the_pinned_list() {
+    let _guard = serial();
+    let items = fixtures::action_messages();
+    let event = items[0]
+        .event_id
+        .clone()
+        .expect("the first message is remote");
+    let (ui, mut sim, sink) = open_help(items);
+    click(&ui, &mut sim, Role::Button, names::ACTIONS);
+    assert_eq!(count(&sim, names::UNPIN), 0);
+    click(&ui, &mut sim, Role::Button, names::PIN);
+    assert_eq!(
+        sink.commands().last(),
+        Some(&Command::PinMessage {
+            room: help(),
+            event: event.clone(),
+        })
+    );
+    ui.apply_event(Event::PinsChanged {
+        room: help(),
+        pins: vec![gacast_core::PinnedMessage {
+            event: event.clone(),
+            sender: Some("Alice".into()),
+            body: Some(gacast_core::TimelineBody::Text("pinned words".into())),
+            thread_root: None,
+        }],
+    });
+    settle(&ui, &mut sim);
+    assert!(mentions(&sim, &gacast_ui::names::pins::count(1)));
+    click(&ui, &mut sim, Role::Button, names::ACTIONS);
+    click(&ui, &mut sim, Role::Button, names::UNPIN);
+    assert_eq!(
+        sink.commands().last(),
+        Some(&Command::UnpinMessage {
+            room: help(),
+            event
+        })
+    );
+}
+
+#[test]
+fn pin_is_not_offered_without_the_power_to_pin() {
+    let _guard = serial();
+    let mut core = fixtures::signed_in_with_spaces();
+    let mut rooms = fixtures::rooms();
+    for room in &mut rooms {
+        room.can_pin = false;
+    }
+    core.apply(Event::RoomsChanged(ListDiff::Reset(rooms)));
+    let (ui, mut sim, _sink) = start(core);
+    click(&ui, &mut sim, Role::Button, "Rust Lang");
+    click(&ui, &mut sim, Role::Button, "help");
+    ui.apply_event(Event::TimelineChanged {
+        room: help(),
+        diff: ListDiff::Reset(fixtures::action_messages()),
+    });
+    settle(&ui, &mut sim);
+    click(&ui, &mut sim, Role::Button, names::ACTIONS);
+    assert_eq!(count(&sim, names::FORWARD), 1);
+    assert_eq!(count(&sim, names::PIN), 0);
+}
+
+#[test]
+fn a_pin_that_is_not_loaded_is_loaded_then_shown() {
+    use gacast_ui::names::pins;
+    let _guard = serial();
+    let (ui, mut sim, sink) = open_help(fixtures::action_messages());
+    ui.apply_event(Event::PinsChanged {
+        room: help(),
+        pins: fixtures::pins(),
+    });
+    settle(&ui, &mut sim);
+    assert!(mentions(&sim, &pins::count(3)));
+    click(&ui, &mut sim, Role::Button, pins::SHOW_ALL);
+    let old = gacast_core::EventId::new("$pin-old:example.org").unwrap();
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &pins::jump("Carol: Release checklist is in the wiki."),
+    );
+    assert_eq!(
+        sink.commands().last(),
+        Some(&Command::JumpToEvent {
+            room: help(),
+            event: old.clone(),
+        })
+    );
+    assert!(mentions(&sim, pins::LOADING));
+    ui.apply_event(Event::JumpLoaded {
+        room: help(),
+        event: old,
+        result: Err(Message::new("err.message_not_found")),
+    });
+    settle(&ui, &mut sim);
+    assert!(!mentions(&sim, pins::LOADING));
+    assert!(mentions(
+        &sim,
+        "That message could not be found in the room's history."
+    ));
+}
+
+#[test]
+fn a_loaded_pin_scrolls_without_asking_the_server() {
+    use gacast_ui::names::pins;
+    let _guard = serial();
+    let (ui, mut sim, sink) = open_help(fixtures::action_messages());
+    ui.apply_event(Event::PinsChanged {
+        room: help(),
+        pins: fixtures::pins(),
+    });
+    settle(&ui, &mut sim);
+    let before = sink.commands().len();
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &pins::jump("Bob: Thanks. I will tag it tonight."),
+    );
+    assert_eq!(
+        sink.commands().len(),
+        before,
+        "a loaded message needs no load"
+    );
+}
+
+#[test]
+fn another_room_opens_its_pinned_bar_with_only_the_newest_pin() {
+    use gacast_ui::names::pins;
+    let _guard = serial();
+    let (ui, mut sim, _sink) = open_help(fixtures::action_messages());
+    let show_pins = |ui: &Ui, sim: &mut Simulator| {
+        ui.apply_event(Event::PinsChanged {
+            room: help(),
+            pins: fixtures::pins(),
+        });
+        settle(ui, sim);
+    };
+    show_pins(&ui, &mut sim);
+    click(&ui, &mut sim, Role::Button, pins::SHOW_ALL);
+    assert_eq!(count(&sim, pins::SHOW_LESS), 1);
+    click(&ui, &mut sim, Role::Button, "general");
+    click(&ui, &mut sim, Role::Button, "help");
+    ui.apply_event(Event::TimelineChanged {
+        room: help(),
+        diff: ListDiff::Reset(fixtures::action_messages()),
+    });
+    show_pins(&ui, &mut sim);
+    assert_eq!(count(&sim, pins::SHOW_ALL), 1);
+    assert_eq!(count(&sim, pins::SHOW_LESS), 0);
+}
+
+fn votes(sink: &RecordingSink) -> Vec<(TimelineId, String)> {
+    sink.commands()
+        .into_iter()
+        .filter_map(|c| match c {
+            Command::VotePoll { item, answer, .. } => Some((item, answer)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_click_on_an_answer_votes_for_it() {
+    let _guard = serial();
+    let poll = fixtures::poll_message(gacast_core::PollKind::Disclosed, false);
+    let id = poll.id.clone();
+    let (ui, mut sim, sink) = open_help(vec![poll]);
+    click(&ui, &mut sim, Role::Button, "Thursday evening");
+    assert_eq!(votes(&sink), vec![(id, "thu".to_owned())]);
+    assert!(mentions(&sim, "Sending your vote…"));
+}
+
+#[test]
+fn a_poll_in_a_thread_takes_a_vote_and_an_end() {
+    let _guard = serial();
+    let id = TimelineId::new("fixture-thread-poll");
+    let poll = TimelineItem {
+        id: id.clone(),
+        own: true,
+        ..fixtures::poll_message(gacast_core::PollKind::Disclosed, false)
+    };
+    let (ui, mut sim, sink) = open_thread(thread_with(vec![poll]));
+    click(&ui, &mut sim, Role::Button, "Thursday evening");
+    assert_eq!(votes(&sink), vec![(id.clone(), "thu".to_owned())]);
+    assert!(mentions(&sim, "Sending your vote…"), "the thread shows it");
+    ui.apply_event(Event::ItemOpFinished {
+        room: help(),
+        item: id.clone(),
+        kind: ItemOpKind::Vote,
+        error: None,
+    });
+    settle(&ui, &mut sim);
+    click(&ui, &mut sim, Role::Button, gacast_ui::names::poll::END);
+    assert_eq!(
+        sink.commands().last(),
+        Some(&Command::EndPoll {
+            room: help(),
+            item: id,
+        })
+    );
+    assert!(mentions(&sim, "Ending the poll…"));
+}
+
+/// The name of the control with keyboard focus.
+fn focused_name(sim: &Simulator) -> Option<String> {
+    sim.focused().and_then(|node| node.name)
+}
+
+/// Enter on a row's actions button opens the bar and the keyboard stays on that button,
+/// now the bar's close; the arrows walk the bar, and Escape closes it with the keyboard
+/// back on the button.
+#[test]
+fn the_keyboard_keeps_its_place_while_the_actions_open_and_close() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = open_help(fixtures::action_messages());
+    let first = sim
+        .find(Role::Button, Some(names::ACTIONS))
+        .expect("an actions button");
+    sim.app_mut().focus(Some(first));
+    sim.key(schnellui::UiKey::Enter);
+    settle(&ui, &mut sim);
+    assert_eq!(count(&sim, names::REPLY), 1, "the bar opened");
+    assert_eq!(focused_name(&sim).as_deref(), Some(names::ACTIONS));
+
+    sim.key(schnellui::UiKey::Left {
+        shift: false,
+        ctrl: false,
+    });
+    settle(&ui, &mut sim);
+    let walked = focused_name(&sim);
+    assert!(
+        walked.is_some() && walked.as_deref() != Some(names::ACTIONS),
+        "{walked:?}"
+    );
+
+    sim.key(schnellui::UiKey::Escape);
+    settle(&ui, &mut sim);
+    assert_eq!(count(&sim, names::REPLY), 0, "the bar closed");
+    assert_eq!(focused_name(&sim).as_deref(), Some(names::ACTIONS));
+}
+
+#[test]
+fn a_sender_with_a_picture_shows_it_beside_their_messages() {
+    let _guard = serial();
+    let face = "mxc://synapse.test/bob-face";
+    let mut items = fixtures::messages();
+    for item in items.iter_mut().filter(|i| !i.own) {
+        item.sender_avatar = Some(face.to_owned());
+    }
+    let (ui, mut sim, sink) = open_help(items);
+    let images = |sim: &Simulator| {
+        common::flatten(&sim.tree())
+            .into_iter()
+            .filter(|n| n.role == "image")
+            .count()
+    };
+    let loads = |sink: &RecordingSink| {
+        sink.commands()
+            .iter()
+            .filter(|c| matches!(c, Command::LoadAvatar { mxc } if mxc == face))
+            .count()
+    };
+    assert_eq!(loads(&sink), 1);
+    let before = images(&sim);
+    ui.apply_event(Event::AvatarLoaded {
+        mxc: face.to_owned(),
+        result: Ok(fixtures::picture_pixels()),
+    });
+    settle(&ui, &mut sim);
+    assert!(images(&sim) > before);
+    assert_eq!(loads(&sink), 1);
+}

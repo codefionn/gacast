@@ -1,0 +1,140 @@
+aec3 0.4.0 from crates.io (MIT OR BSD-3-Clause), patched so the echo canceller allocates
+nothing once it is running. gacast-media checks this in tests/mic_alloc.rs.
+
+- aec3_fft.rs: Fft::process allocated a scratch buffer on every call. The transforms now
+  call process_with_scratch with a scratch array on the stack.
+- echo_canceller3.rs: the render queue cloned a nested Vec per frame. It now reuses the
+  tensors the consumer hands back.
+- matched_filter.rs: dropped the format! that built a diagnostics name per filter and
+  block, whose dump is a no-op in our build.
+
+scripts/patch-crates.sh applies this to the crates.io tarball. Everything above the first
+"diff" line is ignored by patch.
+
+sha256: 95b94681e57494d8d3933597fbf49c3537be1f2f33647e41317aab3dfc3d6fc8
+
+diff -ruN a/src/audio_processing/aec3/aec3_fft.rs b/src/audio_processing/aec3/aec3_fft.rs
+--- a/src/audio_processing/aec3/aec3_fft.rs
++++ b/src/audio_processing/aec3/aec3_fft.rs
+@@ -12,6 +12,9 @@
+     SqrtHanning,
+ }
+ 
++/// Room for rustfft's in-place scratch of a 128 point transform (checked by the slice).
++const SCRATCH: usize = 2 * FFT_LENGTH;
++
+ pub struct Aec3Fft {
+     fft: Arc<dyn Fft<f32>>,
+     ifft: Arc<dyn Fft<f32>>,
+@@ -39,7 +42,9 @@
+         for (dst, &sample) in spectrum.iter_mut().zip(x.iter()) {
+             *dst = Complex32::new(sample, 0.0);
+         }
+-        self.fft.process(&mut spectrum);
++        let mut scratch = [Complex32::new(0.0, 0.0); SCRATCH];
++        self.fft
++            .process_with_scratch(&mut spectrum, &mut scratch[..self.fft.get_inplace_scratch_len()]);
+         copy_from_complex_spectrum(fft_data, &spectrum);
+         pack_complex_to_real_array(&spectrum, x);
+     }
+@@ -47,7 +52,9 @@
+     pub fn ifft(&self, fft_data: &FftData, x: &mut [f32; FFT_LENGTH]) {
+         let mut spectrum = [Complex32::new(0.0, 0.0); FFT_LENGTH];
+         expand_fft_data(fft_data, &mut spectrum);
+-        self.ifft.process(&mut spectrum);
++        let mut scratch = [Complex32::new(0.0, 0.0); SCRATCH];
++        self.ifft
++            .process_with_scratch(&mut spectrum, &mut scratch[..self.ifft.get_inplace_scratch_len()]);
+         for (dst, value) in x.iter_mut().zip(spectrum.iter()) {
+             *dst = value.re * 0.5;
+         }
+diff -ruN a/src/audio_processing/aec3/echo_canceller3.rs b/src/audio_processing/aec3/echo_canceller3.rs
+--- a/src/audio_processing/aec3/echo_canceller3.rs
++++ b/src/audio_processing/aec3/echo_canceller3.rs
+@@ -87,6 +87,8 @@
+ struct SwapQueue<T> {
+     capacity: usize,
+     queue: VecDeque<T>,
++    /// Values the consumer is done with, reused by the producer.
++    spare: Vec<T>,
+ }
+ 
+ impl<T> SwapQueue<T> {
+@@ -94,9 +96,18 @@
+         Self {
+             capacity,
+             queue: VecDeque::with_capacity(capacity),
++            spare: Vec::with_capacity(capacity + 2),
+         }
+     }
+ 
++    /// Hands back a value taken out with `remove`, for the producer to reuse.
++    fn recycle(&mut self, value: T) {
++        if self.spare.len() < self.spare.capacity() {
++            self.spare.push(value);
++        }
++    }
++
++    #[allow(dead_code)]
+     fn insert(&mut self, value: T) -> bool {
+         if self.queue.len() >= self.capacity {
+             return false;
+@@ -158,7 +169,19 @@
+             high_pass_filter.process(&mut self.render_queue_input_frame[0]);
+         }
+ 
+-        let _ = queue.insert(self.render_queue_input_frame.clone());
++        // Reuse a tensor the consumer handed back. Only the first frames allocate.
++        let mut slot = queue
++            .spare
++            .pop()
++            .unwrap_or_else(|| self.render_queue_input_frame.clone());
++        for (dst_band, src_band) in slot.iter_mut().zip(&self.render_queue_input_frame) {
++            for (dst, src) in dst_band.iter_mut().zip(src_band) {
++                dst.copy_from_slice(src);
++            }
++        }
++        if queue.queue.len() < queue.capacity {
++            queue.queue.push_back(slot);
++        }
+     }
+ }
+ 
+@@ -631,7 +654,8 @@
+     fn empty_render_queue(&mut self) {
+         while let Some(frame) = self.render_transfer_queue.remove() {
+             self.api_call_metrics.report_render_call();
+-            self.render_queue_output_frame = frame;
++            let old = std::mem::replace(&mut self.render_queue_output_frame, frame);
++            self.render_transfer_queue.recycle(old);
+ 
+             if self
+                 .multichannel_content_detector
+diff -ruN a/src/audio_processing/aec3/matched_filter.rs b/src/audio_processing/aec3/matched_filter.rs
+--- a/src/audio_processing/aec3/matched_filter.rs
++++ b/src/audio_processing/aec3/matched_filter.rs
+@@ -4,6 +4,7 @@
+ #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+ use crate::audio_processing::aec3::aec3_common::{detect_avx2, detect_sse2};
+ use crate::audio_processing::aec3::downsampled_render_buffer::DownsampledRenderBuffer;
++#[cfg_attr(not(feature = "diagnostics"), allow(unused_imports))]
+ use crate::audio_processing::logging::apm_data_dumper::{ApmDataDumper, DiagnosticLevel};
+ use std::cmp::Ordering;
+ 
+@@ -44,6 +45,7 @@
+ }
+ 
+ pub struct MatchedFilter {
++    #[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
+     data_dumper: ApmDataDumper,
+     optimization: Aec3Optimization,
+     sub_block_size: usize,
+@@ -294,6 +296,8 @@
+             }
+             previous_lag_estimate = Some(lag);
+ 
++            // The name is built with `format!`, so only when the dump exists.
++            #[cfg(feature = "diagnostics")]
+             self.data_dumper.dump_raw_f32_slice(
+                 DiagnosticLevel::DeepDebug,
+                 &format!("aec3_correlator_{}_h", index),

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=gacast
+Comment=Matrix chat and calls
+Exec=gacast %U
+Icon=eu.codefionn.gacast
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+StartupWMClass=eu.codefionn.gacast

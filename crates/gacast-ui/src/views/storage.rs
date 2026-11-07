@@ -1,0 +1,170 @@
+//! The Storage card of the Security tab: the app-wide storage passphrase. It shows only when
+//! the app keeps account keys itself, which is when no secret store is in use.
+
+use schnellui::widgets::{Align, AnyView, Attribute, Form, PasswordInput, Row, Text, View as _};
+use schnellui_icons_md::{MdIcon, outlined};
+
+use super::common::{boxed, error_dynamic, error_line, muted_wrapped, nothing, settings_card};
+use crate::theme::{size, space, text};
+use crate::ui::{StorageKey, Ui};
+
+/// Names the tests click and type into.
+pub mod names {
+    pub const CARD: &str = "Storage passphrase";
+    pub const CURRENT: &str = "Current storage passphrase";
+    pub const NEW: &str = "New storage passphrase";
+    pub const CONFIRM: &str = "Confirm new storage passphrase";
+    pub const SET: &str = "Set storage passphrase";
+    pub const CHANGE: &str = "Change storage passphrase";
+    pub const REMOVE: &str = "Remove storage passphrase";
+}
+
+/// Tells the Storage card's button whether every passphrase field it shows has text.
+fn mark_storage_ready(ui: &Ui, has: bool) {
+    let ready = {
+        let forms = ui.inner.forms.borrow();
+        (!has || !forms.storage_current.is_empty())
+            && !forms.storage_new.is_empty()
+            && !forms.storage_confirm.is_empty()
+    };
+    let signal = ui.inner.sig.storage_ready;
+    if signal.get() != ready {
+        signal.set(ready);
+    }
+}
+
+/// The passphrase's state: its mark in `color` and the words in body text.
+pub(super) fn status(glyph: MdIcon, words: String, color: schnellui::scene::Color) -> AnyView {
+    boxed(
+        Row::new()
+            .gap(space::s())
+            .align(Align::Center)
+            .child(glyph.size(size::glyph_small()).color(color))
+            .child(Text::new(words).size(text::body())),
+    )
+}
+
+pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &StorageKey) -> AnyView {
+    if !key.used {
+        return nothing();
+    }
+    // The fields start empty, so the stored text must too.
+    {
+        let mut forms = ui.inner.forms.borrow_mut();
+        zeroize::Zeroize::zeroize(&mut forms.storage_current);
+        zeroize::Zeroize::zeroize(&mut forms.storage_new);
+        zeroize::Zeroize::zeroize(&mut forms.storage_confirm);
+    }
+    ui.inner.storage_confirm_remove.set(false);
+    let has = key.has_passphrase;
+    // The button has nothing to send until every field has text. Enter in a field still asks
+    // the form, which says what is missing.
+    let ready = ui.inner.sig.storage_ready;
+    mark_storage_ready(ui, has);
+    let (current_ui, new_ui, confirm_ui, remove_ui) =
+        (ui.clone(), ui.clone(), ui.clone(), ui.clone());
+    let local = ui.inner.sig.storage_local;
+    let said_ui = ui.clone();
+    // A form, so Enter in a field sets or changes the passphrase as the button does.
+    let enter_ui = ui.clone();
+    let mut body = Form::new()
+        .label(ui.t("storage.card"))
+        .gap(space::s())
+        .align(Align::Stretch)
+        .on_submit(move || enter_ui.submit_storage_passphrase())
+        // The state is a status line with its mark, not a bold line that reads as the label
+        // of a field under it. With no passphrase the warning's box says it, titled with the
+        // state, across the card like the text above it.
+        .child(if has {
+            status(
+                MdIcon::outlined("lock", outlined::ICON_LOCK),
+                ui.t("storage.protected"),
+                t.positive,
+            )
+        } else {
+            crate::views::trust::alert_note(
+                t,
+                ui.t("storage.unprotected"),
+                ui.t("storage.unprotected_about"),
+            )
+        });
+    if has {
+        body = body.child(muted_wrapped(t, ui.t("storage.protected_about")));
+    }
+    if has {
+        body = body.child(
+            Row::new().child(crate::views::common::named_caption(
+                ui.t("storage.current"),
+                PasswordInput::new(String::new())
+                    .text_size(text::body())
+                    .height(size::field())
+                    .width(crate::theme::settings_field())
+                    .on_input(move |v| {
+                        // A changed field takes back the first click of Remove, and the line that
+                        // asked to confirm it.
+                        if current_ui.inner.storage_confirm_remove.replace(false) {
+                            current_ui.inner.sig.storage_local.set(None);
+                        }
+                        current_ui.inner.forms.borrow_mut().storage_current = v.to_owned();
+                        mark_storage_ready(&current_ui, has);
+                    }),
+            )),
+        );
+    }
+    body = body
+        .child(
+            Row::new().child(crate::views::common::named_caption(
+                ui.t("storage.new"),
+                PasswordInput::new(String::new())
+                    .text_size(text::body())
+                    .height(size::field())
+                    .width(crate::theme::settings_field())
+                    .on_input(move |v| {
+                        new_ui.inner.forms.borrow_mut().storage_new = v.to_owned();
+                        mark_storage_ready(&new_ui, has);
+                    }),
+            )),
+        )
+        .child(
+            Row::new().child(crate::views::common::named_caption(
+                ui.t("storage.confirm"),
+                PasswordInput::new(String::new())
+                    .text_size(text::body())
+                    .height(size::field())
+                    .width(crate::theme::settings_field())
+                    .on_input(move |v| {
+                        confirm_ui.inner.forms.borrow_mut().storage_confirm = v.to_owned();
+                        mark_storage_ready(&confirm_ui, has);
+                    }),
+            )),
+        );
+    if let Some(why) = &key.error {
+        body = body.child(error_line(t, &ui.why(why)));
+    }
+    // No refusal, no line: an empty one reads as a hole between the fields and the button.
+    body = body.child(super::create::collapsing(
+        error_dynamic(t, move || said_ui.said(local.get().as_ref())),
+        move || local.get().is_none(),
+    ));
+    // Filled: the button that commits a form is, on every page. Set and Change once had two
+    // weights and read as two kinds of action.
+    let submit =
+        crate::views::common::button(ui.t(if has { "storage.change" } else { "storage.set" }))
+            .submit()
+            .reactive_attr(Attribute::Disabled, move || !ready.get());
+    let mut buttons = Row::new().gap(space::s()).child(submit);
+    if has {
+        buttons = buttons.child(crate::views::common::danger(
+            t,
+            crate::views::common::button(ui.t("storage.remove"))
+                .on_click(move || remove_ui.remove_storage_passphrase()),
+        ));
+    }
+    body = body.child(buttons);
+    boxed(settings_card(
+        t,
+        ui.t("storage.card"),
+        ui.t("storage.card_about"),
+        body,
+    ))
+}

@@ -1,0 +1,805 @@
+//! The left rail, in the order SOUL section 4 fixes: homeserver, Direct
+//! messages, servers, Explore, Add, then the profile icon at the bottom. The homeserver part is
+//! the home entry of the active account, then one entry per other signed-in account. The
+//! servers start with the homeserver itself, which lists the rooms that are in no space.
+
+use gacast_core::{Command, space_initials};
+use schnellui::a11y::Role;
+use schnellui::scene::ComponentRef;
+use schnellui::widgets::{
+    Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Flex, Image, Justify, List, Pad,
+    Panel, Row, Stack, Text, Theme, ThemeProvider, TooltipSide, View as _, VirtualList,
+};
+use schnellui_icons_md::{MdIcon, outlined};
+
+use super::common::{boxed, row_gap, themed, with_value};
+use crate::format::badge_narrow;
+use crate::server::{Face, ServerIcon, Symbol};
+use crate::theme::{GROW, round, size, space, spine, text};
+use crate::ui::{AnyViewRef, HeadKey, TailKey, Ui};
+
+/// The kept reference of the home entry, so the keyboard stays on it when the rail's head is
+/// rebuilt for its new count.
+pub(crate) const HOME_ENTRY: &str = "home-entry";
+pub(crate) const DM_ENTRY: &str = "dm-entry";
+pub(crate) const ROOMS_ENTRY: &str = "rooms-entry";
+
+/// What the sidebar entries are called. The e2e tests click by these names.
+pub mod names {
+    pub const DIRECT_MESSAGES: &str = "Direct messages";
+    pub const EXPLORE: &str = "Explore";
+    pub const ADD: &str = "Add";
+    pub const PROFILE: &str = "Profile";
+    /// The homeserver entry is named `Homeserver <host>`.
+    pub const HOMESERVER_PREFIX: &str = "Homeserver ";
+
+    /// The home entry's name: the host, and the unread notices when there are some.
+    pub fn homeserver(host: &str, unread: u32) -> String {
+        match unread {
+            0 => format!("{HOMESERVER_PREFIX}{host}"),
+            1 => format!("{HOMESERVER_PREFIX}{host}, 1 new notification"),
+            n => format!("{HOMESERVER_PREFIX}{host}, {n} new notifications"),
+        }
+    }
+
+    /// The homeserver among the servers is named `Rooms on <host>`.
+    pub const HOMESERVER_ROOMS_PREFIX: &str = "Rooms on ";
+
+    /// The homeserver among the servers: the entry that lists the rooms in no space.
+    pub fn homeserver_rooms(host: &str) -> String {
+        format!("{HOMESERVER_ROOMS_PREFIX}{host}")
+    }
+
+    /// The entry of a signed-in account that is not the active one. A click switches to it.
+    pub fn other_account(user: &str, host: &str) -> String {
+        format!("Switch to {user} on {host}")
+    }
+}
+
+/// The outline of a rail entry. A space is a rounded square, and a person, an account and
+/// the entries that are neither are circles, so the two kinds are told apart at a glance.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Outline {
+    Circle,
+    Square,
+}
+
+impl Outline {
+    fn radius(self) -> f32 {
+        match self {
+            Outline::Circle => size::icon_radius(),
+            Outline::Square => crate::theme::space_radius(),
+        }
+    }
+}
+
+/// A sidebar button. The face decides what it paints, the name and
+/// tooltip are always the same full text.
+fn rail_button(
+    app: &Theme,
+    t: &Theme,
+    icon: &ServerIcon,
+    selected: bool,
+    outline: Outline,
+    on_click: impl FnMut() + 'static,
+) -> AnyView {
+    rail_button_kept(app, t, icon, selected, outline, None, on_click)
+}
+
+/// The palette of the button that takes an entry's clicks. The button paints nothing but its
+/// tooltip, the wash under the pointer and the focus ring. A tooltip is filled with the text
+/// color, so with the window's text color the rail's tooltips look like every other one, not
+/// like a light pill.
+fn click_theme(app: &Theme, rail: &Theme, outline: Outline) -> Theme {
+    let shaped = match outline {
+        Outline::Circle => round(*rail),
+        Outline::Square => crate::theme::squared(*rail),
+    };
+    let mut theme = Theme {
+        text: app.text,
+        surface: app.surface,
+        ..shaped
+    };
+    // The focus ring is the rail's ink, light on the dark rail, so the keyboard's ring and the
+    // accent frame of the selected space never look alike, also when they are on one entry.
+    let ring = schnellui::widgets::InteractionStyle::border(rail.text);
+    theme.interactions.focus = ring;
+    if let Some(button) = theme.component_interactions.button.as_mut() {
+        button.focus = ring;
+    }
+    theme
+}
+
+/// The button over a painted face: it paints no face of its own.
+fn click_button(
+    app: &Theme,
+    t: &Theme,
+    icon: &ServerIcon,
+    outline: Outline,
+    selected: bool,
+    on_click: impl FnMut() + 'static,
+) -> ThemeProvider {
+    ThemeProvider::new(
+        click_theme(app, t, outline),
+        crate::views::common::button(icon.name.clone())
+            .icon_only()
+            .tooltip(icon.tooltip.clone())
+            .tooltip_side(TooltipSide::After)
+            // Right beside the rail, so the name reads as the icon's. Further out it landed
+            // on the room names in the list and read as part of a row.
+            .tooltip_gap(space::s())
+            .appearance(ButtonAppearance::Ghost)
+            .width(size::icon())
+            .height(size::icon())
+            // Tab enters the rail at the open place.
+            .selected(selected)
+            .on_click(on_click),
+    )
+}
+
+/// A rail button whose control carries `keep`, so the keyboard stays on it when its region is
+/// replaced by a background event.
+fn rail_button_kept(
+    app: &Theme,
+    t: &Theme,
+    icon: &ServerIcon,
+    selected: bool,
+    outline: Outline,
+    keep: Option<ComponentRef>,
+    on_click: impl FnMut() + 'static,
+) -> AnyView {
+    let indicator = if selected { t.accent } else { t.surface_muted };
+    let button: AnyView = match &icon.face {
+        Face::Initials(initials) | Face::Person { initials, .. } => {
+            // A plate with the letters and the button that takes the clicks on top. No entry
+            // has a ring of its own: the plate's fill sets it apart from the strip, and a
+            // ring is what the keyboard focus draws. An account has its person's color, so
+            // it reads as a person and not as a place.
+            let person = matches!(icon.face, Face::Person { .. });
+            let (disc, ink) = match (&icon.face, selected) {
+                // In the window's colors, as the person's avatar is everywhere else: the
+                // rail's dark tint of it looked dim, like a disabled entry. Selected, it keeps
+                // its person's color, so Alice is lilac on every screen.
+                (Face::Person { seed, .. }, _) => (
+                    crate::theme::avatar_tint(app, seed),
+                    crate::theme::avatar_ink(app, seed),
+                ),
+                (_, true) => crate::theme::rail_badge(),
+                _ => (t.surface, t.text),
+            };
+            let plate = if person && selected {
+                // A selected person sits in the accent frame of a selected picture, flush
+                // with its edge, with the bar at its left.
+                Panel::new()
+                    .padding(size::RING_WIDTH)
+                    .no_outline()
+                    .radius(outline.radius())
+                    .surface(t.accent)
+                    .child(
+                        Panel::new()
+                            .width(crate::theme::ring_inner(size::icon()))
+                            .height(crate::theme::ring_inner(size::icon()))
+                            .no_outline()
+                            .radius(outline.radius())
+                            .surface(disc),
+                    )
+            } else {
+                edged(
+                    t,
+                    selected,
+                    Panel::new()
+                        .width(size::icon())
+                        .height(size::icon())
+                        .radius(outline.radius())
+                        .surface(disc),
+                )
+            };
+            let button = with_value(
+                click_button(app, t, icon, outline, selected, on_click),
+                initials.clone(),
+            );
+            boxed(
+                Stack::new()
+                    .size(size::icon(), size::icon())
+                    .child(plate)
+                    .child(
+                        Column::new()
+                            .size(size::icon(), size::icon())
+                            .align(Align::Center)
+                            .justify(Justify::Center)
+                            .child(
+                                Text::new(initials.clone())
+                                    .size(size::icon_text())
+                                    .bold()
+                                    .reactive_attr(Attribute::Color, move || ink),
+                            ),
+                    )
+                    .child(match keep {
+                        Some(reference) => boxed(AnyViewRef::new(reference, button)),
+                        None => boxed(button),
+                    }),
+            )
+        }
+        Face::Avatar {
+            width,
+            height,
+            rgba,
+        } => {
+            // A picture cannot take the selected fill. A selected one sits in an accent
+            // frame flush with its edge, with the bar at its left as on every entry. The
+            // frame has no gap round it, so it does not read as the keyboard's ring, which
+            // stands outside the entry. The frame stands a hairline in from the entry's edge,
+            // so the keyboard's ring round it has a clear gap, as round a button.
+            let face: AnyView = if selected {
+                let frame = size::RING_WIDTH;
+                let inset = size::HAIRLINE;
+                let inner = crate::theme::framed_inner(size::icon(), inset);
+                boxed(
+                    schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                        left: inset,
+                        top: inset,
+                        right: inset,
+                        bottom: inset,
+                    })
+                    .child(
+                        Panel::new()
+                            .padding(frame)
+                            .no_outline()
+                            .radius(outline.radius())
+                            .surface(t.accent)
+                            .child(
+                                Image::from_rgba(*width, *height, rgba.clone()).size(inner, inner),
+                            ),
+                    ),
+                )
+            } else {
+                boxed(
+                    Image::from_rgba(*width, *height, rgba.clone())
+                        .size(size::icon(), size::icon()),
+                )
+            };
+            boxed(
+                Stack::new()
+                    .size(size::icon(), size::icon())
+                    .child(face)
+                    .child(click_button(app, t, icon, outline, selected, on_click)),
+            )
+        }
+        Face::Symbol(symbol) => symbol_face(app, t, icon, *symbol, selected, keep, on_click),
+    };
+    boxed(
+        Row::new()
+            .gap(space::xs())
+            .align(Align::Center)
+            .child(
+                Panel::new()
+                    .width(space::xs())
+                    .height(size::icon())
+                    .no_outline()
+                    .surface(indicator),
+            )
+            .child(button),
+    )
+}
+
+/// A rail plate with a hairline in the rail's outline color where its fill is hardly a step
+/// off the strip, as on high contrast's black. Elsewhere the fill alone sets it apart, and a
+/// ring is what the keyboard focus draws.
+fn edged(t: &Theme, selected: bool, plate: Panel) -> Panel {
+    if !selected && crate::theme::current(|l| l.id == crate::theme::LayoutId::HighContrast) {
+        plate.outline(t.outline)
+    } else {
+        plate.no_outline()
+    }
+}
+
+/// The Material icon for a rail symbol.
+fn md_icon(symbol: Symbol) -> MdIcon {
+    match symbol {
+        Symbol::Home => MdIcon::outlined("home", outlined::ICON_HOME),
+        Symbol::Chat => MdIcon::outlined("chat_bubble", outlined::ICON_CHAT_BUBBLE),
+        Symbol::Explore => MdIcon::outlined("explore", outlined::ICON_EXPLORE),
+        Symbol::Add => MdIcon::outlined("add", outlined::ICON_ADD),
+    }
+}
+
+/// A round Material icon: a painted disc, the icon centered on it, and an
+/// icon-only ghost button on top that takes the clicks.
+fn symbol_face(
+    app: &Theme,
+    t: &Theme,
+    icon: &ServerIcon,
+    symbol: Symbol,
+    selected: bool,
+    keep: Option<ComponentRef>,
+    on_click: impl FnMut() + 'static,
+) -> AnyView {
+    // Home looks like every other entry until it is open: a tinted home disc read as an
+    // entry that was half selected.
+    let (disc, ink) = if selected {
+        crate::theme::rail_badge()
+    } else {
+        (t.surface, t.text)
+    };
+    let button = click_button(app, t, icon, Outline::Circle, selected, on_click);
+    boxed(
+        Stack::new()
+            .size(size::icon(), size::icon())
+            .child(edged(
+                t,
+                selected,
+                Panel::new()
+                    .width(size::icon())
+                    .height(size::icon())
+                    .radius(size::icon_radius())
+                    .surface(disc),
+            ))
+            .child(
+                Pad::all(size::glyph_inset()).child(md_icon(symbol).size(size::glyph()).color(ink)),
+            )
+            .child(match keep {
+                Some(reference) => boxed(crate::ui::AnyViewRef::new(reference, button)),
+                None => boxed(button),
+            }),
+    )
+}
+
+fn symbol(name: &str, tooltip: String, symbol: Symbol) -> ServerIcon {
+    ServerIcon {
+        name: name.to_owned(),
+        tooltip,
+        face: Face::Symbol(symbol),
+    }
+}
+
+fn glyph(name: String, face: &str) -> ServerIcon {
+    ServerIcon {
+        tooltip: name.clone(),
+        name,
+        face: Face::Initials(face.to_owned()),
+    }
+}
+
+/// The unread count as a solid pill in the rail's accent with a bold numeral, the same look as
+/// the pill of a room row. It is `size::rail_badge()` high and at least as wide, so one digit
+/// sits in a circle. With no count it has no size and no ring. The text keeps the status
+/// role, so the count stays in the accessibility tree.
+///
+/// A ring in the strip's color keeps it apart from the disc it sits on. On a `selected`
+/// entry, whose disc has the pill's own fill, fill and digits swap: light pill, accent digits.
+fn unread_badge(unread: impl Fn() -> u32 + Clone + 'static, selected: bool) -> AnyView {
+    let (fill, ink) = crate::theme::rail_badge();
+    // On a selected entry the digits take the accent deepened until it reads at 4.5:1 on the
+    // light pill: the plain accent was about 4.3:1 there.
+    let (fill, ink) = if selected {
+        (ink, crate::theme::white_ink_fill(fill).0)
+    } else {
+        (fill, ink)
+    };
+    let strip = crate::theme::current(|l| l.rail.strip);
+    let (count, pad) = (unread.clone(), unread.clone());
+    let edge = move || {
+        if unread() == 0 {
+            space::none()
+        } else {
+            size::rail_badge()
+        }
+    };
+    boxed(
+        Panel::new()
+            .padding(size::BADGE_RING)
+            .no_outline()
+            .radius(size::icon_radius())
+            .surface(strip)
+            .child(
+                Panel::new()
+                    .padding(space::none())
+                    .no_outline()
+                    .radius(size::icon_radius())
+                    .surface(fill)
+                    .child(
+                        Column::new()
+                            .align(Align::Center)
+                            .justify(Justify::Center)
+                            .child(
+                                Text::dynamic(move || badge_narrow(count()))
+                                    .size(text::caption())
+                                    .bold()
+                                    .role(Role::Status)
+                                    .reactive_attr(Attribute::Color, move || ink),
+                            )
+                            .reactive_attr(Attribute::MinWidth, edge.clone())
+                            .reactive_attr(Attribute::MinHeight, edge),
+                    ),
+            )
+            .reactive_attr(Attribute::Padding, move || {
+                if pad() == 0 {
+                    space::none()
+                } else {
+                    size::BADGE_RING
+                }
+            }),
+    )
+}
+
+/// Puts `badge` in the top right corner of an entry `crate::theme::rail_item_badged()` wide. The row is only a
+/// container, so the entry under it still takes the pointer.
+fn badge_corner(badge: AnyView) -> AnyView {
+    boxed(
+        Row::new()
+            .size(crate::theme::rail_item_badged(), size::icon())
+            .justify(Justify::End)
+            .align(Align::Start)
+            .child(badge),
+    )
+}
+
+/// The mark on another account's entry: a switch glyph on a small disc, ringed in the strip's
+/// color like the unread badge, at the entry's lower right.
+fn switch_mark(t: &Theme) -> AnyView {
+    let strip = crate::theme::current(|l| l.rail.strip);
+    // It hangs a little below the entry, so it rims the disc and does not sit on the
+    // initials.
+    boxed(
+        Row::new()
+            .size(crate::theme::rail_item_badged(), size::icon() + space::xs())
+            .justify(Justify::End)
+            .align(Align::End)
+            .child(
+                Panel::new()
+                    .padding(size::BADGE_RING)
+                    .no_outline()
+                    .radius(size::icon_radius())
+                    .surface(strip)
+                    .child(
+                        Panel::new()
+                            .padding(size::HAIRLINE)
+                            .no_outline()
+                            .radius(size::icon_radius())
+                            .surface(t.surface)
+                            .child(
+                                MdIcon::outlined("swap_horiz", outlined::ICON_SWAP_HORIZ)
+                                    .size(size::glyph_small())
+                                    .color(t.text),
+                            ),
+                    ),
+            ),
+    )
+}
+
+/// The home entry, Direct messages, and the homeserver as the first server.
+pub(crate) fn sidebar_head(ui: &Ui, key: &HeadKey) -> AnyView {
+    let ui = ui.clone();
+    let key = key.clone();
+    boxed(themed(move |app| {
+        let t = &spine(*app);
+        let host_name = if key.unread == 0 {
+            ui.f("rail.homeserver", &[("host", &key.host)])
+        } else {
+            ui.n(
+                "rail.homeserver_unread",
+                u64::from(key.unread),
+                &[("host", &key.host)],
+            )
+        };
+        let homeserver = symbol(
+            &host_name,
+            ui.f("rail.tooltip", &[("host", &key.host), ("user", &key.user)]),
+            Symbol::Home,
+        );
+        let dms_name = ui.t("rail.direct_messages");
+        let home_ui = ui.clone();
+        let dm_ui = ui.clone();
+        let rooms_ui = ui.clone();
+        // The homeserver is the first server: its rooms are the ones no space holds. It looks
+        // like a space with no picture, by the first letters of the host.
+        let rooms = ServerIcon {
+            name: ui.f("rail.rooms_on", &[("host", &key.host)]),
+            tooltip: key.host.clone(),
+            face: Face::Initials(space_initials(&key.host)),
+        };
+        // The other accounts follow the home entry, by the first letters of the user, as the
+        // Accounts card on Home shows them. The tooltip has the host and the user in full.
+        let mut others = Column::new().gap(space::s()).align(Align::Start);
+        for (id, host) in &key.others {
+            let icon = ServerIcon {
+                name: ui.f("rail.switch_to", &[("user", &id.as_str()), ("host", host)]),
+                tooltip: ui.f("rail.tooltip", &[("host", host), ("user", &id.as_str())]),
+                face: Face::Person {
+                    initials: space_initials(
+                        id.as_str()
+                            .trim_start_matches('@')
+                            .split(':')
+                            .next()
+                            .unwrap_or_default(),
+                    ),
+                    seed: id.as_str().to_owned(),
+                },
+            };
+            let (switch_ui, id) = (ui.clone(), id.clone());
+            // A small switch mark on the entry's lower rim says it is an account to switch
+            // to, not one more place.
+            others = others.child(
+                Stack::new()
+                    .size(crate::theme::rail_item_badged(), size::icon())
+                    .child(rail_button(
+                        app,
+                        t,
+                        &icon,
+                        false,
+                        Outline::Circle,
+                        move || {
+                            switch_ui.dispatch(Command::SwitchAccount(id.clone()));
+                        },
+                    ))
+                    .child(switch_mark(t)),
+            );
+        }
+        let others: AnyView = if key.others.is_empty() {
+            super::common::nothing()
+        } else {
+            boxed(others)
+        };
+        // The provider hands the rail's palette to the divider.
+        boxed(ThemeProvider::new(
+            *t,
+            Column::new()
+                .gap(space::s())
+                .align(Align::Start)
+                .child(
+                    // The badge sits on the rim of the entry's top right, like the DM badge.
+                    Stack::new()
+                        .size(crate::theme::rail_item_badged(), size::icon())
+                        .child(rail_button_kept(
+                            app,
+                            t,
+                            &homeserver,
+                            key.home,
+                            Outline::Circle,
+                            Some(ui.kept_ref(HOME_ENTRY)),
+                            move || home_ui.open_home(),
+                        ))
+                        .child(badge_corner(unread_badge(
+                            {
+                                let unread = ui.inner.sig.notices_unread;
+                                move || unread.get()
+                            },
+                            key.home,
+                        ))),
+                )
+                .child(others)
+                .child(Divider::new())
+                .child(
+                    // The badge sits on the rim of the button's top right.
+                    Stack::new()
+                        .size(crate::theme::rail_item_badged(), size::icon())
+                        .child(rail_button_kept(
+                            app,
+                            t,
+                            &symbol(&dms_name, dms_name.clone(), Symbol::Chat),
+                            key.dms_selected,
+                            Outline::Circle,
+                            Some(ui.kept_ref(DM_ENTRY)),
+                            move || dm_ui.dispatch(Command::SelectDms),
+                        ))
+                        .child(badge_corner(unread_badge(
+                            {
+                                let unread = ui.inner.sig.dm_unread;
+                                move || unread.get()
+                            },
+                            key.dms_selected,
+                        ))),
+                )
+                .child(rail_button_kept(
+                    app,
+                    t,
+                    &rooms,
+                    key.rooms_selected,
+                    // The homeserver is the first server, so it has the shape of a space.
+                    Outline::Square,
+                    Some(ui.kept_ref(ROOMS_ENTRY)),
+                    move || rooms_ui.dispatch(Command::SelectHomeserver),
+                )),
+        ))
+    }))
+}
+
+/// Explore, Add and the profile icon.
+pub(crate) fn sidebar_tail(ui: &Ui, key: &TailKey) -> AnyView {
+    let ui = ui.clone();
+    let key = key.clone();
+    boxed(themed(move |app| {
+        let t = &spine(*app);
+        let (explore_ui, add_ui, profile_ui) = (ui.clone(), ui.clone(), ui.clone());
+        let (explore_name, add_name) = (ui.t("rail.explore"), ui.t("rail.add"));
+        // The name stays "Profile". The tooltip says where the button leads and whose it is.
+        let mut profile = glyph(ui.t("rail.profile"), &space_initials(&key.initials_of));
+        profile.tooltip = ui.f("rail.profile_tip", &[("account", &key.initials_of)]);
+        if let Some(thumb) = &key.avatar {
+            // The own picture, once the server confirmed one, in the circle of a person. Cut
+            // at the rail's largest size, as a space's picture is, so the edge stays smooth.
+            let edge = crate::server::RAIL_PICTURE;
+            let (rgba, width, height) = crate::pictures::rounded(
+                &thumb.rgba,
+                (thumb.width, thumb.height),
+                (edge, edge),
+                edge * crate::server::PERSON_CORNER,
+            );
+            profile.face = Face::Avatar {
+                width,
+                height,
+                rgba,
+            };
+        } else if !key.account.is_empty() {
+            // The active account in its person's color, as the other accounts' entries are.
+            profile.face = Face::Person {
+                initials: space_initials(&key.initials_of),
+                seed: key.account.clone(),
+            };
+        }
+        boxed(
+            Column::new()
+                .gap(space::s())
+                .align(Align::Start)
+                .child(rail_button(
+                    app,
+                    t,
+                    &symbol(&explore_name, explore_name.clone(), Symbol::Explore),
+                    key.explore,
+                    Outline::Circle,
+                    move || explore_ui.dispatch(Command::OpenExplore),
+                ))
+                .child(rail_button(
+                    app,
+                    t,
+                    &symbol(&add_name, add_name.clone(), Symbol::Add),
+                    // The dialog it opens is no place, so "+" is never the selected entry:
+                    // with it lit the rail showed two selections behind the dialog.
+                    false,
+                    Outline::Circle,
+                    move || add_ui.open_add(),
+                ))
+                .child(rail_button(
+                    app,
+                    t,
+                    &profile,
+                    key.profile,
+                    Outline::Circle,
+                    move || {
+                        profile_ui.dispatch(Command::OpenProfile);
+                    },
+                )),
+        )
+    }))
+}
+
+/// The whole rail: head, the patched server list, tail.
+pub(super) fn sidebar(
+    ui: &Ui,
+    t: &Theme,
+    head: (ComponentRef, HeadKey),
+    tail: (ComponentRef, TailKey),
+) -> AnyView {
+    let app = *t;
+    let t = &spine(*t);
+    let rail = Panel::new()
+        .width(size::sidebar())
+        .padding(space::xs())
+        .no_outline()
+        .surface(t.surface_muted)
+        .child(
+            // One Tab stop for the whole rail: Tab enters at the open place, and the
+            // arrow keys move between the entries.
+            List::new()
+                .fill()
+                .gap(space::s())
+                .align(Align::Start)
+                // Room above the first entry, so its focus ring is inside the window.
+                .child(Column::new().height(space::none()))
+                .child(AnyViewRef::new(head.0, sidebar_head(ui, &head.1)))
+                .child(
+                    // In the rail's own colors, so the bar is a dark groove on the dark rail.
+                    Flex::new()
+                        .grow(GROW)
+                        .child(schnellui::widgets::ThemeProvider::new(
+                            *t,
+                            // A short window cuts the list: it fades at the cut, as every scroll
+                            // area does, and shows a bar, so a half entry reads as more to
+                            // scroll to and not as clipped. The bar is there only then.
+                            VirtualList::new(ui.inner.servers.controller(), server_row(ui))
+                                .label(ui.t("rail.servers"))
+                                .scrollbar(true)
+                                .edge_fade(t.surface_muted, crate::theme::rail_fade()),
+                        )),
+                )
+                // A rule over Explore, as under Home: the spaces between the two rules are
+                // the part that scrolls, and a cut entry ends at a line, not at a button.
+                .child(schnellui::widgets::ThemeProvider::new(*t, Divider::new()))
+                .child(AnyViewRef::new(tail.0, sidebar_tail(ui, &tail.1)))
+                // As much room under the last entry as over the first.
+                .child(Column::new().height(space::none())),
+        );
+    // Where the rail is hardly a step off the room list beside it, as in a dark layout, a
+    // rule at its right edge keeps the two apart, as the list has one where it meets the page.
+    if schnellui::widgets::contrast_ratio(t.surface_muted, crate::theme::list_surface(&app))
+        < crate::theme::RAIL_STEP
+    {
+        boxed(
+            Row::new().align(Align::Stretch).child(rail).child(
+                Panel::new()
+                    .width(size::RULE)
+                    .padding(space::none())
+                    .radius(space::none())
+                    .no_outline()
+                    .surface(app.separator),
+            ),
+        )
+    } else {
+        boxed(rail)
+    }
+}
+
+fn server_row(ui: &Ui) -> impl FnMut(&gacast_core::RoomId) -> AnyView + 'static {
+    let ui = ui.clone();
+    move |key| {
+        let ui = ui.clone();
+        let key = key.clone();
+        boxed(themed(move |app| {
+            let t = &spine(*app);
+            match ui.inner.servers.get(&key) {
+                Some(space) => {
+                    let icon = ServerIcon::from_space(&space);
+                    let selected = ui.selected_space().as_ref() == Some(&space.id);
+                    let id = space.id.clone();
+                    let click_ui = ui.clone();
+                    // A space whose rooms have unread messages has a short pill in the strip
+                    // where the selected entry has its bar: a badge on the entry's rim lay
+                    // under a space's picture. The selected space has its bar instead; its
+                    // rooms show their counts in the list beside it.
+                    let (unread, space_id) = (ui.inner.sig.space_unread, space.id.clone());
+                    let has_news = move || {
+                        !selected && unread.with(|all| all.iter().any(|(id, _)| *id == space_id))
+                    };
+                    let news = t.text;
+                    let pill = Column::new()
+                        .size(space::xs(), size::icon())
+                        .justify(Justify::Center)
+                        .child(
+                            Panel::new()
+                                .width(space::xs())
+                                .padding(space::none())
+                                .no_outline()
+                                .radius(space::xs())
+                                .surface(news)
+                                .reactive_attr(Attribute::MinHeight, move || {
+                                    if has_news() {
+                                        size::unread_pill()
+                                    } else {
+                                        space::none()
+                                    }
+                                }),
+                        );
+                    // The same gap the entries above and below the list keep.
+                    boxed(
+                        row_gap(space::s()).child(
+                            Stack::new()
+                                .size(crate::theme::rail_item(), size::icon())
+                                .child(rail_button(
+                                    app,
+                                    t,
+                                    &icon,
+                                    selected,
+                                    Outline::Square,
+                                    move || {
+                                        click_ui.dispatch(Command::SelectSpace(id.clone()));
+                                    },
+                                ))
+                                .child(pill),
+                        ),
+                    )
+                }
+                None => boxed(Column::new()),
+            }
+        }))
+    }
+}

@@ -1,0 +1,56 @@
+//! The jump to a message of the open room that its timeline has not loaded, from the pinned
+//! bar or a search hit: older messages load page by page until the message is there. The
+//! timeline's own stream brings them to core, which scrolls once the message arrives.
+//!
+//! The main timeline hides thread replies, so core asks for a thread reply's root instead.
+
+use gacast_core::{Event, EventId, RoomId};
+use matrix_sdk::ruma::OwnedEventId;
+
+use crate::{
+    error::{Error, Result},
+    service::{Inner, open_timeline},
+};
+
+/// Events asked for per back-pagination while looking for the message.
+const PAGE: u16 = 50;
+
+/// The most back-paginations one jump makes before it gives up.
+const MAX_PAGES: usize = 40;
+
+/// Loads older messages of the open room `room` until `event` is among them, and answers
+/// with [`Event::JumpLoaded`].
+pub(crate) async fn jump(inner: &Inner, room: RoomId, event: EventId) {
+    let result = load_until(inner, &room, &event).await.map_err(|e| {
+        tracing::info!("loading older messages up to {event} failed: {e}");
+        e.user_message()
+    });
+    inner.sink.send(Event::JumpLoaded {
+        room,
+        event,
+        result,
+    });
+}
+
+async fn load_until(inner: &Inner, room: &RoomId, event: &EventId) -> Result<()> {
+    let (timeline, _) = open_timeline(inner, room).await?;
+    let id = OwnedEventId::try_from(event.as_str()).map_err(Error::external)?;
+    for _ in 0..MAX_PAGES {
+        if timeline.item_by_event_id(&id).await.is_some() {
+            return Ok(());
+        }
+        let at_start = timeline
+            .paginate_backwards(PAGE)
+            .await
+            .map_err(Error::external)?;
+        if at_start {
+            break;
+        }
+    }
+    if timeline.item_by_event_id(&id).await.is_some() {
+        Ok(())
+    } else {
+        // Past the start of the room, or further back than a jump reads.
+        Err(Error::other("err.message_not_found"))
+    }
+}

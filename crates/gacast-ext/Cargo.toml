@@ -1,0 +1,25 @@
+[package]
+name = "gacast-ext"
+description = "Runs gacast extensions in sandboxed oximond VMs, one thread each, with capability tables"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gacast-core = { path = "../gacast-core" }
+gacast-store = { path = "../gacast-store" }
+oximond = { workspace = true }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+toml = "1"
+tracing = "0.1"
+
+[dev-dependencies]
+gacast-platform = { path = "../gacast-platform", features = ["testing"] }
+tempfile = "3"

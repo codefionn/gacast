@@ -1,0 +1,211 @@
+//! The Forward dialog: the message that goes, a filter, and the joined rooms. A click on a
+//! room picks it and Forward sends the copy there, so a slip of the pointer sends nothing;
+//! the dialog closes once the copy is in that room's send queue.
+
+use gacast_core::ForwardState;
+use schnellui::widgets::{
+    Align, AnyView, Attribute, ButtonAppearance, Column, Dialog, ListRow, Panel, Scroll, Spacer,
+    Text, TextInput, Theme, View as _, WrapMode,
+};
+
+use super::common::{body_wrapped, boxed, button, error_line, muted_wrapped, titled};
+use crate::theme::{dialog_body, size, space, text};
+use crate::ui::{AnyViewRef, ForwardKey, ForwardRowsKey, Ui};
+
+/// Names the tests look for.
+pub mod names {
+    pub const TITLE: &str = "Forward message";
+    pub const FILTER: &str = "Find a room";
+    pub const ROOMS: &str = "Rooms";
+    pub const NO_ROOMS: &str = "No room matches";
+    pub const FAILED: &str = "The message could not be forwarded";
+    /// The mark on a room that would get the copy unencrypted.
+    pub const NOT_ENCRYPTED: &str = "Not encrypted";
+    /// The button that sends the copy to the picked room.
+    pub const SEND: &str = "Forward";
+
+    /// The status line while the copy goes to `room`.
+    pub fn sending(room: &str) -> String {
+        format!("Forwarding to {room}…")
+    }
+}
+
+pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
+    let (input_ui, close_ui, dismiss_ui, send_ui) =
+        (ui.clone(), ui.clone(), ui.clone(), ui.clone());
+    let pick = ui.inner.sig.forward_pick;
+    let sending = matches!(key.state, ForwardState::Sending(_));
+    let rows_key = ui.forward_rows_key();
+    let rows = ui.inner.regions.forward_rows.begin(rows_key.clone());
+    let mut body = Column::new()
+        .align(Align::Stretch)
+        .gap(space::m())
+        .width(dialog_body())
+        .child(body_wrapped(ui.t("forward.about")));
+    if !key.excerpt.trim().is_empty() {
+        body = body.child(
+            Panel::new()
+                .padding(space::s())
+                .radius(size::ROW_RADIUS)
+                .no_outline()
+                .surface(t.surface_muted)
+                .child(
+                    Text::new(key.excerpt.clone())
+                        .size(text::body())
+                        .wrap(WrapMode::Word),
+                ),
+        );
+    }
+    body = body
+        .child(
+            TextInput::new(ui.forward_filter())
+                .hint(ui.t("forward.filter"))
+                .text_size(text::body())
+                .height(size::field())
+                .width(dialog_body())
+                .on_input(move |typed| input_ui.set_forward_filter(typed)),
+        )
+        .child(super::common::scroll_frame(
+            Scroll::new()
+                .label(ui.t("forward.rooms"))
+                .scrollbar(true)
+                .size(
+                    dialog_body(),
+                    (size::dialog_list() / size::field()).floor() * size::field(),
+                )
+                .child(AnyViewRef::new(rows, forward_rows(ui, t, &rows_key))),
+        ));
+    match &key.state {
+        ForwardState::Picking => {}
+        ForwardState::Sending(room) => {
+            let name = ui.with_state(|s| {
+                s.rooms
+                    .iter()
+                    .find(|r| r.id == *room)
+                    .map_or_else(|| room.as_str().to_owned(), |r| r.name.clone())
+            });
+            body = body.child(super::common::loading_line(
+                t,
+                ui.f("forward.sending", &[("room", &name)]),
+            ));
+        }
+        ForwardState::Failed(why) => {
+            body = body
+                .child(error_line(t, &ui.t("forward.failed")))
+                // The reason is a sentence of its own, as after every failed action.
+                .child(muted_wrapped(t, super::message::sentence(&ui.m(why))));
+        }
+    }
+    let body = body.child(
+        schnellui::widgets::Row::new()
+            .gap(space::s())
+            .width(dialog_body())
+            .child(Spacer::new())
+            .child(
+                button(ui.t("dialog.cancel"))
+                    .appearance(ButtonAppearance::Outline)
+                    .on_click(move || close_ui.close_forward()),
+            )
+            .child(
+                button(ui.t("forward.send"))
+                    .on_click(move || {
+                        if !sending {
+                            send_ui.forward_picked();
+                        }
+                    })
+                    .reactive_attr(Attribute::Disabled, move || sending || pick.get().is_none()),
+            ),
+    );
+    boxed(
+        Dialog::new(ui.t("forward.title"))
+            .undecorated()
+            .backdrop(crate::theme::scrim(t))
+            .modal()
+            .non_fixed()
+            .width(size::dialog())
+            .padding(space::l())
+            .child(titled(ui.t("forward.title"), body))
+            .on_dismiss(move || dismiss_ui.close_forward()),
+    )
+}
+
+/// The joined rooms the filter leaves, one row each. A room that is not encrypted says so, so
+/// the user sees before the click that the copy goes there in the clear. A click picks the
+/// room; the picked one has the selection fill.
+pub(super) fn forward_rows(ui: &Ui, t: &Theme, key: &ForwardRowsKey) -> AnyView {
+    let mut list = Column::new().align(Align::Start);
+    // Nothing left: said in the middle of the list, with what to try next, as the room
+    // list's filter says it.
+    if key.rooms.is_empty() {
+        let ink = t.text_muted;
+        return boxed(
+            schnellui::widgets::Column::new()
+                .width(crate::theme::dialog_form())
+                .gap(space::xs())
+                .align(Align::Center)
+                .child(schnellui::widgets::Column::new().height(space::l()))
+                .child(
+                    schnellui::widgets::Text::new(ui.t("forward.no_rooms"))
+                        .size(text::body())
+                        .role(schnellui::a11y::Role::Status),
+                )
+                .child(
+                    schnellui::widgets::Text::new(ui.t("forward.no_rooms_hint"))
+                        .size(text::caption())
+                        .reactive_attr(schnellui::widgets::Attribute::Color, move || ink),
+                ),
+        );
+    }
+    // Direct messages and rooms under their own headings, as the extension grants have them.
+    let mut group = None;
+    for (room, name, encrypted, dm, seed) in &key.rooms {
+        if group != Some(*dm) {
+            group = Some(*dm);
+            list = list.child(
+                // A group's heading stands clear of the rows above it and a step off its own.
+                schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                    left: space::s(),
+                    top: space::s(),
+                    bottom: space::xs(),
+                    ..schnellui::layout::EdgeInsets::default()
+                })
+                .child(super::common::label_line(ui.t(if *dm {
+                    "forward.dms"
+                } else {
+                    "forward.rooms"
+                }))),
+            );
+        }
+        let (pick_ui, room) = (ui.clone(), room.clone());
+        let busy = key.busy;
+        // The rows end before the strip of the list's scrollbar, so a tag at their right edge
+        // stays whole.
+        let mut row = ListRow::new(name.clone())
+            .width(dialog_body() - size::GUTTER)
+            .height(size::field())
+            .leading_mark(
+                gacast_core::space_initials(name),
+                crate::theme::avatar_tint(t, seed),
+                crate::theme::avatar_ink(t, seed),
+                size::row_mark(),
+            )
+            .leading_mark_text(text::caption())
+            .padding(space::s())
+            .title_size(text::body())
+            .meta_size(text::caption())
+            .selected(key.picked.as_ref() == Some(&room));
+        if !encrypted {
+            row = row.trailing(ui.t("forward.not_encrypted"));
+        }
+        // The picked room has the room list's selection fill, as every picked row has.
+        list = list.child(schnellui::widgets::ThemeProvider::new(
+            crate::theme::rows(*t),
+            row.on_click(move || {
+                if !busy {
+                    pick_ui.pick_forward_room(&room);
+                }
+            }),
+        ));
+    }
+    boxed(list)
+}

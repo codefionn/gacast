@@ -1,0 +1,28 @@
+# Shared build settings. The caps (4 build jobs, 4 test threads) keep a 16-core dev machine
+# usable during the libwebrtc build; CI runners have 4 or fewer vCPUs, so they cost nothing.
+
+[build]
+jobs = 4
+
+# Linux: libwebrtc (livekit) builds its C++ glue with clang and needs glib-2.0 and
+# pkg-config from the system (Arch: clang glib2 pkgconf, Debian: clang libglib2.0-dev
+# pkg-config). cpal needs the ALSA headers (libasound2-dev). Nothing to set here.
+
+# macOS: libwebrtc's Objective-C classes only load when the linker keeps all of them.
+[target.aarch64-apple-darwin]
+rustflags = ["-C", "link-args=-ObjC"]
+
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "link-args=-ObjC"]
+
+# Windows: the prebuilt libwebrtc is built against the static CRT, so everything linked
+# with it must be too. If crt-static breaks another crate, say so in the PR instead of
+# dropping the flag.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[env]
+RUST_TEST_THREADS = "4"

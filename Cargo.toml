@@ -1,0 +1,54 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["tools/gtcrn-convert", ".patched"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+rust-version = "1.97"
+repository = "https://github.com/codefionn/gacast"
+
+# Sibling checkouts of schnellui and oximond (see SOUL.md). Crates take them with
+# `workspace = true`. Flow worktrees reach them through symlinks next to the worktree.
+[workspace.dependencies]
+schnellui = { path = "../schnellui/crates/schnellui" }
+schnellui-icons-md = { path = "../schnellui/crates/schnellui-icons-md" }
+# The Lua runtime that runs extensions (gacast-ext).
+oximond = { path = "../oximond/crates/oximond" }
+# QR codes for MSC4108 sign-in. No image backend: gacast-ui draws the modules itself.
+qrcode = { version = "0.14.1", default-features = false }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Full debug info made every test binary over 1 GB and filled the disk. Line tables keep
+# file:line in backtraces.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1
+
+# The denoise tests run the network in real time, so it needs optimization in dev builds too.
+[profile.dev.package.gacast-denoise]
+opt-level = 3
+
+# Release builds trade link time for size (see ../schnellui/docs/binary-size.md). Debug info
+# goes, symbol names stay so backtraces still name functions.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = false
+strip = "debuginfo"
+
+# aec3 0.4 with the per-frame allocations removed (see patches/aec3-0.4.0.patch), and
+# webrtc-sys with H.264 and H.265 behind a feature (see patches/webrtc-sys-0.3.53.patch).
+# .patched/ is not in git: scripts/patch-crates.sh builds it from crates.io and patches/.
+[patch.crates-io]
+aec3 = { path = ".patched/aec3" }
+webrtc-sys = { path = ".patched/webrtc-sys" }

@@ -1,0 +1,156 @@
+//! The Profile section that links a new device to this account (MSC4108).
+
+use gacast_core::{Command, LinkDeviceState, QrPurpose};
+use schnellui::widgets::{Align, AnyView, ButtonAppearance, Column, Justify, Row, Theme};
+
+use super::common::{
+    boxed, error_line, label_line, muted, muted_wrapped, nothing, qr_image, settings_card,
+    status_line,
+};
+use super::login::{check_code_continue, check_code_form, user_code_view};
+use super::video;
+use crate::theme::space;
+use crate::ui::{LinkKey, Ui};
+
+/// Names the e2e tests click and read.
+pub mod names {
+    pub const TITLE: &str = "Link a new device";
+    pub const CONFIRM_TITLE: &str = "Confirm in your browser";
+    pub const OPEN: &str = "Open";
+    pub const CANCEL: &str = "Cancel";
+    pub const CLOSE: &str = "Close";
+    pub const SCAN_HINT: &str = "Scan this with the new device.";
+}
+
+/// The buttons of a step at the card's left edge, under what they act on, the main one
+/// first, as every other settings form has them.
+fn actions(buttons: impl IntoIterator<Item = AnyView>) -> AnyView {
+    let mut row = Row::new().gap(space::s()).justify(Justify::Start);
+    for b in buttons {
+        row = row.child(b);
+    }
+    boxed(row)
+}
+
+fn button(ui: &Ui, label: String, outline: bool, command: Command) -> AnyView {
+    let ui = ui.clone();
+    let b = crate::views::common::button(label).on_click(move || ui.dispatch(command.clone()));
+    boxed(if outline {
+        b.appearance(ButtonAppearance::Outline)
+    } else {
+        b
+    })
+}
+
+pub(super) fn link_section(ui: &Ui, t: &Theme, key: &LinkKey) -> AnyView {
+    // Only a server with QR login can link a device. A link that is already
+    // under way stays visible if the offer goes away.
+    if !key.offered && key.state.is_none() {
+        return nothing();
+    }
+    let mut column = Column::new().gap(space::s()).align(Align::Stretch);
+    let cancel = || button(ui, ui.t("dialog.cancel"), true, Command::CancelLinkDevice);
+    match &key.state {
+        None => match &key.scan {
+            Some(scan) => {
+                column = column
+                    .child(video::scan_view(ui, t, scan))
+                    .child(actions([button(
+                        ui,
+                        ui.t("login.qr_stop_scan"),
+                        true,
+                        Command::StopQrScan,
+                    )]));
+            }
+            None => {
+                column = column
+                    .child(muted_wrapped(t, ui.t("link.about_scan")))
+                    .child(actions([
+                        button(
+                            ui,
+                            ui.t("link.title"),
+                            true,
+                            Command::LinkDevice { flow: 0 },
+                        ),
+                        button(
+                            ui,
+                            ui.t("login.qr_scan_theirs"),
+                            true,
+                            Command::StartQrScan(QrPurpose::LinkDevice),
+                        ),
+                    ]));
+            }
+        },
+        Some(LinkDeviceState::ShowingCode { qr }) => {
+            column = column
+                .child(muted_wrapped(t, ui.t("link.scan_hint")))
+                // In the middle of the card, as the sign-in card has its code: at the left
+                // its white margin made the code stand in from the words for no reason.
+                .child(boxed(
+                    Row::new()
+                        .justify(Justify::Center)
+                        .child(qr_image(ui, t, qr)),
+                ))
+                // The app waits for the new device, as every shown code says.
+                .child(super::login::progress_line(
+                    ui,
+                    t,
+                    &ui.t("login.qr_waiting"),
+                ))
+                .child(actions([cancel()]));
+        }
+        Some(LinkDeviceState::EnterCheckCode) => {
+            column = column
+                .child(muted_wrapped(t, ui.t("link.check_enter")))
+                .child(boxed(check_code_form(ui, &key.message, t, true)))
+                .child(actions([check_code_continue(ui, true), cancel()]));
+        }
+        Some(LinkDeviceState::ShowCheckCode { code }) => {
+            column = column
+                .child(muted_wrapped(t, ui.t("link.check_show")))
+                .child(user_code_view(ui, t, &format!("{code:02}")))
+                .child(actions([cancel()]));
+        }
+        Some(LinkDeviceState::Waiting) => {
+            column = column
+                .child(super::common::loading_line(t, ui.t("link.waiting")))
+                .child(actions([cancel()]));
+        }
+        Some(LinkDeviceState::ConfirmInBrowser { url }) => {
+            let (open_ui, link) = (ui.clone(), url.clone());
+            column = column
+                .child(label_line(ui.t("link.confirm_title")))
+                .child(muted_wrapped(t, ui.t("link.confirm_hint")))
+                .child(muted(t, url.clone()))
+                .child(actions([
+                    boxed(
+                        crate::views::common::button(ui.t("link.open")).on_click(move || {
+                            (open_ui.inner.opener.borrow())(&link);
+                        }),
+                    ),
+                    cancel(),
+                ]));
+        }
+        Some(LinkDeviceState::Done) => {
+            column = column
+                .child(status_line(t, &ui.t("link.done")))
+                .child(actions([button(
+                    ui,
+                    ui.t("dialog.close"),
+                    false,
+                    Command::CancelLinkDevice,
+                )]));
+        }
+        Some(LinkDeviceState::Failed(why)) => {
+            column = column
+                .child(error_line(t, &ui.why(why)))
+                .child(actions([button(
+                    ui,
+                    ui.t("dialog.close"),
+                    false,
+                    Command::CancelLinkDevice,
+                )]));
+        }
+    }
+    settings_card(t, ui.t("link.title"), ui.t("link.about"), column)
+}

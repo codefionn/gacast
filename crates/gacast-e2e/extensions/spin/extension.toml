@@ -1,0 +1,6 @@
+id = "org.gacast.spin"
+name = "Spin"
+version = "1.0.0"
+description = "Loops forever in a handler, to try the watchdog."
+api = 1
+capabilities = ["messages.read"]

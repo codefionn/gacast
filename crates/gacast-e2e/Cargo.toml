@@ -1,0 +1,28 @@
+[package]
+name = "gacast-e2e"
+description = "End-to-end tests: the built gacast app in the schnellui simulator against a Synapse from the testbed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[dev-dependencies]
+gacast-app = { path = "../gacast-app", features = ["testing", "extensions"] }
+gacast-core = { path = "../gacast-core" }
+gacast-denoise = { path = "../gacast-denoise" }
+gacast-media = { path = "../gacast-media" }
+gacast-platform = { path = "../gacast-platform", features = ["testing"] }
+gacast-store = { path = "../gacast-store" }
+gacast-testbed = { path = "../gacast-testbed" }
+gacast-ui = { path = "../gacast-ui" }
+matrix-sdk = { version = "0.19.1", default-features = false, features = ["e2e-encryption", "rustls-aws-lc-rs"] }
+schnellui = { workspace = true }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+url = "2"
+zeroize = "1.9"
+
+[lints]
+workspace = true

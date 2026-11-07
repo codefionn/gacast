@@ -1,0 +1,6 @@
+id = "org.gacast.panel-counter"
+name = "Panel counter"
+version = "1.0.0"
+description = "A panel with a counter. The count is kept on this device."
+api = 1
+capabilities = ["panel", "storage"]

@@ -1,0 +1,6 @@
+/target
+/.patched
+/.claude/worktrees
+/*.png
+/*.json
+/.zvec-grep

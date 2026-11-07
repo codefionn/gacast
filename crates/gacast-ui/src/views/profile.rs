@@ -1,0 +1,769 @@
+//! The Account tab of Settings: who is signed in, the password, how their data is protected
+//! and the download of it.
+
+use gacast_core::{Account, Command, DataExport, PasswordStep, Protection, SignIn, SyncMode};
+use schnellui::widgets::{
+    Align, AnyView, Attribute, ButtonAppearance, Column, Flex, Form, Image, PasswordInput, Row,
+    Switch, Text, Theme, View as _, WrapMode,
+};
+
+use super::common::{
+    boxed, error_dynamic, error_line, muted_dynamic, muted_wrapped, nothing, settings_card,
+    status_line, with_label,
+};
+use super::trust;
+use crate::theme::{GROW, size, space, text};
+use crate::ui::{AnyViewRef, ExportKey, IdentityKey, PasswordKey, Ui, sync_mode_id, sync_note_id};
+
+/// Names the e2e tests click and read.
+pub mod names {
+    /// The page title of the Account tab.
+    pub const TITLE: &str = "Account";
+    pub const WHO: &str = "Who you are";
+    pub const SESSION: &str = "This session";
+    pub const SIGN_OUT: &str = "Sign out";
+    pub const STORAGE: &str = "Storage protection";
+    pub const SYNC: &str = "Sync";
+    /// The switch of the Privacy card.
+    pub const SEND_READ_RECEIPTS: &str = "Send read receipts";
+    /// The Status card and its three choices.
+    pub const STATUS: &str = "Status";
+    pub const STATUS_ONLINE: &str = "Online";
+    pub const STATUS_AWAY: &str = "Away";
+    pub const STATUS_OFFLINE: &str = "Offline";
+
+    /// The Name and picture card: the name field, its Save and the picture buttons.
+    pub const IDENTITY: &str = "Name and picture";
+    pub const NAME_FIELD: &str = "Your name";
+    pub const SAVE_NAME: &str = "Save name";
+    pub const UPLOAD_PICTURE: &str = "Upload picture";
+    pub const REMOVE_PICTURE: &str = "Remove picture";
+    pub const SAVING_NAME: &str = "Saving your name…";
+    pub const SAVING_PICTURE: &str = "Saving your picture…";
+
+    /// The Password card and its form.
+    pub const PASSWORD: &str = "Password";
+    pub const CURRENT_PASSWORD: &str = "Current password";
+    pub const NEW_PASSWORD: &str = "New password";
+    pub const CONFIRM_PASSWORD: &str = "Repeat new password";
+    pub const CHANGE_PASSWORD: &str = "Change password";
+    /// Opens the account page of the authorization server.
+    pub const OPEN_ACCOUNT_PAGE: &str = "Open account page";
+    /// Opens the page the browser should show once more.
+    pub const OPEN_AGAIN: &str = "Open again";
+    /// Stops waiting for the confirmation in the browser.
+    pub const STOP_WAITING: &str = "Cancel";
+    pub const PASSWORD_CHANGED: &str =
+        "Your password is changed. Your other sessions stay signed in.";
+
+    /// The Your data card.
+    pub const DATA: &str = "Your data";
+    pub const DOWNLOAD: &str = "Download your data";
+    /// The same button once a file is there.
+    pub const DOWNLOAD_AGAIN: &str = "Download again";
+    pub const CANCEL_DOWNLOAD: &str = "Cancel download";
+    pub const DATA_WARNING: &str = "The file is not encrypted. It holds your messages in plain text, also those from encrypted rooms, so keep it somewhere safe.";
+
+    /// The line of a running download.
+    pub fn progress(done: u32, total: u32) -> String {
+        if total == 0 {
+            "Collecting your account data".to_owned()
+        } else {
+            format!("Read {done} of {total} rooms")
+        }
+    }
+}
+
+/// The storage protection line. The backend name comes from the platform
+/// crate as is, so a Secret Service store reads "Protected by Secret Service".
+pub fn protection_text(protection: &Protection) -> String {
+    match protection {
+        Protection::SecretStore { backend } => format!("Protected by {backend}"),
+        Protection::Passphrase => "Protected by the storage passphrase".to_owned(),
+    }
+}
+
+/// The storage protection line in the language of the window.
+fn protection_line(ui: &Ui, protection: &Protection) -> String {
+    match protection {
+        Protection::SecretStore { backend } => {
+            ui.f("account.protected_by", &[("backend", backend)])
+        }
+        Protection::Passphrase => {
+            if ui.with_state(|s| s.storage.has_passphrase) {
+                ui.t("account.protected_by_storage_passphrase")
+            } else {
+                ui.t("account.no_storage_passphrase")
+            }
+        }
+    }
+}
+
+/// A fact of a summary: its name in a muted column, its value bold after it.
+pub(super) fn line(t: &Theme, name: String, value: String) -> AnyView {
+    let color = t.text_muted;
+    boxed(
+        Row::new()
+            .gap(space::m())
+            // The names share one column, so the values start on one line down the card.
+            .child(
+                Column::new().width(size::FACT_NAME).child(
+                    Text::new(name)
+                        .size(text::body())
+                        .reactive_attr(Attribute::Color, move || color),
+                ),
+            )
+            .child(Text::new(value).size(text::body()).bold()),
+    )
+}
+
+/// The unverified-session card, or nothing.
+pub(super) fn card_view(ui: &Ui, t: &Theme, key: &crate::ui::CardKey) -> AnyView {
+    if key.shown {
+        trust::unverified_card(ui, t, key)
+    } else {
+        nothing()
+    }
+}
+
+/// Who is signed in, and where.
+pub(super) fn who_card(
+    ui: &Ui,
+    t: &Theme,
+    account: &Account,
+    sync_mode: Option<SyncMode>,
+) -> AnyView {
+    // The display name is not repeated here: the Name and picture card shows and edits it.
+    let who = Column::new()
+        .gap(space::s())
+        .align(Align::Stretch)
+        .child(line(
+            t,
+            ui.t("account.user_id"),
+            account.id.as_str().to_owned(),
+        ))
+        .child(line(
+            t,
+            ui.t("account.homeserver"),
+            account.homeserver.clone(),
+        ))
+        .child(if sync_mode.is_none() {
+            // Not settled yet: a spinner and the muted word, as every pending state has,
+            // not the bold of a known value.
+            let color = t.text_muted;
+            boxed(
+                Row::new()
+                    .gap(space::m())
+                    .child(
+                        Column::new().width(size::FACT_NAME).child(
+                            Text::new(ui.t("account.sync"))
+                                .size(text::body())
+                                .reactive_attr(Attribute::Color, move || color),
+                        ),
+                    )
+                    .child(super::common::loading_line(
+                        t,
+                        ui.t(sync_mode_id(sync_mode)),
+                    )),
+            )
+        } else {
+            line(t, ui.t("account.sync"), ui.t(sync_mode_id(sync_mode)))
+        })
+        // The mode is the server's, not a setting: the line says what it means for the user.
+        .child(muted_wrapped(t, ui.t(sync_note_id(sync_mode))));
+    settings_card(t, ui.t("account.who"), ui.t("account.who_about"), who)
+}
+
+/// How the account's data on this device is protected.
+pub(super) fn storage_card(ui: &Ui, t: &Theme, account: &Account) -> AnyView {
+    let storage = Column::new()
+        .gap(space::s())
+        .align(Align::Stretch)
+        .child(line(
+            t,
+            ui.t("account.storage_line"),
+            protection_line(ui, &account.protection),
+        ))
+        .child(muted_wrapped(t, ui.t("account.storage_note")));
+    settings_card(
+        t,
+        ui.t("account.storage"),
+        ui.t("account.storage_about"),
+        storage,
+    )
+}
+
+/// Who sees what the user read: the "Send read receipts" switch. Off, the server still learns
+/// what was read (a private receipt), so unread counts stay right, but other members do not.
+pub(super) fn privacy_card(ui: &Ui, t: &Theme) -> AnyView {
+    let on = ui.with_state(|s| s.send_read_receipts);
+    let name = ui.t("settings.read_receipts");
+    let toggle = ui.clone();
+    let row = Row::new()
+        .gap(space::m())
+        .align(Align::Center)
+        .child(AnyViewRef::new(
+            ui.kept_ref(names::SEND_READ_RECEIPTS),
+            super::common::with_label(
+                Switch::new(on)
+                    .on_toggle(move |v| toggle.dispatch(Command::SetSendReadReceipts(v))),
+                name.clone(),
+            ),
+        ))
+        .child(
+            Column::new()
+                .gap(space::xs())
+                .align(Align::Start)
+                .child(Text::new(name).size(text::body()).bold())
+                .child(muted_wrapped(t, ui.t("settings.read_receipts_about"))),
+        );
+    settings_card(
+        t,
+        ui.t("settings.privacy"),
+        ui.t("settings.privacy_about"),
+        row,
+    )
+}
+
+/// The user's presence: online, away or offline. The app also shows away by itself while
+/// locked or idle.
+pub(super) fn status_card(ui: &Ui, t: &Theme) -> AnyView {
+    use gacast_core::PresenceKind;
+    let chosen = ui.with_state(|s| s.own_presence);
+    let choices = [
+        PresenceKind::Online,
+        PresenceKind::Unavailable,
+        PresenceKind::Offline,
+    ]
+    .into_iter()
+    .map(|kind| {
+        let label = ui.m(&kind.message());
+        let pick_ui = ui.clone();
+        super::common::Choice {
+            name: label.clone(),
+            split: false,
+            label,
+            detail: None,
+            swatch: None,
+            on: chosen == kind,
+            pick: Box::new(move || {
+                pick_ui.dispatch(Command::SetPresence(kind));
+                // The page's key does not carry the choice, so it is built again.
+                pick_ui.inner.regions.settings_page.mark_stale();
+            }),
+        }
+    })
+    .collect();
+    let body = Column::new()
+        .gap(space::s())
+        .align(Align::Stretch)
+        .child(super::common::radio_list_keyed(
+            ui,
+            t,
+            names::STATUS,
+            &ui.t("account.status"),
+            true,
+            choices,
+        ))
+        .child(muted_wrapped(t, ui.t("account.status_note")));
+    settings_card(
+        t,
+        ui.t("account.status"),
+        ui.t("account.status_about"),
+        body,
+    )
+}
+
+/// Sign out of this session.
+pub(super) fn session_card(ui: &Ui, t: &Theme) -> AnyView {
+    let sign_out_ui = ui.clone();
+    let session = Row::new().child(crate::views::common::danger(
+        t,
+        crate::views::common::button(ui.t("account.sign_out"))
+            .on_click(move || sign_out_ui.dispatch(Command::SignOut)),
+    ));
+    settings_card(
+        t,
+        ui.t("account.session"),
+        ui.t("account.session_about"),
+        session,
+    )
+}
+
+/// What the card says about who keeps the password, by how the account signed in.
+fn password_about(ui: &Ui, sign_in: SignIn) -> String {
+    ui.t(match sign_in {
+        SignIn::Password => "password.about_password",
+        SignIn::Sso => "password.about_sso",
+        SignIn::OAuth => "password.about_oauth",
+    })
+}
+
+/// The address of a page the browser shows with a copy button at its end, and the button
+/// that opens the page again, outlined: it is the fallback while the card waits.
+fn page_link(ui: &Ui, t: &Theme, url: &str) -> (AnyView, AnyView) {
+    let (open_ui, link) = (ui.clone(), url.to_owned());
+    let again = crate::views::common::button(ui.t("password.open_again"))
+        .appearance(ButtonAppearance::Outline)
+        .on_click(move || (open_ui.inner.opener.borrow())(&link));
+    let slot = super::login::copy_slot();
+    (
+        boxed(
+            Column::new()
+                .gap(space::xs())
+                .align(Align::Stretch)
+                // The link, wrapped under itself, with its copy button right after it, as the
+                // browser sign-in shows it: across the whole card the button stood far from
+                // what it copies.
+                .child(with_label(
+                    super::login::address_line(
+                        t,
+                        url,
+                        super::login::copy_icon(ui, t, "copy.link", url, &slot, 0),
+                    ),
+                    ui.t("login.link"),
+                ))
+                .child(super::login::copy_note(ui, t, &slot, 0)),
+        ),
+        boxed(again),
+    )
+}
+
+/// The Password card of Account. What it offers follows how the account signed in.
+/// Tells the Change password button whether every field of the form has something in it.
+/// `with_current` is false for an account whose form has no Current password field.
+fn mark_password_ready(ui: &Ui, with_current: bool) {
+    let ready = {
+        let forms = ui.inner.forms.borrow();
+        (!with_current || !forms.pw_current.is_empty())
+            && !forms.pw_new.is_empty()
+            && !forms.pw_confirm.is_empty()
+    };
+    let signal = ui.inner.sig.password_ready;
+    if signal.get() != ready {
+        signal.set(ready);
+    }
+}
+
+pub(super) fn password_card(ui: &Ui, t: &Theme, key: &PasswordKey) -> AnyView {
+    // The fields below start empty, so the stored text must too.
+    ui.clear_password_form();
+    let sig = ui.inner.sig;
+    let (pending, pending_line, local, remote) = (
+        sig.password_pending,
+        sig.password_pending,
+        sig.password_local,
+        sig.password_error,
+    );
+    let said_ui = ui.clone();
+    let errors = error_dynamic(t, move || match local.get() {
+        Some(message) => said_ui.m(&message),
+        None => remote.get(),
+    });
+    let body: AnyView = match (&key.step, key.sign_in) {
+        // The homeserver waits for the identity provider's answer.
+        (PasswordStep::Browser { url }, _) => {
+            let cancel_ui = ui.clone();
+            // While the card waits for the browser it has no filled button: opening the page
+            // again is the fallback, as on the sign-in screen.
+            let (address, again) = page_link(ui, t, url);
+            boxed(
+                Column::new()
+                    .gap(space::s())
+                    .align(Align::Stretch)
+                    // A spinner says the card is waiting, not done.
+                    .child(
+                        Row::new()
+                            .gap(space::s())
+                            .align(Align::Center)
+                            .child(
+                                schnellui::widgets::LoadingSpinner::new()
+                                    .size(size::glyph_small())
+                                    .name(ui.t("login.busy")),
+                            )
+                            .child(
+                                Flex::new()
+                                    .grow(GROW)
+                                    .basis(space::none())
+                                    .child(status_line(t, &ui.t("password.browser"))),
+                            ),
+                    )
+                    .child(address)
+                    .child(
+                        Row::new().gap(space::s()).child(again).child(
+                            crate::views::common::button(ui.t("password.stop_waiting"))
+                                .appearance(ButtonAppearance::Outline)
+                                .on_click(move || {
+                                    cancel_ui.dispatch(Command::CancelPasswordChange);
+                                }),
+                        ),
+                    ),
+            )
+        }
+        (step, SignIn::OAuth) => {
+            let open_ui = ui.clone();
+            let mut column = Column::new().gap(space::s()).align(Align::Stretch);
+            let mut buttons = Row::new().gap(space::s()).child(
+                crate::views::common::button(ui.t("password.open_account_page"))
+                    .on_click(move || open_ui.dispatch(Command::ManagePassword))
+                    .reactive_attr(Attribute::Disabled, move || pending.get()),
+            );
+            if let PasswordStep::Managed { url } = step {
+                let (address, again) = page_link(ui, t, url);
+                column = column
+                    .child(status_line(t, &ui.t("password.managed")))
+                    .child(address);
+                buttons = buttons.child(again);
+            }
+            boxed(column.child(errors).child(buttons))
+        }
+        (step, sign_in) => {
+            let changing = ui.t("password.changing");
+            // The fields start empty, so the button starts with nothing to send.
+            let with_current = sign_in == SignIn::Password;
+            mark_password_ready(ui, with_current);
+            let ready = ui.inner.sig.password_ready;
+            let (current_ui, new_ui, confirm_ui, submit_ui) =
+                (ui.clone(), ui.clone(), ui.clone(), ui.clone());
+            // A form, so Enter in a field submits as the button does.
+            let mut form = Form::new()
+                .label(ui.t("password.title"))
+                .gap(space::s())
+                .align(Align::Stretch)
+                .on_submit(move || submit_ui.submit_password());
+            if *step == PasswordStep::Changed {
+                form = form.child(status_line(t, &ui.t("password.changed")));
+            }
+            if sign_in == SignIn::Password {
+                form = form.child(
+                    Row::new().child(crate::views::common::named_caption(
+                        ui.t("password.current"),
+                        PasswordInput::new(String::new())
+                            .text_size(text::body())
+                            .height(size::field())
+                            .width(crate::theme::settings_field())
+                            .on_input(move |v| {
+                                current_ui.inner.forms.borrow_mut().pw_current = v.to_owned();
+                                mark_password_ready(&current_ui, with_current);
+                            }),
+                    )),
+                );
+            }
+            boxed(
+                form.child(
+                    Row::new().child(crate::views::common::named_caption(
+                        ui.t("password.new"),
+                        PasswordInput::new(String::new())
+                            .text_size(text::body())
+                            .height(size::field())
+                            .width(crate::theme::settings_field())
+                            .on_input(move |v| {
+                                new_ui.inner.forms.borrow_mut().pw_new = v.to_owned();
+                                mark_password_ready(&new_ui, with_current);
+                            }),
+                    )),
+                )
+                .child(
+                    Row::new().child(crate::views::common::named_caption(
+                        ui.t("password.confirm"),
+                        PasswordInput::new(String::new())
+                            .text_size(text::body())
+                            .height(size::field())
+                            .width(crate::theme::settings_field())
+                            .on_input(move |v| {
+                                confirm_ui.inner.forms.borrow_mut().pw_confirm = v.to_owned();
+                                mark_password_ready(&confirm_ui, with_current);
+                            }),
+                    )),
+                )
+                // What the change is doing, or why it failed, stands beside the button: two
+                // empty lines above it would leave a hole in the card. The button stands a
+                // gap further off the last field, as the passphrase cards' buttons do.
+                .child(
+                    schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                        top: space::s(),
+                        ..schnellui::layout::EdgeInsets::default()
+                    })
+                    .child(
+                        Row::new()
+                            .gap(space::m())
+                            .align(Align::Center)
+                            .child(
+                                crate::views::common::button(ui.t("password.change"))
+                                    .submit()
+                                    // Nothing to send until every field has something in it.
+                                    .reactive_attr(Attribute::Disabled, move || {
+                                        pending.get() || !ready.get()
+                                    }),
+                            )
+                            .child(
+                                Flex::new()
+                                    .grow(crate::theme::GROW)
+                                    .shrink(crate::theme::SHRINK)
+                                    .basis(space::none())
+                                    .min_width(space::none())
+                                    .child(
+                                        Column::new()
+                                            .align(Align::Stretch)
+                                            .child(muted_dynamic(t, move || {
+                                                if pending_line.get() {
+                                                    changing.clone()
+                                                } else {
+                                                    String::new()
+                                                }
+                                            }))
+                                            .child(errors),
+                                    ),
+                            ),
+                    ),
+                ),
+            )
+        }
+    };
+    settings_card(
+        t,
+        ui.t("password.title"),
+        password_about(ui, key.sign_in),
+        body,
+    )
+}
+
+/// The Your data card of Account: the download, its progress and where the file went.
+pub(super) fn export_card(ui: &Ui, t: &Theme, key: &ExportKey) -> AnyView {
+    let mut column = Column::new()
+        .gap(space::s())
+        .align(Align::Stretch)
+        // The one thing to know before the download: the alert every warning about trust has.
+        .child(super::trust::alert_note(
+            t,
+            ui.t("data.warning_title"),
+            ui.t("data.warning"),
+        ));
+    match &key.state {
+        DataExport::Running { done, total } => {
+            let cancel_ui = ui.clone();
+            column = column
+                .child(status_line(
+                    t,
+                    &if *total == 0 {
+                        ui.t("data.collecting")
+                    } else {
+                        ui.f("data.progress", &[("done", done), ("total", total)])
+                    },
+                ))
+                .child(
+                    Row::new().child(
+                        crate::views::common::button(ui.t("data.cancel"))
+                            .appearance(ButtonAppearance::Outline)
+                            .on_click(move || cancel_ui.dispatch(Command::CancelExport)),
+                    ),
+                );
+        }
+        state => {
+            if let DataExport::Done { path } = state {
+                // The path with a copy button at its end, as every address has, so the file
+                // is found from a file manager or a terminal.
+                let slot = super::login::copy_slot();
+                // The line that names it and the path stand close, as a label and its value:
+                // the path in regular weight, as every address has it.
+                column = column.child(
+                    Column::new()
+                        .gap(space::xs())
+                        .align(Align::Stretch)
+                        .child(status_line(t, &ui.t("data.done")))
+                        .child(
+                            Row::new()
+                                .gap(space::s())
+                                .align(Align::Center)
+                                .child(
+                                    Flex::new().grow(GROW).basis(space::none()).child(
+                                        Text::new(path.clone())
+                                            .size(text::body())
+                                            .wrap(WrapMode::Anywhere),
+                                    ),
+                                )
+                                .child(super::login::copy_icon(ui, t, "copy.path", path, &slot, 0)),
+                        )
+                        .child(super::login::copy_note(ui, t, &slot, 0)),
+                );
+            }
+            if let Some(error) = &key.error {
+                column = column.child(error_line(t, &ui.why(error)));
+            }
+            let start_ui = ui.clone();
+            // With a file there, another download is the lesser thing to do: the button
+            // says so and gives up its fill.
+            let again = matches!(state, DataExport::Done { .. });
+            let mut start = crate::views::common::button(ui.t(if again {
+                "data.download_again"
+            } else {
+                "data.download"
+            }))
+            .on_click(move || start_ui.dispatch(Command::ExportData));
+            if again {
+                start = start.appearance(ButtonAppearance::Outline);
+            }
+            column = column.child(Row::new().child(start));
+        }
+    }
+    settings_card(t, ui.t("data.title"), ui.t("data.about"), column)
+}
+
+/// The Name and picture card of Account: the global display name and the avatar. Both go out
+/// in the background; the card shows the change once the server took it.
+pub(super) fn identity_card(ui: &Ui, t: &Theme, key: &IdentityKey) -> AnyView {
+    // The field shows the confirmed name, unless the user typed something else. A name that
+    // arrives later (a restore reads it from the server) fills a field nobody edited.
+    let start = {
+        let mut forms = ui.inner.forms.borrow_mut();
+        let unedited = forms.profile_name.is_none()
+            || forms.profile_name == forms.profile_name_from
+            || forms.profile_name.as_deref() == Some(key.name.as_str());
+        if unedited {
+            forms.profile_name = Some(key.name.clone());
+            forms.profile_name_from = Some(key.name.clone());
+        }
+        forms.profile_name.clone().unwrap_or_default()
+    };
+    let local = ui.inner.sig.profile_name_local;
+    let said_ui = ui.clone();
+    let remote = key.name_error.as_ref().map(|e| ui.m(e)).unwrap_or_default();
+    let remote_shown = !remote.is_empty();
+    let name_errors = error_dynamic(t, move || match local.get() {
+        Some(message) => said_ui.m(&message),
+        None => remote.clone(),
+    });
+    let face: AnyView = match &key.avatar {
+        Some(thumb) => {
+            // Cut at the size it is shown at, so a small thumbnail's edge does not step.
+            let edge = size::PERSON_AVATAR;
+            let (rgba, width, height) = crate::pictures::rounded(
+                &thumb.rgba,
+                (thumb.width, thumb.height),
+                (edge, edge),
+                edge * crate::server::PERSON_CORNER,
+            );
+            boxed(Image::from_rgba(width, height, rgba).size(edge, edge))
+        }
+        None => super::common::avatar(t, &key.seed, &key.label, size::PERSON_AVATAR),
+    };
+    let (pick_ui, remove_ui, input_ui, submit_ui) =
+        (ui.clone(), ui.clone(), ui.clone(), ui.clone());
+    let busy = key.avatar_pending;
+    // The card's one filled button is Save name; the picture's buttons are outlined.
+    let mut buttons = Row::new().gap(space::s()).align(Align::Center).child(
+        crate::views::common::button(ui.t("identity.upload"))
+            .appearance(ButtonAppearance::Outline)
+            .on_click(move || {
+                pick_ui.dispatch(Command::PickAvatar {
+                    title: pick_ui.t("identity.pick_title"),
+                    filter: pick_ui.t("identity.pick_filter"),
+                });
+            })
+            .reactive_attr(Attribute::Disabled, move || busy),
+    );
+    if key.has_avatar {
+        buttons = buttons.child(
+            crate::views::common::button(ui.t("identity.remove"))
+                .appearance(ButtonAppearance::Outline)
+                .on_click(move || remove_ui.dispatch(Command::RemoveAvatar))
+                .reactive_attr(Attribute::Disabled, move || busy),
+        );
+    }
+    // Saving stands beside the buttons, as Saving your name stands beside Save name.
+    if key.avatar_pending {
+        buttons =
+            buttons
+                .child(Column::new().width(space::xs()))
+                .child(super::common::loading_line(
+                    t,
+                    ui.t("identity.saving_picture"),
+                ));
+    }
+    let mut picture = Column::new()
+        .gap(space::s())
+        .align(Align::Stretch)
+        .child(buttons);
+    if let Some(error) = key.avatar_error.as_ref().filter(|_| !key.avatar_pending) {
+        picture = picture.child(error_line(t, &ui.why(error)));
+    }
+    let name_busy = key.name_pending;
+    // A refusal that saving again cannot change (the server has profile changes off) turns
+    // Save name off: a second click could only fail the same way.
+    let refused = key
+        .name_error
+        .as_ref()
+        .is_some_and(crate::i18n::final_refusal);
+    // Save name waits for a name other than the saved one.
+    let changed = ui.inner.sig.profile_changed;
+    let saved = key.name.clone();
+    if changed.peek(|was| *was != (start != saved)) {
+        changed.set(start != saved);
+    }
+    let saving = if name_busy {
+        ui.t("identity.saving_name")
+    } else {
+        String::new()
+    };
+    let form = Form::new()
+        .label(ui.t("identity.name"))
+        .gap(space::s())
+        .align(Align::Stretch)
+        .on_submit(move || submit_ui.submit_display_name())
+        .child(Row::new().child(crate::views::common::field(
+            ui.t("identity.name"),
+            crate::theme::settings_field(),
+            &start,
+            move |v| {
+                input_ui.inner.forms.borrow_mut().profile_name = Some(v.to_owned());
+                input_ui.inner.sig.profile_name_local.set(None);
+                let differs = v.trim() != saved.trim();
+                if changed.peek(|was| *was != differs) {
+                    changed.set(differs);
+                }
+            },
+        )))
+        // The refusal stands under the field it is about, as the picture's under its buttons.
+        .child(super::create::collapsing(name_errors, move || {
+            local.get().is_none() && !remote_shown
+        }))
+        .child(
+            Row::new()
+                .gap(space::m())
+                .align(Align::Center)
+                .child(
+                    crate::views::common::button(ui.t("identity.save"))
+                        .submit()
+                        .reactive_attr(Attribute::Disabled, move || {
+                            name_busy || refused || !changed.get()
+                        }),
+                )
+                .child(if name_busy {
+                    super::common::loading_line(t, saving)
+                } else {
+                    boxed(Column::new())
+                }),
+        );
+    let body = Column::new()
+        .gap(space::m())
+        .align(Align::Stretch)
+        .child(
+            // The buttons stand on the picture's middle and stay there when an error line
+            // comes under them: centred as a block, they jumped up.
+            Row::new()
+                .gap(space::m())
+                .align(Align::Start)
+                .child(face)
+                .child(
+                    Flex::new().shrink(crate::theme::SHRINK).child(
+                        schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                            top: crate::theme::beside_avatar_drop(),
+                            ..schnellui::layout::EdgeInsets::default()
+                        })
+                        .child(picture),
+                    ),
+                ),
+        )
+        .child(form);
+    settings_card(t, ui.t("identity.title"), ui.t("identity.about"), body)
+}

@@ -1,0 +1,227 @@
+//! The Invite dialog of the open room: a field for a user id or a name, the people the user
+//! directory finds as the user types, and the profile of the picked one before Send invite.
+
+use gacast_core::{UserProfile, UserSearch};
+use schnellui::widgets::{
+    Align, AnyView, ButtonAppearance, Column, Dialog, Image, ListRow, Row, Scroll, Spacer, Text,
+    TextAlign, TextInput, Theme, View, WrapMode,
+};
+
+use super::common::{body_wrapped, boxed, button, error_line, muted_wrapped, titled, with_label};
+use crate::theme::{dialog_body, size, space, text};
+use crate::ui::{AnyViewRef, InviteKey, InviteRowsKey, Ui};
+
+/// Names the tests look for.
+pub mod names {
+    /// The header's and the member panel's button.
+    pub const BUTTON: &str = "Invite";
+    pub const FIELD: &str = "User id or name";
+    pub const RESULTS: &str = "People";
+    pub const SEARCHING: &str = "Searching…";
+    pub const NO_MATCH: &str = "Nobody found";
+    pub const SEARCH_FAILED: &str = "The search failed";
+    /// The group around the picked person's profile.
+    pub const PREVIEW: &str = "Invite preview";
+    pub const BACK: &str = "Back";
+    pub const SEND: &str = "Send invite";
+    pub const FAILED: &str = "The invite could not be sent";
+
+    pub fn title(room: &str) -> String {
+        format!("Invite to {room}")
+    }
+}
+
+pub(super) fn dialog(ui: &Ui, t: &Theme, key: &InviteKey) -> AnyView {
+    let (close_ui, dismiss_ui) = (ui.clone(), ui.clone());
+    let title = ui.f("invite.title", &[("room", &key.room_name)]);
+    let mut body = Column::new()
+        .align(Align::Stretch)
+        .gap(space::m())
+        .width(dialog_body());
+    let mut buttons = Row::new()
+        .width(dialog_body())
+        .gap(space::s())
+        .child(Spacer::new());
+    if let Some(picked) = &key.picked {
+        let (back_ui, send_ui) = (ui.clone(), ui.clone());
+        // The person stands in the height the field and the list had, so Back and Invite
+        // stay where Cancel was and do not jump up the window.
+        // Centred, as the person is: a failure under them reads as theirs.
+        let mut step = Column::new()
+            .align(Align::Center)
+            .gap(space::m())
+            .justify(schnellui::widgets::Justify::Center)
+            .min_height(crate::theme::invite_picker())
+            .child(preview(ui, t, picked));
+        if key.sending {
+            step = step.child(super::common::loading_line(t, ui.t("invite.sending")));
+        }
+        if let Some(why) = &key.error {
+            step = step
+                .child(error_line(t, &ui.t("invite.failed")))
+                .child(muted_wrapped(t, ui.why(why)));
+        }
+        body = body.child(step);
+        let sending = key.sending;
+        // After a refusal that asking again cannot change, Send goes and a filled Close takes
+        // its place, as in every dialog; Back still picks someone else.
+        let refused = key.error.as_ref().is_some_and(crate::i18n::final_refusal);
+        buttons = buttons.child(
+            button(ui.t("invite.back"))
+                .appearance(ButtonAppearance::Outline)
+                .disabled(sending)
+                .on_click(move || back_ui.clear_invitee()),
+        );
+        buttons = if refused {
+            let shut_ui = close_ui.clone();
+            buttons.child(button(ui.t("dialog.close")).on_click(move || shut_ui.close_invite()))
+        } else {
+            buttons.child(
+                button(ui.t("invite.send"))
+                    .disabled(sending)
+                    .on_click(move || send_ui.send_invite()),
+            )
+        };
+    } else {
+        let input_ui = ui.clone();
+        let rows_key = ui.invite_rows_key();
+        let rows = ui.inner.regions.invite_rows.begin(rows_key.clone());
+        body = body
+            .child(body_wrapped(ui.t("invite.about")))
+            .child(
+                TextInput::new(ui.invite_text())
+                    .hint(ui.t("invite.field"))
+                    .text_size(text::body())
+                    .height(size::field())
+                    .width(dialog_body())
+                    .on_input(move |typed| input_ui.set_invite_text(typed)),
+            )
+            .child(super::common::scroll_frame(
+                Scroll::new()
+                    .label(ui.t("invite.results"))
+                    .scrollbar(true)
+                    .size(dialog_body(), crate::theme::invite_list())
+                    .child(AnyViewRef::new(rows, invite_rows(ui, t, &rows_key))),
+            ));
+        buttons = buttons.child(
+            button(ui.t("dialog.cancel"))
+                .appearance(ButtonAppearance::Outline)
+                .on_click(move || close_ui.close_invite()),
+        );
+    }
+    let body = body.child(buttons);
+    boxed(
+        Dialog::new(title.clone())
+            .undecorated()
+            .backdrop(crate::theme::scrim(t))
+            .modal()
+            .non_fixed()
+            .width(size::dialog())
+            .padding(space::l())
+            .child(titled(title, body))
+            .on_dismiss(move || dismiss_ui.close_invite()),
+    )
+}
+
+/// The picked person: picture, display name and user id, so the user sees who gets the
+/// invite before it goes.
+fn preview(ui: &Ui, t: &Theme, p: &UserProfile) -> AnyView {
+    let name = p.shown_name().to_owned();
+    let picture = match p.avatar.as_ref().and_then(|a| a.thumbnail.as_ref()) {
+        Some(thumb) => boxed(
+            Image::from_rgba(thumb.width, thumb.height, thumb.rgba.clone())
+                .size(size::PERSON_AVATAR, size::PERSON_AVATAR),
+        ),
+        None => super::common::avatar(t, p.user.as_str(), &name, size::PERSON_AVATAR),
+    };
+    let muted = t.text_muted;
+    let column = Column::new()
+        .align(Align::Stretch)
+        .gap(space::xs())
+        .align(Align::Center)
+        .width(dialog_body())
+        .child(picture)
+        .child(
+            Text::new(name)
+                .size(text::title())
+                .bold()
+                .wrap(WrapMode::Word)
+                .align(TextAlign::Center),
+        )
+        .child(
+            Text::new(p.user.as_str().to_owned())
+                .size(text::body())
+                .wrap(WrapMode::Word)
+                .align(TextAlign::Center)
+                .reactive_attr(schnellui::widgets::Attribute::Color, move || muted),
+        );
+    boxed(with_label(
+        super::common::with_role(column, schnellui::a11y::Role::Group),
+        ui.t("invite.preview"),
+    ))
+}
+
+/// The people the search found, one row each. A click shows the profile.
+pub(super) fn invite_rows(ui: &Ui, t: &Theme, key: &InviteRowsKey) -> AnyView {
+    let mut list = Column::new().align(Align::Start);
+    match &key.search {
+        // Before a search the list says what will fill it, not a blank box.
+        UserSearch::Empty => {
+            // In the middle of the list, as the other pickers say what is not there yet.
+            let said = ui.t("invite.empty");
+            list = list.child(
+                Column::new()
+                    .width(crate::theme::dialog_body())
+                    .align(Align::Center)
+                    .child(Column::new().height(space::l()))
+                    .child(super::common::muted_dynamic_wrapped(
+                        t,
+                        schnellui::widgets::TextAlign::Center,
+                        move || said.clone(),
+                    )),
+            );
+        }
+        UserSearch::Searching => {
+            list = list.child(super::common::loading_line(t, ui.t("invite.searching")));
+        }
+        UserSearch::Failed(why) => {
+            list = list
+                .child(error_line(t, &ui.t("invite.search_failed")))
+                .child(muted_wrapped(t, ui.why(why)));
+        }
+        UserSearch::Found(found) if found.is_empty() => {
+            list = list.child(muted_wrapped(t, ui.t("invite.no_match")));
+        }
+        UserSearch::Found(found) => {
+            for p in found {
+                let (pick_ui, user) = (ui.clone(), p.user.clone());
+                let name = p.shown_name().to_owned();
+                let initial = gacast_core::space_initials(&name);
+                // Someone without a display name shows their id once, as the title.
+                let id_only = name == p.user.as_str();
+                // Clear of the list's scrollbar.
+                let row = ListRow::new(name)
+                    .width(dialog_body() - size::GUTTER)
+                    .height(crate::theme::row_title())
+                    .padding(space::s())
+                    .leading_mark(
+                        initial,
+                        crate::theme::avatar_tint(t, p.user.as_str()),
+                        crate::theme::avatar_ink(t, p.user.as_str()),
+                        size::row_mark(),
+                    )
+                    .leading_mark_text(text::body())
+                    .title_size(text::body())
+                    .meta_size(text::caption())
+                    .on_click(move || pick_ui.pick_invitee(&user));
+                let row = if id_only {
+                    row
+                } else {
+                    row.subtitle(p.user.as_str().to_owned())
+                };
+                list = list.child(row);
+            }
+        }
+    }
+    boxed(list)
+}

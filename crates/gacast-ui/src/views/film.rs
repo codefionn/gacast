@@ -1,0 +1,216 @@
+//! A video in a message: its picture with a Play button over it, and under it the controls
+//! of a clip (play or pause, a seek bar, the time played and the length) and the save button.
+//!
+//! The picture has three layers. At the bottom the place of the video, dark, or the poster
+//! the sender attached. Over it the live picture of the video, which is empty until the
+//! player has the film ready and then shows its first frame or the frame that plays. On top
+//! the round Play button, while the video does not play. A video that does not play falls back
+//! to the file card with the reason, as an audio clip does.
+
+use gacast_core::{MediaState, TimelineItem, VideoAttachment};
+use schnellui::widgets::{
+    Align, AnyView, Attribute, Column, Flex, Image, Justify, Panel, ReactiveAttr, Row, Slider,
+    Stack, Text, Theme, View,
+};
+use schnellui_icons_md::{MdIcon, outlined};
+
+use super::audio::{play_button, timing};
+use super::common::boxed;
+use super::message::{caption, glyph_button, note, save_button, save_note};
+use crate::pictures::{PictureSpot, disc, live_image};
+use crate::theme::{GROW, SHRINK, size, space, text};
+use crate::ui::Ui;
+use crate::ui::audio::{SEEK_END, SEEK_START};
+use gacast_core::ClipPhase;
+
+/// Names the tests click.
+pub mod names {
+    /// The round button over the picture.
+    pub const PLAY_VIDEO: &str = "Play the video";
+}
+
+/// The place of a video `width` by `height` pixels: no wider or taller than a picture, never
+/// larger than its own pixels, 16 by 9 when the sender gave no size.
+fn place(width: Option<u32>, height: Option<u32>) -> (f32, f32) {
+    let (Some(width), Some(height)) = (width.filter(|w| *w > 0), height.filter(|h| *h > 0)) else {
+        return (size::VIDEO_UNKNOWN_W, size::VIDEO_UNKNOWN_H);
+    };
+    let (width, height) = (width as f32, height as f32);
+    let scale = (size::IMAGE_MAX_W / width)
+        .min(size::IMAGE_MAX_H / height)
+        .min(size::IMAGE_SCALE_MAX);
+    (width * scale, height * scale)
+}
+
+/// The row of a video.
+pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachment) -> AnyView {
+    let Some(media) = &video.file.media else {
+        // Still on its way to the server: the file card says so.
+        return super::message::file(ui, t, item, &video.file);
+    };
+    if let Some(why) = ui.audio_failed(media) {
+        let words = ui.f(
+            "message.reasoned",
+            &[
+                ("what", &ui.t("message.video_failed")),
+                ("why", &ui.why(&why)),
+            ],
+        );
+        return boxed(
+            Column::new()
+                .gap(space::xs())
+                .align(Align::Stretch)
+                .child(super::message::file(ui, t, item, &video.file))
+                .child(note(
+                    MdIcon::outlined("error", outlined::ICON_ERROR),
+                    words,
+                    t.attention,
+                )),
+        );
+    }
+    let (width, height) = place(video.file.width, video.file.height);
+    let clip = ui.audio_clip(&item.id);
+    let playing = clip.as_ref().is_some_and(|c| c.phase == ClipPhase::Playing);
+    let mut picture = Stack::new()
+        .size(width, height)
+        .child(backdrop(ui, t, video, (width, height)))
+        .child(live_image(
+            ui,
+            PictureSpot::Clip(media.clone()),
+            false,
+            ui.f("message.video", &[("name", &video.file.name)]),
+            width,
+            height,
+            true,
+        ));
+    if !playing && clip.as_ref().is_none_or(|c| c.phase != ClipPhase::Loading) {
+        picture = picture.child(play_over(ui, t, item));
+    }
+    let muted = t.text_muted;
+    let (share, times) = timing(ui, clip.as_ref(), video.duration_ms);
+    let controls = Row::new()
+        .width(width)
+        .gap(space::s())
+        .align(Align::Center)
+        .child(play_button(ui, t, item, clip.as_ref()))
+        .child(
+            Flex::new()
+                .grow(GROW)
+                .shrink(SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(seek(ui, item, share)),
+        )
+        .child(
+            Text::dynamic(times)
+                .size(text::caption())
+                .reactive_attr(Attribute::Color, move || muted),
+        )
+        .child(save_button(ui, t, item, &video.file));
+    let detail = match video.file.size {
+        Some(bytes) => ui.f(
+            "message.detail",
+            &[("name", &video.file.name), ("size", &ui.file_size(bytes))],
+        ),
+        None => video.file.name.clone(),
+    };
+    let mut column = Column::new()
+        .gap(space::xs())
+        .align(Align::Start)
+        .child(picture)
+        .child(controls)
+        .child(
+            Row::new().width(width).child(
+                Flex::new()
+                    .grow(GROW)
+                    .shrink(SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(
+                        Text::new(detail)
+                            .size(text::caption())
+                            .ellipsis()
+                            .reactive_attr(Attribute::Color, move || muted),
+                    ),
+            ),
+        );
+    if let Some(line) = save_note(ui, t, item) {
+        column = column.child(line);
+    }
+    if let Some(words) = caption(&video.file) {
+        column = column.child(words);
+    }
+    boxed(column)
+}
+
+/// The bottom layer: the sender's poster once its pixels are here, else the dark place of
+/// the video. The Play button over it is the mark that a video is there.
+fn backdrop(ui: &Ui, t: &Theme, video: &VideoAttachment, (width, height): (f32, f32)) -> AnyView {
+    if let Some(poster) = &video.thumbnail {
+        match ui.media_state(poster) {
+            Some(MediaState::Ready(pixels)) => {
+                let (rgba, across, down) = crate::pictures::rounded(
+                    &pixels.rgba,
+                    (pixels.width, pixels.height),
+                    (width, height),
+                    size::ROW_RADIUS,
+                );
+                return boxed(Image::from_rgba(across, down, rgba).size(width, height));
+            }
+            None => ui.want_media(poster),
+            Some(MediaState::Loading | MediaState::Failed(_)) => {}
+        }
+    }
+    boxed(
+        Panel::new()
+            .width(width)
+            .height(height)
+            .radius(size::ROW_RADIUS)
+            .no_outline()
+            .surface(t.media),
+    )
+}
+
+/// The round Play button in the middle of the picture: a disc of the surface color, drawn as
+/// a picture so it lies over the poster, with the button on it.
+fn play_over(ui: &Ui, t: &Theme, item: &TimelineItem) -> AnyView {
+    let (play_ui, id) = (ui.clone(), item.id.clone());
+    let (rgba, across, down) = disc(t.surface, size::VIDEO_PLAY);
+    boxed(
+        Row::new()
+            .fill()
+            .align(Align::Center)
+            .justify(Justify::Center)
+            .child(
+                Stack::new()
+                    .size(size::VIDEO_PLAY, size::VIDEO_PLAY)
+                    .child(
+                        Image::from_rgba(across, down, rgba)
+                            .size(size::VIDEO_PLAY, size::VIDEO_PLAY),
+                    )
+                    .child(glyph_button(
+                        size::VIDEO_PLAY,
+                        size::glyph(),
+                        ui.t("message.video_play"),
+                        MdIcon::outlined_filled("play_arrow", outlined::filled::ICON_PLAY_ARROW),
+                        t.text,
+                        move || play_ui.play_audio(&id),
+                    )),
+            ),
+    )
+}
+
+/// A slider over the share played, as wide as the controls leave. Moving it on a video that
+/// does not play starts it there.
+fn seek(ui: &Ui, item: &TimelineItem, share: impl Fn() -> f32 + Clone + 'static) -> AnyView {
+    let (seek_ui, id) = (ui.clone(), item.id.clone());
+    let now = share();
+    boxed(ReactiveAttr::new(
+        Slider::new(now, SEEK_START, SEEK_END)
+            .fill()
+            .name(ui.t("message.audio_seek"))
+            .on_change(move |v| seek_ui.seek_audio(&id, v)),
+        share,
+        Attribute::Value,
+    ))
+}

@@ -1,0 +1,256 @@
+//! An audio clip in a message: a play or pause button, a seek bar with the time played and
+//! the length, and the file's name. A voice message with a waveform shows the waveform over
+//! its seek bar. A clip that does not play falls back to the file card with the reason.
+
+use gacast_core::{ActiveClip, AudioAttachment, ClipPhase, TimelineItem};
+use schnellui::widgets::{
+    Align, AnyView, Attribute, Column, Flex, Justify, LoadingSpinner, Panel, ReactiveAttr, Row,
+    Slider, Stack, Text, Theme, View, WrapMode,
+};
+use schnellui_icons_md::{MdIcon, outlined};
+
+use super::common::boxed;
+use super::message::{caption, note, save_button, save_note};
+use crate::format::clip_time;
+use crate::theme::{GROW, SHRINK, size, space, text};
+use crate::ui::Ui;
+use crate::ui::audio::{SEEK_END, SEEK_START, bar_played, wave_bars};
+
+/// Names the tests click.
+pub mod names {
+    pub const PLAY: &str = "Play";
+    pub const PAUSE: &str = "Pause";
+    pub const SEEK: &str = "Position in the clip";
+    pub const LOADING: &str = "Loading the clip…";
+}
+
+/// The row of an audio clip.
+pub(super) fn audio(ui: &Ui, t: &Theme, item: &TimelineItem, audio: &AudioAttachment) -> AnyView {
+    let Some(media) = &audio.file.media else {
+        // Still on its way to the server: the file card says so.
+        return super::message::file(ui, t, item, &audio.file);
+    };
+    if let Some(why) = ui.audio_failed(media) {
+        let mut column = Column::new()
+            .gap(space::xs())
+            .align(Align::Stretch)
+            .child(super::message::file(ui, t, item, &audio.file));
+        let words = ui.f(
+            "message.reasoned",
+            &[
+                ("what", &ui.t("message.audio_failed")),
+                ("why", &ui.why(&why)),
+            ],
+        );
+        column = column.child(note(
+            MdIcon::outlined("error", outlined::ICON_ERROR),
+            words,
+            t.attention,
+        ));
+        return boxed(column);
+    }
+    let clip = ui.audio_clip(&item.id);
+    let muted = t.text_muted;
+    let (share, times) = timing(ui, clip.as_ref(), audio.duration_ms);
+    let title = if audio.voice {
+        ui.t("message.audio_voice")
+    } else {
+        audio.file.name.clone()
+    };
+    let words = Column::new()
+        .gap(space::xs())
+        .align(Align::Stretch)
+        .child(Text::new(title).size(text::body()).wrap(WrapMode::Anywhere))
+        .child(seek_bar(ui, t, item, &audio.waveform, share))
+        .child(
+            Text::dynamic(times)
+                .size(text::caption())
+                .reactive_attr(Attribute::Color, move || muted),
+        );
+    let row = Row::new()
+        .gap(space::s())
+        .align(Align::Center)
+        .child(play_button(ui, t, item, clip.as_ref()))
+        .child(
+            Flex::new()
+                .grow(GROW)
+                .shrink(SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(words),
+        )
+        .child(save_button(ui, t, item, &audio.file));
+    let mut column = Column::new().gap(space::xs()).align(Align::Stretch).child(
+        Row::new().child(
+            Flex::new()
+                .shrink(SHRINK)
+                .basis(size::FILE_CARD)
+                .min_width(space::none())
+                .child(
+                    Panel::new()
+                        .padding(space::s())
+                        .radius(size::ROW_RADIUS)
+                        .outline(t.separator)
+                        .surface(t.surface_muted)
+                        .child(row),
+                ),
+        ),
+    );
+    if let Some(line) = save_note(ui, t, item) {
+        column = column.child(line);
+    }
+    if let Some(words) = caption(&audio.file) {
+        column = column.child(words);
+    }
+    boxed(column)
+}
+
+/// The share of the clip played, for the seek bar, and the time played with the length, for
+/// the line under it. The active clip follows the position signal; another stands at the
+/// start. `fallback_ms` is the length the event gave, until the player knows better.
+pub(super) fn timing(
+    ui: &Ui,
+    clip: Option<&ActiveClip>,
+    fallback_ms: Option<u64>,
+) -> (
+    impl Fn() -> f32 + Clone + 'static,
+    impl Fn() -> String + 'static,
+) {
+    let duration = clip.and_then(|c| c.duration_ms).or(fallback_ms);
+    let built_at = clip.map_or(0, |c| c.position_ms);
+    let live = clip.is_some_and(|c| matches!(c.phase, ClipPhase::Playing | ClipPhase::Paused));
+    let signal = ui.inner.sig.clip_position;
+    let position = move || if live { signal.get() } else { built_at };
+    let share = move || match duration {
+        Some(d) if d > 0 => (position() as f32 / d as f32).clamp(SEEK_START, SEEK_END),
+        _ => SEEK_START,
+    };
+    let time_ui = ui.clone();
+    let times = move || match duration {
+        Some(d) => time_ui.f(
+            "message.audio_time",
+            &[
+                ("position", &clip_time(position())),
+                ("duration", &clip_time(d)),
+            ],
+        ),
+        None => clip_time(position()),
+    };
+    (share, times)
+}
+
+/// Play, or Pause while the clip plays. A clip that loads shows a spinner in the button's
+/// place.
+pub(super) fn play_button(
+    ui: &Ui,
+    t: &Theme,
+    item: &TimelineItem,
+    clip: Option<&ActiveClip>,
+) -> AnyView {
+    match clip.map(|c| c.phase) {
+        Some(ClipPhase::Loading) => {
+            let words = ui.t("message.audio_loading");
+            boxed(
+                Stack::new().size(size::SMALL, size::SMALL).child(
+                    Row::new()
+                        .fill()
+                        .align(Align::Center)
+                        .justify(Justify::Center)
+                        .child(LoadingSpinner::new().size(size::glyph_small()).name(words)),
+                ),
+            )
+        }
+        Some(ClipPhase::Playing) => {
+            let pause_ui = ui.clone();
+            // The clip's main action: a filled glyph as large as the download one beside it.
+            super::message::glyph_button(
+                size::SMALL,
+                size::glyph(),
+                ui.t("message.audio_pause"),
+                MdIcon::outlined_filled("pause", outlined::filled::ICON_PAUSE),
+                t.text,
+                move || pause_ui.pause_audio(),
+            )
+        }
+        Some(ClipPhase::Paused) | None => {
+            let (play_ui, id) = (ui.clone(), item.id.clone());
+            // The clip's main action: a filled glyph as large as the download one beside it.
+            super::message::glyph_button(
+                size::SMALL,
+                size::glyph(),
+                ui.t("message.audio_play"),
+                MdIcon::outlined_filled("play_arrow", outlined::filled::ICON_PLAY_ARROW),
+                t.text,
+                move || play_ui.play_audio(&id),
+            )
+        }
+    }
+}
+
+/// The seek bar: a slider over the share played. A voice message's waveform lies over it,
+/// the part played in the accent color; the slider under it still takes the pointer and the
+/// keyboard. Moving the bar of another clip starts that clip there.
+pub(super) fn seek_bar(
+    ui: &Ui,
+    t: &Theme,
+    item: &TimelineItem,
+    waveform: &[u16],
+    share: impl Fn() -> f32 + Clone + 'static,
+) -> AnyView {
+    let (seek_ui, id) = (ui.clone(), item.id.clone());
+    let now = share();
+    let at = share.clone();
+    // The value follows the clip in place, so the slider keeps the keyboard and its ring.
+    let slider = ReactiveAttr::new(
+        Slider::new(now, SEEK_START, SEEK_END)
+            .fill()
+            .name(ui.t("message.audio_seek"))
+            .on_change(move |v| seek_ui.seek_audio(&id, v)),
+        at,
+        Attribute::Value,
+    );
+    let bars = wave_bars(waveform, size::AUDIO_BARS, now);
+    if bars.is_empty() {
+        return boxed(
+            Row::new()
+                .width(size::AUDIO_SEEK_W)
+                .child(Flex::new().grow(GROW).child(slider)),
+        );
+    }
+    let mut wave = Row::new()
+        .fill()
+        .gap(size::audio_bar_gap())
+        .align(Align::Center);
+    let (played, unplayed) = (t.accent, t.text_muted);
+    let count = bars.len();
+    for (i, bar) in bars.into_iter().enumerate() {
+        let color = if bar.played { played } else { unplayed };
+        let at = share.clone();
+        wave = wave.child(
+            Panel::new()
+                .width(size::AUDIO_BAR_W)
+                .height(size::audio_bar_h(bar.height))
+                .radius(size::AUDIO_BAR_RADIUS)
+                .no_outline()
+                .surface(color)
+                .reactive_attr(Attribute::Color, move || {
+                    if bar_played(i, count, at()) {
+                        played
+                    } else {
+                        unplayed
+                    }
+                }),
+        );
+    }
+    boxed(
+        Stack::new()
+            .size(size::AUDIO_SEEK_W, size::AUDIO_SEEK_H)
+            .child(
+                Row::new()
+                    .fill()
+                    .align(Align::Center)
+                    .child(Flex::new().grow(GROW).child(slider)),
+            )
+            .child(wave),
+    )
+}

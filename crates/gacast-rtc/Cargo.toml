@@ -1,0 +1,35 @@
+[package]
+name = "gacast-rtc"
+description = "LiveKit sessions for MatrixRTC calls: end-to-end encrypted audio, no Matrix types"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gacast-core = { path = "../gacast-core" }
+gacast-media = { path = "../gacast-media" }
+livekit = { version = "0.10.1", features = ["rustls-tls-webpki-roots"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
+tracing = "0.1"
+futures-util = "0.3"
+# Only here to forward patented-codecs. The root Cargo.toml patches it (patches/webrtc-sys-*).
+webrtc-sys = "0.3.53"
+
+[features]
+# H.264 and H.265 in calls: LiveKit's OpenH264 encoder and FFmpeg decoder, plus the NVENC,
+# VAAPI and Jetson encoders. Off by default, calls then use VP8, VP9 and AV1.
+patented-codecs = ["webrtc-sys/patented-codecs"]
+
+[dev-dependencies]
+gacast-testbed = { path = "../gacast-testbed" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

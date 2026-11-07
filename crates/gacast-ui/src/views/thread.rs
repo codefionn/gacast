@@ -1,0 +1,464 @@
+//! Threads: the summary under a thread's root, the open thread in the dock with its own
+//! composer, and the room's thread list.
+
+use gacast_core::{Quoted, ThreadSummary, ThreadsPaging, TimelineItem};
+use schnellui::layout::EdgeInsets;
+use schnellui::widgets::{
+    Align, AnyView, Attribute, ButtonAppearance, Column, Flex, FocusWithin, ListRow, Pad, Panel,
+    Row, Scroll, Text, TextArea, Theme, ThemeProvider, View, WrapMode,
+};
+use schnellui_icons_md::{MdIcon, outlined};
+
+use super::common::{boxed, muted_wrapped};
+use crate::theme::{size, space, text};
+use crate::ui::{AnyViewRef, MentionField, THREAD_INPUT, ThreadDock, ThreadsDock, Ui};
+
+/// "Name: words" for the latest reply of a thread.
+fn latest_words(ui: &Ui, latest: &Quoted) -> String {
+    let name = latest
+        .sender_name
+        .clone()
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| latest.sender.as_str().to_owned());
+    let words = super::message::body_words(ui, &latest.body);
+    ui.f("thread.latest", &[("name", &name), ("words", &words)])
+}
+
+/// The line under a thread's root in the room: the reply count as a link that opens the
+/// thread, and who said what last.
+pub(super) fn summary(ui: &Ui, t: &Theme, item: &TimelineItem, thread: &ThreadSummary) -> AnyView {
+    let count = ui.n("thread.replies", u64::from(thread.replies), &[]);
+    let mut column = Column::new().align(Align::Start);
+    if let Some(root) = item.event_id.clone() {
+        let open_ui = ui.clone();
+        column = column.child(
+            super::common::inline_button(format!("{}, {count}", ui.t("thread.open")))
+                .display(count)
+                .tooltip(ui.t("thread.open"))
+                .appearance(ButtonAppearance::Link)
+                .text_size(text::caption())
+                .on_click(move || open_ui.open_thread(&root)),
+        );
+    }
+    if let Some(latest) = &thread.latest {
+        let ink = t.text_muted;
+        column = column.child(
+            Text::new(latest_words(ui, latest))
+                .size(text::caption())
+                .wrap(WrapMode::Word)
+                .reactive_attr(Attribute::Color, move || ink),
+        );
+    }
+    boxed(column)
+}
+
+/// The open thread in the dock: its messages, then its own composer.
+pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
+    let rows = ui.inner.regions.thread_rows.begin(ui.thread_rows_key());
+    let scroll = Scroll::new()
+        .label(ui.t("thread.panel"))
+        .scrollbar(true)
+        .fit_width()
+        .follow_end(true)
+        // As the room's timeline: an edge with more messages beyond it fades, so a reply
+        // under the suggestions reads as scrolled away, not cut off.
+        .edge_fade(t.surface, crate::theme::fade_height())
+        .child(AnyViewRef::new(rows, thread_rows(ui, t, d)));
+    let (input_ui, send_ui, focus_ui) = (ui.clone(), ui.clone(), ui.clone());
+    let replaced = d.replaced;
+    // A text area like the room's composer: it grows with the words up to a few rows and
+    // then scrolls. Enter sends, Shift+Enter starts a new line.
+    let field = TextArea::new(ui.thread_draft())
+        .placeholder(ui.t("thread.input"))
+        .rows(size::COMPOSER_ROWS)
+        .size(text::body())
+        .wrap(WrapMode::Word)
+        .on_input(move |typed| input_ui.set_thread_draft(typed))
+        // A replaced room takes no messages, in a thread neither.
+        .reactive_attr(Attribute::Disabled, move || replaced);
+    let field = AnyViewRef::new(ui.kept_ref(THREAD_INPUT), field);
+    let field = super::common::boxed(field);
+    // The `@` and `#` suggestions above the field, as above the room's composer.
+    let mentions = AnyViewRef::new(
+        ui.inner
+            .regions
+            .thread_mentions
+            .begin(ui.mention_key_in(MentionField::Thread)),
+        super::composer::mention_list(ui, MentionField::Thread),
+    );
+    let mut body = Column::new()
+        .gap(space::s())
+        .align(Align::Stretch)
+        // The messages give up height to the suggestions, so the panel's head stays put.
+        .child(
+            Flex::new()
+                .grow(crate::theme::GROW)
+                .shrink(crate::theme::SHRINK)
+                .basis(space::none())
+                .min_height(space::none())
+                .child(scroll),
+        )
+        .child(mentions);
+    if replaced {
+        body = body.child(super::common::status_line(t, &ui.t("tombstone.composer")));
+    }
+    let empty = ui.inner.sig.thread_empty;
+    let focus = ui.inner.sig.thread_focus;
+    let send = super::common::button(ui.t("thread.send"))
+        .display(ui.t("timeline.send"))
+        .on_click(move || send_ui.send_thread_reply())
+        .reactive_attr(Attribute::Disabled, move || replaced || empty.get());
+    let text = Flex::new()
+        .grow(crate::theme::GROW)
+        .min_width(space::none())
+        .max_height(size::composer_max())
+        .child(
+            Scroll::new()
+                .fit_width()
+                .follow_end(true)
+                .child(ThemeProvider::new(
+                    crate::theme::bare_field(*t),
+                    FocusWithin::new(super::common::with_name(field, ui.t("thread.input")))
+                        .on_change(move |inside| {
+                            let focus = focus_ui.inner.sig.thread_focus;
+                            if focus.peek(|v| *v) != inside {
+                                focus.set(inside);
+                            }
+                        }),
+                )),
+        );
+    // The frame of the room's composer: the outline at rest; with the keyboard in the text,
+    // two hairlines in the focus color, as thick as the room composer's focus edge.
+    let (rest, lit, ground) = (t.outline, t.focus_color(), t.surface);
+    let ring = move || if focus.get() { lit } else { ground };
+    body = body.child(
+        Panel::new()
+            .padding(size::HAIRLINE)
+            .radius(size::CARD_RADIUS)
+            .no_outline()
+            .surface(rest)
+            .child(
+                Panel::new()
+                    .padding(size::HAIRLINE)
+                    .radius(size::CARD_RADIUS - size::HAIRLINE)
+                    .no_outline()
+                    .surface(ground)
+                    .child(
+                        // Send keeps the same inset from the frame as in the room's composer.
+                        Panel::new()
+                            .padding(space::s() - size::HAIRLINE)
+                            .radius(size::CARD_RADIUS - size::HAIRLINE - size::HAIRLINE)
+                            .no_outline()
+                            .surface(ground)
+                            .child(
+                                // Send sits in the middle of the field's height, as in the room's
+                                // composer.
+                                Row::new()
+                                    .gap(space::s())
+                                    .align(Align::Center)
+                                    .child(text)
+                                    .child(send),
+                            ),
+                    )
+                    .reactive_attr(Attribute::Color, ring),
+            )
+            .reactive_attr(
+                Attribute::Color,
+                move || if focus.get() { lit } else { rest },
+            ),
+    );
+    super::people::frame(
+        t,
+        d.place,
+        ui.t("thread.panel"),
+        // A thread opens from the room or from the thread list: the arrow goes to the list,
+        // the X back to the room.
+        super::people::head_with_back(
+            super::people::title(
+                ui,
+                "thread.panel",
+                "thread.panel_of",
+                d.room_name.as_deref(),
+            ),
+            ui.t("thread.close"),
+            ui.t("thread.back_to_list"),
+            {
+                let (list_ui, room) = (ui.clone(), d.room_id.clone());
+                move || list_ui.dispatch(gacast_core::Command::OpenThreads { room: room.clone() })
+            },
+            ui,
+        ),
+        space::m(),
+        Flex::new().grow(crate::theme::GROW).child(body),
+    )
+}
+
+/// The messages of the open thread, the root first: avatar, name, what the message answers
+/// and its body, with rich text and pills as in the room, then its trust marker and, for
+/// an own message, whether it was sent.
+pub(super) fn thread_rows(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
+    let items = ui.thread_items();
+    // As wide as the panel less the scrollbar's gutter, as the timeline keeps its rows off its
+    // scrollbar: the words beside each avatar wrap inside it.
+    let mut rows = Column::new()
+        .width((d.room as f32 - size::GUTTER).max(space::none()))
+        .gap(space::m())
+        .align(Align::Stretch);
+    if items.is_empty() {
+        return boxed(rows.child(super::common::loading_line(t, ui.t("thread.loading"))));
+    }
+    for (at, item) in items.iter().enumerate() {
+        // The root and its replies part at a rule that counts them, as a day does in the room.
+        if at == 1 {
+            let count = ui.n("thread.replies", (items.len() - 1) as u64, &[]);
+            rows = rows.child(super::timeline::ruled(
+                super::timeline::subdued(t, count),
+                None,
+            ));
+        }
+        let name = super::timeline::sender(item);
+        let ink = crate::theme::sender_ink(t, item.sender.as_str());
+        let muted = t.text_muted;
+        let mut name_line = Row::new()
+            .gap(space::s())
+            .align(Align::Center)
+            .wrap()
+            .child(
+                Text::new(name.clone())
+                    .size(text::caption())
+                    .bold()
+                    .reactive_attr(Attribute::Color, move || ink),
+            )
+            // The time after the name, as in the room.
+            .child(
+                Text::new(crate::format::clock(item.timestamp_ms))
+                    .size(text::caption())
+                    .reactive_attr(Attribute::Color, move || muted),
+            );
+        // Who the sender is stays visible here as in the room: a changed or verified
+        // identity carries its mark beside the name.
+        let mark = ui.with_state(|s| crate::ui::identity_mark(s, &item.sender));
+        if let Some(mark) = super::people::mark_view(ui, t, mark) {
+            name_line = name_line.child(mark);
+        }
+        let mut words = Column::new()
+            .gap(space::xs())
+            .align(Align::Stretch)
+            .child(name_line);
+        if let Some(reply) = &item.reply_to {
+            words = words.child(super::message::quote(ui, t, reply));
+        }
+        words = words.child(super::timeline::body(ui, t, item));
+        // A vote or an end of a poll in the thread is on its way or failed, as in the room.
+        if let Some(line) = super::message::op_line(ui, t, item) {
+            words = words.child(line);
+        }
+        if let Some(line) = super::timeline::trust_marker(ui, t, &item.trust) {
+            words = words.child(line);
+        }
+        if item.own
+            && let Some(line) = super::timeline::send_line(ui, t, item)
+        {
+            words = words.child(line);
+        }
+        let line = Row::new()
+            .gap(space::s())
+            .align(Align::Start)
+            .child(super::common::face(
+                t,
+                ui.avatar_pixels(item.sender_avatar.as_deref()).as_ref(),
+                item.sender.as_str(),
+                &name,
+                size::member_avatar(),
+            ))
+            .child(
+                Flex::new()
+                    .grow(crate::theme::GROW)
+                    .shrink(crate::theme::SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(words),
+            );
+        // A message that mentions the user is tinted whole, as in the room.
+        rows = rows.child(if item.mentions_me {
+            let (tint, rule) = super::timeline::mention_ground(t);
+            boxed(
+                schnellui::widgets::Panel::new()
+                    .padding(space::xs())
+                    .radius(size::ROW_RADIUS)
+                    .no_outline()
+                    .surface(tint)
+                    .rail(rule)
+                    .rail_width(size::QUOTE_RULE)
+                    // Past the rule, so the avatar keeps the room's air from it.
+                    .child(
+                        Pad::insets(EdgeInsets {
+                            left: size::QUOTE_RULE,
+                            ..EdgeInsets::default()
+                        })
+                        .child(line),
+                    ),
+            )
+        } else {
+            // The same insets with no ground, so every avatar of the thread stands at one x.
+            boxed(
+                Pad::insets(EdgeInsets {
+                    left: space::xs() + size::QUOTE_RULE,
+                    right: space::xs(),
+                    top: space::xs(),
+                    bottom: space::xs(),
+                })
+                .child(line),
+            )
+        });
+    }
+    boxed(rows)
+}
+
+/// The threads of the open room, newest activity first. A click opens one.
+pub(super) fn thread_list(ui: &Ui, t: &Theme, d: &ThreadsDock) -> AnyView {
+    let mut rows = Column::new().gap(space::xs()).align(Align::Stretch);
+    match &d.rows {
+        None => rows = rows.child(super::common::loading_line(t, ui.t("thread.list_loading"))),
+        Some(list) if list.is_empty() => {
+            rows = match d.paging {
+                ThreadsPaging::Failed | ThreadsPaging::Loading => {
+                    rows.child(more_threads(ui, t, d.paging, true))
+                }
+                _ => rows.child(muted_wrapped(t, ui.t("thread.none"))),
+            };
+        }
+        Some(list) => {
+            for thread in list {
+                let root = Quoted {
+                    sender: thread.sender.clone(),
+                    sender_name: thread.sender_name.clone(),
+                    body: thread.body.clone(),
+                };
+                let count = ui.n("thread.replies", u64::from(thread.replies), &[]);
+                let subtitle = match &thread.latest {
+                    Some(latest) => format!("{count} \u{b7} {}", latest_words(ui, latest)),
+                    None => count,
+                };
+                let (row_ui, event) = (ui.clone(), thread.root.clone());
+                // The root's sender in front, as a room row has its mark: threads tell apart
+                // by who started them.
+                let starter = thread
+                    .sender_name
+                    .clone()
+                    .unwrap_or_else(|| thread.sender.as_str().to_owned());
+                let seed = thread.sender.as_str();
+                // The mark already says who started it: the title is the root's words alone,
+                // so more of them fit. The name a reader hears keeps the sender.
+                let heard = latest_words(ui, &root);
+                let title = super::message::body_words(ui, &root.body);
+                let row = ListRow::new(title)
+                    .width(d.room as f32)
+                    .height(crate::theme::row_title())
+                    .padding(space::s())
+                    .leading_mark(
+                        gacast_core::space_initials(&starter),
+                        crate::theme::avatar_tint(t, seed),
+                        crate::theme::avatar_ink(t, seed),
+                        size::row_mark(),
+                    )
+                    .leading_mark_text(text::body())
+                    .title_size(text::body())
+                    // The title tells threads apart: in a narrow panel it goes on to a
+                    // second line before it is cut.
+                    .title_wrap(true)
+                    // The last reply's words go on to a second line as well: on one line
+                    // after the time and the count they were cut to a name.
+                    .subtitle_wrap(true)
+                    .meta_size(text::caption())
+                    // When it last moved starts the second line, so the title, the one thing
+                    // that tells threads apart, has the row's whole width in a narrow panel.
+                    .subtitle(format!(
+                        "{}{}{}",
+                        ui.preview_time(thread.activity_ms),
+                        ui.t("thread.row_joiner"),
+                        subtitle
+                    ))
+                    .value(subtitle)
+                    .on_click(move || row_ui.open_thread(&event));
+                rows = rows.child(ThemeProvider::new(
+                    crate::theme::rows(*t),
+                    super::common::with_label(row, heard),
+                ));
+            }
+            rows = rows.child(more_threads(ui, t, d.paging, false));
+        }
+    }
+    let scroll = Scroll::new()
+        .label(ui.t("thread.list"))
+        .scrollbar(true)
+        .child(rows);
+    super::people::frame(
+        t,
+        d.place,
+        ui.t("thread.list"),
+        super::people::head(
+            super::people::title(ui, "thread.list", "thread.list_of", d.room_name.as_deref()),
+            ui.t("thread.close_list"),
+            ui,
+        ),
+        space::m(),
+        Flex::new().grow(crate::theme::GROW).child(scroll),
+    )
+}
+
+/// The end of the thread list: a button for the next page, the page loading, the end, or a
+/// failed page with a button to try it again. The list scrolls without telling where it
+/// ends, so the next page waits for the button.
+/// `first` says no page came in yet, so a failure is not about the "next" threads.
+fn more_threads(ui: &Ui, t: &Theme, paging: ThreadsPaging, first: bool) -> AnyView {
+    let more = |label: &'static str| {
+        let ui2 = ui.clone();
+        boxed(
+            super::common::button(ui.t(label))
+                .appearance(ButtonAppearance::Link)
+                .on_click(move || ui2.load_more_threads()),
+        )
+    };
+    match paging {
+        ThreadsPaging::More => more("thread.load_more"),
+        ThreadsPaging::Loading if first => {
+            super::common::loading_line(t, ui.t("thread.list_loading"))
+        }
+        ThreadsPaging::Loading => super::common::loading_line(t, ui.t("thread.loading_more")),
+        ThreadsPaging::End => muted_wrapped(t, ui.t("thread.list_end")),
+        // Retry at the end of the error's line, as every status line has its quick link; it
+        // wraps under the words in a narrow panel.
+        ThreadsPaging::Failed => boxed(
+            Row::new()
+                .gap(space::s())
+                .align(Align::Center)
+                .wrap()
+                .child(super::common::error_line(
+                    t,
+                    &ui.t(if first {
+                        "thread.first_failed"
+                    } else {
+                        "thread.more_failed"
+                    }),
+                ))
+                .child(more("thread.retry_more")),
+        ),
+    }
+}
+
+/// The room header's button that opens the thread list.
+pub(super) fn threads_button(ui: &Ui) -> AnyView {
+    let ui = ui.clone();
+    boxed(super::common::themed(move |t| {
+        let open = ui.inner.sig.threads_open;
+        super::common::icon_button_on(
+            t,
+            ui.t("thread.button"),
+            MdIcon::outlined("forum", outlined::ICON_FORUM),
+            None,
+            open,
+            move || ui.toggle_threads(),
+        )
+    }))
+}

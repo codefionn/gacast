@@ -1,0 +1,431 @@
+//! The power levels editor: a member's role and the levels the room's actions need, checked by
+//! core before one `m.room.power_levels` change goes out.
+
+use gacast_core::{PowerDialogState, PowerField, PowerWarning, REQUIREMENTS, Role};
+use schnellui::widgets::{AnyView, Attribute, Column, Dialog, Scroll, Theme, View as _};
+
+use super::common::{
+    Choice, body_wrapped, boxed, button, cancel_button, captioned, dialog_footer, error_line,
+    field_input, label_line, muted_wrapped, radio_list_keyed, titled, with_label,
+};
+use crate::theme::{dialog_body, dialog_form, size, space};
+use crate::ui::{PowerKey, Ui};
+
+/// Names the tests look for.
+pub mod names {
+    pub const TITLE: &str = "Roles and permissions";
+    pub const OPEN: &str = "Change role";
+    pub const CREATOR: &str = "Creator";
+    pub const ADMIN: &str = "Admin (100)";
+    pub const MODERATOR: &str = "Moderator (50)";
+    pub const DEFAULT: &str = "Default (0)";
+    pub const CUSTOM: &str = "Custom level";
+    pub const LEVEL: &str = "Level";
+    pub const MESSAGES: &str = "Send messages";
+    pub const INVITE: &str = "Invite people";
+    pub const KICK: &str = "Remove people";
+    pub const BAN: &str = "Ban people";
+    pub const REDACT: &str = "Delete messages of others";
+    pub const SETTINGS: &str = "Change settings";
+    pub const NOTIFY_ROOM: &str = "Notify the whole room with @room";
+    pub const SAVE: &str = "Save";
+    pub const CANCEL: &str = "Cancel";
+    pub const CONFIRM: &str = "Save anyway";
+    pub const BACK: &str = "Go back";
+    pub const READ_ONLY: &str = "You may not change the roles or permissions in this room.";
+    pub const WARN_LOWER_SELF: &str = "You are lowering your own level.";
+    pub const WARN_LAST_ADMIN: &str = "This leaves the room without an admin.";
+
+    pub fn open_named(name: &str) -> String {
+        format!("Change the role of {name}")
+    }
+}
+
+fn field_id(field: PowerField) -> &'static str {
+    match field {
+        PowerField::Member => "power.custom_level",
+        PowerField::Messages => "power.field.messages",
+        PowerField::Invite => "power.field.invite",
+        PowerField::Kick => "power.field.kick",
+        PowerField::Ban => "power.field.ban",
+        PowerField::Redact => "power.field.redact",
+        PowerField::Settings => "power.field.settings",
+        PowerField::NotifyRoom => "power.field.notify_room",
+    }
+}
+
+fn role_id(role: Role) -> &'static str {
+    match role {
+        Role::Creator => "power.role.creator",
+        Role::Admin => "power.role.admin",
+        Role::Moderator => "power.role.moderator",
+        Role::Default => "power.role.default",
+        Role::Custom(_) => "power.role.custom",
+    }
+}
+
+/// The problem core found with `field`, under it.
+fn problem(ui: &Ui, t: &Theme, key: &PowerKey, field: PowerField) -> Option<AnyView> {
+    match &key.dialog.state {
+        PowerDialogState::Editing { problem: Some(p) } if p.field == field => {
+            Some(error_line(t, &ui.why(&p.message)))
+        }
+        _ => None,
+    }
+}
+
+/// The user may change nothing in the dialog: their level is too low for every part of it.
+fn read_only(ui: &Ui) -> bool {
+    ui.with_state(|s| {
+        s.power_levels
+            .as_ref()
+            .and_then(|d| d.loaded.as_ref())
+            .is_some_and(|l| !l.editable)
+    })
+}
+
+/// Who a requirement of `level` lets in, in the words of the roles.
+fn who(ui: &Ui, typed: &str) -> String {
+    use gacast_core::{ADMIN_LEVEL, DEFAULT_LEVEL, MODERATOR_LEVEL};
+    match typed.trim().parse::<i64>() {
+        Ok(ADMIN_LEVEL) => ui.t("power.who.admin"),
+        Ok(MODERATOR_LEVEL) => ui.t("power.who.moderator"),
+        Ok(DEFAULT_LEVEL) => ui.t("power.who.default"),
+        Ok(level) => ui.f("power.who.custom", &[("level", &level.to_string())]),
+        Err(_) => String::new(),
+    }
+}
+
+/// A number field for `field`, disabled when the user may not change it. A requirement says
+/// beside its number who that lets in, so the numbers read as roles; a field the user's
+/// level does not reach says why it is off.
+fn number(ui: &Ui, t: &Theme, field: PowerField, enabled: bool, why_off: bool) -> AnyView {
+    let label = ui.t(field_id(field));
+    // Someone who may change nothing here reads the same rows with the number as text
+    // where the field would be: no fields that would never wake up, and one look for the
+    // dialog either way.
+    if read_only(ui) && field != PowerField::Member {
+        let value = ui.power_field(field);
+        let heard = ui.f(
+            "power.read_value",
+            &[("who", &who(ui, &value)), ("level", &value.trim())],
+        );
+        let words = Column::new()
+            .gap(space::none())
+            .align(schnellui::widgets::Align::Stretch)
+            .child(body_wrapped(label.clone()))
+            .child(muted_wrapped(t, who(ui, &value)));
+        let row = schnellui::widgets::Row::new()
+            .gap(space::s())
+            .align(schnellui::widgets::Align::Center)
+            .child(
+                schnellui::widgets::Flex::new()
+                    .grow(crate::theme::GROW)
+                    .shrink(crate::theme::SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(words),
+            )
+            .child(
+                // Where a field's number starts, so the read-only and the editable dialog
+                // share one grid and the number stands near its label.
+                Column::new()
+                    .width(crate::theme::level_field())
+                    .min_width(crate::theme::level_field())
+                    .align(schnellui::widgets::Align::Start)
+                    .child(
+                        schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                            left: space::s(),
+                            ..schnellui::layout::EdgeInsets::default()
+                        })
+                        .child(
+                            schnellui::widgets::Text::new(value.trim().to_owned())
+                                .size(crate::theme::text::body()),
+                        ),
+                    ),
+            );
+        return boxed(with_label(row, heard));
+    }
+    let input_ui = ui.clone();
+    let width = if field == PowerField::Member {
+        dialog_form()
+    } else {
+        crate::theme::level_field()
+    };
+    let input = field_input(label.clone(), width, &ui.power_field(field), move |v| {
+        input_ui.set_power_field(field, v);
+    })
+    .reactive_attr(Attribute::Disabled, move || !enabled);
+    if field == PowerField::Member {
+        return captioned(label, input);
+    }
+    // One row per requirement: what it is and who it lets in at the left, the short number
+    // field at the right, so most of the list fits without scrolling.
+    let (typed, who_ui) = (ui.inner.sig.power_typed, ui.clone());
+    let words = Column::new()
+        .gap(space::none())
+        .align(schnellui::widgets::Align::Stretch)
+        .child(body_wrapped(label))
+        .child(super::common::muted_dynamic(t, move || {
+            typed.get();
+            who(&who_ui, &who_ui.power_field(field))
+        }));
+    let row = schnellui::widgets::Row::new()
+        .gap(space::s())
+        .align(schnellui::widgets::Align::Center)
+        .child(
+            schnellui::widgets::Flex::new()
+                .grow(crate::theme::GROW)
+                .shrink(crate::theme::SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(words),
+        )
+        .child(input);
+    if !why_off {
+        return boxed(row);
+    }
+    boxed(
+        Column::new()
+            .gap(space::xs())
+            .align(schnellui::widgets::Align::Stretch)
+            .child(row)
+            .child(muted_wrapped(t, ui.t("power.above_own_field"))),
+    )
+}
+
+fn form(ui: &Ui, t: &Theme, key: &PowerKey) -> Column {
+    let d = &key.dialog;
+    let enabled = d.editable();
+    // What core's check would refuse is disabled here too: requirements above the user's
+    // level, and members at or above it (or a creator).
+    let may_set = |field: PowerField| {
+        enabled
+            && d.loaded.as_ref().is_some_and(|l| match (field, &d.member) {
+                (PowerField::Member, Some(m)) => l.levels.may_set_member(&l.own, m),
+                (PowerField::Member, None) => false,
+                (f, _) => l.levels.may_set_requirement(&l.own, f),
+            })
+    };
+    let mut form = Column::new()
+        .gap(space::m())
+        .width(dialog_form())
+        .align(schnellui::widgets::Align::Stretch);
+    if let Some(loaded) = &d.loaded {
+        let own = if loaded.levels.is_creator(&loaded.own) {
+            ui.t("power.own_creator")
+        } else {
+            let level = loaded.levels.level_of(&loaded.own).to_string();
+            ui.f("power.own_level", &[("level", &level)])
+        };
+        form = form.child(muted_wrapped(t, own));
+        if !loaded.editable {
+            form = form.child(body_wrapped(ui.t("power.read_only")));
+        }
+    }
+    if let (Some(role), Some(name)) = (key.role, key.member_name.as_deref()) {
+        let heading = ui.f("power.member", &[("name", &name)]);
+        form = form.child(label_line(heading.clone()));
+        let creator = d
+            .loaded
+            .as_ref()
+            .zip(d.member.as_ref())
+            .is_some_and(|(l, m)| l.levels.is_creator(m));
+        let member_enabled = may_set(PowerField::Member);
+        if creator {
+            // A creator's level has no number and nobody can change it.
+            form = form.child(body_wrapped(ui.t("power.creator")));
+        } else if member_enabled {
+            let choice = |r: Role| {
+                let pick_ui = ui.clone();
+                let words = ui.t(role_id(r));
+                Choice {
+                    swatch: None,
+                    split: false,
+                    label: words.clone(),
+                    name: words,
+                    detail: None,
+                    on: role == r,
+                    pick: Box::new(move || pick_ui.set_power_role(r)),
+                }
+            };
+            form = form.child(radio_list_keyed(
+                ui,
+                t,
+                "power-role",
+                &heading,
+                true,
+                vec![
+                    choice(Role::Admin),
+                    choice(Role::Moderator),
+                    choice(Role::Default),
+                    choice(Role::Custom(role.level())),
+                ],
+            ));
+        } else {
+            form = form.child(body_wrapped(ui.t(role_id(role))));
+        }
+        if role.is_custom() && !creator {
+            form = form.child(number(ui, t, PowerField::Member, member_enabled, false));
+        }
+        if let Some(line) = problem(ui, t, key, PowerField::Member) {
+            form = form.child(line);
+        }
+    }
+    // A rule between the member's role and the room's requirements: two groups, not one.
+    form = form
+        .child(schnellui::widgets::Divider::new())
+        .child(label_line(ui.t("power.requirements")));
+    // The rows of the requirements stand closer than the form's groups.
+    let mut rows = Column::new()
+        .gap(space::s())
+        .align(schnellui::widgets::Align::Stretch);
+    for field in REQUIREMENTS {
+        // Off only because the user's level does not reach it: it says so.
+        let why_off = enabled && !may_set(field);
+        rows = rows.child(number(ui, t, field, may_set(field), why_off));
+        if let Some(line) = problem(ui, t, key, field) {
+            rows = rows.child(line);
+        }
+    }
+    form.child(rows)
+}
+
+/// The power levels editor of a room.
+pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PowerKey) -> AnyView {
+    let d = &key.dialog;
+    let mut body = Column::new()
+        .align(schnellui::widgets::Align::Stretch)
+        .gap(space::m())
+        .width(dialog_body());
+    match &d.state {
+        PowerDialogState::Loading => {
+            body = body.child(super::common::loading_line(t, ui.t("power.loading")))
+        }
+        PowerDialogState::LoadFailed(why) => {
+            body = body.child(error_line(
+                t,
+                &ui.f(
+                    "message.reasoned",
+                    &[("what", &ui.t("power.load_failed")), ("why", &ui.why(why))],
+                ),
+            ));
+        }
+        _ => {
+            // Tall enough to read a role and several levels at once; the first line keeps
+            // air under the title's rule.
+            // As tall as the form, up to what the window allows, as the new room form is: a
+            // tall window shows every requirement at once. A warning, an error or the saving
+            // line under the form takes its own height: then the form keeps the shorter list
+            // height.
+            let most = if matches!(d.state, PowerDialogState::Editing { .. }) {
+                crate::theme::room_form_height(ui.inner.window.get().1)
+                    .max(size::dialog_list_tall())
+            } else {
+                size::dialog_list_tall()
+            };
+            body = body.child(super::common::scroll_under_title(
+                Column::new()
+                    .width(dialog_body())
+                    .align(schnellui::widgets::Align::Stretch)
+                    .child(
+                        schnellui::widgets::Flex::new().max_height(most).child(
+                            Scroll::new()
+                                .label(ui.t("power.title"))
+                                .scrollbar(true)
+                                .fit_width()
+                                .child(super::common::top_air(form(ui, t, key))),
+                        ),
+                    ),
+            ));
+        }
+    }
+    match &d.state {
+        PowerDialogState::Saving => {
+            body = body.child(super::common::loading_line(t, ui.t("power.saving")));
+        }
+        PowerDialogState::Failed(why) => {
+            body = body.child(error_line(
+                t,
+                &ui.f(
+                    "message.reasoned",
+                    &[("what", &ui.t("power.failed")), ("why", &ui.why(why))],
+                ),
+            ));
+        }
+        PowerDialogState::Confirm(w) => {
+            let id = match w {
+                PowerWarning::LowerSelf => "power.warn.lower_self",
+                PowerWarning::LastAdmin => "power.warn.last_admin",
+            };
+            // The change first, from the old level to the new, then what it costs.
+            let change = d
+                .loaded
+                .as_ref()
+                .zip(d.member.as_ref())
+                .zip(key.role.zip(key.member_name.as_deref()))
+                .map(|((loaded, member), (role, name))| {
+                    ui.f(
+                        "power.warn.change",
+                        &[
+                            ("name", &name),
+                            ("from", &loaded.levels.level_of(member).to_string()),
+                            ("to", &role.level().to_string()),
+                        ],
+                    )
+                });
+            let words = match change {
+                Some(change) => format!("{change} {}", ui.t(id)),
+                None => ui.t(id),
+            };
+            body = body.child(super::common::warning_panel(t, words));
+        }
+        _ => {}
+    }
+    let (close_ui, dismiss_ui) = (ui.clone(), ui.clone());
+    let buttons = if matches!(d.state, PowerDialogState::Confirm(_)) {
+        let (back_ui, confirm_ui) = (ui.clone(), ui.clone());
+        vec![
+            boxed(
+                cancel_button(ui.t("power.back")).on_click(move || back_ui.dismiss_power_warning()),
+            ),
+            // Saving past the warning is the risky way: the outlined attention button.
+            boxed(super::common::danger(
+                t,
+                button(ui.t("power.confirm")).on_click(move || confirm_ui.save_power_levels(true)),
+            )),
+        ]
+    } else if read_only(ui) {
+        // Nothing here can change: one filled button that closes the dialog, as every dialog
+        // with a single way out has.
+        vec![boxed(
+            button(ui.t("dialog.close")).on_click(move || close_ui.close_power_levels()),
+        )]
+    } else {
+        let save_ui = ui.clone();
+        let enabled = d.editable();
+        vec![
+            boxed(
+                cancel_button(ui.t("dialog.cancel"))
+                    .on_click(move || close_ui.close_power_levels()),
+            ),
+            boxed(
+                button(ui.t("power.save"))
+                    .on_click(move || save_ui.save_power_levels(false))
+                    .reactive_attr(Attribute::Disabled, move || !enabled),
+            ),
+        ]
+    };
+    body = body.child(dialog_footer(dialog_body(), None, buttons));
+    boxed(
+        Dialog::new(ui.t("power.title"))
+            .undecorated()
+            .backdrop(crate::theme::scrim(t))
+            .modal()
+            .non_fixed()
+            .width(size::dialog())
+            .padding(space::l())
+            .child(titled(ui.t("power.title"), body))
+            .on_dismiss(move || dismiss_ui.close_power_levels()),
+    )
+}
