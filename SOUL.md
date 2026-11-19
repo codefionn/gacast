@@ -85,6 +85,7 @@ crates/
   gacast-ext/        oximond extension host, manifests, capability tables
   gacast-platform/   per-OS code: secret stores, notifications, portals, capture backends
   gacast-store/      GlueSQL databases on redb, migrations, encryption at rest
+  gacast-update/     signed GitHub releases, the codefionn.eu mirror, installing an update
   gacast-testbed/    container stacks for local homeservers on a private network
   gacast-e2e/        end-to-end tests that drive gacast against the testbed
 ```

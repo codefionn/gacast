@@ -679,7 +679,7 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
             schnellui::widgets::ResponsiveQuery::viewport().max_width(size::call_mark_alone());
         if !call.participants.is_empty() {
             title = title.child(
-                schnellui::widgets::Responsive::new(inline.clone())
+                schnellui::widgets::Responsive::new(inline)
                     .child(muted(t, people(&ui, call.participants.len()))),
             );
         }

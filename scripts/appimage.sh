@@ -16,6 +16,10 @@
 #   BASE_IMAGE        container base image (default: ubuntu:24.04)
 #   CARGO_BUILD_JOBS  passed on to cargo
 #   APPIMAGETOOL      an appimagetool to use instead of downloading the pinned release
+#   GACAST_RELEASE_KEY, GACAST_RELEASE_REPO
+#                     built into the binary, so it checks for and installs signed releases
+#                     (crates/gacast-update). Without the key it never looks for one.
+#   APPIMAGE_OUT      the AppImage to write (default: target/appimage/gacast-<version>-x86_64.AppImage)
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -32,7 +36,7 @@ case "${1:-}" in
   --host) mode=host ;;
   "") ;;
   *)
-    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac
@@ -77,6 +81,8 @@ else
     -e HOME=/tmp -e CARGO_HOME=/cargo-home \
     -e CARGO_TARGET_DIR=/src/gacast/target/appimage/build \
     ${CARGO_BUILD_JOBS:+-e CARGO_BUILD_JOBS="$CARGO_BUILD_JOBS"} \
+    ${GACAST_RELEASE_KEY:+-e GACAST_RELEASE_KEY} \
+    ${GACAST_RELEASE_REPO:+-e GACAST_RELEASE_REPO} \
     -w /src/gacast "$image" \
     cargo build --release --locked -p gacast
   bin=$out/build/release/gacast
@@ -111,7 +117,8 @@ if [ -z "$tool" ]; then
     mv "$tool.part" "$tool"
   fi
 fi
-appimage=$out/gacast-$version-$arch.AppImage
+appimage=${APPIMAGE_OUT:-$out/gacast-$version-$arch.AppImage}
+mkdir -p "$(dirname "$appimage")"
 rm -f "$appimage"
 # Extract-and-run: no FUSE needed on the build machine.
 ARCH=$arch VERSION="$version-$rev" APPIMAGE_EXTRACT_AND_RUN=1 \

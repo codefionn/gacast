@@ -414,6 +414,9 @@ pub struct AppState {
     /// The setup wizard while it shows. Per device, not account data: it survives sign-out and
     /// switching accounts.
     pub setup: Option<Setup>,
+    /// Updates of gacast itself. Per device, not account data: it survives sign-out and
+    /// switching accounts.
+    pub update: crate::update::UpdateState,
     /// Notices of every account, newest first. The home page shows the active account's.
     pub notices: Vec<Notice>,
     /// The last notice id handed out.
@@ -651,6 +654,7 @@ impl Default for AppState {
             lock: LockState::default(),
             storage: StorageState::default(),
             setup: None,
+            update: crate::update::UpdateState::default(),
             notices: Vec::new(),
             notice_seq: 0,
             cancelled_by_us: None,
@@ -1595,6 +1599,16 @@ pub enum Command {
     /// Keeps the interface language on this device: `system`, `en` or `de`. Core holds
     /// nothing of it. The UI shows the language and the app stores the choice.
     SetLanguage(String),
+    /// Looks for a newer release of gacast now (Check now). Refused while a check or an
+    /// install runs, and in a build that does not look for releases.
+    CheckForUpdates,
+    /// Installs the release that was found. Only while one is available that the app
+    /// installs itself. The app looks for the newest release again first.
+    InstallUpdate,
+    /// "Check for updates automatically". The app stores it on this device.
+    SetUpdateCheck(bool),
+    /// "Install updates automatically". The app stores it on this device.
+    SetAutoUpdate(bool),
     /// Shows the setup wizard at `step`. The app sends it at start; Settings sends it with
     /// `again` to run the wizard again, which can be closed and stores nothing.
     StartSetup {
@@ -2296,6 +2310,9 @@ pub enum Event {
     CallServerChanged(Option<String>),
     /// The lock settings and what the platform offers, read at start and after a change.
     LockSettings(LockSettings),
+    /// What the app knows about updates of gacast: the stored switches at start, then each
+    /// step of a check or an install.
+    Update(crate::update::UpdateReport),
     /// What protects the keys of the accounts: whether the app keeps them under a storage
     /// passphrase, and whether one is set. Read at start and after each change.
     StorageSettings(StorageSettings),
@@ -2469,6 +2486,8 @@ pub enum Change {
     Storage,
     /// `setup` changed.
     Setup,
+    /// `update` changed.
+    Update,
     /// `notices` changed.
     Notices,
     /// `side_panel` changed.
@@ -4715,6 +4734,10 @@ impl Core {
                 None
             }
             Command::SaveSetupStep(_) => None,
+            Command::CheckForUpdates
+            | Command::InstallUpdate
+            | Command::SetUpdateCheck(_)
+            | Command::SetAutoUpdate(_) => crate::update::dispatch(s, cmd),
             Command::SetLanguage(_)
             | Command::SetLayout(_)
             | Command::SetLayouts(_)
@@ -6738,6 +6761,7 @@ impl Core {
                     out.push(Change::Lock);
                 }
             }
+            Event::Update(report) => crate::update::apply(s, report, &mut out),
             Event::StorageSettings(settings) => {
                 if s.storage.settings(settings) {
                     out.push(Change::Storage);

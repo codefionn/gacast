@@ -626,6 +626,11 @@ fn field_row(ui: &Ui, t: &Theme, draft: String, send: AnyViewRef) -> AnyView {
     let focus = sig.composer_focus;
     let (rest, lit, ground) = (t.outline, t.focus_color(), t.surface);
     let focus_ui = ui.clone();
+    // In the narrowest pane the emoji button waits in the "+" menu.
+    let emoji_in_menu = {
+        let (tight, editing, narrow) = ui.composer_tools_key();
+        tight && narrow && !editing
+    };
     let field = Panel::new()
         // The attach button stands clear of the frame's left end.
         .padding(space::xs())
@@ -679,24 +684,19 @@ fn field_row(ui: &Ui, t: &Theme, draft: String, send: AnyViewRef) -> AnyView {
                 // While the picker is open the button keeps the fill of a header button whose
                 // panel is open, so it shows what closes the picker. In the narrowest pane it
                 // waits in the "+" menu.
-                .child(
-                    if {
-                        let (tight, editing, narrow) = ui.composer_tools_key();
-                        tight && narrow && !editing
-                    } {
-                        crate::views::common::nothing()
-                    } else {
-                        lifted(crate::views::common::icon_button_clear_on(
-                            t,
-                            ui.t("composer.emoji"),
-                            MdIcon::outlined("mood", outlined::ICON_MOOD),
-                            // Past the frame's line above the button.
-                            space::m(),
-                            ui.emoji_open(),
-                            move || emoji_ui.toggle_emoji(),
-                        ))
-                    },
-                )
+                .child(if emoji_in_menu {
+                    crate::views::common::nothing()
+                } else {
+                    lifted(crate::views::common::icon_button_clear_on(
+                        t,
+                        ui.t("composer.emoji"),
+                        MdIcon::outlined("mood", outlined::ICON_MOOD),
+                        // Past the frame's line above the button.
+                        space::m(),
+                        ui.emoji_open(),
+                        move || emoji_ui.toggle_emoji(),
+                    ))
+                })
                 // More room before Send than between the other buttons, so the emoji
                 // button's focus ring does not touch Send.
                 .child(Column::new().width(space::xs()))

@@ -1746,6 +1746,8 @@ pub(crate) struct Regions {
     pub profile_link: Region<LinkKey>,
     /// The Lock card of Security.
     pub profile_lock: Region<LockKey>,
+    /// The Updates card of General.
+    pub settings_update: Region<gacast_core::UpdateState>,
     pub profile_storage: Region<StorageKey>,
     /// The Password card of Account.
     pub profile_password: Region<PasswordKey>,
@@ -2328,6 +2330,7 @@ impl Ui {
                 profile_recovery: Region::new(),
                 profile_link: Region::new(),
                 profile_lock: Region::new(),
+                settings_update: Region::new(),
                 profile_storage: Region::new(),
                 profile_password: Region::new(),
                 profile_export: Region::new(),
@@ -3232,6 +3235,8 @@ impl Ui {
                 Change::Replacements => {}
                 // The root screen is derived from `setup`.
                 Change::Setup => {}
+                // The Updates card's key is the update state.
+                Change::Update => {}
                 Change::Storage => {
                     // The card shows the result, and what was typed does not stay.
                     inner.storage_confirm_remove.set(false);
@@ -4183,7 +4188,15 @@ impl Ui {
                     out.push(SubtreeReplacement::new(reference, view, "gacast recovery"));
                 }
             }
-            SettingsTab::General => {}
+            // The layout editor takes the place of the cards.
+            SettingsTab::General if self.editing() => {}
+            SettingsTab::General => {
+                let update = self.update_key();
+                if let Some(reference) = inner.regions.settings_update.update(&update) {
+                    let view = views::settings_update(self, &update);
+                    out.push(SubtreeReplacement::new(reference, view, "gacast updates"));
+                }
+            }
             SettingsTab::Licenses => {
                 let licenses = self.licenses_key();
                 if let Some(reference) = inner.regions.profile_licenses.update(&licenses) {
@@ -4213,7 +4226,11 @@ impl Ui {
                 let key = self.echo_key();
                 if let Some(reference) = inner.regions.echo_setup.update(&key) {
                     let view = views::echo_setup(self, &key);
-                    out.push(SubtreeReplacement::new(reference, view, "gacast echo setup"));
+                    out.push(SubtreeReplacement::new(
+                        reference,
+                        view,
+                        "gacast echo setup",
+                    ));
                 }
             }
             SettingsTab::Audio => {
@@ -5408,6 +5425,10 @@ impl Ui {
     /// `Some(muted)` while a call is joined.
     pub(crate) fn lock_call_key(&self) -> Option<bool> {
         self.with_state(|s| s.active_call.as_ref().map(|c| c.muted))
+    }
+
+    pub(crate) fn update_key(&self) -> gacast_core::UpdateState {
+        self.with_state(|s| s.update.clone())
     }
 
     pub(crate) fn lock_key(&self) -> LockKey {

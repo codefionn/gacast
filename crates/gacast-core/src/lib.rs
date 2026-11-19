@@ -117,6 +117,9 @@ mod trust_tests;
 mod typing;
 #[cfg(test)]
 mod typing_tests;
+mod update;
+#[cfg(test)]
+mod update_tests;
 #[cfg(test)]
 mod video_tests;
 
@@ -217,3 +220,4 @@ pub use typing::{
     TYPING_IDLE_MS, TYPING_RENEW_MS, TYPING_TIMEOUT_MS, Typer, TypingSend, TypingThrottle,
     open_room_typing, typing_message,
 };
+pub use update::{UpdateReport, UpdateState, UpdateStatus};

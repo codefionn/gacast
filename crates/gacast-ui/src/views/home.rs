@@ -66,6 +66,21 @@ pub mod names {
     pub fn dismiss_removed(room: &str, notice: u64) -> String {
         format!("{DISMISS} the removal from {room}, notice {notice}")
     }
+
+    /// The Install button of the notice that gacast `version` is out.
+    pub fn install_update(version: &str) -> String {
+        format!("Install gacast {version}")
+    }
+
+    /// The button of the same notice where the app does not install releases itself.
+    pub fn release_page(version: &str) -> String {
+        format!("Open the release page of gacast {version}")
+    }
+
+    /// The Dismiss button of the notice that gacast `version` was installed.
+    pub fn dismiss_installed(version: &str, notice: u64) -> String {
+        format!("{DISMISS} the update to gacast {version}, notice {notice}")
+    }
 }
 
 /// The page: the Notifications section, then Accounts. With nothing new Accounts comes first.
@@ -524,6 +539,54 @@ fn notice_card(ui: &Ui, t: &Theme, n: &HomeNotice) -> AnyView {
                 .on_click(move || dismiss_ui.dispatch(Command::DismissNotice(id))),
             );
         }
+        NoticeKind::UpdateAvailable { version, installs } => {
+            title = ui.f("notice.update.title", &[("version", version)]);
+            if *installs {
+                lines.push(ui.t("notice.update.body"));
+                let install_ui = ui.clone();
+                actions = actions.child(
+                    action(
+                        ui.f("home.install_update_named", &[("version", version)]),
+                        ui.t("home.install_update"),
+                        false,
+                    )
+                    .on_click(move || install_ui.dispatch(Command::InstallUpdate)),
+                );
+            } else {
+                lines.push(ui.t("notice.update.body_by_hand"));
+                // The page of the release that was found, through the same opener as every
+                // other link.
+                let open_ui = ui.clone();
+                actions = actions.child(
+                    action(
+                        ui.f("home.release_page_named", &[("version", version)]),
+                        ui.t("home.release_page"),
+                        false,
+                    )
+                    .on_click(move || {
+                        if let Some(page) = open_ui.with_state(|s| s.update.page.clone()) {
+                            (open_ui.inner.opener.borrow())(&page);
+                        }
+                    }),
+                );
+            }
+        }
+        NoticeKind::UpdateInstalled { version } => {
+            title = ui.f("notice.update.installed", &[("version", version)]);
+            lines.push(ui.t("notice.update.restart"));
+            let (dismiss_ui, id) = (ui.clone(), n.id);
+            actions = actions.child(
+                action(
+                    ui.f(
+                        "home.dismiss_installed_named",
+                        &[("version", version), ("id", &n.id)],
+                    ),
+                    ui.t("home.dismiss"),
+                    true,
+                )
+                .on_click(move || dismiss_ui.dispatch(Command::DismissNotice(id))),
+            );
+        }
         NoticeKind::RemovedFromRoom {
             name,
             by,
@@ -580,6 +643,14 @@ fn notice_card(ui: &Ui, t: &Theme, n: &HomeNotice) -> AnyView {
             (MdIcon::outlined("logout", outlined::ICON_LOGOUT), t.text)
         }
         NoticeKind::SetUpRecovery => (MdIcon::outlined("key", outlined::ICON_KEY), t.text),
+        NoticeKind::UpdateAvailable { .. } => (
+            MdIcon::outlined("system_update_alt", outlined::ICON_SYSTEM_UPDATE_ALT),
+            t.text,
+        ),
+        NoticeKind::UpdateInstalled { .. } => (
+            MdIcon::outlined("check_circle", outlined::ICON_CHECK_CIRCLE),
+            t.positive,
+        ),
         NoticeKind::VerificationRequest { .. } | NoticeKind::SessionNotVerified => {
             (MdIcon::outlined("shield", outlined::ICON_SHIELD), t.text)
         }

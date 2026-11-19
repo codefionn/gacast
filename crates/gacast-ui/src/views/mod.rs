@@ -278,6 +278,11 @@ pub(crate) fn profile_lock(ui: &Ui, key: &crate::ui::LockKey) -> AnyView {
     boxed(themed(move |t| lock::card(&ui, t, &key)))
 }
 
+pub(crate) fn settings_update(ui: &Ui, key: &gacast_core::UpdateState) -> AnyView {
+    let (ui, key) = (ui.clone(), key.clone());
+    boxed(themed(move |t| settings::update_card(&ui, t, &key)))
+}
+
 pub(crate) fn profile_storage(ui: &Ui, key: &crate::ui::StorageKey) -> AnyView {
     let (ui, key) = (ui.clone(), key.clone());
     boxed(themed(move |t| storage::card(&ui, t, &key)))

@@ -33,6 +33,7 @@ mod player;
 mod recorder;
 #[cfg(feature = "testing")]
 pub mod testing;
+mod update;
 mod video;
 
 use std::{
@@ -61,6 +62,7 @@ use calls::VideoCmd;
 pub use calls::{AudioBackend, DefaultsChanged, SystemAudio};
 use engine::Engine;
 pub use guard::{assert_off_ui_thread, is_ui_thread};
+pub use update::{SETTING_UPDATE_AUTO, SETTING_UPDATE_CHECK};
 pub use video::{PlatformVideo, VideoBackend, VideoFrames, VideoKind};
 
 /// What the desktop knows gacast by: the Wayland app id, and the id portals keep its
@@ -223,6 +225,8 @@ struct StoredLook {
     layouts: String,
     /// The step the wizard starts at, or `None` when it does not show.
     setup: Option<SetupStep>,
+    /// "Check for updates automatically" and "Install updates automatically".
+    update: update::UpdateSettings,
 }
 
 /// The language and the layout stored on this device. A missing or unreadable choice is the
@@ -281,8 +285,14 @@ fn read_look(boot: &mut impl LookStore, setup: SetupStart) -> gacast_store::Resu
     } else {
         None
     };
+    // Apart from the look too: switches that cannot be read are the defaults.
+    let update = update::read_settings(boot).unwrap_or_else(|e| {
+        tracing::warn!("could not read the update settings: {e}");
+        update::UpdateSettings::default()
+    });
     Ok(StoredLook {
         setup,
+        update,
         language: language
             .and_then(|code| Language::from_code(&code))
             .unwrap_or_default(),
@@ -397,6 +407,12 @@ pub fn build(config: AppConfig) -> (App, AppHandle) {
     // Import writes the whole list, so a list that started empty would drop the stored one.
     let stored = stored_look(&config.data_dir, config.setup);
     let mut core = Core::new();
+    // Before the first frame too, so Settings never shows switches it then flips.
+    core.apply(Event::Update(gacast_core::UpdateReport::Loaded {
+        supported: update::supported(),
+        check: stored.update.check,
+        auto: stored.update.auto,
+    }));
     if let Some(step) = stored.setup {
         // The step is already stored: what the call returns is for the app to save.
         core.dispatch(Command::StartSetup { step, again: false });
@@ -539,6 +555,8 @@ pub fn build(config: AppConfig) -> (App, AppHandle) {
     ui.set_pictures(engine.calls.video().frames().clone());
 
     let engine_for_drop = engine.clone();
+    let updater = update::Updater::new(wake.clone(), stored.update);
+    runtime.spawn(updater.clone().run());
     runtime.spawn(engine::pump(engine.clone(), queue_rx, wake));
     runtime.spawn(engine.calls.clone().run_video());
     runtime.spawn(engine.clone().watch_audio_defaults());
@@ -846,6 +864,23 @@ pub fn build(config: AppConfig) -> (App, AppHandle) {
                     }
                     Command::SetLayout(code) => {
                         engine.save_app_setting(SETTING_UI_LAYOUT, code).await;
+                    }
+                    Command::CheckForUpdates | Command::InstallUpdate => {
+                        let install = command == Command::InstallUpdate;
+                        let updater = updater.clone();
+                        tokio::spawn(async move { updater.requested(install).await });
+                    }
+                    Command::SetUpdateCheck(on) => {
+                        updater.set_check(on);
+                        engine
+                            .save_app_switch(update::SETTING_UPDATE_CHECK, on)
+                            .await;
+                    }
+                    Command::SetAutoUpdate(on) => {
+                        updater.set_auto(on);
+                        engine
+                            .save_app_switch(update::SETTING_UPDATE_AUTO, on)
+                            .await;
                     }
                     Command::SetLayouts(json) => {
                         engine.save_app_setting(SETTING_UI_LAYOUTS, json).await;

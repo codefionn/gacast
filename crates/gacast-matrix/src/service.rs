@@ -1737,6 +1737,11 @@ async fn handle_command(inner: Arc<Inner>, cmd: Command) {
         | Command::SetLayouts(_)
         | Command::ExportLayout { .. }
         | Command::ImportLayout { .. }
+        // Updates of gacast itself are the app's: it checks, installs and stores the switches.
+        | Command::CheckForUpdates
+        | Command::InstallUpdate
+        | Command::SetUpdateCheck(_)
+        | Command::SetAutoUpdate(_)
         // The room key dialog lives in core, and the app opens the file dialogs.
         | Command::OpenKeyDialog(_)
         | Command::CloseKeyDialog

@@ -1464,6 +1464,17 @@ impl Engine {
         }
     }
 
+    /// Keeps one of the on/off settings of this device that are on by default: off is stored,
+    /// on removes the key.
+    pub(crate) async fn save_app_switch(&self, key: &'static str, on: bool) {
+        if let Err(msg) = self
+            .with_bootstrap(move |b| crate::update::store_switch(b, key, on))
+            .await
+        {
+            tracing::warn!("Could not save {key}: {}", msg.describe());
+        }
+    }
+
     /// Removes one of the settings of this device.
     pub(crate) async fn forget_app_setting(&self, key: &'static str) {
         if let Err(msg) = self

@@ -1,0 +1,33 @@
+[package]
+name = "gacast-update"
+description = "Signed GitHub releases and self-updates for gacast"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "gacast-release"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22.1"
+clap = { version = "4.6.7", features = ["derive"] }
+ed25519-dalek = "3.0.0"
+getrandom = "0.4.3"
+ml-dsa = { version = "0.1.1", default-features = false, features = ["alloc"] }
+# The same reqwest and TLS as gacast-app, so the updater adds no second HTTP stack.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha3 = "0.11.0"
+thiserror = "2"
+zeroize = "1.9"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true

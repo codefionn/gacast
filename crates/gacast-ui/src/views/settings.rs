@@ -1,7 +1,7 @@
 //! Settings: a vertical tab list on the left and the page of the selected tab on the right.
 //! Only the page scrolls. Under `size::NARROW` each entry is its icon over a small label.
 
-use gacast_core::{Account, Command, SyncMode};
+use gacast_core::{Account, Command, SyncMode, UpdateState, UpdateStatus};
 use schnellui::a11y::Role;
 use schnellui::layout::EdgeInsets;
 use schnellui::scene::ComponentRef;
@@ -13,8 +13,8 @@ use schnellui::widgets::{
 use schnellui_icons_md::{MdIcon, outlined};
 
 use super::common::{
-    Choice, boxed, error_line, muted, radio_list_keyed, settings_card, status_line, themed, titled,
-    with_label, with_role,
+    Choice, boxed, error_line, muted, muted_wrapped, radio_list_keyed, settings_card, status_line,
+    themed, titled, with_label, with_role,
 };
 use super::{calls, extensions, licenses, profile};
 use crate::i18n::{self, Language};
@@ -40,6 +40,12 @@ pub mod names {
     pub const PAGE: &str = "Settings details";
     /// The button of the Setup card in General.
     pub const RUN_SETUP: &str = "Run setup again";
+    /// The buttons and switches of the Updates card in General.
+    pub const CHECK_UPDATES: &str = "Check for updates now";
+    pub const INSTALL_UPDATE: &str = "Install the update";
+    pub const RELEASE_PAGE: &str = "Open the release page";
+    pub const UPDATE_CHECK: &str = "Check for updates automatically";
+    pub const UPDATE_AUTO: &str = "Install updates automatically";
     /// The buttons in front of the breadcrumb.
     pub const BACK: &str = "Go back";
     pub const FORWARD: &str = "Go forward";
@@ -459,6 +465,101 @@ fn setup_card(ui: &Ui, t: &Theme) -> AnyView {
     )
 }
 
+/// The version this build is: the workspace's, which the app's is too.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// What the status line of the Updates card says, or the error of the last step.
+fn update_status(ui: &Ui, u: &UpdateState) -> Result<String, String> {
+    Ok(match &u.status {
+        UpdateStatus::Idle => ui.t("settings.updates.idle"),
+        UpdateStatus::Checking => ui.t("settings.updates.checking"),
+        UpdateStatus::UpToDate => ui.t("settings.updates.up_to_date"),
+        UpdateStatus::Available {
+            version,
+            installs: true,
+        } => ui.f("settings.updates.available", &[("version", version)]),
+        UpdateStatus::Available { version, .. } => ui.f(
+            "settings.updates.available_by_hand",
+            &[("version", version)],
+        ),
+        UpdateStatus::Installing { version } => {
+            ui.f("settings.updates.installing", &[("version", version)])
+        }
+        UpdateStatus::Installed { version } => {
+            ui.f("settings.updates.installed", &[("version", version)])
+        }
+        UpdateStatus::Failed { error } => return Err(ui.why(error)),
+    })
+}
+
+/// The Updates card of General: the version, where the last check got to, Check now, the
+/// action of a found release, and the two switches. "Install updates automatically" works only
+/// together with automatic checks, so it is muted while those are off; then a found release
+/// waits for Install. A build that does not look for releases shows its version and says so,
+/// with no controls.
+pub(crate) fn update_card(ui: &Ui, t: &Theme, u: &UpdateState) -> AnyView {
+    let title = ui.t("settings.updates.title");
+    let version = Text::new(ui.f("settings.updates.version", &[("version", &VERSION)]))
+        .size(text::body())
+        .bold();
+    let mut body = Column::new()
+        .gap(space::m())
+        .align(Align::Stretch)
+        .child(version);
+    if !u.supported {
+        body = body.child(muted_wrapped(t, ui.t("settings.updates.unsupported")));
+        return settings_card(t, title, ui.t("settings.updates.about"), body);
+    }
+    body = body.child(match update_status(ui, u) {
+        Ok(line) => status_line(t, &line),
+        Err(why) => error_line(t, &why),
+    });
+    let check_ui = ui.clone();
+    let mut buttons = Row::new().gap(space::s()).align(Align::Center).child(
+        crate::views::common::button(ui.t("settings.updates.check_name"))
+            .display(ui.t("settings.updates.check"))
+            .appearance(ButtonAppearance::Outline)
+            .disabled(u.busy())
+            .on_click(move || check_ui.dispatch(Command::CheckForUpdates)),
+    );
+    if let UpdateStatus::Available { installs, .. } = &u.status {
+        if *installs {
+            let install_ui = ui.clone();
+            buttons = buttons.child(
+                crate::views::common::button(ui.t("settings.updates.install_name"))
+                    .display(ui.t("settings.updates.install"))
+                    .on_click(move || install_ui.dispatch(Command::InstallUpdate)),
+            );
+        } else if let Some(page) = u.page.clone() {
+            let open_ui = ui.clone();
+            buttons = buttons.child(
+                crate::views::common::button(ui.t("settings.updates.page_name"))
+                    .display(ui.t("settings.updates.page"))
+                    .on_click(move || (open_ui.inner.opener.borrow())(&page)),
+            );
+        }
+    }
+    body = body
+        .child(buttons)
+        .child(Divider::new())
+        .child(labelled_switch(
+            ui,
+            names::UPDATE_CHECK,
+            ui.t("settings.updates.auto_check"),
+            u.check,
+            Command::SetUpdateCheck,
+        ))
+        .child(labelled_switch_if(
+            ui,
+            names::UPDATE_AUTO,
+            ui.t("settings.updates.auto_install"),
+            u.auto,
+            u.check,
+            Command::SetAutoUpdate,
+        ));
+    settings_card(t, title, ui.t("settings.updates.about"), body)
+}
+
 /// The group key of the Appearance radio list, the same in every language.
 pub(super) const LAYOUT_GROUP: &str = "appearance";
 
@@ -811,7 +912,14 @@ pub(crate) fn page(ui: &Ui, tab: SettingsTab) -> AnyView {
                 .child(appearance_card(&ui, t))
                 .child(typing_card(&ui, t))
                 .child(link_previews_card(&ui, t))
-                .child(setup_card(&ui, t)),
+                .child(setup_card(&ui, t))
+                .child({
+                    let key = ui.update_key();
+                    AnyViewRef::new(
+                        regions.settings_update.begin(key.clone()),
+                        super::settings_update(&ui, &key),
+                    )
+                }),
             SettingsTab::Licenses => body.child(licenses::card(&ui, t)),
             SettingsTab::Account => {
                 let account = ui.with_state(|s| {

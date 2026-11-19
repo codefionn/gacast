@@ -1,0 +1,447 @@
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader};
+use std::net::TcpListener;
+use std::sync::Arc;
+
+use super::*;
+
+fn key() -> SigningKey {
+    SigningKey::from_seed(&[5; 64])
+}
+
+fn entry(name: &str, path: &str, body: &[u8]) -> FileEntry {
+    let (sha3_256, size) = hash(body, io::sink()).unwrap();
+    FileEntry {
+        name: name.into(),
+        path: path.into(),
+        size,
+        sha3_256,
+    }
+}
+
+fn manifest(version: &str, files: Vec<FileEntry>) -> Manifest {
+    Manifest {
+        version: version.into(),
+        platform: "test-platform".into(),
+        files,
+    }
+}
+
+/// Serves `files` (path below the base URL to body) over plain HTTP and
+/// returns the source URL, `<base>/releases`.
+fn serve(files: HashMap<String, Vec<u8>>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let files = Arc::new(files);
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let files = files.clone();
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let path = line.split(' ').nth(1).unwrap_or("/").to_owned();
+                loop {
+                    let mut header = String::new();
+                    if reader.read_line(&mut header).unwrap_or(0) <= 2 {
+                        break;
+                    }
+                }
+                let mut stream = stream;
+                match files.get(path.trim_start_matches('/')) {
+                    Some(body) => {
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(head.as_bytes());
+                        let _ = stream.write_all(body);
+                    }
+                    None => {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                        );
+                    }
+                }
+            });
+        }
+    });
+    format!("{base}/releases")
+}
+
+/// The files of a release source that holds `manifest`, signed by `signer`,
+/// and `bodies` (asset name to body).
+fn release_files(
+    manifest: &Manifest,
+    signer: &SigningKey,
+    bodies: &[(&str, &[u8])],
+) -> HashMap<String, Vec<u8>> {
+    let json = serde_json::to_vec(manifest).unwrap();
+    let mut files = HashMap::new();
+    files.insert(
+        "releases/latest/download/manifest-test-platform.json.sig".to_owned(),
+        sign(signer, &json).into_bytes(),
+    );
+    files.insert(
+        "releases/latest/download/manifest-test-platform.json".to_owned(),
+        json,
+    );
+    for (path, body) in bodies {
+        files.insert(
+            format!("releases/download/v{}/{path}", manifest.version),
+            body.to_vec(),
+        );
+    }
+    files
+}
+
+fn channel_of(sources: &[String]) -> Channel {
+    Channel::new(sources, "test-platform", key().public()).unwrap()
+}
+
+/// A channel with one source that holds `manifest`, signed by `signer`, and
+/// `bodies`.
+fn channel(manifest: &Manifest, signer: &SigningKey, bodies: &[(&str, &[u8])]) -> Channel {
+    channel_of(&[serve(release_files(manifest, signer, bodies))])
+}
+
+#[tokio::test]
+async fn a_signed_newer_release_installs_and_moves_the_old_file_aside() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("gacast.exe"), b"old").unwrap();
+    let release = manifest(
+        "0.2.0",
+        vec![
+            entry("gacast.exe", "test-platform-gacast.exe", b"new app"),
+            entry("helper.dll", "test-platform-helper.dll", b"new helper"),
+        ],
+    );
+    let channel = channel(
+        &release,
+        &key(),
+        &[
+            ("test-platform-gacast.exe", b"new app"),
+            ("test-platform-helper.dll", b"new helper"),
+        ],
+    );
+    assert_eq!(channel.check("0.2.0").await.unwrap(), None);
+    let found = channel.check("0.1.0").await.unwrap().unwrap();
+    assert_eq!(found, release);
+    let target = Target::Replace(dir.path().to_owned());
+    channel.install(&found, &target).await.unwrap();
+    let read = |name: &str| std::fs::read(dir.path().join(name)).unwrap();
+    assert_eq!(read("gacast.exe"), b"new app");
+    assert_eq!(read("helper.dll"), b"new helper");
+    assert_eq!(read("gacast.exe.update-old"), b"old");
+    remove_leftovers(&target);
+    assert!(!dir.path().join("gacast.exe.update-old").exists());
+}
+
+#[tokio::test]
+async fn a_file_that_does_not_match_its_hash_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("gacast.exe"), b"old").unwrap();
+    std::fs::write(dir.path().join("helper.dll"), b"old helper").unwrap();
+    let release = manifest(
+        "0.2.0",
+        vec![
+            entry("gacast.exe", "test-platform-gacast.exe", b"new app"),
+            entry("helper.dll", "test-platform-helper.dll", b"new helper"),
+        ],
+    );
+    let channel = channel(
+        &release,
+        &key(),
+        &[
+            ("test-platform-gacast.exe", b"new app"),
+            ("test-platform-helper.dll", b"evil helper"),
+        ],
+    );
+    let error = channel
+        .install(&release, &Target::Replace(dir.path().to_owned()))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::Mismatch(ref name) if name == "helper.dll"),
+        "{error}"
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join("gacast.exe")).unwrap(),
+        b"old"
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join("helper.dll")).unwrap(),
+        b"old helper"
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[tokio::test]
+async fn manifests_need_the_release_key_and_the_right_platform() {
+    let release = manifest("0.2.0", vec![entry("gacast.exe", "gacast.exe", b"x")]);
+    let forged = channel(&release, &SigningKey::from_seed(&[6; 64]), &[]);
+    assert!(matches!(forged.latest().await, Err(Error::Signature)));
+
+    let mut other = release.clone();
+    other.platform = "other".into();
+    let misplaced = channel(&other, &key(), &[]);
+    assert!(matches!(
+        misplaced.latest().await,
+        Err(Error::Platform { .. })
+    ));
+
+    let json = serde_json::to_vec(&release).unwrap();
+    let signature = sign(&key(), &json);
+    let mut tampered = json.clone();
+    *tampered.iter_mut().rfind(|b| **b == b'2').unwrap() = b'3';
+    assert!(verify(&key().public(), &json, &signature).is_ok());
+    assert!(matches!(
+        verify(&key().public(), &tampered, &signature),
+        Err(Error::Signature)
+    ));
+}
+
+#[tokio::test]
+async fn the_mirror_comes_first_and_github_takes_over_when_it_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("gacast.exe"), b"old").unwrap();
+    let release = manifest(
+        "0.3.0",
+        vec![entry("gacast.exe", "test-platform-gacast.exe", b"new app")],
+    );
+    // A mirror that lost the file, and one that serves a forged release.
+    let mut lost = release_files(&release, &key(), &[]);
+    lost.remove("releases/download/v0.3.0/test-platform-gacast.exe");
+    let lost = serve(lost);
+    let forged = serve(release_files(
+        &release,
+        &SigningKey::from_seed(&[7; 64]),
+        &[("test-platform-gacast.exe", b"evil")],
+    ));
+    let good = serve(release_files(
+        &release,
+        &key(),
+        &[("test-platform-gacast.exe", b"new app")],
+    ));
+
+    let channel = channel_of(&[forged.clone(), good.clone()]);
+    assert_eq!(channel.check("0.2.0").await.unwrap(), Some(release.clone()));
+
+    let channel = channel_of(&[lost, good]);
+    let found = channel.check("0.2.0").await.unwrap().unwrap();
+    channel
+        .install(&found, &Target::Replace(dir.path().to_owned()))
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read(dir.path().join("gacast.exe")).unwrap(),
+        b"new app"
+    );
+
+    assert!(matches!(
+        channel_of(&[forged]).latest().await,
+        Err(Error::Signature)
+    ));
+}
+
+#[tokio::test]
+async fn an_appimage_release_replaces_the_appimage_with_its_permissions() {
+    let dir = tempfile::tempdir().unwrap();
+    let appimage = dir.path().join("my-gacast.AppImage");
+    std::fs::write(&appimage, b"old").unwrap();
+    let mut permissions = std::fs::metadata(&appimage).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&appimage, permissions.clone()).unwrap();
+    let release = manifest(
+        "0.2.0",
+        vec![entry(
+            "gacast.AppImage",
+            "test-platform-gacast.AppImage",
+            b"new image",
+        )],
+    );
+    let channel = channel(
+        &release,
+        &key(),
+        &[("test-platform-gacast.AppImage", b"new image")],
+    );
+    channel
+        .install(&release, &Target::AppImage(appimage.clone()))
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&appimage).unwrap(), b"new image");
+    assert_eq!(
+        std::fs::metadata(&appimage).unwrap().permissions(),
+        permissions
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+    let two = manifest(
+        "0.2.0",
+        vec![
+            entry("a.AppImage", "a", b"x"),
+            entry("b.AppImage", "b", b"x"),
+        ],
+    );
+    assert!(matches!(
+        channel.install(&two, &Target::AppImage(appimage)).await,
+        Err(Error::Manifest(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_broken_appimage_download_leaves_the_appimage_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let appimage = dir.path().join("my-gacast.AppImage");
+    std::fs::write(&appimage, b"old").unwrap();
+    let release = manifest(
+        "0.2.0",
+        vec![entry(
+            "x.AppImage",
+            "test-platform-x.AppImage",
+            b"new image",
+        )],
+    );
+    let channel = channel(
+        &release,
+        &key(),
+        &[("test-platform-x.AppImage", b"bad image")],
+    );
+    let target = Target::AppImage(appimage.clone());
+    assert!(channel.install(&release, &target).await.is_err());
+    assert_eq!(std::fs::read(&appimage).unwrap(), b"old");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    assert!(matches!(
+        channel.install(&release, &Target::Notify).await,
+        Err(Error::NotInstallable)
+    ));
+}
+
+#[test]
+fn entries_stay_inside_the_install_directory_and_the_release() {
+    for (name, path) in [
+        ("../gacast.exe", "gacast.exe"),
+        ("sub\\gacast.exe", "gacast.exe"),
+        ("C:gacast.exe", "gacast.exe"),
+        ("..", "gacast.exe"),
+        ("gacast.exe", "../gacast.exe"),
+        ("gacast.exe", "/gacast.exe"),
+        ("gacast.exe", "https://elsewhere/gacast.exe"),
+        ("gacast.exe", "a/gacast.exe"),
+        ("gacast.exe", "gacast.exe?x"),
+        ("gacast.exe", "%2e%2e"),
+    ] {
+        let release = manifest("0.2.0", vec![entry(name, path, b"x")]);
+        let json = serde_json::to_vec(&release).unwrap();
+        let signature = sign(&key(), &json);
+        assert!(
+            matches!(
+                verify(&key().public(), &json, &signature),
+                Err(Error::Manifest(_))
+            ),
+            "{name} {path}"
+        );
+    }
+}
+
+#[test]
+fn versions_must_be_usable_in_a_tag() {
+    for version in ["", "0.2.0/../x", "0.2 0", "0.2.0?"] {
+        let release = manifest(version, vec![entry("gacast.exe", "gacast.exe", b"x")]);
+        let json = serde_json::to_vec(&release).unwrap();
+        let signature = sign(&key(), &json);
+        assert!(
+            matches!(
+                verify(&key().public(), &json, &signature),
+                Err(Error::Manifest(_))
+            ),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn versions_compare_by_number() {
+    assert!(newer("2.1.305", "2.1.304"));
+    assert!(newer("0.10.0", "0.9.9"));
+    assert!(newer("v1.2", "1.1.9"));
+    assert!(newer("1.0.0", "1.0.0-beta.1"));
+    assert!(!newer("2.1.303", "2.1.304"));
+    assert!(!newer("1.0.0", "1.0.0"));
+    assert!(!newer("1.0.0-rc.1", "1.0.0"));
+}
+
+#[test]
+fn the_installation_decides_how_a_release_arrives() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("gacast.exe");
+    std::fs::write(&exe, b"").unwrap();
+    let appimage = dir.path().join("gacast.AppImage");
+    std::fs::write(&appimage, b"").unwrap();
+    assert_eq!(
+        target_for(&exe, true, None, None),
+        Target::Replace(dir.path().to_owned())
+    );
+    assert_eq!(
+        target_for(&exe, false, Some(appimage.clone()), None),
+        Target::AppImage(appimage)
+    );
+    assert_eq!(target_for(&exe, false, None, None), Target::Notify);
+    assert_eq!(
+        target_for(&exe, false, Some("relative.AppImage".into()), None),
+        Target::Notify
+    );
+    assert_eq!(
+        target_for(&exe, false, Some(dir.path().join("gone.AppImage")), None),
+        Target::Notify
+    );
+}
+
+#[test]
+fn cargo_installs_are_left_to_cargo() {
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let exe = bin.join("gacast");
+    std::fs::write(&exe, b"").unwrap();
+    assert!(!installed_by_cargo_in(&exe, home.path()), "no record");
+    std::fs::write(
+        home.path().join(".crates2.json"),
+        r#"{"installs":{"gacast 0.2.0 (path+file:///src)":{"bins":["gacast"]}}}"#,
+    )
+    .unwrap();
+    assert!(installed_by_cargo_in(&exe, home.path()));
+    assert_eq!(
+        target_for(&exe, true, None, Some(home.path())),
+        Target::Notify
+    );
+
+    let elsewhere = tempfile::tempdir().unwrap();
+    let copy = elsewhere.path().join("gacast");
+    std::fs::write(&copy, b"").unwrap();
+    assert!(!installed_by_cargo_in(&copy, home.path()), "outside bin");
+}
+
+#[test]
+fn sources_and_assets_follow_the_github_layout() {
+    assert_eq!(
+        sources("codefionn/gacast"),
+        [
+            "https://releases.codefionn.eu/gacast",
+            "https://github.com/codefionn/gacast/releases",
+        ]
+    );
+    assert_eq!(
+        release_page("codefionn/gacast", "0.2.0"),
+        "https://github.com/codefionn/gacast/releases/tag/v0.2.0"
+    );
+    assert_eq!(manifest_asset("linux-x86_64"), "manifest-linux-x86_64.json");
+    assert_eq!(
+        file_asset("windows-x86_64", "gacast.exe"),
+        "windows-x86_64-gacast.exe"
+    );
+    assert!(valid_repo("codefionn/gacast"));
+    for bad in ["", "a", "a/b/c", "../b", "a/..", "a/b c", "a/b?x"] {
+        assert!(!valid_repo(bad), "{bad}");
+    }
+}

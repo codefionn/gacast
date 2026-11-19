@@ -244,6 +244,12 @@ pub enum Scenario {
     NoticeIdentityDisplayName,
     /// The home page with the notice that Alice removed the user from a room, with her reason.
     NoticeRemovedFromRoom,
+    /// The home page with the notice that a newer gacast is out, which the app installs: Install.
+    NoticeUpdateAvailable,
+    /// The same notice where a package manager owns the copy: Open release page.
+    NoticeUpdateByHand,
+    /// The home page with the notice that the app installed a newer gacast: restart, Dismiss.
+    NoticeUpdateInstalled,
     /// The rail with two unread notices on the home entry, and the DM list open.
     RailBadge,
     /// The Add dialog: Create a space opens the New room dialog, and Join takes an address.
@@ -504,6 +510,11 @@ pub enum Scenario {
     SettingsAccountEmailFailed,
     /// Settings, General: the Language card with its three choices.
     SettingsGeneral,
+    /// Settings, General, scrolled to the Updates card: the version, a newer release that the
+    /// app installs with Install, Check now, automatic checks on and automatic installs off.
+    SettingsUpdates,
+    /// The Updates card of a build that does not look for releases: the version and one line.
+    SettingsUpdatesUnsupported,
     /// Settings, General, after Night was picked in the Appearance card: the whole window in
     /// the warm layout, and the card with the swatch of every layout.
     SettingsAppearance,
@@ -741,6 +752,9 @@ impl Scenario {
             Scenario::HomeNotifications => "home-notifications",
             Scenario::NoticeIdentityDisplayName => "notice-identity-display-name",
             Scenario::NoticeRemovedFromRoom => "notice-removed-from-room",
+            Scenario::NoticeUpdateAvailable => "notice-update-available",
+            Scenario::NoticeUpdateByHand => "notice-update-by-hand",
+            Scenario::NoticeUpdateInstalled => "notice-update-installed",
             Scenario::RailBadge => "rail-badge",
             Scenario::AddSpace => "add-space",
             Scenario::Explore => "explore",
@@ -855,6 +869,8 @@ impl Scenario {
             Scenario::SettingsAccountEmailSent => "settings-account-email-sent",
             Scenario::SettingsAccountEmailFailed => "settings-account-email-failed",
             Scenario::SettingsGeneral => "settings-general",
+            Scenario::SettingsUpdates => "settings-updates",
+            Scenario::SettingsUpdatesUnsupported => "settings-updates-unsupported",
             Scenario::SettingsAppearance => "settings-appearance",
             Scenario::LayoutEditor => "layout-editor",
             Scenario::LayoutEditorNarrow => "layout-editor-narrow",
@@ -1946,7 +1962,10 @@ pub fn build_with(
         match scenario {
             Scenario::SettingsSecurityStorage => reveal_storage_card(&mut built, true)?,
             Scenario::SettingsSecurityStorageNone => reveal_storage_card(&mut built, false)?,
-            Scenario::SettingsLicensesEnd | Scenario::LayoutEditorNarrow => {
+            Scenario::SettingsLicensesEnd
+            | Scenario::LayoutEditorNarrow
+            | Scenario::SettingsUpdates
+            | Scenario::SettingsUpdatesUnsupported => {
                 scroll_to_bottom(&mut built);
             }
             Scenario::NewRoomPublic | Scenario::NewRoomAdvanced => scroll_form_to_end(&mut built),
@@ -2928,6 +2947,11 @@ fn build_rest(scenario: Scenario) -> Result<Built, String> {
         Scenario::SettingsGeneral => {
             open_settings(fixtures::signed_in_with_spaces(), SettingsTab::General)
         }
+        Scenario::SettingsUpdates
+        | Scenario::SettingsUpdatesUnsupported
+        | Scenario::NoticeUpdateAvailable
+        | Scenario::NoticeUpdateByHand
+        | Scenario::NoticeUpdateInstalled => update_scenario(scenario),
         Scenario::SettingsAppearance => {
             let mut built = open_settings(fixtures::signed_in_with_spaces(), SettingsTab::General)?;
             let night = built
@@ -3954,6 +3978,177 @@ fn notice_removed_scenario() -> Result<Built, String> {
         &fixtures::homeserver_button_with(unread),
     )?;
     Ok(built)
+}
+
+/// The version a scenario's update check finds.
+const UPDATE_VERSION: &str = "9.1.0";
+
+/// The release page of [`UPDATE_VERSION`].
+const UPDATE_PAGE: &str = "https://github.com/codefionn/gacast/releases/tag/v9.1.0";
+
+/// The Updates card and the update notices. Each starts from what the app reports.
+#[inline(never)]
+fn update_scenario(scenario: Scenario) -> Result<Built, String> {
+    use gacast_core::UpdateReport;
+    let mut core = fixtures::signed_in_with_spaces();
+    let supported = scenario != Scenario::SettingsUpdatesUnsupported;
+    // Automatic installs are off where the release waits for a click.
+    core.apply(Event::Update(UpdateReport::Loaded {
+        supported,
+        check: true,
+        auto: scenario == Scenario::NoticeUpdateInstalled,
+    }));
+    if supported {
+        core.apply(Event::Update(UpdateReport::Available {
+            version: UPDATE_VERSION.to_owned(),
+            installs: scenario != Scenario::NoticeUpdateByHand,
+            page: UPDATE_PAGE.to_owned(),
+        }));
+    }
+    if scenario == Scenario::NoticeUpdateInstalled {
+        core.apply(Event::Update(UpdateReport::Installing {
+            version: UPDATE_VERSION.to_owned(),
+        }));
+        core.apply(Event::Update(UpdateReport::Installed {
+            version: UPDATE_VERSION.to_owned(),
+        }));
+    }
+    if matches!(
+        scenario,
+        Scenario::SettingsUpdates | Scenario::SettingsUpdatesUnsupported
+    ) {
+        let mut built = open_settings(core, SettingsTab::General)?;
+        scroll_to_bottom(&mut built);
+        return Ok(built);
+    }
+    let (ui, mut app, sink) = fresh(core);
+    let unread = ui.with_state(|s| s.unread_notices());
+    click(
+        &ui,
+        &mut app,
+        Role::Button,
+        &fixtures::homeserver_button_with(unread),
+    )?;
+    Ok(Built { ui, app, sink })
+}
+
+/// The Updates card as [`update_scenario`] built it, by the names of the window's language.
+fn check_update_card(scenario: Scenario, tree: &a11y::A11yTreeDump, ui: &Ui) -> Result<(), String> {
+    need_text(tree, &ui.t("settings.updates.title"))?;
+    let version = env!("CARGO_PKG_VERSION");
+    need_text(
+        tree,
+        &ui.f("settings.updates.version", &[("version", &version)]),
+    )?;
+    let check = ui.t("settings.updates.check_name");
+    if scenario == Scenario::SettingsUpdatesUnsupported {
+        need_text(tree, &ui.t("settings.updates.unsupported"))?;
+        for id in [
+            "settings.updates.check_name",
+            "settings.updates.auto_check",
+            "settings.updates.auto_install",
+        ] {
+            let name = ui.t(id);
+            if find_by_role_name(tree, "button", Some(name.as_str())).is_some()
+                || find_by_role_name(tree, "switch", Some(name.as_str())).is_some()
+            {
+                return Err(format!("a build without updates shows {id}"));
+            }
+        }
+        return Ok(());
+    }
+    need_text(
+        tree,
+        &ui.f(
+            "settings.updates.available",
+            &[("version", &UPDATE_VERSION)],
+        ),
+    )?;
+    assert_enabled(tree, "button", Some(check.as_str()))?;
+    need(tree, "button", &ui.t("settings.updates.install_name"))?;
+    if has_button(tree, &ui.t("settings.updates.page_name")) {
+        return Err("a release the app installs offers its page instead".to_owned());
+    }
+    for (id, on) in [
+        ("settings.updates.auto_check", true),
+        ("settings.updates.auto_install", false),
+    ] {
+        let name = ui.t(id);
+        let switch = find_by_role_name(tree, "switch", Some(name.as_str()))
+            .ok_or_else(|| format!("no {name:?} switch"))?;
+        if switch.state.iter().any(|s| s == "checked") != on {
+            return Err(format!(
+                "{name:?} does not show {}",
+                if on { "on" } else { "off" }
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The update notice of `scenario` on the home page, by the names of the window's language.
+fn check_update_notice(
+    scenario: Scenario,
+    tree: &a11y::A11yTreeDump,
+    ui: &Ui,
+) -> Result<(), String> {
+    let version: &dyn std::fmt::Display = &UPDATE_VERSION;
+    match scenario {
+        Scenario::NoticeUpdateAvailable => {
+            need(
+                tree,
+                "group",
+                &ui.f("notice.update.title", &[("version", version)]),
+            )?;
+            need_text(tree, &ui.t("notice.update.body"))?;
+            need(
+                tree,
+                "button",
+                &ui.f("home.install_update_named", &[("version", version)]),
+            )
+        }
+        Scenario::NoticeUpdateByHand => {
+            need(
+                tree,
+                "group",
+                &ui.f("notice.update.title", &[("version", version)]),
+            )?;
+            need_text(tree, &ui.t("notice.update.body_by_hand"))?;
+            need(
+                tree,
+                "button",
+                &ui.f("home.release_page_named", &[("version", version)]),
+            )
+        }
+        _ => {
+            need(
+                tree,
+                "group",
+                &ui.f("notice.update.installed", &[("version", version)]),
+            )?;
+            need_text(tree, &ui.t("notice.update.restart"))?;
+            let id = ui
+                .with_state(|s| {
+                    s.active_notices()
+                        .find(|n| matches!(n.kind, gacast_core::NoticeKind::UpdateInstalled { .. }))
+                        .map(|n| n.id)
+                })
+                .ok_or("no Installed notice")?;
+            need(
+                tree,
+                "button",
+                &ui.f(
+                    "home.dismiss_installed_named",
+                    &[("version", version), ("id", &id)],
+                ),
+            )?;
+            // Installing ended the Available notice.
+            if has_text(tree, &ui.f("notice.update.title", &[("version", version)])) {
+                return Err("the Available notice stays after the install".to_owned());
+            }
+            Ok(())
+        }
+    }
 }
 
 #[inline(never)]
@@ -6244,6 +6439,13 @@ fn check_in(scenario: Scenario, built: &Built) -> Result<(), String> {
             )
         }
         Scenario::SettingsGeneral => check_general(&tree, built),
+        Scenario::SettingsUpdates | Scenario::SettingsUpdatesUnsupported => {
+            check_tabs(&tree, built, SettingsTab::General)?;
+            check_update_card(scenario, &tree, ui)
+        }
+        Scenario::NoticeUpdateAvailable
+        | Scenario::NoticeUpdateByHand
+        | Scenario::NoticeUpdateInstalled => check_update_notice(scenario, &tree, ui),
         Scenario::SettingsAppearance => check_appearance(&tree, built),
         Scenario::LayoutEditor | Scenario::LayoutEditorNarrow => {
             check_layout_editor(scenario, &tree, built)
@@ -7392,6 +7594,33 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need_text(&tree, "Reason: spamming the hall")?;
             no_dialog(&tree)
         }
+        Scenario::NoticeUpdateAvailable => {
+            need_home_page(&tree)?;
+            need_text(&tree, "gacast 9.1.0 is available")?;
+            need(
+                &tree,
+                "button",
+                &names::home::install_update(UPDATE_VERSION),
+            )?;
+            check_update_notice(scenario, &tree, &built.ui)?;
+            no_dialog(&tree)
+        }
+        Scenario::NoticeUpdateByHand => {
+            need_home_page(&tree)?;
+            need(&tree, "button", &names::home::release_page(UPDATE_VERSION))?;
+            if has_button(&tree, &names::home::install_update(UPDATE_VERSION)) {
+                return Err("a copy that does not update itself offers Install".to_owned());
+            }
+            check_update_notice(scenario, &tree, &built.ui)?;
+            no_dialog(&tree)
+        }
+        Scenario::NoticeUpdateInstalled => {
+            need_home_page(&tree)?;
+            need_text(&tree, "gacast 9.1.0 is installed")?;
+            need_text(&tree, "Restart gacast to use it.")?;
+            check_update_notice(scenario, &tree, &built.ui)?;
+            no_dialog(&tree)
+        }
         Scenario::VerifyPanelStarting => {
             need(&tree, "group", names::trust::PANEL)?;
             need_text(&tree, "Preparing emoji to compare with Bob…")?;
@@ -8484,6 +8713,23 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "button", names::account::SEND_LINK)
         }
         Scenario::SettingsGeneral => check_general(&tree, built),
+        Scenario::SettingsUpdates | Scenario::SettingsUpdatesUnsupported => {
+            check_tabs(&tree, built, SettingsTab::General)?;
+            need_text(&tree, "Updates")?;
+            if scenario == Scenario::SettingsUpdates {
+                need_text(&tree, "gacast 9.1.0 is available.")?;
+                need(&tree, "button", names::settings::CHECK_UPDATES)?;
+                need(&tree, "button", names::settings::INSTALL_UPDATE)?;
+                need(&tree, "switch", names::settings::UPDATE_CHECK)?;
+                need(&tree, "switch", names::settings::UPDATE_AUTO)?;
+            } else {
+                need_text(&tree, "This build does not check for updates.")?;
+                if has_button(&tree, names::settings::CHECK_UPDATES) {
+                    return Err("a build without updates offers Check now".to_owned());
+                }
+            }
+            check_update_card(scenario, &tree, &built.ui)
+        }
         Scenario::SettingsAppearance => check_appearance(&tree, built),
         Scenario::LayoutEditor | Scenario::LayoutEditorNarrow => {
             check_layout_editor(scenario, &tree, built)

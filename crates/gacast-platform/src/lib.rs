@@ -1,5 +1,6 @@
 //! Per-OS code behind traits: secrets, the system browser, camera and screen capture, and the
-//! user verifier for the app lock, OS notifications, and helper programs that open no window.
+//! user verifier for the app lock, OS notifications, helper programs that open no window, and
+//! what the app's releases look like on this platform.
 //!
 //! The OS keyring is reached through [`KeyringSecretStore`]. When no keyring
 //! exists, the app asks for a passphrase and calls [`derive_key`].
@@ -14,6 +15,7 @@ mod locale;
 mod notify;
 mod picker;
 mod process;
+mod release;
 mod secret;
 mod verify;
 
@@ -60,6 +62,7 @@ pub use notify::{
 pub use picker::FakeFilePicker;
 pub use picker::{FilePicker, FilePickerError, NoFilePicker, PickRequest, SystemFilePicker};
 pub use process::background_command;
+pub use release::{RELEASE_PLATFORM, RELEASE_REPLACES_OWN_FILES};
 #[cfg(any(test, feature = "testing"))]
 pub use secret::MemorySecretStore;
 pub use secret::{

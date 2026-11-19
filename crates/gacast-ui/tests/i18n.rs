@@ -664,6 +664,20 @@ fn the_english_names_of_the_remaining_views_are_what_en_toml_says() {
         ("settings.nav.back", names::settings::BACK),
         ("settings.nav.forward", names::settings::FORWARD),
         ("settings.nav.close", names::settings::CLOSE),
+        (
+            "settings.updates.check_name",
+            names::settings::CHECK_UPDATES,
+        ),
+        (
+            "settings.updates.install_name",
+            names::settings::INSTALL_UPDATE,
+        ),
+        ("settings.updates.page_name", names::settings::RELEASE_PAGE),
+        ("settings.updates.auto_check", names::settings::UPDATE_CHECK),
+        (
+            "settings.updates.auto_install",
+            names::settings::UPDATE_AUTO,
+        ),
         ("ext.picker_title", names::extensions::PICKER_TITLE),
         ("ext.picker_done", names::extensions::PICKER_DONE),
         ("ext.confirm_title", names::extensions::CONFIRM_TITLE),
@@ -869,6 +883,21 @@ fn the_english_names_of_the_remaining_views_are_what_en_toml_says() {
         };
         assert_eq!(words, names::lock::idle_label(minutes), "{minutes}");
     }
+    assert_eq!(
+        ui.f("home.install_update_named", &[("version", &"0.2.0")]),
+        names::home::install_update("0.2.0")
+    );
+    assert_eq!(
+        ui.f("home.release_page_named", &[("version", &"0.2.0")]),
+        names::home::release_page("0.2.0")
+    );
+    assert_eq!(
+        ui.f(
+            "home.dismiss_installed_named",
+            &[("version", &"0.2.0"), ("id", &7)]
+        ),
+        names::home::dismiss_installed("0.2.0", 7)
+    );
     assert_eq!(
         ui.n("call.marker", 1, &[]),
         "In a call, 1 person",

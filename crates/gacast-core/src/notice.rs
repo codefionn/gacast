@@ -55,6 +55,11 @@ pub enum NoticeKind {
         reason: Option<String>,
         banned: bool,
     },
+    /// A newer release of gacast is out. Install where the app installs it itself (`installs`),
+    /// otherwise Open the release page. Per device: it shows for whichever account is active.
+    UpdateAvailable { version: String, installs: bool },
+    /// The app installed a release, which runs from the next start. Dismiss.
+    UpdateInstalled { version: String },
 }
 
 impl NoticeKind {
@@ -63,7 +68,9 @@ impl NoticeKind {
     pub fn actionable(&self) -> bool {
         !matches!(
             self,
-            Self::VerificationEnded { .. } | Self::RemovedFromRoom { .. }
+            Self::VerificationEnded { .. }
+                | Self::RemovedFromRoom { .. }
+                | Self::UpdateInstalled { .. }
         )
     }
 
@@ -75,6 +82,7 @@ impl NoticeKind {
             Self::VerificationRequest { .. }
                 | Self::VerificationEnded { .. }
                 | Self::RemovedFromRoom { .. }
+                | Self::UpdateInstalled { .. }
         )
     }
 
@@ -87,6 +95,11 @@ impl NoticeKind {
             (Self::IdentityChange { user: a, .. }, Self::IdentityChange { user: b, .. }) => a == b,
             (Self::SessionNotVerified, Self::SessionNotVerified)
             | (Self::SetUpRecovery, Self::SetUpRecovery) => true,
+            // Another version is news: it comes as a new unread notice.
+            (
+                Self::UpdateAvailable { version: a, .. },
+                Self::UpdateAvailable { version: b, .. },
+            ) => a == b,
             _ => false,
         }
     }
@@ -130,6 +143,7 @@ fn wanted(s: &AppState) -> Vec<NoticeKind> {
     if s.trust.recovery == crate::trust::Recovery::Disabled {
         out.push(NoticeKind::SetUpRecovery);
     }
+    out.extend(s.update.wanted());
     out
 }
 
