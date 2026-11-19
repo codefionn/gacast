@@ -16,6 +16,29 @@ fn source(dir: &Path) {
     fs::write(dir.join("lib/util.lua"), "return {}").unwrap();
 }
 
+/// Whether this process may make links. Windows allows them only with Developer Mode or the
+/// symlink privilege; without either, the link tests say so and pass. CI runners have the
+/// privilege, and there a refusal still fails the test.
+fn links_allowed(dir: &Path) -> bool {
+    let probe = dir.join("link-probe");
+    match symlink(dir, &probe) {
+        Ok(()) => {
+            let _ = fs::remove_dir(&probe).or_else(|_| fs::remove_file(&probe));
+            true
+        }
+        // ERROR_PRIVILEGE_NOT_HELD
+        Err(e)
+            if cfg!(windows)
+                && e.raw_os_error() == Some(1314)
+                && std::env::var_os("CI").is_none() =>
+        {
+            eprintln!("skipped: no symlink privilege (turn on Developer Mode to run this test)");
+            false
+        }
+        Err(e) => panic!("cannot make a link: {e}"),
+    }
+}
+
 fn leftovers(root: &Path) -> Vec<String> {
     fs::read_dir(root)
         .map(|d| {
@@ -59,6 +82,9 @@ fn install_copies_the_directory_and_scan_finds_it() {
 #[test]
 fn a_symlink_anywhere_refuses_the_extension() {
     let tmp = tempfile::tempdir().unwrap();
+    if !links_allowed(tmp.path()) {
+        return;
+    }
     let outside = tmp.path().join("secret.txt");
     fs::write(&outside, "secret").unwrap();
     let root = tmp.path().join("extensions");
@@ -213,6 +239,9 @@ fn remove_refuses_ids_that_leave_the_install_root() {
 #[test]
 fn the_source_reader_stays_inside_the_extension_directory() {
     let tmp = tempfile::tempdir().unwrap();
+    if !links_allowed(tmp.path()) {
+        return;
+    }
     let dir = tmp.path().join("ext");
     fs::create_dir_all(dir.join("sub")).unwrap();
     fs::write(dir.join("main.lua"), "return 1").unwrap();

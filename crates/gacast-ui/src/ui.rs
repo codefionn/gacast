@@ -4213,7 +4213,11 @@ impl Ui {
                 let key = self.echo_key();
                 if let Some(reference) = inner.regions.echo_setup.update(&key) {
                     let view = views::echo_setup(self, &key);
-                    out.push(SubtreeReplacement::new(reference, view, "gacast echo setup"));
+                    out.push(SubtreeReplacement::new(
+                        reference,
+                        view,
+                        "gacast echo setup",
+                    ));
                 }
             }
             SettingsTab::Audio => {

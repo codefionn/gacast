@@ -20,16 +20,28 @@ fn inventory() -> PathBuf {
 }
 
 /// `cargo metadata` for the workspace: the dependency graph every gacast binary is built
-/// from. Locked and offline, so the test never changes what it checks.
+/// from. Locked, so the test never changes what it checks. It runs offline first. The graph
+/// spans every OS, and a build only downloads the crates of its own, so on a fresh checkout
+/// (a Windows one lacks the Linux-only crates) it runs again with the network, still locked.
 fn metadata() -> serde_json::Value {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
-    let run = Command::new(cargo)
-        .args(["metadata", "--format-version", "1", "--offline", "--locked"])
-        .arg("--manifest-path")
-        .arg(manifest)
-        .output()
-        .expect("cargo metadata runs");
+    let run_with = |offline: bool| {
+        let mut command = Command::new(&cargo);
+        command.args(["metadata", "--format-version", "1", "--locked"]);
+        if offline {
+            command.arg("--offline");
+        }
+        command
+            .arg("--manifest-path")
+            .arg(&manifest)
+            .output()
+            .expect("cargo metadata runs")
+    };
+    let mut run = run_with(true);
+    if !run.status.success() && String::from_utf8_lossy(&run.stderr).contains("--offline") {
+        run = run_with(false);
+    }
     assert!(
         run.status.success(),
         "cargo metadata failed: {}",

@@ -302,7 +302,7 @@ fn field(ui: &Ui, t: &Theme, field: LocationField, name: String) -> AnyView {
         Some(line) => column.child(line),
         None => column,
     };
-    let whole = boxed(column.child(super::create::collapsing(
+    boxed(column.child(super::create::collapsing(
         error_dynamic(t, move || {
             let said = local.get();
             match said.as_ref() {
@@ -311,8 +311,7 @@ fn field(ui: &Ui, t: &Theme, field: LocationField, name: String) -> AnyView {
             }
         }),
         move || !refused(),
-    )));
-    whole
+    )))
 }
 
 /// The latitude and longitude in pasted text that is not a `geo:` URI: "52.5163, 13.3777",
@@ -333,10 +332,10 @@ fn pasted_pair(text: &str) -> Option<(String, String)> {
     };
     let pair = |a: &str, b: &str| Some((number(a)?, number(b)?));
     // A plain pair, split by a comma or by space.
-    if let Some((a, b)) = text.split_once(',').or_else(|| text.split_once(' ')) {
-        if let Some(found) = pair(a, b) {
-            return Some(found);
-        }
+    if let Some((a, b)) = text.split_once(',').or_else(|| text.split_once(' '))
+        && let Some(found) = pair(a, b)
+    {
+        return Some(found);
     }
     // OpenStreetMap: mlat and mlon, or the map fragment of zoom, latitude and longitude.
     let value = |key: &str| {
@@ -344,27 +343,27 @@ fn pasted_pair(text: &str) -> Option<(String, String)> {
             .find_map(|part| part.strip_prefix(key))
             .map(|v| v.split(['&', '#']).next().unwrap_or(v).to_owned())
     };
-    if let (Some(lat), Some(lon)) = (value(OSM_LAT), value(OSM_LON)) {
-        if let Some(found) = pair(&lat, &lon) {
-            return Some(found);
-        }
+    if let (Some(lat), Some(lon)) = (value(OSM_LAT), value(OSM_LON))
+        && let Some(found) = pair(&lat, &lon)
+    {
+        return Some(found);
     }
     if let Some(map) = value(OSM_MAP) {
         let mut parts = map.split('/').skip(1);
-        if let (Some(a), Some(b)) = (parts.next(), parts.next()) {
-            if let Some(found) = pair(a, b) {
-                return Some(found);
-            }
+        if let (Some(a), Some(b)) = (parts.next(), parts.next())
+            && let Some(found) = pair(a, b)
+        {
+            return Some(found);
         }
     }
     // Google Maps: the centre after "@", or the query.
     let after_at = text.split_once('@').map(|(_, rest)| rest.to_owned());
     for candidate in [after_at, value(MAP_QUERY)].into_iter().flatten() {
         let mut parts = candidate.split(',');
-        if let (Some(a), Some(b)) = (parts.next(), parts.next()) {
-            if let Some(found) = pair(a, b) {
-                return Some(found);
-            }
+        if let (Some(a), Some(b)) = (parts.next(), parts.next())
+            && let Some(found) = pair(a, b)
+        {
+            return Some(found);
         }
     }
     None

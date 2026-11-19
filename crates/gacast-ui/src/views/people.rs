@@ -250,7 +250,7 @@ pub(super) fn head_with_back(
                 t,
                 back_name.clone(),
                 MdIcon::outlined("arrow_back", outlined::ICON_ARROW_BACK),
-                move || back(),
+                back,
             )
         }))
         .child(

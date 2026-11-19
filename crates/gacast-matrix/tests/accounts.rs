@@ -159,6 +159,17 @@ fn sdk_dirs(dir: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
+/// The SDK stores in `dir` that are not on the removal list. Where open files cannot be
+/// removed (Windows), a store the SDK still holds stays until the next start, which removes
+/// what the list names.
+fn unlisted_sdk_dirs(dir: &std::path::Path) -> Vec<String> {
+    let listed = std::fs::read_to_string(dir.join("remove-at-start.txt")).unwrap_or_default();
+    sdk_dirs(dir)
+        .into_iter()
+        .filter(|n| !listed.lines().any(|l| l == n))
+        .collect()
+}
+
 async fn logging_in_again_removes_the_previous_sdk_store(server: ServerKind) {
     let tb = testbed(server).await;
     tb.homeserver(server)
@@ -182,10 +193,12 @@ async fn logging_in_again_removes_the_previous_sdk_store(server: ServerKind) {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     }
     let start = std::time::Instant::now();
-    while sdk_dirs(dir.path()).len() > 1 && start.elapsed() < std::time::Duration::from_secs(20) {
+    while unlisted_sdk_dirs(dir.path()).len() > 1
+        && start.elapsed() < std::time::Duration::from_secs(20)
+    {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    let dirs = sdk_dirs(dir.path());
+    let dirs = unlisted_sdk_dirs(dir.path());
     assert_eq!(dirs.len(), 1, "only the new store stays: {dirs:?}");
     let blob = app.sink.lock().blobs[1].1.clone();
     assert!(

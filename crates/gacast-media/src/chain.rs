@@ -261,11 +261,7 @@ impl MicControls {
 
     /// The echo tuning set last.
     pub fn echo_tuning(&self) -> EchoTuning {
-        *self
-            .shared
-            .tuning
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        *self.shared.tuning.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Hands a denoiser to the chain. The chain takes it before its next frame.
@@ -548,10 +544,7 @@ impl MicChain {
             .name("gacast-mic-chain".into())
             .spawn(move || {
                 let _exit = Exit(h.clone());
-                controls
-                    .shared
-                    .tuning_fresh
-                    .store(false, Ordering::Release);
+                controls.shared.tuning_fresh.store(false, Ordering::Release);
                 let echo = EchoCanceller::with_tuning(&controls.echo_tuning());
                 let mut core = Core {
                     controls,

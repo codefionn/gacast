@@ -269,7 +269,10 @@ impl AudioSink for RoomSpeakers {
             let at = room.played_left.len() - 1;
             let y = room.echo(&room.played_left, room.left, at)
                 + room.echo(&room.played_right, room.right, at);
-            room.seed = room.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            room.seed = room
+                .seed
+                .wrapping_mul(1_664_525)
+                .wrapping_add(1_013_904_223);
             let n = ((room.seed >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0) * room.noise;
             let v = (y * 32768.0 + n).round().clamp(-32768.0, 32767.0) as i16;
             room.heard.push_back(v);

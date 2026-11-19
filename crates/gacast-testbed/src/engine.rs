@@ -18,6 +18,8 @@ pub const LABEL_PID: &str = "gacast.testbed.pid";
 pub const LABEL_HOST: &str = "gacast.testbed.host";
 
 const DOCKER_SOCK: &str = "/var/run/docker.sock";
+/// Docker Desktop's named pipe on Windows, which has no `/var/run/docker.sock`.
+const DOCKER_PIPE: &str = "npipe:////./pipe/docker_engine";
 
 /// Request timeout for the engine. Image pulls are one long request.
 const ENGINE_TIMEOUT: Duration = Duration::from_secs(900);
@@ -30,16 +32,21 @@ pub struct Engine {
 
 /// Candidate endpoints in discovery order, as `(source, host)`.
 ///
-/// `DOCKER_HOST` if set, else `/var/run/docker.sock` if it exists, else the
-/// rootless Podman socket under `$XDG_RUNTIME_DIR`.
+/// `DOCKER_HOST` if set, else Docker Desktop's named pipe on Windows, else
+/// `/var/run/docker.sock` if it exists, else the rootless Podman socket under
+/// `$XDG_RUNTIME_DIR`.
 pub fn candidates(
     docker_host: Option<&str>,
+    docker_pipe: bool,
     docker_sock_exists: bool,
     xdg_runtime_dir: Option<&str>,
 ) -> Vec<(String, String)> {
     let mut out = Vec::new();
     if let Some(h) = docker_host.filter(|h| !h.is_empty()) {
         out.push(("DOCKER_HOST".to_string(), h.to_string()));
+    }
+    if docker_pipe {
+        out.push((DOCKER_PIPE.to_string(), DOCKER_PIPE.to_string()));
     }
     if docker_sock_exists {
         out.push((DOCKER_SOCK.to_string(), format!("unix://{DOCKER_SOCK}")));
@@ -68,6 +75,7 @@ impl Engine {
         let xdg = std::env::var("XDG_RUNTIME_DIR").ok();
         let cands = candidates(
             docker_host.as_deref(),
+            cfg!(windows),
             Path::new(DOCKER_SOCK).exists(),
             xdg.as_deref(),
         );
@@ -88,7 +96,7 @@ impl Engine {
             format!(" ({})", notes.join("; "))
         };
         Err(Error::NoEngine(format!(
-            "no container engine found. Tried DOCKER_HOST, {DOCKER_SOCK} and \
+            "no container engine found. Tried DOCKER_HOST, {DOCKER_PIPE} (Windows), {DOCKER_SOCK} and \
              $XDG_RUNTIME_DIR/podman/podman.sock{detail}"
         )))
     }
@@ -293,19 +301,20 @@ mod tests {
 
     #[test]
     fn candidate_order() {
-        let c = candidates(Some("tcp://h:1"), true, Some("/run/user/1000"));
+        let c = candidates(Some("tcp://h:1"), true, true, Some("/run/user/1000"));
         let hosts: Vec<_> = c.iter().map(|c| c.1.as_str()).collect();
         assert_eq!(
             hosts,
             [
                 "tcp://h:1",
+                "npipe:////./pipe/docker_engine",
                 "unix:///var/run/docker.sock",
                 "unix:///run/user/1000/podman/podman.sock"
             ]
         );
-        let c = candidates(None, false, Some("/run/user/1000"));
+        let c = candidates(None, false, false, Some("/run/user/1000"));
         assert_eq!(c.len(), 1);
-        assert!(candidates(None, false, None).is_empty());
+        assert!(candidates(None, false, false, None).is_empty());
     }
 
     #[test]

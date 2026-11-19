@@ -680,10 +680,8 @@ fn field_row(ui: &Ui, t: &Theme, draft: String, send: AnyViewRef) -> AnyView {
                 // panel is open, so it shows what closes the picker. In the narrowest pane it
                 // waits in the "+" menu.
                 .child(
-                    if {
-                        let (tight, editing, narrow) = ui.composer_tools_key();
-                        tight && narrow && !editing
-                    } {
+                    // (tight, editing, narrow): tight and narrow, and not editing.
+                    if matches!(ui.composer_tools_key(), (true, false, true)) {
                         crate::views::common::nothing()
                     } else {
                         lifted(crate::views::common::icon_button_clear_on(

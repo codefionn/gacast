@@ -341,15 +341,59 @@ fn instance() -> wgpu::Instance {
 /// The same GPU shows up once per graphics API, so OpenGL adapters are kept only when no
 /// Vulkan, Metal or DX12 adapter can run the kernels. Through OpenGL wgpu guesses the
 /// device kind from the vendor string, and the name carries the kernel version, so a
-/// saved choice of a GL entry would break on every kernel update.
+/// saved choice of a GL entry would break on every kernel update. Where two native APIs
+/// see the same GPU (Vulkan and DX12 on Windows), only the first one listed keeps it: the
+/// list names GPUs, and a name stands for one choice.
 pub(crate) fn adapters() -> Vec<wgpu::Adapter> {
     let mut all = pollster::block_on(instance().enumerate_adapters(wgpu::Backends::all()));
     all.retain(|a| check_adapter(&a.limits(), a.get_downlevel_capabilities().flags).is_ok());
     let backends: Vec<wgpu::Backend> = all.iter().map(|a| a.get_info().backend).collect();
     let keep = keep_native(&backends);
+    let all: Vec<wgpu::Adapter> = all
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(a, k)| k.then_some(a))
+        .collect();
+    let seen: Vec<AdapterSeen> = all
+        .iter()
+        .map(|a| {
+            let info = a.get_info();
+            AdapterSeen {
+                backend: info.backend,
+                vendor: info.vendor,
+                device: info.device,
+                name: info.name,
+            }
+        })
+        .collect();
+    let keep = keep_first_api(&seen);
     all.into_iter()
         .zip(keep)
         .filter_map(|(a, k)| k.then_some(a))
+        .collect()
+}
+
+/// One adapter as [`keep_first_api`] compares them.
+struct AdapterSeen {
+    backend: wgpu::Backend,
+    vendor: u32,
+    device: u32,
+    name: String,
+}
+
+/// Which adapters to keep: an adapter goes when one listed before it, through another API,
+/// is the same GPU (same vendor, device and name). Two equal cards through one API both stay.
+fn keep_first_api(seen: &[AdapterSeen]) -> Vec<bool> {
+    seen.iter()
+        .enumerate()
+        .map(|(i, a)| {
+            !seen[..i].iter().any(|b| {
+                b.backend != a.backend
+                    && b.vendor == a.vendor
+                    && b.device == a.device
+                    && b.name == a.name
+            })
+        })
         .collect()
 }
 
@@ -796,6 +840,33 @@ mod tests {
         // Only GL: it is all there is, so it stays.
         assert_eq!(keep_native(&[Gl, Gl]), [true, true]);
         assert!(keep_native(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_gpu_seen_through_vulkan_and_dx12_is_listed_once() {
+        use wgpu::Backend::{Dx12, Vulkan};
+        let seen = |backend, device, name: &str| AdapterSeen {
+            backend,
+            vendor: 0x1002,
+            device,
+            name: name.to_owned(),
+        };
+        // This machine on Windows: the 780M through Vulkan and again through DX12.
+        let list = [
+            seen(Vulkan, 0x15bf, "AMD Radeon 780M Graphics"),
+            seen(Dx12, 0x15bf, "AMD Radeon 780M Graphics"),
+        ];
+        assert_eq!(keep_first_api(&list), [true, false]);
+        // Two equal cards through one API are two GPUs.
+        let twins = [
+            seen(Vulkan, 0x744c, "Radeon RX 7900 XTX"),
+            seen(Vulkan, 0x744c, "Radeon RX 7900 XTX"),
+            seen(Dx12, 0x744c, "Radeon RX 7900 XTX"),
+        ];
+        assert_eq!(keep_first_api(&twins), [true, true, false]);
+        // Another GPU through another API stays.
+        let two = [seen(Vulkan, 1, "a"), seen(Dx12, 2, "b")];
+        assert_eq!(keep_first_api(&two), [true, true]);
     }
 
     #[test]

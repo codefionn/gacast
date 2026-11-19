@@ -87,6 +87,17 @@ pub fn free_port() -> Result<u16> {
         .port())
 }
 
+/// A free UDP port on 127.0.0.1, for a port published as UDP. A free TCP port is not
+/// enough: Windows reserves ranges per protocol (Hyper-V and WSL take UDP ranges of their
+/// own), and a UDP bind in one of them is refused. The same race as [`free_port`] applies.
+pub fn free_udp_port() -> Result<u16> {
+    let s = std::net::UdpSocket::bind("127.0.0.1:0")
+        .map_err(|e| Error::Other(format!("finding a free UDP port: {e}")))?;
+    Ok(s.local_addr()
+        .map_err(|e| Error::Other(format!("finding a free UDP port: {e}")))?
+        .port())
+}
+
 fn dex_yaml(public: &str, redirect_uri: &str, client_secret: &str) -> String {
     format!(
         r#"issuer: "{public}"
@@ -309,7 +320,7 @@ pub async fn start_rtc(
     let ports = crate::rtc::Ports {
         signal: free_port()?,
         tcp: free_port()?,
-        udp: free_port()?,
+        udp: free_udp_port()?,
         jwt: free_port()?,
     };
     let jwt_url = loopback(ports.jwt)?;

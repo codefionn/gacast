@@ -735,7 +735,9 @@ struct Report(Option<std::fs::File>);
 
 impl Report {
     fn new(dir: &Path) -> Result<Self, Error> {
-        Ok(Self(Some(std::fs::File::create(dir.join("echo-report.txt"))?)))
+        Ok(Self(Some(std::fs::File::create(
+            dir.join("echo-report.txt"),
+        )?)))
     }
 
     fn stdout() -> Self {
