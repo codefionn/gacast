@@ -3,15 +3,17 @@ use matrix_sdk::authentication::{
     oauth::{ClientId, OAuthSession, UserSession},
 };
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::error::Result;
 
 /// An opaque, serialized session. The app stores it somewhere protected (the
 /// secret store or the sealed account database) and hands it back to
 /// [`crate::MatrixHandle::restore`]. It holds the access token, so treat it as
-/// a secret.
+/// a secret: the blob is zeroized when dropped, so a freed blob leaves no
+/// token bytes behind in the heap.
 #[derive(Clone, PartialEq, Eq)]
-pub struct SessionBlob(String);
+pub struct SessionBlob(Zeroizing<String>);
 
 impl std::fmt::Debug for SessionBlob {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -21,15 +23,17 @@ impl std::fmt::Debug for SessionBlob {
 
 impl SessionBlob {
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
 
     pub fn from_string(s: String) -> Self {
-        Self(s)
+        Self(Zeroizing::new(s))
     }
 
-    pub fn into_string(self) -> String {
-        self.0
+    pub fn into_string(mut self) -> String {
+        // Zeroizing has no into_inner; take the String out and let the empty
+        // husk zeroize itself on drop.
+        std::mem::take(&mut self.0)
     }
 
     pub fn as_bytes(&self) -> &[u8] {
@@ -117,7 +121,7 @@ fn default_native() -> bool {
 
 impl StoredSession {
     pub fn to_blob(&self) -> Result<SessionBlob> {
-        Ok(SessionBlob(serde_json::to_string(self)?))
+        Ok(SessionBlob(Zeroizing::new(serde_json::to_string(self)?)))
     }
 
     pub fn from_blob(blob: &SessionBlob) -> Result<Self> {
@@ -130,9 +134,23 @@ mod tests {
     use super::*;
 
     fn blob(extra: &str) -> SessionBlob {
-        SessionBlob(format!(
+        SessionBlob(Zeroizing::new(format!(
             r#"{{"homeserver":"http://h/","store":"s","session":{{"user_id":"@a:h","device_id":"D","access_token":"t"}}{extra}}}"#
-        ))
+        )))
+    }
+
+    #[test]
+    fn blob_roundtrips_and_never_prints_the_token() {
+        let b = blob("");
+        assert!(b.as_str().contains("\"access_token\":\"t\""));
+        assert_eq!(b.as_bytes(), b.as_str().as_bytes());
+        assert!(!format!("{b:?}").contains('t'));
+        assert_eq!(format!("{b:?}"), "SessionBlob(..)");
+        let s = b.clone().into_string();
+        assert!(s.contains("\"access_token\":\"t\""));
+        assert_eq!(b, blob(""));
+        assert_eq!(b.homeserver().as_deref(), Some("http://h/"));
+        assert_eq!(b.store_name().as_deref(), Some("s"));
     }
 
     #[test]

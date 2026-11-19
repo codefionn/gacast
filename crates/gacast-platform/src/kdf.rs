@@ -2,7 +2,8 @@ use std::fmt;
 use std::str::FromStr;
 
 use argon2::{Algorithm, Argon2, Params, Version};
-use zeroize::Zeroizing;
+
+use crate::harden::SealedBox;
 
 /// Argon2id cost parameters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,18 +73,19 @@ impl FromStr for KdfParams {
     }
 }
 
-/// Derives a 32 byte key from a passphrase with Argon2id (version 0x13).
+/// Derives a 32 byte key from a passphrase with Argon2id (version 0x13). The key lives in
+/// sealed memory: guard pages, locked into RAM, zeroized on drop.
 ///
 /// # Panics
 /// If `params` are out of range for Argon2. Params from `FromStr` and
 /// `Default` are always valid.
-pub fn derive_key(passphrase: &str, salt: &[u8; 16], params: &KdfParams) -> Zeroizing<[u8; 32]> {
+pub fn derive_key(passphrase: &str, salt: &[u8; 16], params: &KdfParams) -> SealedBox<[u8; 32]> {
     let p = Params::new(params.m_kib, params.t, params.p, Some(32))
         .expect("KdfParams out of range for Argon2");
     let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, p);
-    let mut out = Zeroizing::new([0u8; 32]);
+    let mut out = SealedBox::new([0u8; 32]);
     argon
-        .hash_password_into(passphrase.as_bytes(), salt, out.as_mut())
+        .hash_password_into(passphrase.as_bytes(), salt, &mut *out)
         .expect("Argon2 with a 16 byte salt and 32 byte output cannot fail");
     out
 }
@@ -95,10 +97,10 @@ pub fn new_salt() -> [u8; 16] {
     s
 }
 
-/// A fresh random 32 byte account key from the OS CSPRNG.
-pub fn new_account_key() -> Zeroizing<[u8; 32]> {
-    let mut k = Zeroizing::new([0u8; 32]);
-    getrandom::fill(k.as_mut()).expect("OS random source unavailable");
+/// A fresh random 32 byte account key from the OS CSPRNG, in sealed memory.
+pub fn new_account_key() -> SealedBox<[u8; 32]> {
+    let mut k = SealedBox::new([0u8; 32]);
+    getrandom::fill(&mut *k).expect("OS random source unavailable");
     k
 }
 

@@ -8,16 +8,14 @@
 
 use std::sync::Arc;
 
+use super::{Engine, KeyBytes, Res, UNLOCK_TRIES, blocking, lock, open_db, open_failed};
+use crate::bridge::Item;
 use gacast_core::{Event, Message};
-use gacast_platform::{KdfParams, PromptReason, PromptReply, derive_key, new_salt};
+use gacast_platform::{KdfParams, PromptReason, PromptReply, SealedString, derive_key, new_salt};
 use gacast_store::{
     AccountRecord, Key, Protection as StoredProtection, StorageMode, StorageSettings, StoreError,
     check_matches, seal_check, unwrap_key, wrap_key,
 };
-use zeroize::Zeroizing;
-
-use super::{Engine, KeyBytes, Res, UNLOCK_TRIES, blocking, lock, open_db, open_failed};
-use crate::bridge::Item;
 
 /// The storage settings cannot be used. `why` is a message of its own or the raw text of an
 /// error from a library.
@@ -25,8 +23,8 @@ fn unreadable(why: impl Into<gacast_core::Arg>) -> Message {
     Message::new("storage.unreadable").with("error", why)
 }
 
-fn empty() -> Zeroizing<String> {
-    Zeroizing::new(String::new())
+fn empty() -> SealedString {
+    SealedString::from("")
 }
 
 /// A key that opened, with the user it belongs to.
@@ -49,7 +47,7 @@ impl Engine {
     async fn derive_storage(
         &self,
         settings: &StorageSettings,
-        pass: Zeroizing<String>,
+        pass: SealedString,
     ) -> Res<Option<KeyBytes>> {
         let salt: [u8; 16] = settings
             .salt
@@ -71,7 +69,7 @@ impl Engine {
     /// A new storage key from `pass` under a fresh salt, and the settings that describe it.
     async fn new_storage(
         &self,
-        pass: Zeroizing<String>,
+        pass: SealedString,
         mode: StorageMode,
     ) -> Res<(KeyBytes, StorageSettings)> {
         blocking(move || {
@@ -246,11 +244,7 @@ impl Engine {
 
     /// The legacy accounts whose own salt and parameters turn `pass` into the key that opens
     /// them.
-    async fn open_legacy_with(
-        &self,
-        pass: &Zeroizing<String>,
-        legacy: &[AccountRecord],
-    ) -> Res<Opened> {
+    async fn open_legacy_with(&self, pass: &SealedString, legacy: &[AccountRecord]) -> Res<Opened> {
         let mut opened = Opened::new();
         for rec in legacy {
             if !super::safe_relative(&rec.db_dir) {
@@ -344,7 +338,7 @@ impl Engine {
 
     /// Wraps one legacy account's key. Without a storage key yet, its passphrase becomes the
     /// storage passphrase.
-    async fn migrate_with(&self, pass: Zeroizing<String>, user: &str, key: &KeyBytes) -> Res<()> {
+    async fn migrate_with(&self, pass: SealedString, user: &str, key: &KeyBytes) -> Res<()> {
         let opened = vec![(user.to_owned(), key.clone())];
         match self.storage_key() {
             Some(storage) => self.store_legacy(&storage, None, opened).await,
@@ -360,15 +354,15 @@ impl Engine {
     // --- settings ---
 
     /// Sets the storage passphrase where the user skipped it.
-    pub(crate) async fn set_storage_passphrase(self: &Arc<Self>, new: Zeroizing<String>) {
+    pub(crate) async fn set_storage_passphrase(self: &Arc<Self>, new: SealedString) {
         self.rekey(None, new, StorageMode::Passphrase).await;
     }
 
     /// Changes the storage passphrase, after checking the current one.
     pub(crate) async fn change_storage_passphrase(
         self: &Arc<Self>,
-        current: Zeroizing<String>,
-        new: Zeroizing<String>,
+        current: SealedString,
+        new: SealedString,
     ) {
         self.rekey(Some(current), new, StorageMode::Passphrase)
             .await;
@@ -376,7 +370,7 @@ impl Engine {
 
     /// Removes the storage passphrase, after checking the current one: the keys go under the
     /// empty passphrase.
-    pub(crate) async fn remove_storage_passphrase(self: &Arc<Self>, current: Zeroizing<String>) {
+    pub(crate) async fn remove_storage_passphrase(self: &Arc<Self>, current: SealedString) {
         self.rekey(Some(current), empty(), StorageMode::None).await;
     }
 
@@ -387,12 +381,7 @@ impl Engine {
     /// Moves every account key from the current storage key to one made from `new`, under a new
     /// salt, in one bootstrap transaction. `current` is checked against the stored check value.
     /// Without it (Set), the old key is the empty passphrase's.
-    async fn rekey(
-        &self,
-        current: Option<Zeroizing<String>>,
-        new: Zeroizing<String>,
-        mode: StorageMode,
-    ) {
+    async fn rekey(&self, current: Option<SealedString>, new: SealedString, mode: StorageMode) {
         let result = {
             let _storage = self.storage_change.lock().await;
             self.rekey_inner(current, new, mode).await
@@ -407,8 +396,8 @@ impl Engine {
 
     async fn rekey_inner(
         &self,
-        current: Option<Zeroizing<String>>,
-        new: Zeroizing<String>,
+        current: Option<SealedString>,
+        new: SealedString,
         mode: StorageMode,
     ) -> Res<()> {
         if self.secret_store().await.is_some() {
@@ -458,7 +447,7 @@ impl Engine {
 /// What opening the storage key came to.
 enum Unlocked {
     /// The key, and the passphrase that made it (none after Skip).
-    Key(KeyBytes, Option<Zeroizing<String>>),
+    Key(KeyBytes, Option<SealedString>),
     /// The user chose to forget the old passphrase.
     StartOver,
 }

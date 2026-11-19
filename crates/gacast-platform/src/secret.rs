@@ -1,6 +1,10 @@
 use std::fmt;
 
+use zeroize::Zeroize;
+#[cfg(any(test, feature = "testing"))]
 use zeroize::Zeroizing;
+
+use crate::harden::{SealedBytes, SealedString};
 
 /// Service name used for every keyring entry.
 pub const SERVICE_NAME: &str = "gacast";
@@ -33,8 +37,9 @@ pub type Result<T> = std::result::Result<T, SecretError>;
 
 /// A place to keep small named secrets.
 pub trait SecretStore: Send + Sync {
-    /// Returns the secret, or `None` if no secret has this name.
-    fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>>;
+    /// Returns the secret in sealed memory (guard pages, locked, excluded from core dumps on
+    /// Linux, zeroized on drop), or `None` if no secret has this name.
+    fn get(&self, name: &str) -> Result<Option<SealedBytes>>;
     /// Stores the secret, replacing any existing one.
     fn put(&self, name: &str, secret: &[u8]) -> Result<()>;
     /// Removes the secret. Deleting a missing secret is not an error.
@@ -86,9 +91,14 @@ impl KeyringSecretStore {
 }
 
 impl SecretStore for KeyringSecretStore {
-    fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
+    fn get(&self, name: &str) -> Result<Option<SealedBytes>> {
         match Self::entry(name)?.get_secret() {
-            Ok(v) => Ok(Some(Zeroizing::new(v))),
+            Ok(mut v) => {
+                // Copy into sealed memory, then wipe the keyring's plain copy.
+                let sealed = SealedBytes::from_slice(&v);
+                v.zeroize();
+                Ok(Some(sealed))
+            }
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => Err(e.into()),
         }
@@ -139,8 +149,8 @@ pub enum PromptReason {
 
 /// What the user answered.
 pub enum PromptReply {
-    /// The passphrase typed.
-    Passphrase(Zeroizing<String>),
+    /// The passphrase typed, in sealed memory.
+    Passphrase(SealedString),
     /// Use no passphrase: the storage key comes from the empty one and the app never asks.
     /// Only a [`PromptReason::Create`] prompt may answer this.
     Skip,
@@ -190,8 +200,11 @@ impl MemorySecretStore {
 
 #[cfg(any(test, feature = "testing"))]
 impl SecretStore for MemorySecretStore {
-    fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
-        Ok(self.lock().get(name).map(|v| Zeroizing::new(v.to_vec())))
+    fn get(&self, name: &str) -> Result<Option<SealedBytes>> {
+        Ok(self
+            .lock()
+            .get(name)
+            .map(|v| SealedBytes::from_slice(v.as_slice())))
     }
 
     fn put(&self, name: &str, secret: &[u8]) -> Result<()> {

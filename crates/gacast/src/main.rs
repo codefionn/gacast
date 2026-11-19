@@ -54,6 +54,14 @@ fn main() -> ExitCode {
             EnvFilter::try_from_default_env().unwrap_or_else(|_| DEFAULT_LOG_FILTER.into()),
         )
         .init();
+    // Release builds only: block ptrace//proc/mem, core dumps and swap before any secret is
+    // read into memory. In debug builds this is a no-op so debuggers and tests keep working.
+    let hardening = gacast_platform::harden_process();
+    if hardening.active && !hardening.fully_applied() {
+        tracing::warn!("memory hardening incomplete: {hardening}");
+    } else {
+        tracing::info!("memory hardening: {hardening}");
+    }
     let data_dir = match cli.resolve_data_dir() {
         Ok(dir) => dir,
         Err(message) => {

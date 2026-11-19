@@ -67,7 +67,7 @@ use gacast_app::{
 use gacast_core::{AuthState, space_initials};
 use gacast_platform::{
     Browser, BrowserError, MemorySecretStore, PassphrasePrompt, PromptReason, PromptReply,
-    SyntheticCamera, SyntheticScreen,
+    SealedString, SyntheticCamera, SyntheticScreen,
 };
 use gacast_testbed::{
     FormBrowser, ServerKind, Stack, Testbed,
@@ -79,7 +79,6 @@ use schnellui::{
     raw_keyboard::{Key, KeyCode, KeyLocation, NamedKey, PhysicalKey},
     testing::Simulator,
 };
-use zeroize::Zeroizing;
 
 const TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -112,7 +111,7 @@ impl FixedPrompt {
 impl PassphrasePrompt for FixedPrompt {
     fn passphrase(&self, _reason: PromptReason) -> PromptReply {
         match self.0.clone() {
-            Some(pass) => PromptReply::Passphrase(Zeroizing::new(pass)),
+            Some(pass) => PromptReply::Passphrase(SealedString::from(pass)),
             None => PromptReply::Cancel,
         }
     }
