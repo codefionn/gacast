@@ -6,7 +6,7 @@ fn memory_round_trip() {
     let s = MemorySecretStore::new();
     assert!(s.get("a").unwrap().is_none());
     s.put("a", b"secret").unwrap();
-    let v: zeroize::Zeroizing<Vec<u8>> = s.get("a").unwrap().unwrap();
+    let v: SealedBytes = s.get("a").unwrap().unwrap();
     assert_eq!(v.as_slice(), b"secret");
     s.put("a", b"other").unwrap();
     assert_eq!(s.get("a").unwrap().unwrap().as_slice(), b"other");

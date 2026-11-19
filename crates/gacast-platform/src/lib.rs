@@ -8,6 +8,7 @@ mod audio;
 mod browser;
 mod capture;
 mod fs;
+mod harden;
 mod kdf;
 mod locale;
 mod notify;
@@ -38,6 +39,8 @@ pub use capture::{SyntheticCamera, SyntheticScreen};
 pub use fs::create_private;
 #[cfg(any(test, feature = "testing"))]
 pub use fs::symlink;
+
+pub use harden::{HardeningReport, SealedBox, SealedBytes, SealedString, harden_process};
 
 pub use kdf::{KdfParams, KdfParamsParseError, derive_key, new_account_key, new_salt};
 pub use locale::system_locale;

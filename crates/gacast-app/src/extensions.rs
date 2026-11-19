@@ -26,13 +26,13 @@ use gacast_ext::{
     InstallError, Installed, Manifest, StartSpec, StorageFactory,
 };
 use gacast_matrix::MatrixHandle;
+use gacast_platform::SealedBox;
 use gacast_store::{AccountDb, ExtensionDb, ExtensionGrant, Key, StoreError, remove_extension_db};
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
-use zeroize::Zeroizing;
 
 use crate::{bridge::Item, engine::AccountFiles, guard::assert_off_ui_thread};
 
-type KeyBytes = Zeroizing<[u8; 32]>;
+type KeyBytes = SealedBox<[u8; 32]>;
 
 enum Msg {
     Activate {
@@ -717,7 +717,7 @@ mod tests {
             ext.activate(
                 account.clone(),
                 data.path().join("accounts/a"),
-                Zeroizing::new([9; 32]),
+                SealedBox::new([9; 32]),
             );
             Self {
                 ext,
@@ -842,7 +842,7 @@ mod tests {
         rig.ext.activate(
             rig.account.clone(),
             rig.data.path().join("accounts/a"),
-            Zeroizing::new([9; 32]),
+            SealedBox::new([9; 32]),
         );
         rig.next(|e| match e {
             Event::PanelChanged { panel: Some(_), .. } => Some(()),
@@ -886,7 +886,7 @@ mod tests {
         // Account b grants and enables it.
         rig.ext.deactivate(rig.account.clone()).await;
         rig.ext
-            .activate(b.clone(), dir_b.clone(), Zeroizing::new([8; 32]));
+            .activate(b.clone(), dir_b.clone(), SealedBox::new([8; 32]));
         rig.next(|e| matches!(e, Event::ExtensionsChanged(l) if !l.is_empty()).then_some(()))
             .await;
         rig.ext.command(Command::GrantCapability {
@@ -900,7 +900,7 @@ mod tests {
         rig.ext.deactivate(b.clone()).await;
         // Account a removes it and installs the same id again.
         rig.ext
-            .activate(rig.account.clone(), dir_a, Zeroizing::new([9; 32]));
+            .activate(rig.account.clone(), dir_a, SealedBox::new([9; 32]));
         rig.next(|e| matches!(e, Event::ExtensionsChanged(l) if !l.is_empty()).then_some(()))
             .await;
         rig.ext.command(Command::RemoveExtension { id: id.clone() });
@@ -914,7 +914,7 @@ mod tests {
             .await;
         // Back on b: disabled, no grants, nothing started.
         rig.ext.deactivate(rig.account.clone()).await;
-        rig.ext.activate(b, dir_b, Zeroizing::new([8; 32]));
+        rig.ext.activate(b, dir_b, SealedBox::new([8; 32]));
         let list = rig
             .next(|e| match e {
                 Event::ExtensionsChanged(l) if !l.is_empty() => Some(l.clone()),
@@ -942,7 +942,7 @@ mod tests {
         rig.ext.activate(
             rig.account.clone(),
             rig.data.path().join("accounts/a2"),
-            Zeroizing::new([7; 32]),
+            SealedBox::new([7; 32]),
         );
         rig.next(|e| matches!(e, Event::ExtensionsChanged(l) if !l.is_empty()).then_some(()))
             .await;

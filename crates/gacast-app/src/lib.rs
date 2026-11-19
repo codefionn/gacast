@@ -898,19 +898,20 @@ pub fn build(config: AppConfig) -> (App, AppHandle) {
                     Command::SetStoragePassphrase(new) => {
                         let e = engine.clone();
                         engine.after_settings(async move {
-                            e.set_storage_passphrase(new).await;
+                            e.set_storage_passphrase(new.into()).await;
                         });
                     }
                     Command::ChangeStoragePassphrase { current, new } => {
                         let e = engine.clone();
                         engine.after_settings(async move {
-                            e.change_storage_passphrase(current, new).await;
+                            e.change_storage_passphrase(current.into(), new.into())
+                                .await;
                         });
                     }
                     Command::RemoveStoragePassphrase { current } => {
                         let e = engine.clone();
                         engine.after_settings(async move {
-                            e.remove_storage_passphrase(current).await;
+                            e.remove_storage_passphrase(current.into()).await;
                         });
                     }
                     Command::SetLockPassphrase(passphrase) => {

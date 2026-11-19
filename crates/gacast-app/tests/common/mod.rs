@@ -14,10 +14,10 @@ use std::{
 use gacast_app::{AppConfig, AppHandle, SecretStoreChoice};
 use gacast_core::AuthState;
 use gacast_platform::{
-    MemorySecretStore, PassphrasePrompt, PromptReason, PromptReply, SecretStore,
+    MemorySecretStore, PassphrasePrompt, PromptReason, PromptReply, SealedBytes, SealedString,
+    SecretStore,
 };
 use schnellui::{a11y::Role, testing::Simulator};
-use zeroize::Zeroizing;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -91,7 +91,7 @@ impl PassphrasePrompt for FixedPrompt {
             .or(self.always)
             .unwrap_or(Say::Cancel);
         match say {
-            Say::Pass(p) => PromptReply::Passphrase(Zeroizing::new(p.to_owned())),
+            Say::Pass(p) => PromptReply::Passphrase(SealedString::from(p)),
             Say::Skip => PromptReply::Skip,
             Say::StartOver => PromptReply::StartOver,
             Say::Cancel => PromptReply::Cancel,
@@ -116,7 +116,7 @@ impl RecordingStore {
 }
 
 impl SecretStore for RecordingStore {
-    fn get(&self, name: &str) -> gacast_platform::Result<Option<Zeroizing<Vec<u8>>>> {
+    fn get(&self, name: &str) -> gacast_platform::Result<Option<SealedBytes>> {
         self.note();
         self.inner.get(name)
     }

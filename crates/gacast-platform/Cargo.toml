@@ -24,6 +24,10 @@ url = "2"
 webbrowser = "1"
 zeroize = "1.9.1"
 
+# Raw OS memory calls for release-build hardening (harden module): mmap/mlock/prctl on unix.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # Capture backends. Each OS gets its own crates here, so no other crate matches on target_os.
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5.19.0"
@@ -58,8 +62,9 @@ windows-future = "0.3.2"
 # The system language.
 sys-locale = "0.3.2"
 # Windows Hello through IUserConsentVerifierInterop. Win32_Media_Audio: IMMNotificationClient
-# tells of a new default audio device.
-windows = { version = "0.62.2", features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging", "UI_Notifications", "Data_Xml_Dom"] }
+# tells of a new default audio device. Win32_System_Memory and Win32_System_Threading are the
+# VirtualAlloc/VirtualLock sealed buffers and the mitigation policy of the harden module.
+windows = { version = "0.62.2", features = ["Foundation", "Security_Credentials_UI", "Win32_Foundation", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Memory", "Win32_System_Threading", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging", "UI_Notifications", "Data_Xml_Dom"] }
 # `#[implement]` of the IMMNotificationClient names this crate.
 windows-core = "0.62.2"
 

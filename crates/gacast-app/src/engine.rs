@@ -13,8 +13,8 @@ use std::{
 use gacast_core::{AccountId, Command, Event, Message, PendingOp, Protection};
 use gacast_matrix::{Discovery, MatrixHandle, SdkSecrets, SessionBlob};
 use gacast_platform::{
-    Browser, KeyringSecretStore, PassphrasePrompt, PromptReason, PromptReply, SecretStore,
-    new_account_key,
+    Browser, KeyringSecretStore, PassphrasePrompt, PromptReason, PromptReply, SealedBox,
+    SealedBytes, SecretStore, new_account_key,
 };
 use gacast_store::{
     AccountDb, AccountRecord, Bootstrap, Key, Protection as StoredProtection, StoreError,
@@ -66,7 +66,9 @@ pub(crate) const SETTING_NOTIFICATION_CONTENT: &str = "notification_content";
 /// Wrong passphrases allowed per unlock before the restore gives up.
 const UNLOCK_TRIES: usize = 3;
 
-type KeyBytes = Zeroizing<[u8; 32]>;
+/// The raw 32 bytes of an account or storage key, in sealed memory (guard pages, locked into
+/// RAM, zeroized on drop). See `gacast_platform::harden`.
+type KeyBytes = SealedBox<[u8; 32]>;
 
 /// Held while the account database is open, by the engine's session writes and by the
 /// extension thread.
@@ -148,7 +150,7 @@ pub(crate) struct Engine {
 struct Guarded(Arc<dyn SecretStore>);
 
 impl SecretStore for Guarded {
-    fn get(&self, name: &str) -> gacast_platform::Result<Option<Zeroizing<Vec<u8>>>> {
+    fn get(&self, name: &str) -> gacast_platform::Result<Option<SealedBytes>> {
         assert_off_ui_thread("secret store get");
         self.0.get(name)
     }
@@ -516,7 +518,8 @@ impl Engine {
                         .with("user", &user)
                         .with("backend", &backend)
                 })?;
-                let key = Zeroizing::new(key);
+                // The account key lives in sealed memory for as long as the session is open.
+                let key = SealedBox::new(key);
                 // Opening the database proves the key is the right one.
                 match open_db(self.account_files.clone(), dir, key.clone()).await? {
                     Ok(_) => {}
@@ -543,7 +546,7 @@ impl Engine {
                         let (id, wrapped) = (user.clone(), wrapped.clone());
                         let key = blocking(move || {
                             unwrap_key(&Key::from_bytes(*storage_key), &id, &wrapped)
-                                .map(|k| Zeroizing::new(*k.as_bytes()))
+                                .map(|k| SealedBox::new(*k.as_bytes()))
                         })
                         .await?
                         .map_err(|e| match e {
@@ -1880,7 +1883,7 @@ mod tests {
 
         fn set_pending(&self, protection: Protection) {
             *lock(&self.engine.pending) = Some(PendingSignIn {
-                key: Zeroizing::new([7; 32]),
+                key: SealedBox::new([7; 32]),
                 protection,
             });
         }
@@ -2111,7 +2114,7 @@ mod tests {
             if let Some(engine) = lock(&self.0).as_ref().and_then(std::sync::Weak::upgrade) {
                 engine.cancel_sign_in();
             }
-            PromptReply::Passphrase(Zeroizing::new("pass".to_owned()))
+            PromptReply::Passphrase(gacast_platform::SealedString::from("pass"))
         }
     }
 

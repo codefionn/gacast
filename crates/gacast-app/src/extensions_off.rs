@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use gacast_core::{AccountId, Command, ListDiff, RoomId, RoomSummary};
 use gacast_matrix::MatrixHandle;
+use gacast_platform::SealedBox;
 use tokio::sync::mpsc::UnboundedSender;
-use zeroize::Zeroizing;
 
 use crate::{bridge::Item, engine::AccountFiles};
 
@@ -25,7 +25,7 @@ impl Extensions {
         Self
     }
 
-    pub(crate) fn activate(&self, _account: AccountId, _dir: PathBuf, _key: Zeroizing<[u8; 32]>) {}
+    pub(crate) fn activate(&self, _account: AccountId, _dir: PathBuf, _key: SealedBox<[u8; 32]>) {}
 
     pub(crate) async fn deactivate(&self, _account: AccountId) {}
 

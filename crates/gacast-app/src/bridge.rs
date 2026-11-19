@@ -156,7 +156,8 @@ impl PassphrasePrompt for UiPrompt {
         }
         // A dropped UI drops the reply sender, which ends the wait.
         match answer.recv() {
-            Ok(PassphraseAnswer::Passphrase(pass)) => PromptReply::Passphrase(pass),
+            // The typed passphrase moves into sealed memory here, at the app boundary.
+            Ok(PassphraseAnswer::Passphrase(pass)) => PromptReply::Passphrase(pass.into()),
             Ok(PassphraseAnswer::Skip) => PromptReply::Skip,
             Ok(PassphraseAnswer::StartOver) => PromptReply::StartOver,
             Ok(PassphraseAnswer::Cancel) | Err(_) => PromptReply::Cancel,
