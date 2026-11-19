@@ -2809,16 +2809,15 @@ pub(crate) async fn enter(
         }
     } else {
         // The new login replaced an older session of this account. Its SDK
-        // store belongs to a device that is no longer used.
+        // store belongs to a device that is no longer used. Where the SDK still holds the
+        // old client and open files cannot be removed, the next start takes it.
         if let Some(old) = old
             && old.store != account.store
         {
-            let dir = inner.data_dir.join(&old.store);
-            spawn_boxed(async move {
-                if let Err(e) = tokio::fs::remove_dir_all(&dir).await {
-                    tracing::warn!("could not remove {}: {e}", dir.display());
-                }
-            });
+            let data_dir = inner.data_dir.clone();
+            let store = old.store.clone();
+            drop(old);
+            spawn_boxed(async move { remove_store(&data_dir, &store).await });
         }
     }
     if r.is_ok() {

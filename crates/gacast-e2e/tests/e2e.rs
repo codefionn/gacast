@@ -3414,7 +3414,7 @@ fn alice_moves_her_room_keys_by_key_export_and_import(server: ServerKind) {
         let mode = std::fs::metadata(&file).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600, "the key file is the user's alone");
     }
-    alice1.click("Close");
+    alice1.click("Done");
     drop(alice1);
 
     let mut alice2 = open_with_picker(dir_2.path(), memory_store(), picker.clone());
@@ -3448,7 +3448,7 @@ fn alice_moves_her_room_keys_by_key_export_and_import(server: ServerKind) {
         |s| matches!(s.keys.step, KeyStep::Imported { imported, .. } if imported >= 1),
     );
     alice2.wait_for("the count", |d| mentions(d, "new room keys of"));
-    alice2.click("Close");
+    alice2.click("Done");
 
     alice2.click_starting_with("Rooms on ");
     alice2.wait_for_button("Lobby");
@@ -3747,7 +3747,7 @@ fn the_app_starts_in_german_and_switches_to_english_live_and_keeps_it(server: Se
         app.type_into("Passwort", "pw-ada-wrong");
         app.click("Anmelden");
         app.wait_for("the German refusal", |d| {
-            has_text(d, "Benutzername oder Passwort ist falsch")
+            has_text(d, "Benutzername oder Passwort ist falsch.")
         });
         app.type_into("Passwort", "pw-ada-1");
         app.click("Anmelden");

@@ -392,7 +392,10 @@ mod tests {
     #[cfg(not(feature = "patented-codecs"))]
     #[test]
     fn aac_in_m4a_is_unsupported_without_the_feature() {
-        let e = decode(include_bytes!("../fixtures/tone.m4a").to_vec(), Some("audio/mp4"));
+        let e = decode(
+            include_bytes!("../fixtures/tone.m4a").to_vec(),
+            Some("audio/mp4"),
+        );
         assert!(matches!(e, Err(DecodeError::Unsupported(_))), "{e:?}");
     }
 

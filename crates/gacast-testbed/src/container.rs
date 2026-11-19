@@ -79,16 +79,28 @@ pub struct Started {
     pub host_port: Option<u16>,
 }
 
-fn tar_of(files: &[(String, String)]) -> Result<Vec<u8>> {
+/// A tar of `files`, each under `dir` (an absolute container path), to unpack at `/`.
+///
+/// The upload goes to `/` rather than to `dir` itself, because `dir` may not exist yet in a
+/// created container: an image `VOLUME` such as Synapse's `/data` is mounted only at start
+/// on Docker Engine 29, which answers an upload to it with "Could not find the file". The
+/// engine copies what the container holds at the mount point into the new volume at start.
+fn tar_of(dir: &str, files: &[(String, String)]) -> Result<Vec<u8>> {
+    let dir = dir.trim_matches('/');
     let mut builder = tar::Builder::new(Vec::new());
     for (name, body) in files {
+        let name = if dir.is_empty() {
+            name.clone()
+        } else {
+            format!("{dir}/{name}")
+        };
         let mut h = tar::Header::new_gnu();
         h.set_size(body.len() as u64);
         h.set_mode(0o644);
         h.set_mtime(0);
         h.set_cksum();
         builder
-            .append_data(&mut h, name, body.as_bytes())
+            .append_data(&mut h, &name, body.as_bytes())
             .map_err(|e| Error::Other(format!("building config tar: {e}")))?;
     }
     builder
@@ -163,14 +175,12 @@ pub async fn create_and_start(docker: &Docker, spec: Spec) -> Result<Started> {
         .build();
     docker.create_container(Some(opts), body).await?;
     if !spec.files.is_empty() {
-        let up = UploadToContainerOptionsBuilder::new()
-            .path(&spec.files_dir)
-            .build();
+        let up = UploadToContainerOptionsBuilder::new().path("/").build();
         docker
             .upload_to_container(
                 &spec.name,
                 Some(up),
-                bollard::body_full(tar_of(&spec.files)?.into()),
+                bollard::body_full(tar_of(&spec.files_dir, &spec.files)?.into()),
             )
             .await?;
     }

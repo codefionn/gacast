@@ -221,6 +221,11 @@ const LOWERCASE_NOT_USER_TEXT: &[(&str, &str)] = &[
     ),
     ("gacast-platform/src/kdf.rs", "invalid kdf params"),
     ("gacast-platform/src/kdf.rs", "bad or missing"),
+    // Why Windows will not tell of new default audio devices: logged, never shown.
+    (
+        "gacast-platform/src/audio/windows.rs",
+        "register for device changes",
+    ),
     // The errors of the Lua API. The extension author reads them: they come back to the script
     // as a Lua error, and reach the user only as the `error` argument of `ext.stop.errors`. Each
     // one is named, so a new lower case sentence in these files (a stop reason, which must be a

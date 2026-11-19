@@ -72,12 +72,17 @@ pub type Result<T> = std::result::Result<T, Error>;
 impl Error {
     /// True if starting a container failed because a published host port was
     /// already in use. The ports of a stack are picked before it starts, so
-    /// another process can take one in between.
+    /// another process can take one in between. On Windows a port that Hyper-V
+    /// or WSL reserved in the meantime is refused with WSAEACCES instead.
     pub fn is_port_taken(&self) -> bool {
         let text = self.to_string().to_lowercase();
-        ["address already in use", "port is already allocated"]
-            .iter()
-            .any(|m| text.contains(m))
+        [
+            "address already in use",
+            "port is already allocated",
+            "forbidden by its access permissions",
+        ]
+        .iter()
+        .any(|m| text.contains(m))
     }
 }
 
@@ -680,6 +685,14 @@ mod tests {
         assert!(
             Error::Other("Bind for 127.0.0.1:1 failed: port is already allocated".into())
                 .is_port_taken()
+        );
+        assert!(
+            Error::Other(
+                "listen udp4 127.0.0.1:61518: bind: An attempt was made to access a socket in \
+                 a way forbidden by its access permissions."
+                    .into()
+            )
+            .is_port_taken()
         );
         assert!(!Error::Other("no such image".into()).is_port_taken());
     }

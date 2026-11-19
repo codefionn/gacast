@@ -37,6 +37,28 @@ fn left_over(dir: &Path) -> Vec<String> {
     found
 }
 
+/// What sign-out leaves in `dir` once the next start has run. Sign-out removes the account's
+/// SDK store, but where an open file cannot be removed (Windows) the store of a client the SDK
+/// still holds stays: its name goes on the removal list instead, and the next start removes
+/// it. So a store still there must be on that list, and `reopen` (the next start) must take
+/// it away. Anything else left over is returned.
+fn left_over_after_start(dir: &Path, reopen: impl FnOnce() -> Session) -> Vec<String> {
+    let listed = std::fs::read_to_string(dir.join("remove-at-start.txt")).unwrap_or_default();
+    let unlisted: Vec<String> = left_over(dir)
+        .into_iter()
+        .filter(|name| !listed.lines().any(|l| l == name))
+        .collect();
+    if !unlisted.is_empty() || listed.is_empty() {
+        return unlisted;
+    }
+    let mut app = reopen();
+    app.wait_for("the next start to remove the listed stores", |_| {
+        left_over(dir).is_empty() && !dir.join("remove-at-start.txt").exists()
+    });
+    drop(app);
+    left_over(dir)
+}
+
 fn secret_store_path_stores_key_and_session_restores_offline_and_signs_out(server: ServerKind) {
     let _serial = serial();
     let rt = runtime();
@@ -113,7 +135,10 @@ fn secret_store_path_stores_key_and_session_restores_offline_and_signs_out(serve
             .unwrap()
             .is_none()
     );
-    assert_eq!(left_over(dir.path()), Vec::<String>::new());
+    assert_eq!(
+        left_over_after_start(dir.path(), || open(dir.path(), choice(), None)),
+        Vec::<String>::new()
+    );
 
     // Every secret-store call ran off the UI thread.
     let threads = store.threads.lock().unwrap();
@@ -299,7 +324,12 @@ fn passphrase_path_asks_dialog_seals_session_refuses_wrong_passphrase_and_signs_
     }
     assert_eq!(good.reasons(), [PromptReason::Unlock]);
     assert!(bootstrap_rows(dir.path()).is_empty());
-    assert_eq!(left_over(dir.path()), Vec::<String>::new());
+    assert_eq!(
+        left_over_after_start(dir.path(), || {
+            open(dir.path(), SecretStoreChoice::None, None)
+        }),
+        Vec::<String>::new()
+    );
     assert_eq!(
         storage_mode(dir.path()),
         Some(StorageMode::Passphrase),

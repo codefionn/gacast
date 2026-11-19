@@ -27,6 +27,10 @@ users alice, bob and carol (password `gacast-dev`), and opens a gacast window fo
 for bob on the Synapse server. Ctrl-C closes the windows and removes every container and
 network it made.
 
+On Windows, run `scripts\dev.ps1` from PowerShell instead; it takes the same stack names. It
+needs Docker Desktop and Git for Windows, whose bash runs `patch-crates.sh`. Press Ctrl-C to
+stop: closing the terminal leaves the containers until the next start.
+
 Each window asks for a passphrase first. Any passphrase works: it protects only that test
 profile, and it keeps the test accounts out of your OS keyring. Then sign in with the
 homeserver URL, user name and password that `dev.sh` printed.

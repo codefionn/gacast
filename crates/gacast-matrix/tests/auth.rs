@@ -179,16 +179,18 @@ async fn sign_out_reports_signed_out(server: ServerKind) {
         "sign-out took {:?}",
         asked.elapsed()
     );
-    assert!(
-        !std::fs::read_dir(dir.path())
-            .unwrap()
-            .filter_map(Result::ok)
-            .any(|e| e.path().is_dir() && e.file_name().to_string_lossy().contains("erin")),
-        "a store directory is left: {:?}",
-        std::fs::read_dir(dir.path()).unwrap().collect::<Vec<_>>()
-    );
-    // Removed right away, so nothing is left for the next start.
-    assert!(!dir.path().join("remove-at-start.txt").exists());
+    // Where open files cannot be removed (Windows), a store the SDK still holds goes on the
+    // removal list instead, and the next start removes it. Nothing else may stay.
+    let listed =
+        std::fs::read_to_string(dir.path().join("remove-at-start.txt")).unwrap_or_default();
+    let left: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains("erin") && !listed.lines().any(|l| l == n))
+        .collect();
+    assert!(left.is_empty(), "a store directory is left: {left:?}");
     {
         let g = app.sink.lock();
         assert!(g.core.state().accounts.is_empty());
