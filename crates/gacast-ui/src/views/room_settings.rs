@@ -37,10 +37,10 @@ pub mod names {
     pub const PUBLIC: &str = "Public";
     pub const SPACE: &str = "Space";
     pub const HISTORY: &str = "Who can read the history";
-    pub const SHARED: &str = "Members, all of it";
-    pub const INVITED: &str = "Members, since they were invited";
-    pub const JOINED: &str = "Members, since they joined";
-    pub const WORLD: &str = "Anyone, also people who are not members";
+    pub const SHARED: &str = "Members (full history)";
+    pub const INVITED: &str = "Members (since invited)";
+    pub const JOINED: &str = "Members (since joined)";
+    pub const WORLD: &str = "Anyone (including non-members)";
     pub const NEW_ALIAS: &str = "New address";
     pub const ADD_ALIAS: &str = "Add";
     pub const ENCRYPT: &str = "Turn on encryption";

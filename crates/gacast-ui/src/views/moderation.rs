@@ -18,7 +18,7 @@ pub mod names {
     pub const REPORT_ROOM: &str = "Report room";
     pub const SEND_REPORT: &str = "Send report";
     pub const REPORT_FAILED: &str = "The report could not be sent";
-    pub const MODERATION_FAILED: &str = "That did not go through.";
+    pub const MODERATION_FAILED: &str = "The action failed.";
 
     /// The headline of a ban the server refused.
     pub fn failed_ban(name: &str) -> String {

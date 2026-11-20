@@ -54,7 +54,7 @@ pub mod names {
     /// Stops waiting for the confirmation in the browser.
     pub const STOP_WAITING: &str = "Cancel";
     pub const PASSWORD_CHANGED: &str =
-        "Your password is changed. Your other sessions stay signed in.";
+        "Your password has been changed. Your other sessions remain signed in.";
 
     /// The Your data card.
     pub const DATA: &str = "Your data";
@@ -62,7 +62,7 @@ pub mod names {
     /// The same button once a file is there.
     pub const DOWNLOAD_AGAIN: &str = "Download again";
     pub const CANCEL_DOWNLOAD: &str = "Cancel download";
-    pub const DATA_WARNING: &str = "The file is not encrypted. It holds your messages in plain text, also those from encrypted rooms, so keep it somewhere safe.";
+    pub const DATA_WARNING: &str = "The file is not encrypted. It contains your messages in plain text, including messages from encrypted rooms, so keep it somewhere safe.";
 
     /// The line of a running download.
     pub fn progress(done: u32, total: u32) -> String {

@@ -669,7 +669,7 @@ fn the_other_side_scanning_asks_confirm_or_deny() {
     );
     assert!(mentions(
         &sim,
-        "The other device scanned your code. Does it show a green check?"
+        "The other device scanned your code. Does the other device show a green checkmark?"
     ));
     click(&ui, &mut sim, Role::Button, trust::CONFIRM_SCAN);
     assert_eq!(sink.commands(), vec![Command::ConfirmQrScanned]);
@@ -953,7 +953,7 @@ fn one_picture_fills_the_window_until_the_way_back() {
     assert!(
         !button_names(&sim)
             .iter()
-            .any(|n| n.ends_with(" in the whole window"))
+            .any(|n| n.starts_with("Fill window with "))
     );
     click(&ui, &mut sim, Role::Button, &video::focus(&screen));
     let large = image_rect(&sim, &screen);

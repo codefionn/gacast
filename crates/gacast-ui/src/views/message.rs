@@ -43,10 +43,10 @@ pub mod names {
     pub const MORE_REACTIONS: &str = "More reactions";
     pub const QUOTE_MISSING: &str = "Message not loaded";
     /// The button over the quote of a loaded message.
-    pub const QUOTE_SHOW: &str = "Show the answered message";
+    pub const QUOTE_SHOW: &str = "Show replied message";
     pub const UPLOADING: &str = "Uploading";
     pub const SAVING: &str = "Saving to Downloads…";
-    pub const PICTURE_LOADING: &str = "Loading the picture…";
+    pub const PICTURE_LOADING: &str = "Loading picture…";
     pub const PICTURE_RETRY: &str = "Retry";
     /// The link that stands for a hidden spoiler; a click shows its words.
     pub const SPOILER: &str = "Spoiler, click to show";

@@ -38,7 +38,7 @@ pub mod names {
     pub const CONFIRM_TITLE: &str = "Allow access?";
     pub const ALLOW: &str = "Allow";
     pub const DENY: &str = "Don't allow";
-    pub const NO_PANEL: &str = "This panel is not showing.";
+    pub const NO_PANEL: &str = "This panel is not open.";
 
     /// The switch that turns an extension on.
     #[must_use]
@@ -55,7 +55,7 @@ pub mod names {
     }
     #[must_use]
     pub fn open_panel(name: &str) -> String {
-        format!("Open panel of {name}")
+        format!("Open {name} panel")
     }
     /// Grants a capability that has no rooms.
     #[must_use]
@@ -69,7 +69,7 @@ pub mod names {
     /// Opens the room picker of a room-scoped capability.
     #[must_use]
     pub fn rooms(name: &str, capability: Capability) -> String {
-        format!("Choose rooms for {} of {name}", capability.as_str())
+        format!("Choose rooms for {name} ({})", capability.as_str())
     }
 }
 

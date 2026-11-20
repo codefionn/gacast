@@ -353,7 +353,7 @@ fn a_session_row_verify_asks_that_device() {
         }]
     );
     // Waiting shows in the same frame.
-    assert!(mentions(&sim, "Sending the request…"));
+    assert!(mentions(&sim, "Sending request…"));
 }
 
 #[test]
@@ -427,7 +427,7 @@ fn sign_out_dialog_dispatches_the_command_and_shows_the_error() {
         }
         other => panic!("expected SignOutSession, got {other:?}"),
     }
-    assert!(mentions(&sim, "Signing the session out"));
+    assert!(mentions(&sim, "Signing out session…"));
 
     ui.apply_event(Event::OpFinished {
         op: PendingOp::SignOutSession,
@@ -590,13 +590,13 @@ fn the_dm_header_opens_the_user_panel_to_verify_the_other_person() {
         }]
     );
     // The request takes the panel: it shows the wait, then the error.
-    assert!(mentions(&sim, "Sending the verification request"));
+    assert!(mentions(&sim, "Sending verification request"));
     ui.apply_event(Event::OpFinished {
         op: PendingOp::RequestVerification,
         error: Some(common::raw("Bob has no cross-signing identity")),
     });
     settle(&ui, &mut sim);
-    assert!(!mentions(&sim, "Sending the request…"));
+    assert!(!mentions(&sim, "Sending request…"));
     // The panel the request came from is back and shows the error under Verify.
     assert!(mentions(&sim, "Bob has no cross-signing identity"));
 }
@@ -707,7 +707,7 @@ fn a_verification_error_shows_only_next_to_the_button_that_asked() {
     });
     settle(&ui2, &mut sim2);
     assert_eq!(count_mentions(&sim2, "Device is offline"), 1);
-    assert!(!mentions(&sim2, "Sending the request…"));
+    assert!(!mentions(&sim2, "Sending request…"));
 
     click(
         &ui,
@@ -729,7 +729,7 @@ fn recovery_errors_stay_with_their_action() {
     let _guard = serial();
     let (ui, mut sim, _sink) = open_profile(fixtures::signed_in_with_sessions());
     click(&ui, &mut sim, Role::Button, names::trust::CHANGE_KEY);
-    assert!(mentions(&sim, "Making a new recovery key"));
+    assert!(mentions(&sim, "Generating a new recovery key…"));
     ui.apply_event(Event::OpFinished {
         op: PendingOp::ResetRecoveryKey,
         error: Some(common::raw("Server said no")),
@@ -738,7 +738,7 @@ fn recovery_errors_stay_with_their_action() {
     assert_eq!(count_mentions(&sim, "Server said no"), 1);
     // A verification request elsewhere shows none of it.
     click(&ui, &mut sim, Role::Button, "Verify OLDLAP03");
-    assert_eq!(count_mentions(&sim, "Making a new recovery key"), 0);
+    assert_eq!(count_mentions(&sim, "Generating a new recovery key…"), 0);
 }
 
 #[test]

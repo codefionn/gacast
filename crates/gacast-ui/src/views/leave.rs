@@ -18,8 +18,8 @@ pub mod names {
     pub const CONFIRM: &str = "Leave";
     pub const LAST_ADMIN: &str = "You are the last admin. Once you leave, nobody can change this room's settings or give admin to anyone.";
     pub const PRIVATE: &str = "This room is not public. To come back, someone has to invite you.";
-    pub const CHECKING: &str = "Checking the room…";
-    pub const FAILED: &str = "The room could not be left";
+    pub const CHECKING: &str = "Checking room…";
+    pub const FAILED: &str = "Could not leave the room";
 
     pub fn title(room: &str) -> String {
         format!("Leave {room}?")

@@ -77,7 +77,7 @@ fn setting_a_passphrase_checks_the_two_fields_and_sends_it() {
     type_into(&ui, &mut sim, storage::NEW, "a long phrase");
     type_into(&ui, &mut sim, storage::CONFIRM, "another phrase");
     click(&ui, &mut sim, Role::Button, storage::SET);
-    assert!(mentions(&sim, "The two passphrases differ."));
+    assert!(mentions(&sim, "The passphrases do not match."));
     assert!(sink.commands().is_empty());
     type_into(&ui, &mut sim, storage::CONFIRM, "a long phrase");
     click(&ui, &mut sim, Role::Button, storage::SET);

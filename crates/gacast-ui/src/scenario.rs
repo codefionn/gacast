@@ -931,7 +931,7 @@ const PASSWORD_PAGE: &str =
 const DOWNLOAD_PATH: &str = "/home/alice/Downloads/gacast-alice-synapse.test-20261111-162300.json";
 
 /// The note under the Call server field when the homeserver advertises none but one is set.
-const AUDIO_NOTE: &str = "Your homeserver advertises no call server, so calls use this one.";
+const AUDIO_NOTE: &str = "Your homeserver does not provide a call server, so calls use this address.";
 
 /// The line under the microphone switches in the noise-settings scenario.
 const NOISE_BACKEND: &str = "Noise suppression runs on the Intel Arc B580 (dedicated GPU).";
@@ -1517,7 +1517,7 @@ fn check_sticker_location(tree: &a11y::A11yTreeDump) -> Result<(), String> {
     need_text(tree, "Coordinates 52.5163, 13.3777")?;
     need_text(tree, "Coordinates -33.8568, 151.2153")?;
     need(tree, "button", names::location::OPEN)?;
-    if has_text(tree, "Loading the sticker…") {
+    if has_text(tree, "Loading sticker…") {
         return Err("the sticker still loads".to_owned());
     }
     Ok(())
@@ -3474,7 +3474,7 @@ fn check_search(
     if !built.sink.commands().contains(&sent) {
         return Err("Search sent no SearchRoom for the term".to_owned());
     }
-    let note = "This room is encrypted. The search only finds messages this device has loaded.";
+    let note = "This room is encrypted. Search only finds messages loaded on this device.";
     match scenario {
         Scenario::RoomSearchResults | Scenario::RoomSearchEncrypted => {
             need_text(tree, "2 messages")?;
@@ -3517,7 +3517,7 @@ fn check_search(
             if !jumped {
                 return Err("a click on an unloaded hit sent no JumpToEvent".to_owned());
             }
-            let loading = "Loading the message…";
+            let loading = "Loading message…";
             let missing = "That message could not be found in the room's history.";
             if scenario == Scenario::RoomSearchJumping {
                 need_text(tree, loading)?;
@@ -3637,9 +3637,9 @@ fn check_thread(
                     return Err("Load more threads sent no LoadMoreThreads".to_owned());
                 }
             }
-            Scenario::ThreadListEnd => need_text(tree, "That is every thread in this room.")?,
+            Scenario::ThreadListEnd => need_text(tree, "No more threads in this room.")?,
             Scenario::ThreadListMoreFailed => {
-                need_text(tree, "More threads could not load.")?;
+                need_text(tree, "Could not load more threads.")?;
                 need(tree, "button", "Retry")?;
             }
             _ => {}
@@ -4220,7 +4220,7 @@ fn check_ignore(
         }
         Scenario::IgnoreConfirm => {
             need(tree, "dialog", &names::ignore::ask_ignore("Bob"))?;
-            need_text(tree, "You stop seeing messages and invites from Bob")?;
+            need_text(tree, "You will no longer see messages or invites from Bob")?;
             need(tree, "button", "Cancel")?;
             // Nothing went to the server yet.
             if built.ui.with_state(|s| !s.ignored_users.is_empty()) {
@@ -4407,7 +4407,7 @@ fn check_space_children(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result
     if scenario == Scenario::SpaceRemoveRoom {
         need_text(tree, "Remove async-wg?")?;
         need(tree, "button", names::space_children::REMOVE)?;
-        return need_text(tree, "async-wg leaves Rust Lang");
+        return need_text(tree, "async-wg will be removed from Rust Lang");
     }
     need_text(tree, names::space_children::ADD_EXISTING)?;
     need(tree, "text_input", names::space_children::FILTER)?;
@@ -4920,7 +4920,7 @@ fn check_identity(
         }
         _ => {
             need_text(tree, "Profile changes are off")?;
-            need_text(tree, "me.png is not a picture")?;
+            need_text(tree, "me.png is not a supported image format")?;
             if has_text(tree, names::profile::SAVING_NAME) {
                 return Err("a refused name is not saving".to_owned());
             }
@@ -5144,7 +5144,7 @@ fn check_keys(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(), Strin
         return Err("an import asks for the passphrase once".to_owned());
     }
     match scenario {
-        Scenario::SettingsKeysExportMismatch => need_text(tree, "The two passphrases differ."),
+        Scenario::SettingsKeysExportMismatch => need_text(tree, "The passphrases do not match."),
         Scenario::SettingsKeysExportRunning => need_text(tree, names::keys::EXPORTING),
         Scenario::SettingsKeysImportDone => need_text(tree, &names::keys::imported(12, 14)),
         Scenario::SettingsKeysImportWrongPassphrase => {
@@ -5238,7 +5238,7 @@ fn check_people(
         }
         Scenario::UserPanelViolation => {
             user_panel_basics(tree, &built.app)?;
-            need_text(tree, "You verified them before it changed.")?;
+            need_text(tree, "You verified this person before their identity changed.")?;
             need_text(tree, names::people::CHANGED_MARK)?;
             need(
                 tree,
@@ -7056,7 +7056,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         Scenario::RoomTimeline => {
             need_text(&tree, "Did the new Synapse image come up")?;
             need_text(&tree, "Encrypted message")?;
-            need_text(&tree, "Can't show this yet: unsupported event")?;
+            need_text(&tree, "Unsupported message type: unsupported event")?;
             // Four messages were unread when the room was opened: the line is above them.
             need_text(&tree, names::composer::UNREAD)?;
             // No row is under the pointer and none was opened: no actions show, and each
@@ -7365,7 +7365,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::RoomVideoFailed => {
             need_text(&tree, "harbour-walk.mp4")?;
-            need_text(&tree, "Videos play through FFmpeg, which is not installed")?;
+            need_text(&tree, "Playing videos requires FFmpeg, which is not installed")?;
             need(&tree, "button", &names::message::save("harbour-walk.mp4"))
         }
         Scenario::RoomVoiceIdle => {
@@ -7632,7 +7632,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::VerifyPanelSending => {
             need(&tree, "group", names::trust::PANEL)?;
-            need_text(&tree, "Sending the verification request…")?;
+            need_text(&tree, "Sending verification request…")?;
             let (width, _) = Scenario::VerifyPanelSending.size();
             if (width as f32) < size::dock_beside() {
                 // Under a layout with larger sizes the panel takes the room's place, as in
@@ -7754,12 +7754,12 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             }
         }
         Scenario::SpaceHierarchyLoading => {
-            need_text(&tree, "Loading the rooms of the space…")?;
+            need_text(&tree, "Loading rooms in this space…")?;
             // The space's own list stays beside the page.
             need(&tree, "button", "general")
         }
         Scenario::SpaceHierarchyEmpty => {
-            need_text(&tree, "The space lists no rooms for you to join.")?;
+            need_text(&tree, "This space has no rooms you can join.")?;
             if has_button(&tree, names::hierarchy::MORE) {
                 return Err("an empty list has no more".to_owned());
             }
@@ -7768,7 +7768,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         Scenario::SpaceHierarchyError => {
             need_text(&tree, "Could not connect: connection refused")?;
             need(&tree, "button", names::hierarchy::RETRY)?;
-            if has_text(&tree, "The space lists no rooms for you to join.") {
+            if has_text(&tree, "This space has no rooms you can join.") {
                 return Err("a failure is not an empty space".to_owned());
             }
             if has_text(&tree, "0 rooms and spaces") {
@@ -7919,7 +7919,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             if stale {
                 need_text(
                     &tree,
-                    "It is refreshed the next time you enter your recovery key.",
+                    "Enter your recovery key to refresh it.",
                 )?;
             }
             Ok(())
@@ -8697,7 +8697,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "button", &names::account::remove("4915112345678"))
         }
         Scenario::SettingsAccountEmailSending => {
-            need_text(&tree, "Asking the server to send the link")?;
+            need_text(&tree, "Sending verification link")?;
             match built.sink.commands().last() {
                 Some(Command::RequestEmailToken { email }) if email == SCENARIO_EMAIL => Ok(()),
                 other => Err(format!("Send link sent {other:?}")),
@@ -8938,7 +8938,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "button", &names::knock::approve("Dave"))?;
             need(&tree, "button", &names::knock::deny("Dave"))?;
             need(&tree, "button", &names::knock::approve("Erin"))?;
-            need_text(&tree, "Said: I run the Thursday meetup")?;
+            need_text(&tree, "Message: I run the Thursday meetup")?;
             need(&tree, "text_input", names::knock::DENY_REASON)
         }
         Scenario::KnockPreview => {
@@ -8960,7 +8960,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             }
             need_text(
                 &tree,
-                "Your request waits for an answer. The room shows up in your list once a member lets you in.",
+                "Your request is pending approval. The room will appear in your list once a member accepts it.",
             )
         }
         Scenario::PowerLevelsAdmin

@@ -15,7 +15,7 @@ use crate::ui::{AnyViewRef, InviteKey, InviteRowsKey, Ui};
 pub mod names {
     /// The header's and the member panel's button.
     pub const BUTTON: &str = "Invite";
-    pub const FIELD: &str = "User id or name";
+    pub const FIELD: &str = "User ID or name";
     pub const RESULTS: &str = "People";
     pub const SEARCHING: &str = "Searching…";
     pub const NO_MATCH: &str = "Nobody found";

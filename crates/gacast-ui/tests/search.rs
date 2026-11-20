@@ -135,7 +135,7 @@ fn a_hit_jumps_to_its_message_and_loads_it_when_needed() {
             event: older.event_id.clone(),
         })
     );
-    assert!(mentions(&sim, "Loading the message"));
+    assert!(mentions(&sim, "Loading message"));
     // It arrives at the top of the timeline; the scroll follows it.
     let mut items = fixtures::conversation();
     let mut dave = fixtures::message("dave", "Dave", &older.body, 0);
@@ -152,7 +152,7 @@ fn a_hit_jumps_to_its_message_and_loads_it_when_needed() {
         result: Ok(()),
     });
     settle(&ui, &mut sim);
-    assert!(!mentions(&sim, "Loading the message"));
+    assert!(!mentions(&sim, "Loading message"));
     assert!(ui.message_loaded(&older.event_id));
 }
 
@@ -163,7 +163,7 @@ fn an_encrypted_room_says_the_search_is_local() {
     click(&ui, &mut sim, Role::Button, names::search::BUTTON);
     assert!(mentions(
         &sim,
-        "This room is encrypted. The search only finds messages this device has loaded."
+        "This room is encrypted. Search only finds messages loaded on this device."
     ));
     type_into(&ui, &mut sim, names::search::INPUT, "sync");
     click(&ui, &mut sim, Role::Button, names::search::GO);

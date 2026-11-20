@@ -24,7 +24,7 @@ pub mod names {
     pub const CANCEL_EDIT: &str = "Cancel edit";
     pub const PICKER: &str = "Emoji picker";
     pub const SEARCH: &str = "Search emoji";
-    pub const NO_MATCH: &str = "No emoji matches";
+    pub const NO_MATCH: &str = "No matching emoji";
     pub const RECENT: &str = "Recently used";
     pub const MENTIONS: &str = "Mention suggestions";
 

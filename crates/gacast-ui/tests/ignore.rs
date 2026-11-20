@@ -46,7 +46,7 @@ fn ignore_in_the_person_panel_asks_then_sends() {
     assert!(dialog(&sim, &names::ignore::ask_ignore("Bob")));
     assert!(mentions(
         &sim,
-        "You stop seeing messages and invites from Bob"
+        "You will no longer see messages or invites from Bob"
     ));
     // Cancel closes it with nothing sent.
     click(&ui, &mut sim, Role::Button, "Cancel");
@@ -94,7 +94,7 @@ fn a_refused_ignore_stays_in_the_dialog_with_the_reason() {
     });
     settle(&ui, &mut sim);
     assert!(dialog(&sim, &names::ignore::ask_ignore("Bob")));
-    assert!(mentions(&sim, "too many requests"));
+    assert!(mentions(&sim, "Too many requests"));
 }
 
 #[test]

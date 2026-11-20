@@ -81,7 +81,7 @@ pub mod names {
     /// The choice of methods.
     pub const CHOOSE: &str = "Choose how to verify.";
     pub const SHOW_QR: &str = "Show QR code";
-    pub const SCAN_THEIRS: &str = "Scan the code on their device";
+    pub const SCAN_THEIRS: &str = "Scan code on the other device";
     pub const COMPARE_EMOJI: &str = "Compare emoji";
     pub const SCAN_THIS: &str = "Scan this with the other device.";
     /// The accessible name of our verification code. The bytes are not in any node.
@@ -90,7 +90,7 @@ pub mod names {
     pub const STOP_SCANNING: &str = "Stop scanning";
     pub const CONFIRM_SCAN: &str = "Confirm";
     pub const DENY_SCAN: &str = "Deny";
-    pub const SCANNED_QUESTION: &str = "Does it show a green check?";
+    pub const SCANNED_QUESTION: &str = "Does the other device show a green checkmark?";
 
     pub const IDENTITY_OK: &str = "OK";
     pub const IDENTITY_WITHDRAW: &str = "Withdraw verification";

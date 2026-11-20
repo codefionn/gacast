@@ -25,13 +25,13 @@ pub mod names {
     pub const CANCEL: &str = "Cancel";
     pub const DISCLOSED: &str = "Show results while the poll is open";
     pub const UNDISCLOSED: &str = "Show results only when the poll ends";
-    pub const ERR_QUESTION: &str = "Write a question.";
-    pub const ERR_ANSWER: &str = "Write this answer or remove it.";
+    pub const ERR_QUESTION: &str = "Enter a question.";
+    pub const ERR_ANSWER: &str = "Enter an answer or remove this option.";
     pub const OWN_VOTE: &str = "Your vote";
     pub const WINNER: &str = "Winning answer";
     pub const ENDED: &str = "Poll ended";
     pub const END: &str = "End poll";
-    pub const HIDDEN: &str = "Results show when the poll ends";
+    pub const HIDDEN: &str = "Results will be shown when the poll ends";
 
     /// The field of the answer in row `n`, counted from 1.
     pub fn answer(n: usize) -> String {

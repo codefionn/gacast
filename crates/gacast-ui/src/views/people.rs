@@ -21,10 +21,10 @@ use crate::ui::{AnyViewRef, IdentityMark, MembersDock, Ui, UserDock};
 /// Names the tests click and read.
 pub mod names {
     /// The docked panel for one person.
-    pub const USER_PANEL: &str = "Person panel";
+    pub const USER_PANEL: &str = "User panel";
     /// The docked member list.
     pub const MEMBER_PANEL: &str = "Member list";
-    pub const CLOSE_USER: &str = "Close person panel";
+    pub const CLOSE_USER: &str = "Close user panel";
     pub const CLOSE_MEMBERS: &str = "Close member list";
     /// The mark of a verified identity. The words are the accessible name.
     pub const VERIFIED_MARK: &str = "Verified";
@@ -33,10 +33,10 @@ pub mod names {
     pub const DEVICES: &str = "Devices";
     /// The heading of the account's own panel: the devices are its sessions.
     pub const OWN_SESSIONS: &str = "Your sessions";
-    pub const NO_OWN_SESSIONS: &str = "No sessions known yet.";
+    pub const NO_OWN_SESSIONS: &str = "No sessions found yet.";
     pub const MESSAGE: &str = "Message";
-    pub const NO_DEVICES: &str = "No devices known yet.";
-    pub const LOADING_MEMBERS: &str = "Loading the members…";
+    pub const NO_DEVICES: &str = "No devices found yet.";
+    pub const LOADING_MEMBERS: &str = "Loading members…";
     /// The filter field above the member list.
     pub const FILTER: &str = "Filter members";
     /// A filter that leaves no member.

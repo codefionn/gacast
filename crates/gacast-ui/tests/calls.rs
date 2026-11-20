@@ -140,7 +140,7 @@ fn join_is_disabled_with_the_reason_when_there_is_no_call_server() {
     assert!(disabled(&sim, &calls::join(1)));
     assert!(mentions(
         &sim,
-        "This server has no call server. Set one in Settings, Audio and calls."
+        "This homeserver has no call server configured. Set one in Settings > Audio and calls."
     ));
     // A disabled button sends nothing.
     let _ = sim.click(Role::Button, Some(&calls::join(1)));
@@ -186,7 +186,7 @@ fn join_is_disabled_after_the_server_refused_for_lack_of_power() {
     assert!(mentions(&sim, "Call failed"));
     click(&ui, &mut sim, Role::Button, calls::LEAVE);
     assert!(disabled(&sim, &calls::join(1)));
-    assert!(mentions(&sim, "You may not start calls in this room."));
+    assert!(mentions(&sim, "You don't have permission to start calls in this room."));
 }
 
 #[test]
@@ -446,11 +446,11 @@ fn the_note_says_whether_the_homeserver_advertises_a_call_server() {
     open_audio(&ui, &mut sim);
     assert!(mentions(
         &sim,
-        "advertises no call server, so calls use this one"
+        "does not provide a call server, so calls use this address"
     ));
     ui.apply_event(Event::CallServerAdvertised(Some(true)));
     settle(&ui, &mut sim);
-    assert!(mentions(&sim, "Your homeserver advertises a call server."));
+    assert!(mentions(&sim, "Your homeserver provides a call server."));
 }
 
 fn row_value(sim: &Simulator, name: &str) -> Option<String> {
@@ -541,7 +541,7 @@ fn a_room_where_the_user_lacks_power_starts_disabled_and_stays_so() {
     ui.apply_event(Event::RoomsChanged(ListDiff::Reset(rooms.clone())));
     open_bob(&ui, &mut sim);
     assert!(disabled(&sim, &calls::join(1)));
-    assert!(mentions(&sim, "You may not start calls in this room."));
+    assert!(mentions(&sim, "You don't have permission to start calls in this room."));
     // A new summary of the room (an unread count, say) does not unlock it.
     ui.apply_event(Event::RoomsChanged(ListDiff::Reset(rooms)));
     settle(&ui, &mut sim);
@@ -911,7 +911,7 @@ fn the_noise_device_picker_names_the_gpu_kind_in_german() {
         "Rauschunterdrückung auf Intel UHD 770 (integriert) ausführen"
     ));
     // The chosen GPU does not run: its row says what runs in its place, not its kind.
-    assert!(mentions(&sim, "(zu langsam, die CPU läuft)"));
+    assert!(mentions(&sim, "(zu langsam, nutzt CPU)"));
     assert!(mentions(&sim, "Dedizierte GPU"));
     let tree = sim.tree();
     let nodes = flatten(&tree);
@@ -1038,7 +1038,7 @@ fn the_microphone_test_shows_the_meter_until_the_page_closes() {
         replay: Some(MicTestPhase::Recording),
     });
     settle(&ui, &mut sim);
-    assert!(mentions(&sim, "Stop talking to hear it back"));
+    assert!(mentions(&sim, "Stop speaking to hear playback"));
     assert_eq!(
         sim.find(Role::Button, Some(calls::STOP_TEST)).ok(),
         Some(stop)
@@ -1096,7 +1096,7 @@ fn in_a_call_the_meter_shows_the_call_and_offers_no_test() {
     open_audio(&ui, &mut sim);
     assert!(!has_button(&sim, calls::TEST_MIC));
     assert!(mentions(&sim, calls::METER_INPUT));
-    assert!(mentions(&sim, "Your call has the microphone open"));
+    assert!(mentions(&sim, "Your call is currently using the microphone"));
     assert!(ui.shows_mic_meter());
 }
 

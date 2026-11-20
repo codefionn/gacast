@@ -105,7 +105,7 @@ fn empty_form_sends_nothing_and_says_why() {
     sim.key(schnellui::UiKey::Enter);
     settle(&ui, &mut sim);
     assert!(sink.commands().is_empty());
-    assert!(status_values(&sim).iter().any(|v| v.contains("Fill in")));
+    assert!(status_values(&sim).iter().any(|v| v.contains("Enter your username and password")));
 }
 
 fn login(password: &str) -> Command {
@@ -654,10 +654,10 @@ fn a_failed_qr_sign_in_shows_why_and_back_returns_to_the_methods() {
     });
     ui.apply_event(Event::LoginFailed {
         flow: 1,
-        message: "The check code did not match. Start again.".into(),
+        message: "The verification code did not match. Please start again.".into(),
     });
     settle(&ui, &mut sim);
-    assert!(mentions(&sim, "The check code did not match"));
+    assert!(mentions(&sim, "The verification code did not match"));
     assert!(button_names(&sim).contains(&"Back".to_owned()));
     sink.clear();
     click(&ui, &mut sim, Role::Button, "Back");

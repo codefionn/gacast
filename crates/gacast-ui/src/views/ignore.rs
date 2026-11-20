@@ -15,9 +15,9 @@ use crate::ui::Ui;
 pub mod names {
     /// The card of the Account tab.
     pub const IGNORED_LIST: &str = "Ignored users";
-    pub const NO_IGNORED: &str = "You ignore no one.";
+    pub const NO_IGNORED: &str = "You are not ignoring anyone.";
     /// The note in the person panel of an ignored person.
-    pub const IGNORED_NOTE: &str = "You ignore this person. Their messages and invites are hidden.";
+    pub const IGNORED_NOTE: &str = "You are ignoring this person. Their messages and invites are hidden.";
 
     /// The dialog's confirm buttons.
     pub const CONFIRM_IGNORE: &str = "Ignore";

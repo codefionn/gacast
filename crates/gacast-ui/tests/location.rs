@@ -88,7 +88,7 @@ fn the_dialog_sends_typed_coordinates() {
             "geo:52.5163,13.3777".to_owned()
         )]
     );
-    assert!(mentions(&sim, "Sending the location…"));
+    assert!(mentions(&sim, "Sending location…"));
 }
 
 #[test]

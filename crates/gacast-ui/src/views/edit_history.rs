@@ -13,8 +13,8 @@ use crate::ui::{EditHistoryKey, Ui};
 /// Names the tests look for.
 pub mod names {
     pub const TITLE: &str = "Edit history";
-    pub const LOADING: &str = "Loading the versions…";
-    pub const FAILED: &str = "The versions could not be loaded";
+    pub const LOADING: &str = "Loading edit history…";
+    pub const FAILED: &str = "Could not load edit history";
     pub const ORIGINAL: &str = "Original";
     pub const VERSIONS: &str = "Versions";
     pub const CLOSE: &str = "Close";

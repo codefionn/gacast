@@ -187,7 +187,7 @@ fn verify_from_the_user_panel_requests_verification_and_the_flow_takes_the_panel
     // The panel becomes the verification panel while the request is on its way.
     assert!(!user_panel(&sim));
     assert!(sim.find(Role::Group, Some(names::trust::PANEL)).is_ok());
-    assert!(mentions(&sim, "Sending the verification request…"));
+    assert!(mentions(&sim, "Sending verification request…"));
 }
 
 #[test]
@@ -223,7 +223,7 @@ fn a_loaded_violation_without_room_warnings_still_offers_withdraw_and_verify_aga
         fixtures::identity(false, true, fixtures::bob_devices()),
     );
     click(&ui, &mut sim, Role::Button, &names::people::show("Bob"));
-    assert!(mentions(&sim, "You verified them before it changed."));
+    assert!(mentions(&sim, "You verified this person before their identity changed."));
     let now = button_names(&sim);
     assert!(now.contains(&gacast_ui::names::home::withdraw(bob().as_str())));
     assert!(now.contains(&gacast_ui::names::home::verify_again(bob().as_str())));
@@ -259,7 +259,7 @@ fn withdraw_and_verify_again_come_from_the_panel_on_a_verification_violation() {
     );
     warn(&ui, &mut sim, true);
     click(&ui, &mut sim, Role::Button, &names::people::show("Bob"));
-    assert!(mentions(&sim, "You verified them before it changed."));
+    assert!(mentions(&sim, "You verified this person before their identity changed."));
     let names_now = button_names(&sim);
     assert!(!names_now.contains(&names::people::verify("Bob")));
     sink.clear();
@@ -298,7 +298,7 @@ fn a_pin_violation_offers_ok_in_the_panel() {
     click(&ui, &mut sim, Role::Button, &names::people::show("Bob"));
     assert!(mentions(
         &sim,
-        "Their identity changed. You did not accept the new one yet."
+        "Their identity changed. You have not accepted the new identity yet."
     ));
     sink.clear();
     click(
@@ -784,7 +784,7 @@ fn verify_again_waits_while_the_request_is_sent() {
     // The request is on its way: the verification takes the panel's place, so the button
     // cannot be clicked twice, and the banner says so.
     assert!(sim.find(Role::Button, Some(again)).is_err());
-    assert!(mentions(&sim, "Sending the request…"));
+    assert!(mentions(&sim, "Sending request…"));
 }
 
 /// The header's buttons have one size.

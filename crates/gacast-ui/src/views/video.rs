@@ -37,7 +37,7 @@ pub mod names {
     pub const HIDE_PREVIEW: &str = "Hide preview";
     /// The scanner's picture.
     pub const SCAN_VIEW: &str = "Camera view";
-    pub const SCAN_THEIRS: &str = "Scan the code on their device";
+    pub const SCAN_THEIRS: &str = "Scan code on the other device";
     pub const STOP_SCAN: &str = "Stop scanning";
 
     /// A person's camera tile.
@@ -61,7 +61,7 @@ pub mod names {
     /// The button over the larger tile `name` that gives it the size of the rest again.
     #[must_use]
     pub fn unfocus(name: &str) -> String {
-        format!("Show {name} at the size of the others")
+        format!("Return {name} to normal size")
     }
 
     /// The card that chooses `source` in gacast's own picker.

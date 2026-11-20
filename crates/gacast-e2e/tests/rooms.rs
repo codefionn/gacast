@@ -217,7 +217,7 @@ fn bob_knocks_from_explore_and_alice_lets_him_in(server: ServerKind) {
     bob.type_into(knock::REASON, "I run the meetup");
     bob.click(knock::SEND);
     bob.wait_for("the pending request", |d| {
-        mentions(d, "Your request waits for an answer")
+        mentions(d, "Your request is pending approval")
     });
     bob.click("Close");
     bob.wait_for_button(&knock::requested("Knock Club"));

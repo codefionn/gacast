@@ -44,7 +44,7 @@ pub mod names {
     /// The button that lets the tile `name` fill the window.
     #[must_use]
     pub fn full(name: &str) -> String {
-        format!("Show {name} in the whole window")
+        format!("Fill window with {name}")
     }
     /// The call bar's accessible name.
     pub const BAR: &str = "Call";
@@ -78,9 +78,9 @@ pub mod names {
     pub const STOP_TEST: &str = "Stop test";
     /// The bars of the microphone meter: what the microphone picks up, what the others hear,
     /// and what the voice gate hears.
-    pub const METER_INPUT: &str = "Your microphone picks up";
-    pub const METER_OUTPUT: &str = "The others hear";
-    pub const METER_GATE: &str = "The voice gate hears";
+    pub const METER_INPUT: &str = "Microphone input";
+    pub const METER_OUTPUT: &str = "What others hear";
+    pub const METER_GATE: &str = "Voice gate level";
 
     /// The radio that sets the voice gate to `choice` ("Off", "Automatic" or "Manual").
     #[must_use]
@@ -89,7 +89,7 @@ pub mod names {
     }
 
     /// What the line under the switches says while the app has not found out yet.
-    pub const BACKEND_UNKNOWN: &str = "Noise suppression: checking what runs it.";
+    pub const BACKEND_UNKNOWN: &str = "Noise suppression: detecting device…";
     pub const MUTED: &str = "Muted";
     pub const SPEAKING: &str = "Speaking";
     pub const ENCRYPTED: &str = "Encrypted";
@@ -119,7 +119,7 @@ pub mod names {
     pub const IN_USE: &str = "(in use)";
 
     /// The title of the picker for where the noise suppression runs.
-    pub const DENOISE_DEVICE: &str = "Noise suppression runs on";
+    pub const DENOISE_DEVICE: &str = "Noise suppression device";
 
     /// The button that picks `choice` ("Automatic", "CPU" or a GPU with its kind).
     #[must_use]

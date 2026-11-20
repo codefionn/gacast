@@ -138,12 +138,12 @@ fn the_form_says_what_is_missing_and_sends_nothing() {
     says(
         &mut sim,
         &ui,
-        "Fill in the username and both password fields.",
+        "Enter a username and fill in both password fields.",
     );
     fill(&ui, &mut sim, "hunter22", "hunter23");
     says(&mut sim, &ui, "The passwords don't match.");
     type_into(&ui, &mut sim, "Confirm password", "hunter22");
-    says(&mut sim, &ui, "Fill in every field this server asks for.");
+    says(&mut sim, &ui, "Fill in all required fields.");
     type_into(&ui, &mut sim, "Invite code", "abc123");
     says(&mut sim, &ui, "Accept the terms to continue.");
     assert!(registers(&sink).is_empty());
@@ -209,7 +209,7 @@ fn the_email_step_waits_and_cancel_keeps_the_form() {
 fn a_browser_step_shows_the_page_to_open() {
     let _guard = serial();
     let (ui, mut sim, sink) = to_form(vec![vec![SignupStage::Browser("m.login.recaptcha".into())]]);
-    assert!(mentions(&sim, "check that gacast opens in your browser"));
+    assert!(mentions(&sim, "additional verification step in your browser"));
     fill(&ui, &mut sim, "hunter22", "hunter22");
     sim.click(Role::Button, Some("Create account")).unwrap();
     settle(&ui, &mut sim);

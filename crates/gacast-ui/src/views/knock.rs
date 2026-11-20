@@ -18,10 +18,10 @@ pub mod names {
     /// The button of a knock room in Explore, and the preview's title, without the room.
     pub const ASK: &str = "Ask to join";
     pub const REQUESTED: &str = "Requested";
-    pub const REASON: &str = "Reason, optional";
+    pub const REASON: &str = "Reason (optional)";
     pub const SEND: &str = "Send request";
     pub const REQUESTS: &str = "Requests to join";
-    pub const DENY_REASON: &str = "Reason sent with a denial (optional)";
+    pub const DENY_REASON: &str = "Reason for denial (optional)";
 
     pub fn ask(room: &str) -> String {
         format!("Ask to join {room}")

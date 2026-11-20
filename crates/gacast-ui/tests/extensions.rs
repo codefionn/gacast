@@ -339,7 +339,7 @@ fn adding_shows_the_error_and_keeps_the_path() {
             path: "/home/alice/ext/ping".into()
         }]
     );
-    assert!(mentions(&sim, "Adding the extension…"));
+    assert!(mentions(&sim, "Adding extension…"));
 
     ui.apply_event(Event::OpFinished {
         op: PendingOp::AddExtension,
@@ -347,7 +347,7 @@ fn adding_shows_the_error_and_keeps_the_path() {
     });
     settle(&ui, &mut sim);
     assert!(mentions(&sim, "org.gacast.ping is already installed."));
-    assert!(!mentions(&sim, "Adding the extension…"));
+    assert!(!mentions(&sim, "Adding extension…"));
     let field = flatten(&sim.tree())
         .into_iter()
         // The caption over the field has the field's name. The field is the text input.

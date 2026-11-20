@@ -12,8 +12,8 @@ use schnellui::testing::Simulator;
 fn welcome_lines(sim: &Simulator) -> Vec<(String, Rect)> {
     const LINES: [&str; 4] = [
         "Welcome to gacast",
-        "Pick a room",
-        "Pick a chat",
+        "Select a room",
+        "Select a chat",
         "Nothing here yet",
     ];
     let scene = sim.app().scene();

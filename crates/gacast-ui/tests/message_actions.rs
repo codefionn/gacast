@@ -76,7 +76,7 @@ fn a_reaction_pill_toggles_the_reaction() {
         })
     );
     // On its way until the server answers.
-    assert!(mentions(&sim, "Sending the reaction…"));
+    assert!(mentions(&sim, "Sending reaction…"));
 }
 
 #[test]
@@ -625,7 +625,7 @@ fn reply_in_thread_opens_the_messages_thread_in_the_panel() {
         })
     );
     // The panel shows the thread with its own composer, and the room's composer is untouched.
-    assert!(mentions(&sim, "Loading the thread…"));
+    assert!(mentions(&sim, "Loading thread…"));
     ui.apply_event(Event::ThreadTimelineChanged {
         room: help(),
         root: root.clone(),
@@ -1199,7 +1199,7 @@ fn a_poll_in_a_thread_takes_a_vote_and_an_end() {
             item: id,
         })
     );
-    assert!(mentions(&sim, "Ending the poll…"));
+    assert!(mentions(&sim, "Ending poll…"));
 }
 
 /// The name of the control with keyboard focus.

@@ -48,7 +48,7 @@ pub mod names {
     pub const SCAN_HINT: &str = "Scan this with a signed-in Matrix app.";
     pub const CHECK_CODE: &str = "Check code";
     /// The link under the QR code that starts the camera to scan the other device's code.
-    pub const SCAN_INSTEAD: &str = "Scan their code instead";
+    pub const SCAN_INSTEAD: &str = "Scan the other device's code instead";
     pub const BACK: &str = "Back";
     /// The registration form's title and its submit button, as on the methods screen.
     pub const SIGNUP_TITLE: &str = "Create account";

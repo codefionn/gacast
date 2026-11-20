@@ -1388,7 +1388,7 @@ fn alice_verifies_bob_from_the_lobby_and_notices_his_identity_change(server: Ser
     // Conduit adds a flourish to display names, so the names are matched by their start.
     alice.click_starting_with("Show bob");
     alice.wait_for("bob's user panel", |d| {
-        has_node(d, Role::Group, |n| n == "Person panel")
+        has_node(d, Role::Group, |n| n == "User panel")
             && has_node(d, Role::Button, |n| n.starts_with("Verify bob"))
     });
     alice.click_starting_with("Verify bob");
@@ -1456,7 +1456,7 @@ fn alice_verifies_bob_from_the_lobby_and_notices_his_identity_change(server: Ser
     alice.wait_for("the identity-changed notice", |d| {
         mentions(d, "dentity changed")
             && has_node(d, Role::Button, |n| {
-                n == format!("Withdraw verification {bob_id}")
+                n == format!("Withdraw verification for {bob_id}")
             })
     });
 
@@ -1468,7 +1468,7 @@ fn alice_verifies_bob_from_the_lobby_and_notices_his_identity_change(server: Ser
         "Bob's panel with Withdraw verification and Verify again",
         |d| {
             has_node(d, Role::Button, |n| n.starts_with("Withdraw verification"))
-                && has_node(d, Role::Button, |n| n.starts_with("Verify again"))
+                && has_node(d, Role::Button, |n| n.starts_with("Verify ") && n.ends_with(" again"))
         },
     );
     alice.click_starting_with("Withdraw verification");
@@ -1951,7 +1951,7 @@ impl Session {
     /// Opens the room picker of a room-scoped capability and chooses the room whose name contains
     /// `room`, then confirms. Needs the room to be joined.
     fn grant_room(&mut self, name: &str, capability: &str, room: &str) {
-        self.click(&format!("Choose rooms for {capability} of {name}"));
+        self.click(&format!("Choose rooms for {name} ({capability})"));
         self.wait_for("the room picker", |d| has_dialog(d, "Choose rooms"));
         let pick = self.room_row(room);
         self.click_role(Role::Button, &pick);
@@ -1964,7 +1964,7 @@ impl Session {
     }
 
     fn revoke_room(&mut self, name: &str, capability: &str, room: &str) {
-        self.click(&format!("Choose rooms for {capability} of {name}"));
+        self.click(&format!("Choose rooms for {name} ({capability})"));
         self.wait_for("the room picker", |d| has_dialog(d, "Choose rooms"));
         let pick = self.room_row(room);
         // Choosing an allowed room takes the permission back with no question.
@@ -2176,13 +2176,13 @@ fn ignoring_bob_from_his_panel_hides_his_next_message(server: ServerKind) {
     // Conduit adds a flourish to display names, so the names are matched by their start.
     alice.click_starting_with("Show bob");
     alice.wait_for("bob's person panel", |d| {
-        has_node(d, Role::Group, |n| n == "Person panel")
+        has_node(d, Role::Group, |n| n == "User panel")
             && has_node(d, Role::Button, |n| n.starts_with("Ignore bob"))
     });
     alice.click_starting_with("Ignore bob");
     alice.wait_for("the Ignore dialog", |d| {
         has_node(d, Role::Dialog, |n| n.starts_with("Ignore bob"))
-            && mentions(d, "You stop seeing messages and invites from bob")
+            && mentions(d, "You will no longer see messages or invites from bob")
     });
     alice.click("Ignore");
     alice.wait_for("the panel offers Unignore", |d| {
@@ -2249,8 +2249,8 @@ fn the_panel_counter_keeps_its_count_across_an_app_restart(server: ServerKind) {
         app.grant_capability("Panel counter", "storage");
         app.wait_running("Panel counter");
         // The panel exists once the extension runs with the grants.
-        app.wait_for_button("Open panel of Panel counter");
-        app.click("Open panel of Panel counter");
+        app.wait_for_button("Open Panel counter panel");
+        app.click("Open Panel counter panel");
         app.wait_for("the empty counter", |d| has_text(d, "Count: 0"));
         app.click("Add one");
         app.wait_for("one", |d| has_text(d, "Count: 1"));
@@ -2263,8 +2263,8 @@ fn the_panel_counter_keeps_its_count_across_an_app_restart(server: ServerKind) {
         has_node(d, Role::Button, |n| n == "Profile")
     });
     app.open_settings("Extensions");
-    app.wait_for_button("Open panel of Panel counter");
-    app.click("Open panel of Panel counter");
+    app.wait_for_button("Open Panel counter panel");
+    app.click("Open Panel counter panel");
     app.wait_for("the stored count", |d| has_text(d, "Count: 2"));
     drop(app);
     rt.block_on(tb.shutdown()).unwrap();
@@ -3243,7 +3243,7 @@ fn alice_changes_her_password_and_downloads_her_data(server: ServerKind) {
     assert!(!rt.block_on(takes_password(&tb, "alice", "pw-alice-2-new")));
     alice.type_into("Current password", "pw-alice-1");
     alice.click("Change password");
-    alice.wait_for("the change", |d| mentions(d, "Your password is changed."));
+    alice.wait_for("the change", |d| mentions(d, "Your password has been changed."));
     alice.wait_state("core's view of the change", |s| {
         s.password == PasswordStep::Changed
     });
@@ -3254,7 +3254,7 @@ fn alice_changes_her_password_and_downloads_her_data(server: ServerKind) {
     // The card warns before anything is written.
     alice.wait_for("the warning", |d| mentions(d, "The file is not encrypted."));
     alice.click("Download your data");
-    alice.wait_for("the file", |d| mentions(d, "Your data is in this file:"));
+    alice.wait_for("the file", |d| mentions(d, "Your data has been saved to:"));
     let path = alice
         .handle
         .ui()
@@ -3438,7 +3438,7 @@ fn alice_moves_her_room_keys_by_key_export_and_import(server: ServerKind) {
     alice2.wait_for("the refusal", |d| {
         has_text(
             d,
-            "Wrong passphrase. The file opens only with the passphrase it was exported with.",
+            "Incorrect passphrase. Enter the passphrase used when exporting this file.",
         )
     });
     alice2.type_into("Passphrase", PASS);
@@ -3447,7 +3447,7 @@ fn alice_moves_her_room_keys_by_key_export_and_import(server: ServerKind) {
         "the import",
         |s| matches!(s.keys.step, KeyStep::Imported { imported, .. } if imported >= 1),
     );
-    alice2.wait_for("the count", |d| mentions(d, "new room keys of"));
+    alice2.wait_for("the count", |d| mentions(d, "new room keys (out of"));
     alice2.click("Done");
 
     alice2.click_starting_with("Rooms on ");
@@ -3539,7 +3539,7 @@ fn an_sso_account_sets_a_password_after_confirming_with_dex(_server: ServerKind)
     app.type_into("New password", "a-first-password-1");
     app.type_into("Repeat new password", "a-first-password-1");
     app.click("Change password");
-    app.wait_for("the change", |d| mentions(d, "Your password is changed."));
+    app.wait_for("the change", |d| mentions(d, "Your password has been changed."));
     assert_eq!(browser.opened(), 2, "the sign-in and the confirmation");
     let page = browser.last_opened().unwrap();
     assert!(
@@ -3590,7 +3590,7 @@ fn an_oauth_account_opens_its_account_page_for_the_password(_server: ServerKind)
     let page = browser.last_opened().unwrap();
     assert_eq!(page.origin(), tb.mas_url().unwrap().origin(), "{page}");
     assert!(mentions(&app.sim.tree(), page.as_str()));
-    assert!(!mentions(&app.sim.tree(), "Your password is changed."));
+    assert!(!mentions(&app.sim.tree(), "Your password has been changed."));
     drop(app);
     rt.block_on(tb.shutdown()).unwrap();
 }

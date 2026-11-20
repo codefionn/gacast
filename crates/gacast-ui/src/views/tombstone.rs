@@ -25,7 +25,7 @@ pub mod names {
     /// The button that opens the old room's history.
     pub const OPEN_OLD: &str = "Open the old room";
     /// What the composer says in a replaced room.
-    pub const COMPOSER: &str = "You can no longer write here. Messages go to the new room.";
+    pub const COMPOSER: &str = "This room has been upgraded. Send new messages in the new room.";
 }
 
 /// What the bar shows for the open room.

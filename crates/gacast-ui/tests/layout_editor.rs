@@ -93,7 +93,7 @@ fn cancel_asks_only_when_something_changed() {
     assert!(ui.editing());
     assert!(!names(&sim, "button").contains(&"Keep editing".to_owned()));
     click(&ui, &mut sim, Role::Button, "Go back");
-    click(&ui, &mut sim, Role::Button, "Drop changes");
+    click(&ui, &mut sim, Role::Button, "Discard changes");
     assert!(!ui.editing());
     assert!(ui.custom_layouts().is_empty());
     assert!(names(&sim, "button").contains(&"Customize".to_owned()));
@@ -137,7 +137,7 @@ fn editing_the_layout_in_use_changes_the_whole_window() {
     assert_eq!(sim.app().active_theme().accent, teal);
     // Cancel gives the saved colors back.
     cancel(&ui, &mut sim);
-    click(&ui, &mut sim, Role::Button, "Drop changes");
+    click(&ui, &mut sim, Role::Button, "Discard changes");
     assert_ne!(sim.app().active_theme().accent, teal);
 }
 
@@ -393,7 +393,7 @@ fn export_sends_the_file_and_the_card_shows_where_it_went() {
     )
     .with("dir", "/d"))));
     settle(&ui, &mut sim);
-    assert!(common::mentions(&sim, "too many downloads"));
+    assert!(common::mentions(&sim, "Too many files"));
 }
 
 #[test]
@@ -420,7 +420,7 @@ fn import_validates_the_whole_file_first_and_a_refusal_changes_nothing() {
         (
             "version",
             good.replace("\"gacast_layout\": 1", "\"gacast_layout\": 2"),
-            "newer gacast (version 2)",
+            "newer version of gacast (version 2)",
         ),
         ("not json", "{".to_owned(), "not valid JSON"),
         (
@@ -511,7 +511,7 @@ fn sliders_of_the_layout_in_use_change_the_whole_window() {
     assert_ne!(rect(&sim, Role::Button, "Save"), save_before);
     // Cancel gives the saved layout back to the whole window.
     cancel(&ui, &mut sim);
-    click(&ui, &mut sim, Role::Button, "Drop changes");
+    click(&ui, &mut sim, Role::Button, "Discard changes");
     settle(&ui, &mut sim);
     assert_eq!(sim.app().active_theme().shape, shape_before);
 }
@@ -607,11 +607,11 @@ fn the_per_size_fields_follow_the_type_scale_of_a_layout_not_in_use() {
     };
     assert!(!ui.slider_edit_pending());
     let before = value(&sim);
-    let scale = sim.find(Role::Slider, Some("Type scale")).expect("scale");
+    let scale = sim.find(Role::Slider, Some("Text scale")).expect("scale");
     ui.editor_set_type_scale(1.5);
     settle(&ui, &mut sim);
     // The scale slider is not replaced while it moves.
-    assert_eq!(sim.find(Role::Slider, Some("Type scale")).ok(), Some(scale));
+    assert_eq!(sim.find(Role::Slider, Some("Text scale")).ok(), Some(scale));
     assert!(ui.slider_edit_pending());
     std::thread::sleep(std::time::Duration::from_millis(450));
     settle(&ui, &mut sim);

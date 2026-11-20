@@ -220,7 +220,7 @@ fn new_message_dialog_creates_a_dm_with_pending_then_error() {
             user: fixtures::user_id("bob")
         }]
     );
-    assert!(mentions(&sim, "Creating the chat…"));
+    assert!(mentions(&sim, "Creating chat…"));
     assert!(sim.has_state(Role::Button, Some("Start"), "disabled"));
 
     ui.apply_event(Event::OpFinished {
@@ -260,7 +260,7 @@ fn new_room_dialog_creates_a_room_in_the_open_space() {
             Some(fixtures::room_id("rust"))
         )))
     );
-    assert!(mentions(&sim, "Creating the room…"));
+    assert!(mentions(&sim, "Creating room…"));
     ui.apply_event(Event::RoomCreated {
         room: fixtures::room_id("new"),
         space: false,

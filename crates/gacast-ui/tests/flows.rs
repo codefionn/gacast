@@ -161,7 +161,7 @@ fn add_dialog_creates_a_space_and_closes_when_it_finishes() {
         vec![Command::CreateRoom(NewRoom::space("Weekend hikers"))]
     );
     assert!(ui.with_state(|s| s.pending.contains(&PendingOp::CreateRoom)));
-    assert!(mentions(&sim, "Creating the space…"));
+    assert!(mentions(&sim, "Creating space…"));
     assert!(sim.has_state(Role::Button, Some("Create"), "disabled"));
 
     ui.apply_event(Event::RoomCreated {
@@ -353,10 +353,10 @@ fn only_the_start_over_dialogs_have_start_over_and_it_answers() {
     }
     let answer = ask(&ui, PassphraseMode::RetryStartOver, None);
     settle(&ui, &mut sim);
-    assert!(mentions(&sim, "That passphrase did not unlock the data."));
+    assert!(mentions(&sim, "Incorrect passphrase. Please try again."));
     assert!(mentions(
         &sim,
-        "No account on this computer is stored under this passphrase any more"
+        "No account on this computer uses this passphrase anymore"
     ));
     click(&ui, &mut sim, Role::Button, "Start over");
     assert_eq!(answer.borrow().as_deref(), Some("start over"));
@@ -387,7 +387,7 @@ fn passphrase_dialog_validates_and_answers() {
     type_into(&ui, &mut sim, "Passphrase", "long enough one");
     type_into(&ui, &mut sim, "Confirm passphrase", "long enough two");
     click(&ui, &mut sim, Role::Button, "Set passphrase");
-    assert!(mentions(&sim, "differ"));
+    assert!(mentions(&sim, "do not match"));
 
     type_into(&ui, &mut sim, "Confirm passphrase", "long enough one");
     click(&ui, &mut sim, Role::Button, "Set passphrase");
@@ -415,7 +415,7 @@ fn passphrase_dialog_unlock_retry_and_cancel() {
         move |value| *sink.borrow_mut() = Some(describe(value)),
     );
     settle(&ui, &mut sim);
-    assert!(mentions(&sim, "did not unlock"));
+    assert!(mentions(&sim, "Incorrect passphrase"));
     assert!(
         sim.find(Role::PasswordInput, Some("Confirm passphrase"))
             .is_err(),

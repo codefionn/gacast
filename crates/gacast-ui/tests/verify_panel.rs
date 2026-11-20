@@ -251,7 +251,7 @@ fn a_verify_button_opens_the_panel_before_the_flow_exists() {
     assert_eq!(sink.commands(), vec![Command::RequestSelfVerification]);
     assert!(panel(&sim));
     assert!(sim.find(Role::Dialog, None).is_err());
-    assert!(mentions(&sim, "Sending the verification request"));
+    assert!(mentions(&sim, "Sending verification request"));
     // A request that fails takes its panel with it.
     ui.apply_event(Event::OpFinished {
         op: PendingOp::RequestVerification,
@@ -551,7 +551,7 @@ fn verify_by_keyboard_keeps_focus_in_the_panel_through_the_sending_step() {
         .unwrap();
     press(&ui, &mut sim, UiKey::Enter);
     assert_eq!(sink.commands(), vec![Command::RequestSelfVerification]);
-    assert!(mentions(&sim, "Sending the verification request"));
+    assert!(mentions(&sim, "Sending verification request"));
     let name = focused_name(&sim).expect("the keyboard is somewhere");
     assert!(
         name == names::trust::CLOSE_PANEL || name == names::trust::CANCEL_FLOW,

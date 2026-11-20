@@ -533,7 +533,7 @@ fn setting_a_passphrase_checks_the_two_fields() {
     type_into(&ui, &mut sim, lock::NEW_PASSPHRASE, "a long phrase");
     type_into(&ui, &mut sim, lock::CONFIRM_PASSPHRASE, "another phrase");
     click(&ui, &mut sim, Role::Button, lock::SET_PASSPHRASE);
-    assert!(mentions(&sim, "The two passphrases differ."));
+    assert!(mentions(&sim, "The passphrases do not match."));
     assert!(sink.commands().is_empty());
 
     type_into(&ui, &mut sim, lock::CONFIRM_PASSPHRASE, "a long phrase");
@@ -542,7 +542,7 @@ fn setting_a_passphrase_checks_the_two_fields() {
         sink.commands(),
         vec![Command::SetLockPassphrase(Some(pass("a long phrase")))]
     );
-    assert!(!mentions(&sim, "The two passphrases differ."));
+    assert!(!mentions(&sim, "The passphrases do not match."));
     // The fields are empty again: the button has nothing to send.
     sink.clear();
     assert!(disabled(&sim, lock::SET_PASSPHRASE));

@@ -100,7 +100,7 @@ fn export_needs_a_file_and_the_same_long_passphrase_twice() {
     assert!(mentions(&sim, "Strong passphrase."));
     type_into(&ui, &mut sim, keys::CONFIRM, "correct horse");
     click(&ui, &mut sim, Role::Button, keys::SUBMIT_EXPORT);
-    assert!(mentions(&sim, "The two passphrases differ."));
+    assert!(mentions(&sim, "The passphrases do not match."));
     assert!(sent_transfers(&sink).is_empty());
 
     type_into(&ui, &mut sim, keys::CONFIRM, "correct horse battery staple");

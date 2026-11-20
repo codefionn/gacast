@@ -21,7 +21,7 @@ use crate::ui::{HomeAccount, HomeKey, HomeNotice, SettingsTab, Ui};
 pub mod names {
     pub const PAGE: &str = "Home";
     pub const NOTIFICATIONS: &str = "Notifications";
-    pub const NOTHING_NEW: &str = "Nothing new in notices or invites";
+    pub const NOTHING_NEW: &str = "No new notifications or invites";
     pub const ACCOUNTS: &str = "Accounts";
     /// The accessible value of the active account's button.
     pub const ACTIVE: &str = "Active";
@@ -46,13 +46,13 @@ pub mod names {
         format!("{DECLINE} invite to {room}")
     }
     pub fn ok(user: &str) -> String {
-        format!("{OK} {user}")
+        format!("Accept {user}'s new identity")
     }
     pub fn withdraw(user: &str) -> String {
-        format!("{WITHDRAW} {user}")
+        format!("{WITHDRAW} for {user}")
     }
     pub fn verify_again(user: &str) -> String {
-        format!("{VERIFY_AGAIN} {user}")
+        format!("Verify {user} again")
     }
     pub fn verify_session() -> &'static str {
         "Verify this session"
@@ -64,7 +64,7 @@ pub mod names {
 
     /// The Dismiss button of the notice that the user was removed from `room`.
     pub fn dismiss_removed(room: &str, notice: u64) -> String {
-        format!("{DISMISS} the removal from {room}, notice {notice}")
+        format!("{DISMISS} removal from {room}, notice {notice}")
     }
 
     /// The Install button of the notice that gacast `version` is out.
@@ -74,12 +74,12 @@ pub mod names {
 
     /// The button of the same notice where the app does not install releases itself.
     pub fn release_page(version: &str) -> String {
-        format!("Open the release page of gacast {version}")
+        format!("Open release page for gacast {version}")
     }
 
     /// The Dismiss button of the notice that gacast `version` was installed.
     pub fn dismiss_installed(version: &str, notice: u64) -> String {
-        format!("{DISMISS} the update to gacast {version}, notice {notice}")
+        format!("{DISMISS} update to gacast {version}, notice {notice}")
     }
 }
 

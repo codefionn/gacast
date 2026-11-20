@@ -15,8 +15,8 @@ use crate::ui::{PinsKey, Ui};
 pub mod names {
     pub const BAR: &str = "Pinned messages";
     pub const SHOW_ALL: &str = "Show all pinned messages";
-    pub const SHOW_LESS: &str = "Show only the newest pin";
-    pub const LOADING: &str = "Finding the pinned message in older messages…";
+    pub const SHOW_LESS: &str = "Show latest pin only";
+    pub const LOADING: &str = "Looking for pinned message in history…";
 
     /// The title of the bar with `count` pins.
     pub fn count(count: usize) -> String {

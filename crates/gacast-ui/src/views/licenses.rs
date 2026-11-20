@@ -31,7 +31,7 @@ pub mod names {
     /// The filter field over the library list.
     pub const FILTER: &str = "Filter libraries";
     /// What the list says when the filter matches nothing.
-    pub const NO_MATCH: &str = "No library or license matches.";
+    pub const NO_MATCH: &str = "No matching libraries or licenses.";
     /// The value of a group's row: whether its libraries show.
     pub const OPEN: &str = "open";
     pub const CLOSED: &str = "closed";

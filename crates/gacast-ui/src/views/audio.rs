@@ -20,8 +20,8 @@ use crate::ui::audio::{SEEK_END, SEEK_START, bar_played, wave_bars};
 pub mod names {
     pub const PLAY: &str = "Play";
     pub const PAUSE: &str = "Pause";
-    pub const SEEK: &str = "Position in the clip";
-    pub const LOADING: &str = "Loading the clip…";
+    pub const SEEK: &str = "Playback position";
+    pub const LOADING: &str = "Loading audio…";
 }
 
 /// The row of an audio clip.

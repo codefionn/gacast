@@ -34,11 +34,11 @@ pub mod names {
     pub const EXPORTING: &str = "Exporting room keys…";
     pub const IMPORTING: &str = "Importing room keys…";
     pub const WRONG_PASSPHRASE: &str =
-        "Wrong passphrase. The file opens only with the passphrase it was exported with.";
+        "Incorrect passphrase. Enter the passphrase used when exporting this file.";
     pub const BAD_FILE: &str = "This file is not a room key export.";
 
     pub fn imported(imported: u64, total: u64) -> String {
-        format!("Imported {imported} new room keys of {total} in the file.")
+        format!("Imported {imported} new room keys (out of {total} in the file).")
     }
 
     pub fn exported(path: &str) -> String {

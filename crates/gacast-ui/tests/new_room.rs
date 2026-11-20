@@ -157,7 +157,7 @@ fn advanced_options_founders_and_switches() {
     // Bad ids, yourself and repeats are refused next to the field.
     type_into(&ui, &mut sim, "Founder user ID", "bob");
     click(&ui, &mut sim, Role::Button, "Add founder");
-    assert!(mentions(&sim, "A user id looks like @name:server."));
+    assert!(mentions(&sim, "A user ID looks like @name:server."));
     type_into(&ui, &mut sim, "Founder user ID", "@alice:synapse.test");
     click(&ui, &mut sim, Role::Button, "Add founder");
     assert!(mentions(&sim, "You are always a founder."));
@@ -307,7 +307,7 @@ fn a_failed_create_stays_open_and_a_finished_one_closes() {
     let (ui, mut sim, _sink) = open_in_space();
     type_into(&ui, &mut sim, "Room name", "r");
     click(&ui, &mut sim, Role::Button, "Create");
-    assert!(mentions(&sim, "Creating the room…"));
+    assert!(mentions(&sim, "Creating room…"));
     ui.apply_event(Event::OpFinished {
         op: PendingOp::CreateRoom,
         error: Some("err.room_in_use".into()),

@@ -71,7 +71,7 @@ fn deny_and_approve_send_their_commands() {
     let _guard = serial();
     let (ui, mut sim, sink) = member_list(true, true);
     assert!(mentions(&sim, knock::REQUESTS));
-    assert!(mentions(&sim, "Said: I run the meetup"));
+    assert!(mentions(&sim, "Message: I run the meetup"));
     type_into(&ui, &mut sim, knock::DENY_REASON, "  not this month ");
     click(&ui, &mut sim, Role::Button, &knock::deny("Frank"));
     assert_eq!(
@@ -140,7 +140,7 @@ fn answers_hide_without_the_power() {
     assert!(!mentions(&sim, knock::DENY_REASON));
     assert!(mentions(
         &sim,
-        "You may not answer requests to join in this room."
+        "You don't have permission to respond to join requests in this room."
     ));
 }
 

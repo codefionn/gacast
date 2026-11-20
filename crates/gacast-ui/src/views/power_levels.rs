@@ -25,14 +25,14 @@ pub mod names {
     pub const INVITE: &str = "Invite people";
     pub const KICK: &str = "Remove people";
     pub const BAN: &str = "Ban people";
-    pub const REDACT: &str = "Delete messages of others";
+    pub const REDACT: &str = "Delete others' messages";
     pub const SETTINGS: &str = "Change settings";
     pub const NOTIFY_ROOM: &str = "Notify the whole room with @room";
     pub const SAVE: &str = "Save";
     pub const CANCEL: &str = "Cancel";
     pub const CONFIRM: &str = "Save anyway";
     pub const BACK: &str = "Go back";
-    pub const READ_ONLY: &str = "You may not change the roles or permissions in this room.";
+    pub const READ_ONLY: &str = "You don't have permission to change roles or permissions in this room.";
     pub const WARN_LOWER_SELF: &str = "You are lowering your own level.";
     pub const WARN_LAST_ADMIN: &str = "This leaves the room without an admin.";
 

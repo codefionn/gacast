@@ -94,11 +94,11 @@ fn a_password_account_gives_the_old_password_and_the_new_one_twice() {
     type_into(&ui, &mut sim, profile::CONFIRM_PASSWORD, "new 0ne");
     assert!(!disabled(&sim, profile::CHANGE_PASSWORD));
     click(&ui, &mut sim, Role::Button, profile::CHANGE_PASSWORD);
-    assert!(mentions(&sim, "The two new passwords differ."));
+    assert!(mentions(&sim, "The new passwords do not match."));
     type_into(&ui, &mut sim, profile::NEW_PASSWORD, "old one");
     type_into(&ui, &mut sim, profile::CONFIRM_PASSWORD, "old one");
     click(&ui, &mut sim, Role::Button, profile::CHANGE_PASSWORD);
-    assert!(mentions(&sim, "That is the password you have now."));
+    assert!(mentions(&sim, "The new password must be different from your current password."));
     assert!(sink.commands().is_empty());
 
     type_into(&ui, &mut sim, profile::NEW_PASSWORD, "new one");
@@ -113,7 +113,7 @@ fn a_password_account_gives_the_old_password_and_the_new_one_twice() {
     );
     // Pending shows in the same frame, and a second press sends nothing.
     assert!(mentions(&sim, "Changing your password…"));
-    assert!(!mentions(&sim, "That is the password you have now."));
+    assert!(!mentions(&sim, "The new password must be different from your current password."));
 
     // A refusal keeps what was typed, so one field can be corrected.
     apply(
@@ -231,7 +231,7 @@ fn an_oauth_account_opens_the_account_page_of_its_server() {
         "gacast never takes this password"
     );
     assert!(!button_names(&sim).contains(&profile::CHANGE_PASSWORD.to_owned()));
-    assert!(mentions(&sim, "sign-in page"));
+    assert!(mentions(&sim, "authentication service"));
     let opened = Rc::new(RefCell::new(Vec::<String>::new()));
     let log = opened.clone();
     ui.set_url_opener(move |url| log.borrow_mut().push(url.to_owned()));
@@ -255,10 +255,10 @@ fn an_oauth_account_opens_the_account_page_of_its_server() {
         &mut sim,
         finished(
             PendingOp::ChangePassword,
-            Some("Your server names no page to manage the account."),
+            Some("Your server does not provide an account management page."),
         ),
     );
-    assert!(mentions(&sim, "Your server names no page"));
+    assert!(mentions(&sim, "Your server does not provide an account management page"));
 }
 
 #[test]
@@ -306,10 +306,10 @@ fn a_download_can_be_cancelled_and_a_failed_one_says_why() {
         &mut sim,
         finished(
             PendingOp::ExportData,
-            Some("Could not make a file in /x: denied"),
+            Some("Could not create file in /x: denied"),
         ),
     );
-    assert!(mentions(&sim, "Could not make a file in /x: denied"));
+    assert!(mentions(&sim, "Could not create file in /x: denied"));
     assert!(button_names(&sim).contains(&profile::DOWNLOAD.to_owned()));
     // The next try starts without the old error.
     click(&ui, &mut sim, Role::Button, profile::DOWNLOAD);

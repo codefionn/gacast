@@ -298,13 +298,13 @@ fn home_entry_opens_the_home_page_and_an_account_row_switches() {
     let _guard = serial();
     let (ui, mut sim, sink) = start(fixtures::signed_in_two_accounts());
     assert!(!ui.home_is_open());
-    assert!(!mentions(&sim, "Nothing new"));
+    assert!(!mentions(&sim, "No new notifications"));
     click(&ui, &mut sim, Role::Button, &fixtures::homeserver_button());
     assert!(ui.home_is_open());
     // The page is the main pane, not a dialog.
     assert!(sim.find(Role::Dialog, None).is_err());
     assert!(mentions(&sim, "Accounts"));
-    assert!(mentions(&sim, "Nothing new"));
+    assert!(mentions(&sim, "No new notifications"));
 
     let tree = sim.tree();
     let nodes = flatten(&tree);

@@ -26,7 +26,7 @@ use gacast_core::ClipPhase;
 /// Names the tests click.
 pub mod names {
     /// The round button over the picture.
-    pub const PLAY_VIDEO: &str = "Play the video";
+    pub const PLAY_VIDEO: &str = "Play video";
 }
 
 /// The place of a video `width` by `height` pixels: no wider or taller than a picture, never
