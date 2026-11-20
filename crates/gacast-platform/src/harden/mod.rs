@@ -5,7 +5,8 @@
 //!
 //! - [`harden_process`] runs once at startup, only in release builds. On Linux it sets
 //!   `PR_SET_DUMPABLE=0` (no core dumps, and `ptrace`/`/proc/<pid>/mem` then need root),
-//!   zeroes `RLIMIT_CORE` and `mlockall`s the address space so pages never reach swap. On
+//!   zeroes `RLIMIT_CORE` and, when `RLIMIT_MEMLOCK` is unlimited, `mlockall`s the address
+//!   space so pages never reach swap. On
 //!   macOS it calls `ptrace(PT_DENY_ATTACH)` and does the rlimit/mlockall pair. On Windows it
 //!   sets the dynamic-code mitigation policy, which blocks non-image code injection. In debug
 //!   builds it does nothing, so debuggers and tests keep working.
@@ -627,9 +628,33 @@ mod tests {
         assert!(!r.steps.is_empty());
         // The second call returns the first report without redoing the work.
         assert_eq!(r, harden_process());
-        // On Linux the two unix steps plus PR_SET_DUMPABLE must all have taken effect.
+        // On Linux the two unix steps plus PR_SET_DUMPABLE must all have taken effect, except
+        // the address-space lock, which is skipped on purpose under a finite memlock limit.
         #[cfg(target_os = "linux")]
-        assert!(r.fully_applied(), "{r:?}");
+        for step in &r.steps {
+            let expected =
+                step.name != "memory-locked-no-swap" || unix::may_lock_all_memory().is_ok();
+            assert_eq!(step.ok, expected, "{r:?}");
+        }
+    }
+
+    /// The panic this guards against: with `mlockall(MCL_FUTURE)` under the usual 8 MiB memlock
+    /// limit, a few 8 MiB thread stacks used up the limit and tokio could not spawn workers.
+    #[cfg(all(unix, not(debug_assertions)))]
+    #[test]
+    fn threads_still_spawn_after_hardening() {
+        harden_process();
+        let handles: Vec<_> = (0..16)
+            .map(|i| {
+                std::thread::Builder::new()
+                    .stack_size(8 << 20)
+                    .spawn(move || i)
+                    .expect("a thread spawns after hardening")
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
     }
 
     #[cfg(unix)]

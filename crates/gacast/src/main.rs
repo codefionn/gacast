@@ -54,11 +54,18 @@ fn main() -> ExitCode {
             EnvFilter::try_from_default_env().unwrap_or_else(|_| DEFAULT_LOG_FILTER.into()),
         )
         .init();
+    // Before anything else talks to the portal, which takes the id only as a first call, and
+    // before hardening: once the process is not dumpable the portal cannot open
+    // /proc/<pid>/root to identify it and refuses the id.
+    gacast_app::register_app_id();
     // Release builds only: block ptrace//proc/mem, core dumps and swap before any secret is
     // read into memory. In debug builds this is a no-op so debuggers and tests keep working.
     let hardening = gacast_platform::harden_process();
     if hardening.active && !hardening.fully_applied() {
         tracing::warn!("memory hardening incomplete: {hardening}");
+        for step in hardening.steps.iter().filter(|s| !s.ok) {
+            tracing::warn!("{}: {}", step.name, step.detail);
+        }
     } else {
         tracing::info!("memory hardening: {hardening}");
     }
@@ -70,8 +77,6 @@ fn main() -> ExitCode {
         }
     };
     tracing::info!("data dir: {}", data_dir.display());
-    // Before anything else talks to the portal, which takes the id only as a first call.
-    gacast_app::register_app_id();
     let mut config = AppConfig::new(data_dir);
     // A data download goes where the user looks for downloads. Without such a folder it
     // stays in the data dir.
