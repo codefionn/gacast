@@ -820,3 +820,213 @@ fn a_server_moves_from_its_menu() {
     click(&ui, &mut sim, Role::MenuItem, "Move up");
     assert_eq!(common::sent(&sink).len(), before);
 }
+
+/// A space's row in the homeserver's list has the space's menu: its rooms, its link, the pin
+/// and the way out. The entry in the sidebar has the same rows under its two moves.
+#[test]
+fn a_space_has_the_same_menu_in_the_list_and_in_the_sidebar() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = start(unpinned());
+    let clipboard = gacast_ui::MemoryClipboard::new();
+    ui.set_clipboard(clipboard.clone());
+    let rust = fixtures::room_id("rust");
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &fixtures::homeserver_rooms_button(),
+    );
+    let menu = |ui: &gacast_ui::Ui, sim: &mut schnellui::testing::Simulator, role, name| {
+        sim.action(
+            schnellui::accesskit_action::Action::ShowContextMenu,
+            role,
+            Some(name),
+            None,
+        )
+        .expect("the space's menu");
+        settle(ui, sim);
+    };
+    menu(&ui, &mut sim, Role::Button, "Rust Lang");
+    assert_eq!(
+        sim.names(Role::MenuItem),
+        [
+            "Mark as read",
+            "Browse rooms",
+            "Add existing rooms",
+            "Invite",
+            "Copy link",
+            "Space settings",
+            "Pin to sidebar",
+            "Default notifications",
+            "All messages",
+            "Mentions and keywords",
+            "Mute",
+            "Leave space"
+        ]
+    );
+    click(&ui, &mut sim, Role::MenuItem, "Copy link");
+    assert_eq!(
+        clipboard.text().as_deref(),
+        Some("https://matrix.to/#/!rust%3Asynapse.test?via=synapse.test")
+    );
+
+    menu(&ui, &mut sim, Role::Button, "Rust Lang");
+    click(&ui, &mut sim, Role::MenuItem, "Browse rooms");
+    assert_eq!(
+        ui.with_state(|s| s.selection.clone()),
+        gacast_core::Selection::Browse(rust.clone())
+    );
+
+    // A space of another server is in the sidebar for good: its menu has no pin row. The
+    // user is in none of its rooms, so there are no notifications to set either.
+    menu(&ui, &mut sim, Role::Group, "Far Away");
+    assert_eq!(
+        sim.names(Role::MenuItem),
+        [
+            "Move up",
+            "Move down",
+            "Mark as read",
+            "Browse rooms",
+            "Add existing rooms",
+            "Invite",
+            "Copy link",
+            "Space settings",
+            "Leave space"
+        ]
+    );
+    sink.clear();
+    click(&ui, &mut sim, Role::MenuItem, "Add existing rooms");
+    assert!(
+        sim.find(Role::Button, Some("Add")).is_ok(),
+        "the picker shows"
+    );
+}
+
+/// Mark as read and the notification rows of a space's menu act on its rooms: the unread
+/// ones are named for the receipts, and every joined room gets the mode. The row of the mode
+/// the rooms share is the checked one once the server reports it.
+#[test]
+fn a_space_menu_reads_and_mutes_the_rooms_of_the_space() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = start(fixtures::signed_in_with_spaces());
+    ui.apply_event(Event::SendReadReceipts(true));
+    let rust = fixtures::room_id("rust");
+    let inside = ui.with_state(|s| gacast_core::space_rooms(s, &rust));
+    assert!(inside.len() > 1, "{inside:?}");
+    let unread: Vec<_> = ui.with_state(|s| {
+        s.rooms
+            .iter()
+            .filter(|r| inside.contains(&r.id) && r.unread > 0)
+            .map(|r| r.id.clone())
+            .collect()
+    });
+    assert!(!unread.is_empty());
+    let menu = |ui: &gacast_ui::Ui, sim: &mut schnellui::testing::Simulator| {
+        sim.action(
+            schnellui::accesskit_action::Action::ShowContextMenu,
+            Role::Group,
+            Some("Rust Lang"),
+            None,
+        )
+        .expect("the space's menu");
+        settle(ui, sim);
+    };
+    menu(&ui, &mut sim);
+    sink.clear();
+    click(&ui, &mut sim, Role::MenuItem, "Mark as read");
+    assert_eq!(
+        sink.commands(),
+        vec![Command::MarkSpaceRead {
+            space: rust.clone(),
+            rooms: unread,
+            private: false,
+        }]
+    );
+
+    menu(&ui, &mut sim);
+    assert!(sim.has_state(Role::MenuItem, Some("Default notifications"), "selected"));
+    sink.clear();
+    click(&ui, &mut sim, Role::MenuItem, "Mute");
+    let mute = Some(gacast_core::NotificationMode::Mute);
+    assert_eq!(
+        sink.commands(),
+        inside
+            .iter()
+            .map(|room| Command::SetRoomNotificationMode {
+                room: room.clone(),
+                mode: mute,
+            })
+            .collect::<Vec<_>>()
+    );
+    for room in &inside {
+        ui.apply_event(Event::RoomNotificationModeChanged {
+            room: room.clone(),
+            mode: mute,
+        });
+    }
+    settle(&ui, &mut sim);
+    menu(&ui, &mut sim);
+    assert!(sim.has_state(Role::MenuItem, Some("Mute"), "selected"));
+    assert!(!sim.has_state(Role::MenuItem, Some("Default notifications"), "selected"));
+}
+
+/// Invite and Space settings in a space's menu open the dialogs of the space, though no room
+/// of it is open. The settings are asked for, and the dialog leaves out what only a room has.
+#[test]
+fn a_space_menu_opens_the_invite_and_the_settings_of_the_space() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = start(fixtures::signed_in_with_spaces());
+    let rust = fixtures::room_id("rust");
+    let menu = |ui: &gacast_ui::Ui, sim: &mut schnellui::testing::Simulator| {
+        sim.action(
+            schnellui::accesskit_action::Action::ShowContextMenu,
+            Role::Group,
+            Some("Rust Lang"),
+            None,
+        )
+        .expect("the space's menu");
+        settle(ui, sim);
+    };
+    menu(&ui, &mut sim);
+    click(&ui, &mut sim, Role::MenuItem, "Invite");
+    assert!(mentions(&sim, "Invite to Rust Lang"));
+    ui.close_invite();
+    settle(&ui, &mut sim);
+
+    menu(&ui, &mut sim);
+    sink.clear();
+    click(&ui, &mut sim, Role::MenuItem, "Space settings");
+    assert_eq!(
+        sink.commands(),
+        vec![Command::OpenRoomSettings { room: rust.clone() }]
+    );
+    assert!(sim.find(Role::Dialog, Some("Space settings")).is_ok());
+    ui.apply_event(Event::RoomSettingsChanged {
+        room: rust.clone(),
+        settings: gacast_core::RoomSettings {
+            name: "Rust Lang".into(),
+            topic: String::new(),
+            avatar: None,
+            join_rule: gacast_core::JoinRule::Invite,
+            history: gacast_core::HistoryVisibility::Shared,
+            canonical_alias: None,
+            alt_aliases: vec![],
+            encrypted: false,
+            published: Some(false),
+            server: "synapse.test".into(),
+            power: gacast_core::SettingsPower {
+                name: true,
+                ..Default::default()
+            },
+        },
+    });
+    settle(&ui, &mut sim);
+    assert!(sim.find(Role::TextInput, Some("Space name")).is_ok());
+    assert!(mentions(&sim, "The space has no picture."));
+    assert!(!mentions(&sim, "Who can read the history"));
+    assert!(!mentions(&sim, "Encryption"));
+    sink.clear();
+    click(&ui, &mut sim, Role::Button, "Done");
+    assert_eq!(sink.commands(), vec![Command::CloseRoomSettings]);
+    assert!(sim.find(Role::Dialog, Some("Space settings")).is_err());
+}

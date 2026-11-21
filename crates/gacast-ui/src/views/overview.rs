@@ -189,8 +189,16 @@ fn space_row(ui: &Ui, t: &Theme, space: &HomeSpace, width: u32) -> AnyView {
                 .text_size(text::control())
                 .row_height(crate::theme::menu_row()),
         )
-        .context_menu_item(schnellui::widgets::ContextMenuItem::heading(name.clone()))
-        .context_menu_item(super::rooms::pin_item(ui, &space.id, space.pinned));
+        .context_menu_item(schnellui::widgets::ContextMenuItem::heading(name.clone()));
+    let about = super::rooms::SpaceMenu {
+        can_add: space.can_add,
+        can_invite: space.can_invite,
+        pinned: Some(space.pinned),
+        mode: space.mode,
+    };
+    for item in super::rooms::space_items(ui, &space.id, &name, about) {
+        row = row.context_menu_item(item);
+    }
     if let Some(thumb) = &space.avatar {
         let (rgba, width, height) = crate::ui::avatars::round_face(thumb, size::row_mark());
         row = row.leading_mark_picture(width, height, rgba);

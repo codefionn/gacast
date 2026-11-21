@@ -33,6 +33,8 @@ pub struct LeaveDialog {
     pub room: RoomId,
     /// The room's name when the dialog opened.
     pub name: String,
+    /// It is a space: leaving it keeps the user in its rooms, and the dialog says so.
+    pub space: bool,
     /// `None` until the adapter reports them; the dialog warns once it knows.
     pub rights: Option<RoomRights>,
     /// The leave is on its way.

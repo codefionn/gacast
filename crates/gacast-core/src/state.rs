@@ -914,6 +914,15 @@ pub enum Command {
         up_to: Option<EventId>,
         private: bool,
     },
+    /// Marks the rooms of `space` as read: the joined rooms right under it that have
+    /// something unread or are marked as unread. The UI sends it without rooms; core fills
+    /// `rooms` and `private` and drops it when nothing is unread. The adapter sends a receipt
+    /// for the newest event of each room and clears its `m.marked_unread`.
+    MarkSpaceRead {
+        space: RoomId,
+        rooms: Vec<RoomId>,
+        private: bool,
+    },
     /// Sets or clears the room's `m.marked_unread` flag.
     SetMarkedUnread {
         room: RoomId,
@@ -1097,12 +1106,15 @@ pub enum Command {
         room: RoomId,
         event: EventId,
     },
-    /// Opens the room settings dialog of the open room `room`. The settings come from the
-    /// open room's watcher as [`Event::RoomSettingsChanged`]. Nothing goes to the adapter.
+    /// Opens the settings dialog of `room`: the open room, or a joined space. The open room's
+    /// watcher has reported its settings as [`Event::RoomSettingsChanged`], so nothing goes to
+    /// the adapter then. For a space, or when core holds no settings of the room, the command
+    /// goes on and the adapter reports the settings of `room` until the dialog closes.
     OpenRoomSettings {
         room: RoomId,
     },
-    /// Closes the room settings dialog. Changes on their way still go.
+    /// Closes the room settings dialog. Changes on their way still go. It goes on to the
+    /// adapter after a space's dialog, so it stops reporting the space's settings.
     CloseRoomSettings,
     /// Shows (`true`) or hides the warning before encryption is turned on. Local.
     AskRoomEncryption {
@@ -1299,7 +1311,7 @@ pub enum Command {
     DeclineInvite {
         room: RoomId,
     },
-    /// Opens the Leave question for the joined room `room`. Core sends `LoadRoomRights` on,
+    /// Opens the Leave question for the joined room or space `room`. Core sends `LoadRoomRights` on,
     /// so the question can warn.
     AskLeaveRoom {
         room: RoomId,
@@ -1314,7 +1326,8 @@ pub enum Command {
     LoadRoomRights {
         room: RoomId,
     },
-    /// Opens the Invite dialog of the open room, when the user may invite there.
+    /// Opens the Invite dialog of the open room or of a joined space, when the user may
+    /// invite there.
     OpenInvite {
         room: RoomId,
     },
@@ -2920,10 +2933,17 @@ impl Core {
                 Some(cmd)
             }
             Command::AskLeaveRoom { ref room } => {
-                let r = s.rooms.iter().find(|r| r.id == *room)?;
-                if r.membership != crate::model::Membership::Joined {
-                    return None;
-                }
+                let (name, space) = match s.rooms.iter().find(|r| r.id == *room) {
+                    Some(r) if r.membership == crate::model::Membership::Joined => {
+                        (r.name.clone(), false)
+                    }
+                    Some(_) => return None,
+                    // A space is not in the room list. The listed spaces are the joined ones.
+                    None => {
+                        let space = s.spaces.iter().find(|space| space.id == *room)?;
+                        (space.name.clone(), true)
+                    }
+                };
                 if s.leave.as_ref().is_some_and(|l| l.leaving) {
                     return None;
                 }
@@ -2931,7 +2951,8 @@ impl Core {
                 // room's state synced.
                 s.leave = Some(LeaveDialog {
                     room: room.clone(),
-                    name: r.name.clone(),
+                    name,
+                    space,
                     rights: None,
                     leaving: false,
                     error: None,
@@ -2953,7 +2974,9 @@ impl Core {
                 let open = matches!(&s.timeline, Some((open, _)) if open == room);
                 let may =
                     matches!(&s.room_rights, Some((r, rights)) if r == room && rights.can_invite);
-                if !open || !may {
+                // A space says itself whether the user may invite to it.
+                let space = s.spaces.iter().any(|sp| sp.id == *room && sp.can_invite);
+                if !(open && may || space) {
                     return None;
                 }
                 s.invite = Some(InviteDialog {
@@ -3163,6 +3186,27 @@ impl Core {
                 Some(Command::MarkRead {
                     room: room.clone(),
                     up_to: Some(newest),
+                    private: !s.send_read_receipts,
+                })
+            }
+            Command::MarkSpaceRead { space, .. } => {
+                // The saved choice decides public or private: wait for it.
+                if !s.read_settings_loaded {
+                    return None;
+                }
+                let rooms: Vec<RoomId> = s
+                    .rooms
+                    .iter()
+                    .filter(|r| {
+                        r.membership == crate::model::Membership::Joined
+                            && r.parent_spaces.contains(&space)
+                            && (r.unread > 0 || r.marked_unread)
+                    })
+                    .map(|r| r.id.clone())
+                    .collect();
+                (!rooms.is_empty()).then(|| Command::MarkSpaceRead {
+                    space,
+                    rooms,
                     private: !s.send_read_receipts,
                 })
             }
@@ -3693,13 +3737,29 @@ impl Core {
                 Some(cmd)
             }
             Command::OpenRoomSettings { ref room } => {
-                if !matches!(&s.timeline, Some((r, _)) if r == room) {
+                let space = s.spaces.iter().any(|space| space.id == *room);
+                if !space && !matches!(&s.timeline, Some((r, _)) if r == room) {
                     return None;
                 }
-                crate::room_settings::open(&mut s.room_settings, room);
-                None
+                crate::room_settings::open(&mut s.room_settings, room, space);
+                // The open room's watcher has reported its settings. Anything else has to
+                // be read: a space, or the open room after a space's dialog took its place.
+                let unread = s
+                    .room_settings
+                    .as_ref()
+                    .is_some_and(|p| p.settings.is_none());
+                unread.then_some(cmd)
             }
             Command::CloseRoomSettings => {
+                let open_room = |room: &RoomId| matches!(&s.timeline, Some((r, _)) if r == room);
+                if s.room_settings
+                    .as_ref()
+                    .is_some_and(|p| !open_room(&p.room))
+                {
+                    // Nothing reports the settings of a space once its dialog is closed.
+                    s.room_settings = None;
+                    return Some(cmd);
+                }
                 crate::room_settings::close(&mut s.room_settings);
                 None
             }
@@ -6275,6 +6335,17 @@ impl Core {
                     out.push(Change::InviteDialog);
                     out.push(Change::RoomRights);
                 }
+                // The list of a space the user left has nothing to show: the homeserver's
+                // takes its place. A room open in it stays open.
+                if s.space_context.as_ref() == Some(&room) {
+                    s.space_context = None;
+                    s.homeserver_context = true;
+                    if matches!(&s.selection, Selection::Space(id) | Selection::Browse(id) if *id == room)
+                    {
+                        s.selection = Selection::Homeserver;
+                    }
+                    out.push(Change::Selection);
+                }
             }
             Event::RemovedFromRoom {
                 room,
@@ -7469,6 +7540,7 @@ mod tests {
             name: name.into(),
             avatar: None,
             can_add_children: true,
+            can_invite: true,
         }
     }
     fn room(id: &str, dm: bool, unread: u32) -> RoomSummary {
@@ -8471,6 +8543,7 @@ mod tests {
         c.apply(Event::SignedIn(account("@a:x")));
         c.apply(Event::SpacesChanged(ListDiff::PushBack(Space {
             can_add_children: can_add,
+            can_invite: false,
             ..space("!s:x", "S")
         })));
         let inside = RoomSummary {

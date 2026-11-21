@@ -18,6 +18,9 @@
 //! - `bob_browses_a_space_and_joins_a_room`: Browse rooms of a space and Join on one row.
 //! - `alice_adds_an_existing_room_to_her_space`: the Add existing rooms picker; the room shows
 //!   in the space's list for Bob.
+//! - `alice_reads_and_renames_her_space_from_its_menu`: the menu of a space's row. Mark as
+//!   read clears the unread count of a room of the space that was never opened, and Space
+//!   settings renames the space, which nothing but the dialog watches.
 //! - `alice_marks_a_room_favourite`: the row menu's Favourite moves the room to the top of the
 //!   list and puts the tag in its accessible value.
 //! - `bob_follows_an_upgraded_room`: the room is upgraded through the upgrade endpoint, since
@@ -337,6 +340,58 @@ fn bob_browses_a_space_and_joins_a_room(server: ServerKind) {
 }
 
 gacast_testbed::server_matrix!(bob_browses_a_space_and_joins_a_room);
+
+fn alice_reads_and_renames_her_space_from_its_menu(server: ServerKind) {
+    use matrix_sdk::ruma::events::room::message::RoomMessageEventContent;
+    let _serial = serial();
+    let rt = runtime();
+    let tb = testbed(&rt, server);
+    let alice_c = rt.block_on(person(&tb, server, "alice", "Alice"));
+    let bob_c = rt.block_on(person(&tb, server, "bob", "Bob"));
+    let space = rt.block_on(make_space(&alice_c, "Garden Club"));
+    let roses = rt.block_on(make_room(&alice_c, "Roses", false, false));
+    rt.block_on(add_child(&alice_c, &space, &roses, tb.server_name()));
+    rt.block_on(join(&bob_c, &roses));
+    let dir = tempfile::tempdir().unwrap();
+    let mut alice = signed_in(&tb, dir.path(), "alice");
+    alice.wait_for_button("Garden Club");
+    rt.block_on(async {
+        room(&bob_c, &roses)
+            .await
+            .send(RoomMessageEventContent::text_plain("The buds are out."))
+            .await
+            .unwrap();
+    });
+    let unread =
+        |s: &gacast_core::AppState| s.rooms.iter().find(|r| r.name == "Roses").map(|r| r.unread);
+    alice.wait_state("Bob's message unread in Roses", |s| {
+        unread(s).is_some_and(|n| n > 0)
+    });
+    // Roses was never opened: the adapter finds its newest event itself.
+    alice.open_menu("Garden Club");
+    alice.click_role(Role::MenuItem, rooms::MARK_READ);
+    alice.wait_state("Roses read", |s| unread(s) == Some(0));
+
+    alice.open_menu("Garden Club");
+    alice.click_role(Role::MenuItem, room_settings::SPACE_OPEN);
+    alice.wait_for("the settings form of the space", |d| {
+        has_node(d, Role::TextInput, |n| n == room_settings::SPACE_NAME)
+    });
+    alice.type_into(room_settings::SPACE_NAME, "Orchard");
+    alice.click(room_settings::SAVE_NAME);
+    alice.wait_state("the new name of the space", |s| {
+        s.spaces.iter().any(|space| space.name == "Orchard")
+    });
+    alice.click(room_settings::DONE);
+    alice.wait_for("the renamed space in the list", |d| {
+        has_node(d, Role::Button, |n| n == "Orchard")
+            && !has_node(d, Role::Dialog, |n| n == room_settings::SPACE_OPEN)
+    });
+    drop(alice);
+    rt.block_on(tb.shutdown()).unwrap();
+}
+
+gacast_testbed::server_matrix!(alice_reads_and_renames_her_space_from_its_menu);
 
 fn alice_adds_an_existing_room_to_her_space(server: ServerKind) {
     let _serial = serial();

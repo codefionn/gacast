@@ -53,6 +53,8 @@ pub struct Space {
     pub avatar: Option<MediaRef>,
     /// The user may add rooms to the space (the power to send `m.space.child` in it).
     pub can_add_children: bool,
+    /// The power levels let the user invite people to the space.
+    pub can_invite: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

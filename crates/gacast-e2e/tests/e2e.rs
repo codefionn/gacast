@@ -727,6 +727,58 @@ fn create_space_shows_server_button_with_initials(server: ServerKind) {
 
 gacast_testbed::server_matrix!(create_space_shows_server_button_with_initials);
 
+fn a_space_is_left_from_the_menu_of_its_sidebar_entry(server: ServerKind) {
+    let _serial = serial();
+    let rt = runtime();
+    let tb = rt
+        .block_on(Testbed::start(Testbed::server(server)))
+        .unwrap();
+    rt.block_on(
+        tb.homeserver(server)
+            .unwrap()
+            .register_user("ada", "pw-ada-1"),
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = open(dir.path(), memory_store(), None);
+    app.submit_login(tb.homeserver_url().as_str(), "ada", "pw-ada-1", "Sign in");
+    app.wait_for("sign-in", |d| has_node(d, Role::Button, |n| n == "Add"));
+    app.click("Add");
+    app.click("Create space");
+    app.type_into("Space name", "Harbor Lights");
+    app.click("Create");
+    app.wait_for_button("Pin to sidebar");
+    app.click("Pin to sidebar");
+    app.wait_for_button("Harbor Lights");
+    // The entry's menu, as a secondary click opens it.
+    app.sim
+        .action(
+            schnellui::accesskit_action::Action::ShowContextMenu,
+            Role::Group,
+            Some("Harbor Lights"),
+            None,
+        )
+        .unwrap_or_else(|e| panic!("the space's menu: {e}\n{}", dump_text(&app.sim.tree())));
+    app.settle();
+    app.click_role(Role::MenuItem, &en("spaces.leave"));
+    // Ada made the space: she is its only admin, and it is invite-only.
+    app.wait_for("both warnings", |d| {
+        has_text(d, &en("leave.last_admin_space")) && has_text(d, &en("leave.private_space"))
+    });
+    app.click(&en("leave.confirm"));
+    app.wait_for("the space gone from the sidebar", |d| {
+        !has_node(d, Role::Button, |n| n == "Harbor Lights")
+            && !has_node(d, Role::Button, |n| n == en("leave.confirm"))
+    });
+    app.wait_state("the space left core's spaces", |s| {
+        s.spaces.is_empty() && s.selection == gacast_core::Selection::Homeserver
+    });
+    drop(app);
+    rt.block_on(tb.shutdown()).unwrap();
+}
+
+gacast_testbed::server_matrix!(a_space_is_left_from_the_menu_of_its_sidebar_entry);
+
 fn restart_shows_the_space_from_the_cache_before_sync_finishes(server: ServerKind) {
     let _serial = serial();
     let rt = runtime();

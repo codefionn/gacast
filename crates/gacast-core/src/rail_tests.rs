@@ -2,7 +2,7 @@
 
 use crate::{
     Account, AccountId, Change, Command, Core, Event, ListDiff, Protection, RoomId, Space,
-    home_spaces, on_rail, rail_spaces,
+    home_spaces, on_rail, rail_spaces, space_link,
 };
 
 fn rid(s: &str) -> RoomId {
@@ -15,6 +15,7 @@ fn space(id: &str) -> Space {
         name: id.into(),
         avatar: None,
         can_add_children: false,
+        can_invite: false,
     }
 }
 
@@ -137,4 +138,19 @@ fn moving_a_space_sends_the_whole_new_order_and_waits_for_sync() {
     assert_eq!(ids(&c.state().spaces), ["!a:x", "!b:x", "!c:x"]);
     assert_eq!(c.dispatch(mv("!a:x", "!a:x")), None);
     assert_eq!(c.dispatch(mv("!a:x", "!gone:x")), None);
+}
+
+/// The link names the space and a server to reach it through. A room version 12 id names no
+/// server, so the account's stands in.
+#[test]
+fn a_space_link_goes_through_a_server_that_knows_the_space() {
+    let c = signed_in(&["!s:far.example:8448"]);
+    assert_eq!(
+        space_link(&c.state, &rid("!s:far.example:8448")),
+        "https://matrix.to/#/!s%3Afar.example%3A8448?via=far.example%3A8448"
+    );
+    assert_eq!(
+        space_link(&c.state, &rid("!AbC_d-12")),
+        "https://matrix.to/#/!AbC_d-12?via=x"
+    );
 }

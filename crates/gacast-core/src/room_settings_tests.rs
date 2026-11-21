@@ -274,3 +274,58 @@ fn the_dialog_belongs_to_the_open_room() {
     c.dispatch(Command::SelectRoom(rid("!o:x")));
     assert!(c.state().room_settings.is_none());
 }
+
+fn space(id: &str) -> crate::Space {
+    crate::Space {
+        id: rid(id),
+        name: "Space".into(),
+        avatar: None,
+        can_add_children: false,
+        can_invite: false,
+    }
+}
+
+/// Nothing reports a space's settings on its own, so opening its dialog asks the adapter and
+/// closing it tells the adapter to stop. The open room's settings went when the space's
+/// took their place, so its dialog asks for them once.
+#[test]
+fn the_settings_of_a_space_are_asked_for_and_given_back() {
+    let mut c = open(ALL);
+    c.dispatch(Command::CloseRoomSettings);
+    c.apply(Event::SpacesChanged(ListDiff::Reset(vec![space("!s:x")])));
+    let ask = Command::OpenRoomSettings { room: rid("!s:x") };
+    assert_eq!(c.dispatch(ask.clone()), Some(ask));
+    let panel = c.state.room_settings.clone().unwrap();
+    assert!(panel.open && panel.space && panel.settings.is_none());
+    // The open room's watcher goes on reporting: the space's dialog keeps its place.
+    c.apply(Event::RoomSettingsChanged {
+        room: rid("!r:x"),
+        settings: settings(ALL),
+    });
+    assert_eq!(c.state.room_settings.as_ref().unwrap().room, rid("!s:x"));
+    let ch = c.apply(Event::RoomSettingsChanged {
+        room: rid("!s:x"),
+        settings: settings(ALL),
+    });
+    assert!(ch.contains(&Change::RoomSettings));
+    let rename = Command::ChangeRoomSetting {
+        room: rid("!s:x"),
+        change: SettingChange::Name("Club".into()),
+    };
+    assert_eq!(c.dispatch(rename.clone()), Some(rename));
+
+    assert_eq!(
+        c.dispatch(Command::CloseRoomSettings),
+        Some(Command::CloseRoomSettings)
+    );
+    assert_eq!(c.state.room_settings, None);
+    let again = Command::OpenRoomSettings { room: rid("!r:x") };
+    assert_eq!(c.dispatch(again.clone()), Some(again));
+    assert!(!c.state.room_settings.as_ref().unwrap().space);
+    // A room that is neither open nor a space has no dialog.
+    c.dispatch(Command::CloseRoomSettings);
+    assert_eq!(
+        c.dispatch(Command::OpenRoomSettings { room: rid("!o:x") }),
+        None
+    );
+}

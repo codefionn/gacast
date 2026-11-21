@@ -142,3 +142,60 @@ fn typing_searches_and_a_pick_previews_before_the_invite() {
         }]
     );
 }
+
+/// Leave space in a space's menu asks first, in the words of a space, and the list of the
+/// space gives way to the homeserver's once the space is left.
+#[test]
+fn a_space_is_left_from_its_menu() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = start(fixtures::signed_in_with_spaces());
+    let space = fixtures::room_id("rust");
+    click(&ui, &mut sim, Role::Button, "Rust Lang");
+    sink.clear();
+    sim.action(
+        Action::ShowContextMenu,
+        Role::Group,
+        Some("Rust Lang"),
+        None,
+    )
+    .unwrap();
+    settle(&ui, &mut sim);
+    click(&ui, &mut sim, Role::MenuItem, names::leave::SPACE_MENU);
+    assert_eq!(
+        sink.commands(),
+        vec![Command::LoadRoomRights {
+            room: space.clone()
+        }]
+    );
+    assert!(common::mentions(&sim, names::leave::ABOUT_SPACE));
+    assert!(sim.has_state(Role::Button, Some(names::leave::CONFIRM), "disabled"));
+    ui.apply_event(Event::RoomRightsChanged {
+        room: space.clone(),
+        rights: RoomRights {
+            can_invite: true,
+            last_admin: true,
+            public: false,
+        },
+    });
+    settle(&ui, &mut sim);
+    assert!(common::mentions(&sim, names::leave::LAST_ADMIN_SPACE));
+    assert!(common::mentions(&sim, names::leave::PRIVATE_SPACE));
+    sink.clear();
+    click(&ui, &mut sim, Role::Button, names::leave::CONFIRM);
+    assert_eq!(
+        sink.commands(),
+        vec![Command::LeaveRoom {
+            room: space.clone()
+        }]
+    );
+    ui.apply_event(Event::RoomLeft {
+        room: space,
+        error: None,
+    });
+    settle(&ui, &mut sim);
+    assert!(sim.find(Role::Button, Some(names::leave::CONFIRM)).is_err());
+    assert_eq!(
+        ui.with_state(|s| s.selection.clone()),
+        gacast_core::Selection::Homeserver
+    );
+}

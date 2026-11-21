@@ -51,6 +51,9 @@ pub mod names {
     pub const SAVING: &str = "Saving";
     pub const NO_RIGHTS: &str = "Only moderators and admins can change this room's settings.";
     pub const DONE: &str = "Done";
+    /// The entry of a space's menu, and the title of the dialog it opens.
+    pub const SPACE_OPEN: &str = "Space settings";
+    pub const SPACE_NAME: &str = "Space name";
 
     /// The button that makes `alias` the main address.
     pub fn make_main(alias: &str) -> String {
@@ -63,9 +66,20 @@ pub mod names {
     }
 }
 
+/// The words of the dialog, which differ where it is about a space.
+fn words(ui: &Ui, panel: &RoomSettingsPanel, room: &'static str, space: &'static str) -> String {
+    ui.t(if panel.space { space } else { room })
+}
+
 pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
     let (close_ui, dismiss_ui) = (ui.clone(), ui.clone());
     let panel = &key.panel;
+    let title = words(
+        ui,
+        panel,
+        "room_settings.title",
+        "room_settings.title_space",
+    );
     let mut form = Column::new()
         .gap(space::l())
         .width(dialog_form())
@@ -87,21 +101,36 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
         }
         Some(settings) => {
             if settings.power == gacast_core::SettingsPower::default() {
-                form = form.child(muted_wrapped(t, ui.t("room_settings.no_rights")));
+                form = form.child(muted_wrapped(
+                    t,
+                    words(
+                        ui,
+                        panel,
+                        "room_settings.no_rights",
+                        "room_settings.no_rights_space",
+                    ),
+                ));
             }
             form = form
                 .child(name_section(ui, t, panel, settings))
                 .child(topic_section(ui, t, panel, settings))
                 .child(avatar_section(ui, t, panel, settings))
-                .child(join_section(ui, t, key, settings))
-                .child(history_section(ui, t, panel, settings))
+                .child(join_section(ui, t, key, settings));
+            // A space has no messages: nothing to read back, to encrypt or to be told of.
+            if !panel.space {
+                form = form.child(history_section(ui, t, panel, settings));
+            }
+            form = form
                 .child(alias_section(ui, t, panel, settings))
-                .child(directory_section(ui, t, panel, settings))
-                .child(encryption_section(ui, t, panel, settings))
-                // The user's own notifications are not the room's: they come last, behind a
-                // rule, apart from what changes the room for everybody.
-                .child(schnellui::widgets::Divider::new())
-                .child(notify_section(ui, key));
+                .child(directory_section(ui, t, panel, settings));
+            if !panel.space {
+                form = form
+                    .child(encryption_section(ui, t, panel, settings))
+                    // The user's own notifications are not the room's: they come last, behind
+                    // a rule, apart from what changes the room for everybody.
+                    .child(schnellui::widgets::Divider::new())
+                    .child(notify_section(ui, key));
+            }
         }
     }
     let loading = panel.settings.is_none();
@@ -109,7 +138,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
     let scroll = super::common::scroll_edges(
         t.surface,
         Scroll::new()
-            .label(ui.t("room_settings.title"))
+            .label(title.clone())
             .scrollbar(true)
             .fit_width()
             .child(
@@ -149,7 +178,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
             }],
         ));
     boxed(
-        Dialog::new(ui.t("room_settings.title"))
+        Dialog::new(title.clone())
             .undecorated()
             .backdrop(crate::theme::scrim(t))
             .modal()
@@ -157,7 +186,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
             .width(size::dialog())
             .padding(space::l())
             // The title over its rule, as every dialog has it.
-            .child(super::common::titled(ui.t("room_settings.title"), body))
+            .child(super::common::titled(title, body))
             .on_dismiss(move || dismiss_ui.dismiss_room_settings()),
     )
 }
@@ -296,7 +325,7 @@ fn name_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings)
     let row = text_row(
         ui,
         "room-settings/name",
-        ui.t("room_settings.name"),
+        words(ui, panel, "room_settings.name", "room_settings.name_space"),
         &value,
         ui.t("room_settings.save_name"),
         on,
@@ -313,7 +342,7 @@ fn name_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings)
         t,
         panel,
         SettingsField::Name,
-        ui.t("room_settings.name"),
+        words(ui, panel, "room_settings.name", "room_settings.name_space"),
         row,
     )
 }
@@ -360,11 +389,21 @@ fn topic_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings
 fn avatar_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings) -> AnyView {
     let on = panel.can_change(SettingsField::Avatar);
     let (pick_ui, remove_ui) = (ui.clone(), ui.clone());
-    let state = ui.t(if s.avatar.is_some() {
-        "room_settings.avatar_set"
+    let state = if s.avatar.is_some() {
+        words(
+            ui,
+            panel,
+            "room_settings.avatar_set",
+            "room_settings.avatar_set_space",
+        )
     } else {
-        "room_settings.avatar_none"
-    });
+        words(
+            ui,
+            panel,
+            "room_settings.avatar_none",
+            "room_settings.avatar_none_space",
+        )
+    };
     let row = Row::new()
         .gap(space::s())
         .align(Align::Center)
@@ -691,7 +730,15 @@ fn alias_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings
     let mut column = Column::new().gap(space::xs()).align(Align::Stretch);
     let all = s.aliases();
     if all.is_empty() {
-        column = column.child(muted(t, ui.t("room_settings.no_aliases")));
+        column = column.child(muted(
+            t,
+            words(
+                ui,
+                panel,
+                "room_settings.no_aliases",
+                "room_settings.no_aliases_space",
+            ),
+        ));
     }
     for alias in all {
         let main = s.canonical_alias.as_deref() == Some(alias.as_str());
@@ -834,7 +881,15 @@ fn directory_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSett
                 .shrink(SHRINK)
                 .basis(space::none())
                 .min_width(space::none())
-                .child(muted_wrapped(t, ui.t("room_settings.publish_about"))),
+                .child(muted_wrapped(
+                    t,
+                    words(
+                        ui,
+                        panel,
+                        "room_settings.publish_about",
+                        "room_settings.publish_about_space",
+                    ),
+                )),
         );
     section(
         ui,

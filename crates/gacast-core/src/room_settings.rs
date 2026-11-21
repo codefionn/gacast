@@ -168,6 +168,8 @@ pub struct RoomSettingsPanel {
     pub settings: Option<RoomSettings>,
     /// The dialog shows.
     pub open: bool,
+    /// The dialog was opened for a space from its menu, not for the open room.
+    pub space: bool,
     /// The fields with a change on its way.
     pub saving: BTreeSet<SettingsField>,
     /// Why the last change of a field failed, or what core found wrong with it.
@@ -182,6 +184,7 @@ impl RoomSettingsPanel {
             room,
             settings: None,
             open: false,
+            space: false,
             saving: BTreeSet::new(),
             errors: BTreeMap::new(),
             confirm_encryption: false,
@@ -202,8 +205,8 @@ impl RoomSettingsPanel {
     }
 }
 
-/// Opens the dialog for `room`.
-pub(crate) fn open(panel: &mut Option<RoomSettingsPanel>, room: &RoomId) {
+/// Opens the dialog for `room`, which is a space when `space` says so.
+pub(crate) fn open(panel: &mut Option<RoomSettingsPanel>, room: &RoomId, space: bool) {
     match panel {
         Some(p) if p.room == *room => {
             p.open = true;
@@ -213,6 +216,7 @@ pub(crate) fn open(panel: &mut Option<RoomSettingsPanel>, room: &RoomId) {
         _ => {
             let mut p = RoomSettingsPanel::new(room.clone());
             p.open = true;
+            p.space = space;
             *panel = Some(p);
         }
     }

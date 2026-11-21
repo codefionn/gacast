@@ -113,6 +113,7 @@ pub fn space(local: &str, name: &str, avatar: Option<Thumbnail>) -> Space {
         })
         .filter(|m| m.thumbnail.is_some()),
         can_add_children: true,
+        can_invite: true,
     }
 }
 

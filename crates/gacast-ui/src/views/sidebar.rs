@@ -885,8 +885,8 @@ fn server_row(ui: &Ui) -> impl FnMut(&gacast_core::RoomId) -> AnyView + 'static 
     }
 }
 
-/// The menu of a server's entry: its place among the servers, and off the sidebar for a space
-/// the user pinned there.
+/// The menu of a server's entry: its place among the servers, then what every space's menu
+/// has. Only a space the user pinned can be taken off the sidebar.
 fn server_menu(ui: &Ui, space: &gacast_core::Space, name: &str) -> schnellui::widgets::ContextMenu {
     use schnellui::widgets::{ContextMenu, ContextMenuItem};
     // The neighbour is looked up when the entry is picked: the row is not built again when
@@ -914,11 +914,19 @@ fn server_menu(ui: &Ui, space: &gacast_core::Space, name: &str) -> schnellui::wi
         .row_height(crate::theme::menu_row())
         .item(ContextMenuItem::heading(name.to_owned()))
         .item(step("spaces.move_up", -1))
-        .item(step("spaces.move_down", 1));
-    if ui.with_state(|s| gacast_core::is_pinned_space(s, &space.id)) {
-        menu = menu
-            .item(ContextMenuItem::separator())
-            .item(super::rooms::pin_item(ui, &space.id, true));
+        .item(step("spaces.move_down", 1))
+        .item(ContextMenuItem::separator());
+    let pinned = ui
+        .with_state(|s| gacast_core::is_pinned_space(s, &space.id))
+        .then_some(true);
+    let about = super::rooms::SpaceMenu {
+        can_add: space.can_add_children,
+        can_invite: space.can_invite,
+        pinned,
+        mode: ui.with_state(|s| gacast_core::space_mode(s, &space.id)),
+    };
+    for item in super::rooms::space_items(ui, &space.id, name, about) {
+        menu = menu.item(item);
     }
     menu
 }

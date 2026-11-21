@@ -530,6 +530,12 @@ pub(crate) struct HomeSpace {
     pub avatar: Option<gacast_core::Thumbnail>,
     /// The user pinned it to the sidebar.
     pub pinned: bool,
+    /// The user may add rooms to it.
+    pub can_add: bool,
+    /// The user may invite people to it.
+    pub can_invite: bool,
+    /// The notification mode its rooms share.
+    pub mode: gacast_core::SpaceMode,
     /// Unread messages in its rooms.
     pub unread: u32,
 }
@@ -3285,7 +3291,20 @@ impl Ui {
                 // The row shows the tag's mark and its menu says what a click does.
                 Change::RoomTag(room) => self.inner.rooms.refresh(room),
                 // The row shows the muted mark and its menu marks the room's mode.
-                Change::RoomNotificationMode(room) => self.inner.rooms.refresh(room),
+                // The menu of a space checks the mode its rooms share.
+                Change::RoomNotificationMode(room) => {
+                    self.inner.rooms.refresh(room);
+                    let parents = self.with_state(|s| {
+                        s.rooms
+                            .iter()
+                            .find(|r| r.id == *room)
+                            .map(|r| r.parent_spaces.clone())
+                            .unwrap_or_default()
+                    });
+                    for space in &parents {
+                        self.inner.servers.refresh(space);
+                    }
+                }
                 // The Notifications page's key carries the rules. A keyword the server took
                 // leaves the field.
                 Change::PushRules => {
@@ -4907,6 +4926,9 @@ impl Ui {
                         .into_iter()
                         .map(|space| HomeSpace {
                             pinned: gacast_core::is_pinned_space(s, &space.id),
+                            can_add: space.can_add_children,
+                            can_invite: space.can_invite,
+                            mode: gacast_core::space_mode(s, &space.id),
                             unread: unread
                                 .iter()
                                 .find(|(id, _)| *id == space.id)

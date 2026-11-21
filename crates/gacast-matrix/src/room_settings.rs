@@ -52,6 +52,47 @@ pub(crate) async fn run(room: RoomId, sdk_room: Room, sink: Arc<dyn EventSink>) 
     }
 }
 
+/// Reports the settings of `room` for a settings dialog opened outside the open room, a
+/// space's, until [`stop_dialog`] or the next call.
+pub(crate) fn watch_dialog(inner: &Arc<Inner>, room: RoomId) {
+    let task = {
+        let inner = inner.clone();
+        crate::service::spawn_boxed(async move {
+            let Ok(client) = active_client(&inner).await else {
+                return;
+            };
+            let Some(sdk_room) = matrix_sdk::ruma::RoomId::parse(room.as_str())
+                .ok()
+                .and_then(|id| client.get_room(&id))
+            else {
+                tracing::warn!("settings of a room the client does not know");
+                return;
+            };
+            run(room, sdk_room, inner.sink.clone()).await;
+        })
+    };
+    let old = inner
+        .settings_dialog
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .replace(task.abort_handle());
+    if let Some(old) = old {
+        old.abort();
+    }
+}
+
+/// Ends what [`watch_dialog`] started.
+pub(crate) fn stop_dialog(inner: &Inner) {
+    let old = inner
+        .settings_dialog
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    if let Some(old) = old {
+        old.abort();
+    }
+}
+
 /// Whether `room` is in its server's room directory. `None` when the server does not say.
 async fn published(room: &Room) -> Option<bool> {
     match room.privacy_settings().get_room_visibility().await {

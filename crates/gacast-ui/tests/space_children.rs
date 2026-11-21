@@ -34,6 +34,7 @@ fn without_power_neither_action_shows() {
             .into_iter()
             .map(|s| Space {
                 can_add_children: false,
+                can_invite: false,
                 ..s
             })
             .collect(),

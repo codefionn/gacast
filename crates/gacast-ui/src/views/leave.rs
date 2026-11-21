@@ -1,4 +1,4 @@
-//! The Leave question about a joined room. It warns when the user is the room's last admin
+//! The Leave question about a joined room or space. It warns when the user is the room's last admin
 //! and when coming back needs an invite. Leave leaves the room, then forgets it.
 
 use gacast_core::LeaveDialog;
@@ -20,6 +20,13 @@ pub mod names {
     pub const PRIVATE: &str = "This room is not public. To come back, someone has to invite you.";
     pub const CHECKING: &str = "Checking room…";
     pub const FAILED: &str = "Could not leave the room";
+    /// The entry of a space's menu.
+    pub const SPACE_MENU: &str = "Leave space";
+    pub const ABOUT_SPACE: &str =
+        "You will leave the space. You stay in its rooms until you leave them too.";
+    pub const LAST_ADMIN_SPACE: &str = "You are the last admin. Once you leave, nobody can change this space's settings or give admin to anyone.";
+    pub const PRIVATE_SPACE: &str =
+        "This space is not public. To come back, someone has to invite you.";
 
     pub fn title(room: &str) -> String {
         format!("Leave {room}?")
@@ -29,19 +36,32 @@ pub mod names {
 pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
     let (cancel_ui, leave_ui, dismiss_ui) = (ui.clone(), ui.clone(), ui.clone());
     let title = ui.f("leave.title", &[("room", &d.name)]);
+    // A space has its own words: leaving it keeps the user in its rooms.
+    let words = |room: &'static str, space: &'static str| ui.t(if d.space { space } else { room });
     let mut body = Column::new()
         .align(schnellui::widgets::Align::Stretch)
         .gap(space::m())
         .width(dialog_body())
-        .child(body_wrapped(ui.t("leave.about")));
+        .child(body_wrapped(words("leave.about", "leave.about_space")));
     match d.rights {
-        None => body = body.child(super::common::loading_line(t, ui.t("leave.checking"))),
+        None => {
+            body = body.child(super::common::loading_line(
+                t,
+                words("leave.checking", "leave.checking_space"),
+            ))
+        }
         Some(rights) => {
             if rights.last_admin {
-                body = body.child(warning_wrapped(t, ui.t("leave.last_admin")));
+                body = body.child(warning_wrapped(
+                    t,
+                    words("leave.last_admin", "leave.last_admin_space"),
+                ));
             }
             if !rights.public {
-                body = body.child(warning_wrapped(t, ui.t("leave.private")));
+                body = body.child(warning_wrapped(
+                    t,
+                    words("leave.private", "leave.private_space"),
+                ));
             }
         }
     }
@@ -50,7 +70,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
     }
     if let Some(why) = &d.error {
         body = body
-            .child(error_line(t, &ui.t("leave.failed")))
+            .child(error_line(t, &words("leave.failed", "leave.failed_space")))
             .child(muted_wrapped(t, ui.why(why)));
     }
     // Leave waits for the check: a warning that the user is the last admin, or that coming

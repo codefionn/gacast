@@ -18,7 +18,23 @@ async fn can_add_children(client: &Client, id: &matrix_sdk::ruma::RoomId) -> boo
         .user_can_send_state(me, StateEventType::SpaceChild)
 }
 
-type Perms = HashMap<String, bool>;
+/// Whether the user may invite people to the space.
+async fn can_invite(client: &Client, id: &matrix_sdk::ruma::RoomId) -> bool {
+    let (Some(me), Some(room)) = (client.user_id(), client.get_room(id)) else {
+        return false;
+    };
+    room.power_levels_or_default().await.user_can_invite(me)
+}
+
+/// What the power levels of a space let the user do: add rooms, invite people.
+async fn perms_of(client: &Client, id: &matrix_sdk::ruma::RoomId) -> (bool, bool) {
+    (
+        can_add_children(client, id).await,
+        can_invite(client, id).await,
+    )
+}
+
+type Perms = HashMap<String, (bool, bool)>;
 
 fn to_space(r: &SpaceRoom, thumbs: &HashMap<String, Thumbnail>, perms: &Perms) -> Option<Space> {
     let id = RoomId::new(r.room_id.to_string()).ok()?;
@@ -30,7 +46,8 @@ fn to_space(r: &SpaceRoom, thumbs: &HashMap<String, Thumbnail>, perms: &Perms) -
         id,
         name: r.display_name.clone(),
         avatar,
-        can_add_children: perms.get(r.room_id.as_str()).copied().unwrap_or(false),
+        can_add_children: perms.get(r.room_id.as_str()).is_some_and(|p| p.0),
+        can_invite: perms.get(r.room_id.as_str()).is_some_and(|p| p.1),
     })
 }
 
@@ -89,10 +106,7 @@ pub(crate) async fn run(client: Client, service: Arc<SpaceService>, sink: Arc<dy
     // skipped, so the mirror keeps the SDK index of each entry to stay aligned.
     let mut perms = Perms::new();
     for r in initial.iter() {
-        perms.insert(
-            r.room_id.to_string(),
-            can_add_children(&client, &r.room_id).await,
-        );
+        perms.insert(r.room_id.to_string(), perms_of(&client, &r.room_id).await);
     }
     let mut mirror: Vec<Option<Space>> = initial
         .iter()
@@ -138,7 +152,7 @@ pub(crate) async fn run(client: Client, service: Arc<SpaceService>, sink: Arc<dy
                     });
                     want.extend(urls);
                     for id in ids {
-                        perms.insert(id.to_string(), can_add_children(&client, &id).await);
+                        perms.insert(id.to_string(), perms_of(&client, &id).await);
                     }
                     if let Some(out) = apply(&mut mirror, mapped, &thumbs, &perms) {
                         sink.send(Event::SpacesChanged(out));
@@ -175,9 +189,9 @@ pub(crate) async fn run(client: Client, service: Arc<SpaceService>, sink: Arc<dy
                                 }
                                 // Power levels arrive through sync, so a promotion or a
                                 // demotion shows here.
-                                let can = can_add_children(&client, room_id).await;
-                                if can != space.can_add_children {
-                                    space.can_add_children = can;
+                                let can = perms_of(&client, room_id).await;
+                                if can != (space.can_add_children, space.can_invite) {
+                                    (space.can_add_children, space.can_invite) = can;
                                     perms.insert(space.id.as_str().to_owned(), can);
                                     changed = true;
                                 }

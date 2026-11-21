@@ -195,8 +195,11 @@ pub use presence::{
 };
 pub use preview::{LinkPreview, PreviewState, first_link, preview_url, room_is_encrypted};
 pub use profile::{MAX_DISPLAY_NAME, NameProblem, display_name_problem};
-pub use push_rules::{NotificationMode, PushRules, clean_keyword, is_muted, room_mode};
-pub use rail::{home_spaces, is_foreign_space, is_pinned_space, on_rail, rail_spaces};
+pub use push_rules::{
+    NotificationMode, PushRules, SpaceMode, clean_keyword, is_muted, room_mode, space_mode,
+    space_rooms,
+};
+pub use rail::{home_spaces, is_foreign_space, is_pinned_space, on_rail, rail_spaces, space_link};
 pub use recording::{MAX_RECORDING_MS, RecordPhase, VoiceRecording, elapsed_label};
 pub use room::{
     Access, MAX_ALIAS, NewRoom, RoomField, RoomKind, RoomProblem, alias_is_well_formed,

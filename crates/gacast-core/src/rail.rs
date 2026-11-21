@@ -24,6 +24,35 @@ pub fn is_foreign_space(s: &AppState, space: &RoomId) -> bool {
     server_of(space.as_str()).is_some_and(|server| Some(server) != own)
 }
 
+/// `text` with everything but letters, digits and `-._~!` percent-encoded, as a part of a
+/// `matrix.to` link has to be.
+fn link_part(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~!".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// The `matrix.to` link to `space`, through the server its id names. A room version 12 id
+/// names none, so the link goes through the account's server.
+pub fn space_link(s: &AppState, space: &RoomId) -> String {
+    let via = server_of(space.as_str()).or_else(|| {
+        s.active_account
+            .as_ref()
+            .and_then(|a| server_of(a.as_str()))
+    });
+    let id = link_part(space.as_str());
+    match via {
+        Some(via) => format!("https://matrix.to/#/{id}?via={}", link_part(via)),
+        None => format!("https://matrix.to/#/{id}"),
+    }
+}
+
 /// Whether the user pinned `space` to the sidebar.
 pub fn is_pinned_space(s: &AppState, space: &RoomId) -> bool {
     s.pinned_spaces.contains(space)

@@ -63,6 +63,30 @@ impl Ui {
         });
     }
 
+    /// Puts the `matrix.to` link to `space` on the clipboard.
+    pub fn copy_space_link(&self, space: &RoomId) {
+        let link = self.with_state(|s| gacast_core::space_link(s, space));
+        // A clipboard that refuses leaves the text where it was: nothing to tell.
+        let _ = self.inner.clipboard.borrow().write_text(&link);
+    }
+
+    /// Marks the rooms of `space` as read.
+    pub fn mark_space_read(&self, space: &RoomId) {
+        self.dispatch(Command::MarkSpaceRead {
+            space: space.clone(),
+            rooms: Vec::new(),
+            private: false,
+        });
+    }
+
+    /// Gives every joined room of `space` the notification mode `mode`, or the account
+    /// default for `None`.
+    pub fn set_space_mode(&self, space: &RoomId, mode: Option<gacast_core::NotificationMode>) {
+        for room in self.with_state(|s| gacast_core::space_rooms(s, space)) {
+            self.dispatch(Command::SetRoomNotificationMode { room, mode });
+        }
+    }
+
     /// Opens the "Remove from space" confirm for `room`.
     pub fn open_remove_from_space(&self, space: &RoomId, room: &RoomId) {
         self.dispatch(Command::OpenRemoveFromSpace {

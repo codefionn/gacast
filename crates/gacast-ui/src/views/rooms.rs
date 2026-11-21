@@ -378,8 +378,85 @@ pub(super) fn pin_item(ui: &Ui, space: &gacast_core::RoomId, pinned: bool) -> Co
     })
 }
 
+/// What a space's menu depends on besides the space itself.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SpaceMenu {
+    /// The user may add rooms to the space.
+    pub can_add: bool,
+    /// The user may invite people to the space.
+    pub can_invite: bool,
+    /// The space can be pinned to the sidebar or taken off, and which of the two it is now.
+    pub pinned: Option<bool>,
+    /// The notification mode the space's rooms share.
+    pub mode: gacast_core::SpaceMode,
+}
+
+/// The entries of a space's menu under its heading, the same wherever the space shows: Mark
+/// as read, Browse rooms, Add existing rooms and Invite where the user may, Copy link, Space
+/// settings and the pin entry. Then the notifications of the space's rooms under a caption,
+/// with the mode they share checked, and Leave space behind a line.
+pub(super) fn space_items(
+    ui: &Ui,
+    space: &gacast_core::RoomId,
+    name: &str,
+    menu: SpaceMenu,
+) -> Vec<ContextMenuItem> {
+    use gacast_core::NotificationMode::{AllMessages, MentionsAndKeywords, Mute};
+    let item = |words: &str, act: fn(&Ui, &gacast_core::RoomId)| {
+        let (ui2, id) = (ui.clone(), space.clone());
+        ContextMenuItem::new(ui.t(words)).on_select(move || act(&ui2, &id))
+    };
+    let (browse_ui, browse_id, browse_name) = (ui.clone(), space.clone(), name.to_owned());
+    let mut items = vec![
+        item("rooms.mark_read", Ui::mark_space_read),
+        ContextMenuItem::new(ui.t("hierarchy.browse")).on_select(move || {
+            browse_ui.dispatch(Command::BrowseSpace {
+                space: browse_id.clone(),
+                name: browse_name.clone(),
+            });
+        }),
+    ];
+    if menu.can_add {
+        items.push(item("space_children.add_title", Ui::open_add_to_space));
+    }
+    if menu.can_invite {
+        items.push(item("invite.button", Ui::open_space_invite));
+    }
+    items.push(item("spaces.copy_link", Ui::copy_space_link));
+    items.push(item("spaces.settings", Ui::open_space_settings));
+    if let Some(pinned) = menu.pinned {
+        items.push(pin_item(ui, space, pinned));
+    }
+    // A space with none of its rooms joined has no notifications to set.
+    if menu.mode != gacast_core::SpaceMode::NoRooms {
+        items.push(ContextMenuItem::separator());
+        items.push(ContextMenuItem::heading(ui.t("spaces.notify_heading")));
+        for (own, key) in [
+            (None, "rooms.notify.default"),
+            (Some(AllMessages), "rooms.notify.all"),
+            (Some(MentionsAndKeywords), "rooms.notify.mentions"),
+            (Some(Mute), "rooms.notify.mute"),
+        ] {
+            let (ui2, id) = (ui.clone(), space.clone());
+            items.push(
+                ContextMenuItem::new(ui.t(key))
+                    .selected(menu.mode == gacast_core::SpaceMode::All(own))
+                    .on_select(move || ui2.set_space_mode(&id, own)),
+            );
+        }
+    }
+    items.push(ContextMenuItem::separator());
+    let (leave_ui, id) = (ui.clone(), space.clone());
+    items.push(
+        ContextMenuItem::new(ui.t("spaces.leave"))
+            .danger(true)
+            .on_select(move || leave_ui.ask_leave_room(&id)),
+    );
+    items
+}
+
 /// The spaces of the homeserver, over its rooms: one row each under a caption. A click opens
-/// the space's rooms in this column. The row's menu pins the space to the sidebar.
+/// the space's rooms in this column. The row's menu is the space's: see [`space_items`].
 fn space_rows(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
     let ListKey::Homeserver { spaces, .. } = key else {
         return boxed(Column::new());
@@ -429,8 +506,16 @@ fn space_rows(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
                     .text_size(crate::theme::text::control())
                     .row_height(crate::theme::menu_row()),
             )
-            .context_menu_item(ContextMenuItem::heading(name))
-            .context_menu_item(pin_item(ui, &home.id, home.pinned));
+            .context_menu_item(ContextMenuItem::heading(name.clone()));
+        let about = SpaceMenu {
+            can_add: home.can_add,
+            can_invite: home.can_invite,
+            pinned: Some(home.pinned),
+            mode: home.mode,
+        };
+        for item in space_items(ui, &home.id, &name, about) {
+            row = row.context_menu_item(item);
+        }
         if let Some(thumb) = &home.avatar {
             let (rgba, width, height) = crate::ui::avatars::round_face(thumb, size::row_mark());
             row = row.leading_mark_picture(width, height, rgba);

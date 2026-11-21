@@ -61,6 +61,52 @@ async fn newest_event(room: &Room) -> Option<matrix_sdk::ruma::OwnedEventId> {
         .flatten()
 }
 
+/// Marks each of `rooms` as read without opening it: a receipt (public or private) and the
+/// fully-read marker on its newest event, and `m.marked_unread` cleared.
+pub(crate) async fn mark_rooms_read(inner: &Inner, rooms: &[RoomId], private: bool) {
+    let Ok(client) = active_client(inner).await else {
+        return;
+    };
+    let kind = if private {
+        ReceiptType::ReadPrivate
+    } else {
+        ReceiptType::Read
+    };
+    for id in rooms {
+        let r = async {
+            let rid = matrix_sdk::ruma::RoomId::parse(id.as_str()).map_err(Error::external)?;
+            let room = client
+                .get_room(&rid)
+                .ok_or_else(|| Error::other("err.unknown_room"))?;
+            // A room that was not opened may have no event in memory: ask the server for
+            // its newest one.
+            let newest = match newest_event(&room).await {
+                Some(event) => Some(event),
+                None => room
+                    .messages(matrix_sdk::room::MessagesOptions::backward())
+                    .await
+                    .map_err(Error::external)?
+                    .chunk
+                    .iter()
+                    .find_map(|e| e.event_id().map(ToOwned::to_owned)),
+            };
+            if let Some(newest) = newest {
+                room.send_single_receipt(kind.clone(), ReceiptThread::Unthreaded, newest.clone())
+                    .await
+                    .map_err(Error::external)?;
+                room.send_multiple_receipts(Receipts::new().fully_read_marker(newest))
+                    .await
+                    .map_err(Error::external)?;
+            }
+            room.set_unread_flag(false).await.map_err(Error::external)
+        }
+        .await;
+        if let Err(e) = r {
+            tracing::warn!("marking {id:?} read failed: {e}");
+        }
+    }
+}
+
 /// Sets or clears `m.marked_unread` on `room`.
 pub(crate) async fn set_marked_unread(inner: &Inner, room: &RoomId, unread: bool) {
     let r = async {

@@ -310,6 +310,7 @@ fn start(
         deactivating: std::sync::Mutex::new(std::collections::HashSet::new()),
         lifecycle: Mutex::new(()),
         typist: crate::typing::Typist::default(),
+        settings_dialog: std::sync::Mutex::new(None),
         user_search: std::sync::Mutex::new(gacast_core::SearchDebounce::default()),
         presence: crate::presence::Own::default(),
     });
@@ -383,6 +384,9 @@ pub(crate) struct Inner {
     lifecycle: Mutex<()>,
     /// The typing throttle of the composer.
     pub(crate) typist: crate::typing::Typist,
+    /// Reports the settings of the room whose settings dialog was opened from outside the
+    /// room: a space's. Ends when the dialog closes or another one opens.
+    pub(crate) settings_dialog: std::sync::Mutex<Option<tokio::task::AbortHandle>>,
     /// The debounce of the Invite dialog's user directory search.
     pub(crate) user_search: std::sync::Mutex<gacast_core::SearchDebounce>,
     /// The user's presence choice and auto-away.
@@ -940,6 +944,11 @@ async fn handle_command(inner: Arc<Inner>, cmd: Command) {
                 crate::receipts::mark_read(&inner, &room, &up_to, private).await;
             });
         }
+        Command::MarkSpaceRead { rooms, private, .. } => {
+            spawn_boxed(async move {
+                crate::receipts::mark_rooms_read(&inner, &rooms, private).await;
+            });
+        }
         Command::SetMarkedUnread { room, unread } => {
             spawn_boxed(async move {
                 crate::receipts::set_marked_unread(&inner, &room, unread).await;
@@ -1093,10 +1102,11 @@ async fn handle_command(inner: Arc<Inner>, cmd: Command) {
         } => {
             spawn_boxed(async move { crate::moderation::report(&inner, room, target, reason).await });
         }
-        // Core keeps the dialog; the open room's watcher reports the settings.
-        Command::OpenRoomSettings { .. }
-        | Command::CloseRoomSettings
-        | Command::AskRoomEncryption { .. }
+        // Core keeps the dialog, and the open room's watcher reports its settings. Core sends
+        // Open on for a room nothing reports: a space, mostly.
+        Command::OpenRoomSettings { room } => crate::room_settings::watch_dialog(&inner, room),
+        Command::CloseRoomSettings => crate::room_settings::stop_dialog(&inner),
+        Command::AskRoomEncryption { .. }
         // The app opens the file dialog and sends `ChangeRoomSetting` with the choice.
         | Command::PickRoomAvatar { .. } => {}
         Command::ChangeRoomSetting { room, change } => {

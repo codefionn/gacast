@@ -46,6 +46,15 @@ impl Ui {
         self.dispatch(Command::OpenRoomSettings { room });
     }
 
+    /// Opens the settings dialog of the space `space`, with nothing typed.
+    pub fn open_space_settings(&self, space: &RoomId) {
+        *self.inner.room_settings_drafts.borrow_mut() = RoomSettingsDrafts::default();
+        self.inner.sig.room_drafts_changed.set((false, false));
+        self.dispatch(Command::OpenRoomSettings {
+            room: space.clone(),
+        });
+    }
+
     /// Changes whether the name or topic draft differs from the room's, so its Save button
     /// follows.
     pub(crate) fn mark_room_draft(&self, f: impl FnOnce(&mut (bool, bool))) {
@@ -109,13 +118,18 @@ impl Ui {
 
     /// Asks for a new picture of the room through the system's file dialog.
     pub fn pick_room_avatar(&self) {
-        let Some(room) = self.with_state(|s| s.room_settings.as_ref().map(|p| p.room.clone()))
+        let Some((room, space)) =
+            self.with_state(|s| s.room_settings.as_ref().map(|p| (p.room.clone(), p.space)))
         else {
             return;
         };
         self.dispatch(Command::PickRoomAvatar {
             room,
-            title: self.t("room_settings.avatar_pick"),
+            title: self.t(if space {
+                "room_settings.avatar_pick_space"
+            } else {
+                "room_settings.avatar_pick"
+            }),
         });
     }
 
@@ -154,6 +168,8 @@ impl Ui {
             let spaces = s
                 .spaces
                 .iter()
+                // A space cannot let in the members of itself.
+                .filter(|sp| sp.id != panel.room)
                 .map(|sp| (sp.id.clone(), sp.name.clone()))
                 .collect::<Vec<_>>();
             let mode = gacast_core::room_mode(s, &panel.room);

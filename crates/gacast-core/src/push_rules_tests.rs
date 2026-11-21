@@ -138,3 +138,34 @@ fn signing_out_forgets_the_push_rules() {
     assert!(c.state().push_rules.is_none());
     assert!(c.state().room_modes.is_empty());
 }
+
+/// A space's menu checks the mode all of its joined rooms have, and none when they differ.
+#[test]
+fn the_rooms_of_a_space_share_a_mode_or_do_not() {
+    use crate::{SpaceMode, space_mode, space_rooms};
+    let mut c = signed_in();
+    let space = rid("!s:x");
+    assert_eq!(space_mode(&c.state, &space), SpaceMode::NoRooms);
+    let room = |id: &str| RoomSummary {
+        id: rid(id),
+        parent_spaces: vec![space.clone()],
+        ..c.state.rooms[0].clone()
+    };
+    let rooms = vec![room("!b:x"), room("!c:x")];
+    c.apply(Event::RoomsChanged(ListDiff::Reset(rooms)));
+    assert_eq!(space_rooms(&c.state, &space), [rid("!b:x"), rid("!c:x")]);
+    assert_eq!(space_mode(&c.state, &space), SpaceMode::All(None));
+    let mute = |c: &mut Core, id: &str| {
+        c.apply(Event::RoomNotificationModeChanged {
+            room: rid(id),
+            mode: Some(NotificationMode::Mute),
+        });
+    };
+    mute(&mut c, "!b:x");
+    assert_eq!(space_mode(&c.state, &space), SpaceMode::Mixed);
+    mute(&mut c, "!c:x");
+    assert_eq!(
+        space_mode(&c.state, &space),
+        SpaceMode::All(Some(NotificationMode::Mute))
+    );
+}

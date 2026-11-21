@@ -152,6 +152,139 @@ fn leaving_another_room_keeps_the_open_one() {
     assert_eq!(c.state.selection, Selection::Room(rid("!r:x")));
 }
 
+fn space(id: &str) -> crate::Space {
+    crate::Space {
+        id: rid(id),
+        name: "Space".into(),
+        avatar: None,
+        can_add_children: false,
+        can_invite: false,
+    }
+}
+
+#[test]
+fn a_space_is_left_like_a_room_and_its_list_gives_way_to_the_homeserver() {
+    let mut c = signed_in();
+    c.apply(Event::SpacesChanged(ListDiff::Reset(vec![
+        space("!s:x"),
+        space("!t:x"),
+    ])));
+    c.dispatch(Command::SelectSpace(rid("!s:x")));
+    assert_eq!(c.state.selection, Selection::Space(rid("!s:x")));
+    let out = c.dispatch(Command::AskLeaveRoom { room: rid("!s:x") });
+    assert_eq!(out, Some(Command::LoadRoomRights { room: rid("!s:x") }));
+    let leave = c.state.leave.clone().unwrap();
+    assert!(leave.space);
+    assert_eq!(leave.name, "Space");
+    c.dispatch(Command::LeaveRoom { room: rid("!s:x") });
+    let ch = c.apply(Event::RoomLeft {
+        room: rid("!s:x"),
+        error: None,
+    });
+    assert!(ch.contains(&Change::Selection));
+    assert_eq!(c.state.leave, None);
+    assert_eq!(c.state.selection, Selection::Homeserver);
+    assert_eq!(c.state.space_context, None);
+}
+
+#[test]
+fn leaving_a_space_that_is_not_open_keeps_the_open_room() {
+    let mut c = signed_in();
+    c.apply(Event::SpacesChanged(ListDiff::Reset(vec![
+        space("!s:x"),
+        space("!t:x"),
+    ])));
+    c.dispatch(Command::AskLeaveRoom { room: rid("!t:x") });
+    c.dispatch(Command::LeaveRoom { room: rid("!t:x") });
+    c.apply(Event::RoomLeft {
+        room: rid("!t:x"),
+        error: None,
+    });
+    assert_eq!(c.state.selection, Selection::Room(rid("!r:x")));
+    assert_eq!(c.state.space_context, Some(rid("!s:x")));
+    // A room is not a space.
+    assert!(!{
+        c.dispatch(Command::AskLeaveRoom { room: rid("!o:x") });
+        c.state.leave.clone().unwrap().space
+    });
+}
+
+#[test]
+fn a_space_takes_invites_when_its_power_levels_allow() {
+    let mut c = signed_in();
+    c.apply(Event::SpacesChanged(ListDiff::Reset(vec![
+        space("!s:x"),
+        crate::Space {
+            can_invite: true,
+            ..space("!t:x")
+        },
+    ])));
+    c.dispatch(Command::OpenInvite { room: rid("!s:x") });
+    assert_eq!(c.state.invite, None);
+    c.dispatch(Command::OpenInvite { room: rid("!t:x") });
+    assert_eq!(c.state.invite.as_ref().unwrap().room, rid("!t:x"));
+    c.dispatch(Command::SearchUsers {
+        room: rid("!t:x"),
+        term: "b".into(),
+    });
+    c.apply(Event::UsersFound {
+        room: rid("!t:x"),
+        term: "b".into(),
+        result: Ok(vec![profile("@b:x", "B")]),
+    });
+    c.dispatch(Command::PickInvitee {
+        room: rid("!t:x"),
+        user: uid("@b:x"),
+    });
+    let invite = Command::SendInvite {
+        room: rid("!t:x"),
+        user: uid("@b:x"),
+    };
+    assert_eq!(c.dispatch(invite.clone()), Some(invite));
+}
+
+/// Mark as read on a space names its joined rooms with something unread, and nothing goes
+/// out when all of them are read.
+#[test]
+fn marking_a_space_read_names_its_unread_rooms() {
+    let mut c = signed_in();
+    let in_space = |id: &str, unread: u32, marked: bool| RoomSummary {
+        parent_spaces: vec![rid("!s:x")],
+        unread,
+        marked_unread: marked,
+        ..summary(id, Membership::Joined)
+    };
+    c.apply(Event::RoomsChanged(ListDiff::Reset(vec![
+        in_space("!new:x", 3, false),
+        in_space("!marked:x", 0, true),
+        in_space("!read:x", 0, false),
+        RoomSummary {
+            unread: 2,
+            ..summary("!outside:x", Membership::Joined)
+        },
+    ])));
+    let ask = Command::MarkSpaceRead {
+        space: rid("!s:x"),
+        rooms: vec![],
+        private: false,
+    };
+    // Whether receipts are public is not known yet.
+    assert_eq!(c.dispatch(ask.clone()), None);
+    c.apply(Event::SendReadReceipts(false));
+    assert_eq!(
+        c.dispatch(ask.clone()),
+        Some(Command::MarkSpaceRead {
+            space: rid("!s:x"),
+            rooms: vec![rid("!new:x"), rid("!marked:x")],
+            private: true,
+        })
+    );
+    c.apply(Event::RoomsChanged(ListDiff::Reset(vec![in_space(
+        "!read:x", 0, false,
+    )])));
+    assert_eq!(c.dispatch(ask), None);
+}
+
 fn profile(user: &str, name: &str) -> UserProfile {
     UserProfile {
         user: uid(user),

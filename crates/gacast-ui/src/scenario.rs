@@ -589,6 +589,13 @@ pub enum Scenario {
     RoomLeaveLastAdmin,
     /// The Leave question about a room that is not public: coming back needs an invite.
     RoomLeavePrivate,
+    /// The menu of a space's entry in the sidebar: its place, its rooms, its link, the pin
+    /// and Leave space.
+    SpaceMenu,
+    /// The Leave question about a private space the user is the last admin of.
+    SpaceLeave,
+    /// The settings of a space, opened from its menu: no history, encryption or notifications.
+    SpaceSettings,
     /// The Invite dialog with nothing typed.
     RoomInvite,
     /// The Invite dialog with the people the user directory found.
@@ -904,6 +911,9 @@ impl Scenario {
             Scenario::RoomLeave => "room-leave",
             Scenario::RoomLeaveLastAdmin => "room-leave-last-admin",
             Scenario::RoomLeavePrivate => "room-leave-private",
+            Scenario::SpaceMenu => "space-menu",
+            Scenario::SpaceLeave => "space-leave",
+            Scenario::SpaceSettings => "space-settings",
             Scenario::RoomInvite => "room-invite",
             Scenario::RoomInviteResults => "room-invite-results",
             Scenario::RoomInvitePreview => "room-invite-preview",
@@ -8813,6 +8823,9 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         Scenario::RoomLeave
         | Scenario::RoomLeaveLastAdmin
         | Scenario::RoomLeavePrivate
+        | Scenario::SpaceMenu
+        | Scenario::SpaceLeave
+        | Scenario::SpaceSettings
         | Scenario::RoomInvite
         | Scenario::RoomInviteResults
         | Scenario::RoomInvitePreview
@@ -9645,6 +9658,61 @@ fn build_leave_invite(scenario: Scenario) -> Option<Result<Built, String>> {
         settle(&built.ui, &mut built.app);
         Ok(built)
     };
+    // The menu of the Rust Lang entry in the sidebar, and the question its last row asks.
+    let space = |then: Option<&str>| -> Result<Built, String> {
+        let (ui, mut app, sink) = fresh(fixtures::signed_in_with_spaces());
+        let id = find(&app, Role::Group, "Rust Lang")?;
+        app.dispatch_action(&ActionRequest {
+            action: Action::ShowContextMenu,
+            target_tree: TreeId::ROOT,
+            target_node: to_access_id(id),
+            data: None,
+        });
+        settle(&ui, &mut app);
+        if let Some(row) = then {
+            click(&ui, &mut app, Role::MenuItem, row)?;
+        }
+        if then == Some(names::room_settings::SPACE_OPEN) {
+            ui.apply_event(Event::RoomSettingsChanged {
+                room: fixtures::room_id("rust"),
+                settings: gacast_core::RoomSettings {
+                    name: "Rust Lang".into(),
+                    topic: "Everything about Rust".into(),
+                    avatar: Some("mxc://synapse.test/rust".into()),
+                    join_rule: gacast_core::JoinRule::Public,
+                    history: gacast_core::HistoryVisibility::Shared,
+                    canonical_alias: Some("#rust:synapse.test".into()),
+                    alt_aliases: vec![],
+                    encrypted: false,
+                    published: Some(true),
+                    server: "synapse.test".into(),
+                    power: gacast_core::SettingsPower {
+                        name: true,
+                        topic: true,
+                        avatar: true,
+                        join_rule: true,
+                        history: true,
+                        aliases: true,
+                        encryption: true,
+                        directory: true,
+                    },
+                },
+            });
+            settle(&ui, &mut app);
+        }
+        if then == Some(names::leave::SPACE_MENU) {
+            ui.apply_event(Event::RoomRightsChanged {
+                room: fixtures::room_id("rust"),
+                rights: gacast_core::RoomRights {
+                    can_invite: true,
+                    last_admin: true,
+                    public: false,
+                },
+            });
+            settle(&ui, &mut app);
+        }
+        Ok(Built { ui, app, sink })
+    };
     let found = || {
         vec![
             gacast_core::UserProfile {
@@ -9694,6 +9762,9 @@ fn build_leave_invite(scenario: Scenario) -> Option<Result<Built, String>> {
         Scenario::RoomLeave => leave(false, true),
         Scenario::RoomLeaveLastAdmin => leave(true, true),
         Scenario::RoomLeavePrivate => leave(false, false),
+        Scenario::SpaceMenu => space(None),
+        Scenario::SpaceLeave => space(Some(names::leave::SPACE_MENU)),
+        Scenario::SpaceSettings => space(Some(names::room_settings::SPACE_OPEN)),
         Scenario::RoomInvite => invite(0),
         Scenario::RoomInviteResults => invite(1),
         Scenario::RoomInvitePreview => invite(2),
@@ -9719,6 +9790,41 @@ fn check_leave_invite(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Option<R
         Scenario::RoomLeave => leave(false, false),
         Scenario::RoomLeaveLastAdmin => leave(true, false),
         Scenario::RoomLeavePrivate => leave(false, true),
+        Scenario::SpaceMenu => [
+            "Move up",
+            "Move down",
+            names::rooms::MARK_READ,
+            names::hierarchy::BROWSE,
+            names::space_children::ADD_EXISTING,
+            names::invite::BUTTON,
+            "Copy link",
+            names::room_settings::SPACE_OPEN,
+            "Unpin from sidebar",
+            names::rooms::NOTIFY_DEFAULT,
+            names::rooms::MUTE,
+            names::leave::SPACE_MENU,
+        ]
+        .into_iter()
+        .try_for_each(|row| need(tree, "menu_item", row)),
+        Scenario::SpaceLeave => need_text(tree, &names::leave::title("Rust Lang"))
+            .and_then(|()| need(tree, "button", names::leave::CONFIRM))
+            .and_then(|()| need_text(tree, names::leave::ABOUT_SPACE))
+            .and_then(|()| need_text(tree, names::leave::LAST_ADMIN_SPACE))
+            .and_then(|()| need_text(tree, names::leave::PRIVATE_SPACE)),
+        Scenario::SpaceSettings => need(tree, "dialog", names::room_settings::SPACE_OPEN)
+            .and_then(|()| need(tree, "text_input", names::room_settings::SPACE_NAME))
+            .and_then(|()| need(tree, "radio", names::room_settings::PUBLIC))
+            .and_then(|()| {
+                let room_only = [
+                    names::room_settings::HISTORY,
+                    names::room_settings::ENCRYPT,
+                    names::rooms::NOTIFY_DEFAULT,
+                ];
+                match room_only.into_iter().find(|words| has_text(tree, words)) {
+                    Some(words) => Err(format!("a space's settings show {words:?}")),
+                    None => Ok(()),
+                }
+            }),
         Scenario::RoomInvite => invite().and_then(|()| {
             need(tree, "text_input", names::invite::FIELD)?;
             if has_button(tree, names::invite::SEND) {

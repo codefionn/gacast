@@ -67,6 +67,14 @@ impl Ui {
         }
     }
 
+    /// Opens the Invite dialog of the space `space`, with an empty field.
+    pub fn open_space_invite(&self, space: &RoomId) {
+        self.inner.invite_text.borrow_mut().clear();
+        self.dispatch(Command::OpenInvite {
+            room: space.clone(),
+        });
+    }
+
     pub fn close_invite(&self) {
         self.dispatch(Command::CloseInvite);
     }
@@ -122,7 +130,13 @@ impl Ui {
                 .rooms
                 .iter()
                 .find(|r| r.id == d.room)
-                .map_or_else(|| d.room.as_str().to_owned(), |r| r.name.clone());
+                .map(|r| r.name.clone())
+                // The dialog of a space, which is not in the room list.
+                .or_else(|| {
+                    let space = s.spaces.iter().find(|space| space.id == d.room)?;
+                    Some(space.name.clone())
+                })
+                .unwrap_or_else(|| d.room.as_str().to_owned());
             Some(InviteKey {
                 room: d.room.clone(),
                 room_name,
