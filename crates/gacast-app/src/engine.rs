@@ -32,6 +32,7 @@ use zeroize::Zeroizing;
 mod export;
 mod keys;
 mod lock;
+mod logs;
 mod storage;
 
 pub(crate) use lock::DEFAULT_WAIT as LOCK_WAIT;
@@ -58,6 +59,8 @@ pub(crate) const SETTING_DENOISE_DEVICE: &str = "denoise_device";
 pub(crate) const SETTING_CAMERA: &str = "camera";
 pub(crate) const SETTING_SEND_READ_RECEIPTS: &str = "send_read_receipts";
 pub(crate) const SETTING_SEND_TYPING: &str = "send_typing";
+/// The spaces pinned to the sidebar, one room id a line. Absent when none is pinned.
+pub(crate) const SETTING_PINNED_SPACES: &str = "pinned_spaces";
 pub(crate) const SETTING_LINK_PREVIEWS: &str = "link_previews";
 pub(crate) const SETTING_PRESENCE: &str = "presence";
 pub(crate) const SETTING_NOTIFICATIONS: &str = "notifications";
@@ -94,6 +97,8 @@ pub(crate) struct Engine {
     export_dir: PathBuf,
     /// The open-file dialog of Import layout.
     file_picker: Arc<dyn gacast_platform::FilePicker>,
+    /// What the app logged, for Settings to copy or save. `None` where nothing is kept.
+    logbook: Option<Arc<crate::logbook::LogBook>>,
     matrix: MatrixHandle,
     queue: UnboundedSender<Item>,
     choice: SecretStoreChoice,
@@ -287,6 +292,8 @@ pub(crate) struct Media {
     pub(crate) file_picker: Arc<dyn gacast_platform::FilePicker>,
     /// How long the next lock passphrase try waits after five wrong ones.
     pub(crate) lock_wait: Duration,
+    /// What the app logged, if it is kept.
+    pub(crate) logbook: Option<Arc<crate::logbook::LogBook>>,
 }
 
 impl Engine {
@@ -309,6 +316,7 @@ impl Engine {
         let recorder = crate::recorder::Recorder::new(media.audio.clone(), queue.clone());
         let calls = crate::calls::Calls::new(matrix.clone(), queue.clone(), media.audio, video);
         let file_picker = media.file_picker;
+        let logbook = media.logbook;
         let Dirs {
             data: data_dir,
             export: export_dir,
@@ -324,6 +332,7 @@ impl Engine {
             data_dir,
             export_dir,
             file_picker,
+            logbook,
             matrix,
             queue,
             choice,
@@ -902,11 +911,31 @@ impl Engine {
     /// Runs the extensions of `id`, once the account is signed in.
     pub(crate) fn activate_extensions(&self, id: &AccountId) {
         *lock(&self.active) = Some(id.clone());
+        self.open_account_log(id);
         let Some(key) = lock(&self.ext_keys).get(id).cloned() else {
             return;
         };
         let dir = self.data_dir.join(account_dir_name(id.as_str()));
         self.extensions.activate(id.clone(), dir, key);
+    }
+
+    /// Opens the sealed log of `id`, which takes the lines the plain log may not hold. It
+    /// runs on a background thread: the database is opened with blocking calls.
+    fn open_account_log(&self, id: &AccountId) {
+        let Some(book) = self.logbook.clone() else {
+            return;
+        };
+        let Some(key) = lock(&self.keys).get(id).cloned() else {
+            return;
+        };
+        let dir = self.data_dir.join(account_dir_name(id.as_str()));
+        let _ = std::thread::Builder::new()
+            .name("gacast-log-open".into())
+            .spawn(move || {
+                if let Err(e) = book.open_account(&dir, &Key::from_bytes(*key)) {
+                    tracing::warn!("the account's log could not be opened: {e}");
+                }
+            });
     }
 
     // --- call settings ---
@@ -960,7 +989,7 @@ impl Engine {
             let dir = engine.data_dir.join(account_dir_name(id.as_str()));
             let files = engine.account_files.clone();
             let stored = match key {
-                Some(key) => blocking(move || -> Option<[Option<String>; 16]> {
+                Some(key) => blocking(move || -> Option<[Option<String>; 17]> {
                     assert_off_ui_thread("GlueSQL");
                     let _held = lock(&files);
                     // A sign-out deletes the directory under this lock; do not make it again.
@@ -985,6 +1014,7 @@ impl Engine {
                         db.get_setting(SETTING_VOICE_GATE).ok().flatten(),
                         db.get_setting(SETTING_INPUT_LEVEL).ok().flatten(),
                         db.get_setting(SETTING_OUTPUT_LEVEL).ok().flatten(),
+                        db.get_setting(SETTING_PINNED_SPACES).ok().flatten(),
                     ])
                 })
                 .await
@@ -1009,6 +1039,7 @@ impl Engine {
                 gate,
                 input_level,
                 output_level,
+                pinned_spaces,
             ] = stored.unwrap_or_default();
             let voice_gate = crate::calls::decode_gate(gate.as_deref());
             // Absent or unreadable means 100 %. One out of range is clamped.
@@ -1033,6 +1064,14 @@ impl Engine {
                     let _ = engine
                         .queue
                         .send(Item::Event(Event::SendReadReceipts(on(receipts))));
+                    let _ = engine.queue.send(Item::Event(Event::PinnedSpaces(
+                        pinned_spaces
+                            .as_deref()
+                            .unwrap_or_default()
+                            .lines()
+                            .filter_map(|id| gacast_core::RoomId::new(id).ok())
+                            .collect(),
+                    )));
                     // Notifications for the first sync must already obey the stored switches.
                     let _ = engine
                         .queue
@@ -1565,6 +1604,12 @@ impl Engine {
     /// Drops the records and keys of `id` but leaves its SDK store alone,
     /// and gives back the store's name. For a session the server ended.
     async fn forget_local(&self, id: &AccountId) -> Option<String> {
+        // The account's log closes before its files and key go.
+        if lock(&self.active).as_ref() == Some(id)
+            && let Some(book) = self.logbook.clone()
+        {
+            let _ = blocking(move || book.close_account()).await;
+        }
         if let Err(msg) = self.forget_records(id.as_str()).await {
             tracing::warn!("sign-out cleanup for {id:?}: {}", msg.describe());
         }
@@ -1859,6 +1904,7 @@ mod tests {
                 prompt,
                 browser,
                 Media {
+                    logbook: None,
                     audio: Arc::new(crate::calls::SystemAudio),
                     video: Arc::new(crate::video::PlatformVideo::system()),
                     verifier: Arc::new(gacast_platform::NoVerifier),

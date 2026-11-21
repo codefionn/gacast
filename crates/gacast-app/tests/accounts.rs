@@ -86,6 +86,9 @@ fn secret_store_path_stores_key_and_session_restores_offline_and_signs_out(serve
         app.click("Create space");
         app.type_into("Space name", "Harbor Lights");
         app.click("Create");
+        // A new space is listed under the homeserver. Pinned, it has its entry in the sidebar.
+        app.wait_for("the pin", |s| s.has_button("Pin to sidebar"));
+        app.click("Pin to sidebar");
         app.wait_for("the new space", |s| s.has_button("Harbor Lights"));
         app.click("Profile");
         assert!(app.mentions("Protected by memory"), "{:?}", app.texts());

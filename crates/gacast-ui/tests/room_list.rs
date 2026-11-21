@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{button_names, click, flatten, mentions, serial, settle, start, type_into};
+use common::{click, flatten, mentions, serial, settle, start, type_into};
 use gacast_core::{Attachment, Event, ListDiff, Message, RoomSummary, TimelineBody};
 use gacast_ui::{Ui, fixtures, names};
 use schnellui::UiKey;
@@ -29,10 +29,24 @@ fn row_value(sim: &Simulator, name: &str) -> Option<String> {
 
 /// The rows of the list that are rooms of Rust Lang.
 fn rows(sim: &Simulator) -> Vec<String> {
-    button_names(sim)
+    // The main pane lists the same rooms while none is open: only the list column counts.
+    let tree = sim.tree();
+    let list = flatten(&tree)
         .into_iter()
-        .filter(|name| RUST_ROOMS.contains(&name.as_str()))
-        .collect()
+        .find(|n| n.role.contains("scroll") && n.name.as_deref() == Some("Rooms"))
+        .expect("the room list");
+    let mut names = Vec::new();
+    let mut todo = vec![list];
+    while let Some(node) = todo.pop() {
+        if node.role == "button"
+            && let Some(name) = &node.name
+            && RUST_ROOMS.contains(&name.as_str())
+        {
+            names.push(name.clone());
+        }
+        todo.extend(node.children.iter().rev());
+    }
+    names
 }
 
 fn field_value(sim: &Simulator, name: &str) -> String {

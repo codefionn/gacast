@@ -64,6 +64,9 @@ use crate::{
     service::{EventSink, spawn_boxed},
 };
 
+/// The slot of a room's one call, as JWT services and homeservers hash it into the name of
+/// the LiveKit room. Both spellings of it name the same room there.
+pub const SLOT_ID: &str = "m.call#ROOM";
 /// The state event type of a call membership.
 pub const MEMBER_EVENT: &str = "org.matrix.msc3401.call.member";
 /// The to-device type of a media key.
@@ -120,13 +123,10 @@ pub struct FocusActive {
     pub focus_selection: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FocusPreferred {
-    #[serde(rename = "type")]
-    pub kind: String,
-    pub livekit_service_url: String,
-    pub livekit_alias: String,
-}
+/// The transport type of MSC4195 as clients have sent it so far.
+pub const LIVEKIT: &str = "livekit";
+/// The transport type of the stable MSC4195.
+pub const M_LIVEKIT: &str = "m.livekit";
 
 /// The content of a joined membership, exactly as Element Call sends it. ruma's own type
 /// lacks `membershipID` and the `multi_sfu` selection, so gacast keeps this one and its tests
@@ -141,7 +141,8 @@ pub struct MemberContent {
     pub membership_id: String,
     pub expires: u64,
     pub focus_active: FocusActive,
-    pub foci_preferred: Vec<FocusPreferred>,
+    /// The transports this member publishes on: one, its own.
+    pub foci_preferred: Vec<Value>,
     /// When the membership began, on the sender's clock. Only updates carry it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_ts: Option<u64>,
@@ -152,6 +153,12 @@ impl MemberContent {
     /// at `service_url`.
     #[must_use]
     pub fn join(user: &str, device: &str, room: &str, service_url: &str, expires_ms: u64) -> Self {
+        Self::join_on(user, device, room, &Focus::service(service_url), expires_ms)
+    }
+
+    /// The first join of `user` on `device` to the call of `room`, publishing on `focus`.
+    #[must_use]
+    pub fn join_on(user: &str, device: &str, room: &str, focus: &Focus, expires_ms: u64) -> Self {
         Self {
             application: "m.call".to_owned(),
             call_id: String::new(),
@@ -163,11 +170,7 @@ impl MemberContent {
                 kind: "livekit".to_owned(),
                 focus_selection: "multi_sfu".to_owned(),
             },
-            foci_preferred: vec![FocusPreferred {
-                kind: "livekit".to_owned(),
-                livekit_service_url: service_url.to_owned(),
-                livekit_alias: room.to_owned(),
-            }],
+            foci_preferred: vec![focus.to_json(room)],
             created_ts: None,
         }
     }
@@ -189,6 +192,12 @@ impl MemberContent {
 struct Tracked {
     user: String,
     device: String,
+    /// The `membershipID`, or what stands for it where the event has none.
+    member_id: String,
+    /// When the membership began: the oldest one names the call server for a member whose
+    /// homeserver has none.
+    began: u64,
+    transports: Vec<Focus>,
     /// When it ends, in milliseconds since the epoch.
     expires_at: u64,
 }
@@ -203,6 +212,10 @@ fn parse_member(sender: &str, origin_ts: u64, content: &Value) -> Option<Tracked
         device_id: Option<String>,
         expires: Option<u64>,
         created_ts: Option<u64>,
+        #[serde(rename = "membershipID")]
+        membership_id: Option<String>,
+        #[serde(default)]
+        foci_preferred: Vec<Value>,
     }
     let loose: Loose = serde_json::from_value(content.clone()).ok()?;
     if loose.application.as_deref().is_some_and(|a| a != "m.call")
@@ -214,24 +227,187 @@ fn parse_member(sender: &str, origin_ts: u64, content: &Value) -> Option<Tracked
     let began = loose.created_ts.unwrap_or(origin_ts);
     Some(Tracked {
         user: sender.to_owned(),
+        member_id: loose
+            .membership_id
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| membership_id(sender, &device)),
         device,
+        began,
+        transports: loose
+            .foci_preferred
+            .iter()
+            .filter_map(Focus::parse)
+            .collect(),
         expires_at: began.saturating_add(loose.expires.unwrap_or(DEFAULT_EXPIRES_MS)),
     })
 }
 
 // --- discovery ---
 
-/// The LiveKit service that serves a call.
+/// A LiveKit transport (MSC4195): where a member publishes its media. A homeserver
+/// advertises one, and every member names its own in its membership. It has the address of
+/// the LiveKit JWT service, the WebSocket address of the SFU, or both while servers migrate
+/// from the first to the second.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Focus {
-    pub service_url: String,
+    /// [`LIVEKIT`] or [`M_LIVEKIT`], as it was advertised.
+    pub kind: String,
+    /// The JWT service. A token comes from it for an OpenID token.
+    pub service_url: Option<String>,
+    /// The SFU. A token for it comes from the homeserver.
+    pub url: Option<String>,
+    /// The homeserver the SFU at `url` belongs to, where it is not the sender's.
+    pub server_name: Option<String>,
+}
+
+/// How a token for a [`Focus`] is had.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FocusAuth {
+    /// From the JWT service at this address, for an OpenID token. The LiveKit identity is
+    /// `{mxid}:{device}`.
+    Service(String),
+    /// From our homeserver (`/rtc/livekit/get_token`), for the SFU at this address. The
+    /// LiveKit identity is a hash of the Matrix user and the member id.
+    Homeserver(String),
+}
+
+impl Focus {
+    /// The transport of a JWT service, as gacast and older clients know it.
+    #[must_use]
+    pub fn service(service_url: &str) -> Self {
+        Self {
+            kind: LIVEKIT.to_owned(),
+            service_url: Some(service_url.to_owned()),
+            url: None,
+            server_name: None,
+        }
+    }
+
+    /// Reads a transport from a membership or from what a homeserver advertises. `None` for
+    /// another kind of transport, or one with neither address.
+    #[must_use]
+    pub fn parse(value: &Value) -> Option<Self> {
+        let kind = value.get("type")?.as_str()?;
+        if kind != LIVEKIT && kind != M_LIVEKIT {
+            return None;
+        }
+        let text = |name: &str| {
+            value
+                .get(name)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        let (service_url, url) = (text("livekit_service_url"), text("url"));
+        if service_url.is_none() && url.is_none() {
+            return None;
+        }
+        Some(Self {
+            kind: kind.to_owned(),
+            service_url,
+            // It only has a meaning beside `url`.
+            server_name: url.as_ref().and_then(|_| text("server_name")),
+            url,
+        })
+    }
+
+    /// The transport as a membership names it. `livekit_alias` goes with a JWT service: no
+    /// service reads it any more, but clients built on older Ruma refuse an entry without.
+    #[must_use]
+    pub fn to_json(&self, room: &str) -> Value {
+        let mut out = serde_json::Map::new();
+        out.insert("type".to_owned(), json!(self.kind));
+        if let Some(service) = &self.service_url {
+            out.insert("livekit_service_url".to_owned(), json!(service));
+            out.insert("livekit_alias".to_owned(), json!(room));
+        }
+        if let Some(url) = &self.url {
+            out.insert("url".to_owned(), json!(url));
+            if let Some(server) = &self.server_name {
+                out.insert("server_name".to_owned(), json!(server));
+            }
+        }
+        Value::Object(out)
+    }
+
+    /// How a token for this transport is had. Like Element Call: the homeserver only where
+    /// there is no JWT service, because the way decides the LiveKit identity, and clients
+    /// from before the hashed identity look for `{mxid}:{device}`.
+    #[must_use]
+    pub fn auth(&self) -> Option<FocusAuth> {
+        match (&self.service_url, &self.url) {
+            (Some(service), _) => Some(FocusAuth::Service(service.clone())),
+            (None, Some(url)) => Some(FocusAuth::Homeserver(url.clone())),
+            (None, None) => None,
+        }
+    }
+
+    /// The address a person would name the transport by.
+    #[must_use]
+    pub fn address(&self) -> &str {
+        self.service_url
+            .as_deref()
+            .or(self.url.as_deref())
+            .unwrap_or_default()
+    }
+}
+
+/// The transport to use from a list: the first `m.livekit` one, else the first `livekit`.
+fn select_focus(list: &[Value]) -> Option<Focus> {
+    let all: Vec<Focus> = list.iter().filter_map(Focus::parse).collect();
+    all.iter()
+        .find(|f| f.kind == M_LIVEKIT)
+        .or_else(|| all.first())
+        .cloned()
+}
+
+/// Unpadded base64 of the SHA-256 of the JSON list of `parts`: how MSC4195 hashes names.
+fn hashed(parts: &[&str]) -> String {
+    use sha2::{Digest as _, Sha256};
+    let json = serde_json::to_vec(parts).unwrap_or_default();
+    base64::engine::general_purpose::STANDARD_NO_PAD.encode(Sha256::digest(json))
+}
+
+/// Someone in a room's call, as their membership has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallPeer {
+    pub user: String,
+    pub device: String,
+    pub member_id: String,
+    /// When the membership began, in milliseconds since the epoch.
+    pub began: u64,
+    /// The transports the member publishes on.
+    pub transports: Vec<Focus>,
+}
+
+impl CallPeer {
+    /// The names this member may have on LiveKit. Which one depends on how its client got
+    /// its token: `{mxid}:{device}` from a JWT service, a hash of the user and the member id
+    /// from a homeserver. Element Call of mid 2026 hashed the device in as well.
+    #[must_use]
+    pub fn identities(&self) -> Vec<String> {
+        vec![
+            membership_id(&self.user, &self.device),
+            hashed(&[&self.user, &self.member_id]),
+            hashed(&[&self.user, &self.device, &self.member_id]),
+        ]
+    }
+
+    /// The transport the member publishes on.
+    #[must_use]
+    pub fn transport(&self) -> Option<&Focus> {
+        self.transports
+            .iter()
+            .find(|f| f.kind == M_LIVEKIT)
+            .or_else(|| self.transports.first())
+    }
 }
 
 /// What asking the homeserver for its call server found.
 #[derive(Debug)]
 pub enum Discovery {
-    /// The service URL it advertises.
-    Advertised(String),
+    /// The transport it advertises.
+    Advertised(Focus),
     /// The server answered that it has none.
     NotAdvertised,
     /// The question failed (network, 5xx). Nothing is known.
@@ -280,9 +456,10 @@ struct Incoming {
     key: Zeroizing<Vec<u8>>,
 }
 
+/// The members of a room's call changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct MembersUpdate {
-    room: String,
+pub struct MembersUpdate {
+    pub room: String,
 }
 
 fn decode_key(s: &str) -> Option<Zeroizing<Vec<u8>>> {
@@ -335,6 +512,8 @@ fn random_key() -> Result<Zeroizing<Vec<u8>>> {
 // --- the account's side: tracker and handlers ---
 
 type Snapshot = Arc<Mutex<HashMap<String, Vec<(String, String)>>>>;
+/// Per room, the members of its call with what the media side needs, oldest first.
+type Peers = Arc<Mutex<HashMap<String, Vec<CallPeer>>>>;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -355,6 +534,7 @@ enum Update {
 pub struct Rtc {
     client: Client,
     members: Snapshot,
+    peers: Peers,
     updates: broadcast::Sender<MembersUpdate>,
     keys: broadcast::Sender<Incoming>,
 }
@@ -369,9 +549,11 @@ pub(crate) async fn watch(
     let (updates, _) = broadcast::channel(64);
     let (keys, _) = broadcast::channel(64);
     let members: Snapshot = Arc::default();
+    let peers: Peers = Arc::default();
     let rtc = Rtc {
         client: client.clone(),
         members: members.clone(),
+        peers: peers.clone(),
         updates: updates.clone(),
         keys: keys.clone(),
     };
@@ -433,7 +615,7 @@ pub(crate) async fn watch(
             }
         }
     }
-    let task = spawn_boxed(track(rx, sink, members, updates));
+    let task = spawn_boxed(track(rx, sink, members, peers, updates));
     (rtc, guards, vec![task])
 }
 
@@ -479,6 +661,7 @@ async fn track(
     mut rx: mpsc::UnboundedReceiver<Update>,
     sink: Arc<dyn EventSink>,
     snapshot: Snapshot,
+    peers: Peers,
     updates: broadcast::Sender<MembersUpdate>,
 ) {
     // Per room, by state key.
@@ -532,10 +715,34 @@ async fn track(
                 .collect();
             live.sort();
             live.dedup();
+            // Who they are on LiveKit and where they publish, for the media side. A changed
+            // transport is news to it even when the same people are in the call.
+            let mut detail: Vec<CallPeer> = members
+                .values()
+                .filter(|t| t.expires_at > now)
+                .map(|t| CallPeer {
+                    user: t.user.clone(),
+                    device: t.device.clone(),
+                    member_id: t.member_id.clone(),
+                    began: t.began,
+                    transports: t.transports.clone(),
+                })
+                .collect();
+            detail
+                .sort_by(|a, b| (a.began, &a.user, &a.device).cmp(&(b.began, &b.user, &b.device)));
+            let detail_changed = {
+                let mut peers = lock(&peers);
+                let changed = peers.get(&id) != Some(&detail);
+                peers.insert(id.clone(), detail);
+                changed
+            };
             if reported
                 .get(&id)
                 .map_or(live.is_empty(), |old| *old == live)
             {
+                if detail_changed {
+                    let _ = updates.send(MembersUpdate { room: id });
+                }
                 continue;
             }
             lock(&snapshot).insert(id.clone(), live.clone());
@@ -606,6 +813,11 @@ impl Rtc {
             .ok_or_else(|| Error::other("err.not_signed_in"))
     }
 
+    /// Our `membershipID` in a call: what a homeserver hashes into our LiveKit identity.
+    pub fn member_id(&self) -> Result<String> {
+        Ok(membership_id(&self.user_id()?, &self.device_id()?))
+    }
+
     /// The account's device id.
     pub fn device_id(&self) -> Result<String> {
         self.client
@@ -617,14 +829,23 @@ impl Rtc {
     /// Asks the homeserver for its call server. Only "endpoint not found" (404 or
     /// M_UNRECOGNIZED) and an empty list mean it advertises none. Anything else, such as a
     /// network error or a 5xx, says nothing about the server and comes back as `Unknown`.
+    ///
+    /// The stable endpoint of MSC4143 is asked first, as Element Call asks it: it is the only
+    /// place a homeserver names an SFU by its `url`. The SDK then asks the endpoint's
+    /// unstable name and `.well-known`.
     pub async fn discover(&self) -> Discovery {
+        match self.advertised().await {
+            Ok(Some(focus)) => return Discovery::Advertised(focus),
+            Ok(None) => {}
+            Err(e) => tracing::info!("the homeserver's transports could not be read: {e}"),
+        }
         match self.client.discover_rtc_transports().await {
             Ok(list) => {
                 match list.unwrap_or_default().into_iter().find_map(|t| match t {
                     RtcTransport::LiveKit(info) => Some(info.service_url),
                     _ => None,
                 }) {
-                    Some(url) => Discovery::Advertised(url),
+                    Some(url) => Discovery::Advertised(Focus::service(&url)),
                     None => Discovery::NotAdvertised,
                 }
             }
@@ -639,12 +860,139 @@ impl Rtc {
         }
     }
 
-    /// The LiveKit service for calls: what the homeserver advertises, else `fallback` (the
-    /// account's "Call server" setting). If the server could not be asked, the setting is used
-    /// when there is one, because nothing is known to contradict it. Without a setting that
-    /// fails with the discovery error.
-    pub async fn focus(&self, fallback: Option<&str>) -> Result<Focus> {
-        pick_focus(self.discover().await, fallback)
+    /// `GET /_matrix/client/v1/rtc/transports`: the transport to use of those the homeserver
+    /// lists, `None` when it has no such endpoint or lists none gacast can use.
+    async fn advertised(&self) -> Result<Option<Focus>> {
+        let body = self
+            .authed(reqwest::Method::GET, "v1/rtc/transports", None)
+            .await?;
+        let Some(body) = body else {
+            return Ok(None);
+        };
+        let list = body
+            .get("transports")
+            .or_else(|| body.get("rtc_transports"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        Ok(select_focus(&list))
+    }
+
+    /// A request to `/_matrix/client/<path>` of the homeserver with the session's access
+    /// token. `Ok(None)` when the server has no such endpoint.
+    async fn authed(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Option<Value>> {
+        let token = self
+            .client
+            .access_token()
+            .ok_or_else(|| Error::other("err.not_signed_in"))?;
+        let base = self.client.homeserver();
+        let url = format!(
+            "{}/_matrix/client/{path}",
+            base.as_str().trim_end_matches('/')
+        );
+        let mut request = self
+            .client
+            .http_client()
+            .request(method, url)
+            .bearer_auth(token)
+            .timeout(Duration::from_secs(20));
+        if let Some(body) = body {
+            request = request
+                .header("content-type", "application/json")
+                .body(body.to_string());
+        }
+        let response = request.send().await.map_err(Error::external)?;
+        let status = response.status();
+        let text = response.text().await.map_err(Error::external)?;
+        if status.as_u16() == 404 {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            return Err(Error::external(format!("{status}: {text}")));
+        }
+        serde_json::from_str(&text)
+            .map(Some)
+            .map_err(Error::external)
+    }
+
+    /// A LiveKit token for the SFU at `url` from our homeserver (MSC4195). The homeserver
+    /// checks that we are in `room`, and asks the server `server_name` where the SFU is not
+    /// its own. `member_id` is our `membershipID`.
+    pub async fn livekit_token(
+        &self,
+        url: &str,
+        server_name: Option<&str>,
+        room: &RoomId,
+        member_id: &str,
+    ) -> Result<String> {
+        let mut body = json!({
+            "url": url,
+            "room_id": room.as_str(),
+            "slot_id": SLOT_ID,
+            "member_id": member_id,
+        });
+        if let (Some(server), Some(map)) = (server_name, body.as_object_mut()) {
+            map.insert("server_name".to_owned(), json!(server));
+        }
+        for path in [
+            "v1/rtc/livekit/get_token",
+            "unstable/io.element.msc4195/rtc/livekit/get_token",
+        ] {
+            if let Some(answer) = self
+                .authed(reqwest::Method::POST, path, Some(&body))
+                .await?
+            {
+                return answer
+                    .get("jwt")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .ok_or_else(|| Error::other("err.no_call_token"));
+            }
+        }
+        Err(Error::other("err.no_call_server"))
+    }
+
+    /// The transport to publish on: what the homeserver advertises, else `fallback` (the
+    /// account's "Call server" setting), else the one the oldest other member of the call
+    /// of `room` publishes on, when it has a JWT service: that takes anybody in the room,
+    /// whatever their homeserver. If the server could not be asked, the setting is used when
+    /// there is one, because nothing is known to contradict it.
+    pub async fn focus(&self, fallback: Option<&str>, room: &RoomId) -> Result<Focus> {
+        let borrowed = self
+            .peers(room)
+            .into_iter()
+            .filter(|peer| !self.is_me(peer))
+            .find_map(|peer| {
+                peer.transport()
+                    .filter(|focus| focus.service_url.is_some())
+                    .cloned()
+            });
+        pick_focus(self.discover().await, fallback, borrowed)
+    }
+
+    fn is_me(&self, peer: &CallPeer) -> bool {
+        self.user_id().is_ok_and(|user| user == peer.user)
+            && self.device_id().is_ok_and(|device| device == peer.device)
+    }
+
+    /// The members of the call of `room`, oldest first.
+    #[must_use]
+    pub fn peers(&self, room: &RoomId) -> Vec<CallPeer> {
+        lock(&self.peers)
+            .get(room.as_str())
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Says when the members of a call changed, or where one of them publishes.
+    #[must_use]
+    pub fn member_updates(&self) -> broadcast::Receiver<MembersUpdate> {
+        self.updates.subscribe()
     }
 
     /// An OpenID token for the jwt service.
@@ -682,13 +1030,7 @@ impl Rtc {
         let ctx = Arc::new(Membership {
             room: joined,
             state_key: member_state_key(&user, &device),
-            first: MemberContent::join(
-                &user,
-                &device,
-                room.as_str(),
-                &focus.service_url,
-                options.expires_ms,
-            ),
+            first: MemberContent::join_on(&user, &device, room.as_str(), focus, options.expires_ms),
             created_ms: now_ms(),
             options: options.clone(),
             delay_id: Mutex::new(None),
@@ -883,25 +1225,36 @@ impl KeySender {
 
 /// Picks the call server from what discovery found and the account's setting. An advertised
 /// server wins. When the question failed, the setting stands in, and the failure is logged.
-fn pick_focus(found: Discovery, fallback: Option<&str>) -> Result<Focus> {
+fn pick_focus(found: Discovery, fallback: Option<&str>, borrowed: Option<Focus>) -> Result<Focus> {
     let setting = || {
         fallback
-            .map(|s| s.trim().to_owned())
+            .map(str::trim)
             .filter(|s| !s.is_empty())
+            .map(Focus::service)
     };
-    let url = match found {
-        Discovery::Advertised(url) => Some(url),
+    let focus = match found {
+        Discovery::Advertised(focus) => Some(focus),
         Discovery::NotAdvertised => setting(),
         Discovery::Unknown(e) => match setting() {
-            Some(url) => {
+            Some(focus) => {
                 tracing::warn!("using the call server setting, the homeserver was not asked: {e}");
-                Some(url)
+                Some(focus)
             }
-            None => return Err(e),
+            None if borrowed.is_none() => return Err(e),
+            None => None,
         },
     };
-    let url = url.ok_or_else(|| Error::other("err.no_call_server"))?;
-    Ok(Focus { service_url: url })
+    if focus.is_none()
+        && let Some(other) = &borrowed
+    {
+        tracing::info!(
+            "no call server of our own, publishing on the one of the call: {}",
+            other.address()
+        );
+    }
+    focus
+        .or(borrowed)
+        .ok_or_else(|| Error::other("err.no_call_server"))
 }
 
 /// Whether a failed discovery means the endpoint does not exist (404 or M_UNRECOGNIZED).
@@ -1089,15 +1442,19 @@ mod tests {
     #[test]
     fn an_unknown_discovery_uses_the_setting_and_fails_without_one() {
         let unknown = || Discovery::Unknown(Error::other("network down"));
-        let f = pick_focus(unknown(), Some(" https://lk.example ")).unwrap();
-        assert_eq!(f.service_url, "https://lk.example");
-        let e = pick_focus(unknown(), None).unwrap_err();
+        let f = pick_focus(unknown(), Some(" https://lk.example "), None).unwrap();
+        assert_eq!(f.address(), "https://lk.example");
+        let e = pick_focus(unknown(), None, None).unwrap_err();
         assert_eq!(e.to_string(), "network down");
-        assert!(pick_focus(unknown(), Some("  ")).is_err());
+        assert!(pick_focus(unknown(), Some("  "), None).is_err());
         // An advertised server still wins over the setting.
-        let adv = pick_focus(Discovery::Advertised("https://a".into()), Some("https://b"));
-        assert_eq!(adv.unwrap().service_url, "https://a");
-        assert!(pick_focus(Discovery::NotAdvertised, None).is_err());
+        let adv = pick_focus(
+            Discovery::Advertised(Focus::service("https://a")),
+            Some("https://b"),
+            None,
+        );
+        assert_eq!(adv.unwrap().address(), "https://a");
+        assert!(pick_focus(Discovery::NotAdvertised, None, None).is_err());
     }
 
     #[test]
@@ -1201,5 +1558,110 @@ mod tests {
             parse_key(&json!({"room_id":"!r:x","media_key":{"index":256,"key":"AAAA"}})).is_none()
         );
         assert!(parse_key(&json!({"room_id":"!r:x"})).is_none());
+    }
+    #[test]
+    fn a_transport_is_read_with_either_address_and_written_as_it_was() {
+        let service = json!({"type": "livekit", "livekit_service_url": "https://jwt.x", "livekit_alias": "!r:x"});
+        let focus = Focus::parse(&service).expect("a transport");
+        assert_eq!(focus, Focus::service("https://jwt.x"));
+        assert_eq!(
+            focus.auth(),
+            Some(FocusAuth::Service("https://jwt.x".to_owned()))
+        );
+        assert_eq!(focus.to_json("!r:x"), service);
+
+        let sfu = json!({"type": "m.livekit", "url": "wss://sfu.y", "server_name": "y"});
+        let focus = Focus::parse(&sfu).expect("a transport");
+        assert_eq!(
+            focus.auth(),
+            Some(FocusAuth::Homeserver("wss://sfu.y".to_owned()))
+        );
+        // No alias beside a url alone: nothing reads it there.
+        assert_eq!(focus.to_json("!r:x"), sfu);
+
+        // With both, the JWT service is asked, as Element Call asks it.
+        let both = json!({"type": "livekit", "url": "wss://sfu.y", "livekit_service_url": "https://jwt.y"});
+        let focus = Focus::parse(&both).expect("a transport");
+        assert_eq!(
+            focus.auth(),
+            Some(FocusAuth::Service("https://jwt.y".to_owned()))
+        );
+
+        // Another kind, no address, or a server name with nothing to belong to.
+        assert_eq!(Focus::parse(&json!({"type": "full_mesh"})), None);
+        assert_eq!(Focus::parse(&json!({"type": "livekit"})), None);
+        let stray =
+            json!({"type": "livekit", "livekit_service_url": "https://jwt.x", "server_name": "y"});
+        assert_eq!(Focus::parse(&stray).and_then(|f| f.server_name), None);
+    }
+
+    #[test]
+    fn the_stable_transport_type_wins_among_those_a_server_lists() {
+        let list = [
+            json!({"type": "full_mesh"}),
+            json!({"type": "livekit", "livekit_service_url": "https://jwt.x"}),
+            json!({"type": "m.livekit", "url": "wss://sfu.x"}),
+        ];
+        assert_eq!(
+            select_focus(&list).map(|f| f.kind),
+            Some(M_LIVEKIT.to_owned())
+        );
+        assert_eq!(
+            select_focus(&list[..2]),
+            Some(Focus::service("https://jwt.x"))
+        );
+        assert_eq!(select_focus(&list[..1]), None);
+    }
+
+    #[test]
+    fn a_member_has_the_livekit_names_of_every_way_to_a_token() {
+        // sha256 of ["@alice:example.org","@alice:example.org:DEVICE"], unpadded base64.
+        assert_eq!(
+            hashed(&["@alice:example.org", "@alice:example.org:DEVICE"]),
+            "0hMfNcnI2D7jCotI6EdGGpdAEhEIQcKpDMGZu4PyeOM"
+        );
+        let content = json!({
+            "application": "m.call", "call_id": "", "scope": "m.room", "device_id": "DEVICE",
+            "focus_active": {"type": "livekit", "focus_selection": "multi_sfu"},
+            "foci_preferred": [{"type": "livekit", "url": "wss://sfu.x"}],
+        });
+        let t = parse_member("@alice:example.org", 5, &content).expect("a member");
+        // Without a membershipID it is the user and the device.
+        assert_eq!(t.member_id, "@alice:example.org:DEVICE");
+        assert_eq!(t.transports.len(), 1);
+        let peer = CallPeer {
+            user: t.user,
+            device: t.device,
+            member_id: t.member_id,
+            began: t.began,
+            transports: t.transports,
+        };
+        let names = peer.identities();
+        assert_eq!(names[0], "@alice:example.org:DEVICE");
+        assert_eq!(names[1], "0hMfNcnI2D7jCotI6EdGGpdAEhEIQcKpDMGZu4PyeOM");
+        assert_eq!(names.len(), 3);
+
+        let mut with_id = content.clone();
+        with_id["membershipID"] = json!("abc");
+        let t = parse_member("@alice:example.org", 5, &with_id).expect("a member");
+        assert_eq!(t.member_id, "abc");
+    }
+
+    #[test]
+    fn without_a_server_of_our_own_the_call_s_server_is_used() {
+        let other = Focus::service("https://jwt.other");
+        let got = pick_focus(Discovery::NotAdvertised, None, Some(other.clone())).unwrap();
+        assert_eq!(got, other);
+        // The setting and the homeserver come first.
+        let got = pick_focus(
+            Discovery::NotAdvertised,
+            Some("https://mine"),
+            Some(other.clone()),
+        );
+        assert_eq!(got.unwrap(), Focus::service("https://mine"));
+        let own = Focus::service("https://jwt.home");
+        let got = pick_focus(Discovery::Advertised(own.clone()), None, Some(other));
+        assert_eq!(got.unwrap(), own);
+        assert!(pick_focus(Discovery::NotAdvertised, None, None).is_err());
     }
 }

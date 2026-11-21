@@ -11,6 +11,7 @@ mod db;
 mod error;
 mod extension;
 mod key;
+mod log;
 mod sealed;
 mod storage;
 
@@ -24,6 +25,7 @@ pub use {
     extension::{EXTENSION_DIR, ExtensionDb, extension_db_path, remove_extension_db},
     gluesql_core::{data::Value, executor::Payload, translate::IntoParamLiteral},
     key::{Key, LABEL_LOOKUP, LABEL_SDK_STORE, LABEL_SEAL, sdk_store_passphrase},
+    log::{LOG_FILE, LogDb, LogLine},
     sealed::SealedStorage,
     storage::{StorageMode, StorageSettings, check_matches, seal_check, unwrap_key, wrap_key},
 };

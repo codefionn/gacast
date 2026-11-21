@@ -17,6 +17,8 @@ matrix-sdk-base = { version = "0.19.1", default-features = false, features = ["e
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 mime = "0.3"
 base64 = "0.22"
+reqwest = { version = "0.12", default-features = false }
+sha2 = "0.10"
 futures-util = "0.3"
 getrandom = "0.4.3"
 httpdate = "1"

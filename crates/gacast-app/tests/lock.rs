@@ -128,6 +128,9 @@ fn restart_with_the_lock_on_opens_nothing_until_unlock_then_shows_cached_spaces(
         app.click("Create space");
         app.type_into("Space name", "Harbor Lights");
         app.click("Create");
+        // A new space is listed under the homeserver. Pinned, it has its entry in the sidebar.
+        app.wait_for("the pin", |s| s.has_button("Pin to sidebar"));
+        app.click("Pin to sidebar");
         app.wait_for("the new space", |s| s.has_button("Harbor Lights"));
         turn_lock_on(&mut app, 15);
         assert!(!locked(&app));

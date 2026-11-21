@@ -1060,6 +1060,9 @@ async fn handle_command(inner: Arc<Inner>, cmd: Command) {
         | Command::ToggleAddToSpace { .. }
         | Command::OpenRemoveFromSpace { .. }
         | Command::CloseSpaceChildren => {}
+        Command::MoveSpace { order, .. } => {
+            spawn_boxed(async move { crate::spaces::reorder(&inner, order).await });
+        }
         Command::AddToSpace { space, rooms } => {
             spawn_boxed(async move { crate::space_children::add(&inner, space, rooms).await });
         }
@@ -1650,6 +1653,8 @@ async fn handle_command(inner: Arc<Inner>, cmd: Command) {
         }
         // Local to core.
         Command::SelectSpace(_)
+        // The app saves the pins.
+        | Command::SetSpacePinned { .. }
         | Command::SelectDms
         | Command::SelectHomeserver
         | Command::OpenProfile
@@ -1736,6 +1741,7 @@ async fn handle_command(inner: Arc<Inner>, cmd: Command) {
         | Command::SetLayout(_)
         | Command::SetLayouts(_)
         | Command::ExportLayout { .. }
+        | Command::ExportLogs { .. }
         | Command::ImportLayout { .. }
         // Updates of gacast itself are the app's: it checks, installs and stores the switches.
         | Command::CheckForUpdates

@@ -126,7 +126,10 @@
 //!
 //! - Calls (MatrixRTC) do not go through `Command`: the app asks [`MatrixHandle::rtc`] for an
 //!   [`Rtc`] and uses it to find the call server, get an OpenID token and join a call
-//!   ([`Rtc::join`]), which sends the membership event and shares media keys over Olm. The
+//!   ([`Rtc::join`]), which sends the membership event and shares media keys over Olm.
+//!   [`Rtc::peers`] says where every other member publishes ([`Focus`]) and which names
+//!   they may have on LiveKit, and [`Rtc::livekit_token`] gets a token from the homeserver
+//!   for an SFU that has no JWT service (MSC4195). The
 //!   adapter itself sends `RoomCallsChanged` for every room whose call members change
 //!   (expired members drop out), on both sync protocols. Rooms made by `CreateRoom` let any
 //!   member send the call membership. See the `rtc` module for the details.
@@ -209,8 +212,9 @@ mod verification;
 
 pub use error::{Error, Result};
 pub use rtc::{
-    CallKey, CallSession, DEFAULT_EXPIRES_MS, Discovery, Focus, FocusActive, FocusPreferred,
-    JoinOptions, KEYS_EVENT, MEMBER_EVENT, MemberContent, OpenId, Rtc, member_state_key,
+    CallKey, CallPeer, CallSession, DEFAULT_EXPIRES_MS, Discovery, Focus, FocusActive, FocusAuth,
+    JoinOptions, KEYS_EVENT, MEMBER_EVENT, MemberContent, MembersUpdate, OpenId, Rtc,
+    member_state_key,
 };
 pub use service::{EventSink, MatrixConfig, MatrixHandle, MatrixService, SdkSecrets};
 pub use session::SessionBlob;

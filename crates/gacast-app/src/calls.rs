@@ -47,7 +47,9 @@ use gacast_core::{
     MicMeter, MicTestPhase, PendingOp, RoomId, ScreenSource, ScreenSourceId, UserId, VoiceGate,
     VoiceGateMode, Volume,
 };
-use gacast_matrix::{CallSession, JoinOptions, MatrixHandle};
+use gacast_matrix::{
+    CallKey, CallPeer, CallSession, Focus, FocusAuth, JoinOptions, MatrixHandle, Rtc,
+};
 use gacast_media::FrameSlot;
 use gacast_media::{
     AudioSink, AudioSource, CpalSink, CpalSource, DeviceSwitch, FRAME_SAMPLES, FarEnd, FarEndTee,
@@ -55,8 +57,8 @@ use gacast_media::{
     SilenceSource, SwitchedSink, SwitchedSource,
 };
 use gacast_rtc::{
-    ConnectionState, OpenIdToken, RtcEvent, RtcSession, SinkFactory, VideoKind,
-    element_call_key_options, get_jwt,
+    Attached, ConnectionState, OpenIdToken, RtcEvent, RtcSession, SfuGrant, SinkFactory, VideoKind,
+    element_call_key_options, get_jwt, get_listener_jwt,
 };
 use tokio::{
     sync::{
@@ -232,6 +234,7 @@ impl JoinFailure {
     }
 
     fn from_matrix(e: gacast_matrix::Error) -> Self {
+        tracing::warn!("joining the call failed on the Matrix side: {e}");
         Self {
             text: e.user_message(),
             kind: if e.is_forbidden() {
@@ -246,6 +249,7 @@ impl JoinFailure {
 /// The jwt service answers 403 when the user may not join this room's call. That is the
 /// kind core shows as "not allowed", not a free-text guess.
 fn jwt_failure(e: gacast_rtc::Error) -> JoinFailure {
+    tracing::warn!("the call server gave no LiveKit token: {e}");
     JoinFailure {
         text: Message::with_error("call.refused", &e),
         kind: match e {
@@ -601,6 +605,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// Splits `{mxid}:{device_id}` at the last colon.
+#[cfg(test)]
 fn split_identity(identity: &str) -> (&str, &str) {
     identity.rsplit_once(':').unwrap_or((identity, ""))
 }
@@ -616,13 +621,24 @@ struct Row {
     screen: bool,
 }
 
+#[cfg(test)]
 fn participants(rows: &[Row]) -> Vec<CallParticipant> {
+    participants_by(rows, &|identity| {
+        let (user, device) = split_identity(identity);
+        (user.to_owned(), device.to_owned())
+    })
+}
+
+/// The rows as the UI lists them. `who` names the Matrix user and device of a LiveKit
+/// identity. Someone it names no Matrix user for is left out: with newer call servers, every
+/// member listens on the others' SFUs under a hashed name, and is not a participant there.
+fn participants_by(rows: &[Row], who: &dyn Fn(&str) -> (String, String)) -> Vec<CallParticipant> {
     rows.iter()
         .filter_map(|r| {
-            let (user, device) = split_identity(&r.identity);
+            let (user, device) = who(&r.identity);
             Some(CallParticipant {
-                user: UserId::new(user).ok()?,
-                device: device.to_owned(),
+                user: UserId::new(&user).ok()?,
+                device,
                 display_name: None,
                 speaking: r.speaking,
                 muted: r.muted,
@@ -676,7 +692,7 @@ fn apply_rtc(rows: &mut Vec<Row>, event: &RtcEvent) -> bool {
         }
         RtcEvent::VideoPublished { identity, kind } => set_video(rows, identity, *kind, true),
         RtcEvent::VideoUnpublished { identity, kind } => set_video(rows, identity, *kind, false),
-        RtcEvent::State(_) | RtcEvent::VideoEnded { .. } => {}
+        RtcEvent::State(_) | RtcEvent::VideoEnded { .. } | RtcEvent::Names => {}
     }
     *rows != before
 }
@@ -1477,31 +1493,21 @@ impl Calls {
         let settings = lock(&self.settings).clone();
         let rtc = self.matrix.rtc().await.map_err(JoinFailure::from_matrix)?;
         let focus = rtc
-            .focus(settings.call_server.as_deref())
+            .focus(settings.call_server.as_deref(), room)
             .await
             .map_err(JoinFailure::from_matrix)?;
         if !self.current(generation) {
             return Ok(None);
         }
-        let openid = rtc.openid_token().await.map_err(JoinFailure::from_matrix)?;
-        let device = rtc.device_id().map_err(JoinFailure::from_matrix)?;
-        let grant = get_jwt(
-            &self.http,
-            &focus.service_url,
-            &OpenIdToken {
-                access_token: openid.access_token,
-                token_type: openid.token_type,
-                matrix_server_name: openid.matrix_server_name,
-                expires_in: openid.expires_in,
-            },
-            room.as_str(),
-            &device,
-        )
-        .await
-        .map_err(jwt_failure)?;
+        tracing::info!(
+            "joining the call of {room}: the call server is {}",
+            focus.address()
+        );
+        let grant = self.grant(&rtc, &focus, room, false).await?;
         if !self.current(generation) {
             return Ok(None);
         }
+        tracing::info!("the call server sent a token for LiveKit at {}", grant.url);
 
         let source = self
             .audio
@@ -1558,8 +1564,19 @@ impl Calls {
             sink_factory,
         )
         .await
-        .map_err(|e| JoinFailure::other(Message::with_error("call.connect_failed", e)))?;
+        .map_err(|e| {
+            tracing::warn!("could not connect to LiveKit at {}: {e}", grant.url);
+            JoinFailure::other(Message::with_error("call.connect_failed", e))
+        })?;
+        tracing::info!(
+            "connected to LiveKit as {}, in the call of {room}",
+            session.identity()
+        );
         let session = Arc::new(session);
+        // Our own name on LiveKit is a hash when the homeserver gave the token.
+        if let Some(me) = own_name(&rtc) {
+            session.set_names(HashMap::from([(session.identity().to_owned(), me)]));
+        }
         if !self.current(generation) {
             if let Ok(s) = Arc::try_unwrap(session) {
                 let _ = s.close().await;
@@ -1591,7 +1608,13 @@ impl Calls {
 
         let ready = Arc::new(AtomicBool::new(false));
         let tasks = vec![
-            tokio::spawn(pump_keys(session.clone(), keys)),
+            tokio::spawn(self.clone().pump_peers(
+                room.clone(),
+                rtc.clone(),
+                session.clone(),
+                focus.clone(),
+                keys,
+            )),
             tokio::spawn(self.clone().pump_events(
                 generation,
                 room.clone(),
@@ -1698,7 +1721,7 @@ impl Calls {
         }
         self.emit(Event::CallParticipants {
             room: room.clone(),
-            participants: participants(&rows),
+            participants: participants_by(&rows, &|i| session.who(i)),
         });
         while let Some(event) = events.recv().await {
             if !self.current(generation) {
@@ -1707,15 +1730,20 @@ impl Calls {
             match &event {
                 // Their pictures go where the UI can find them, ours stay with the preview.
                 RtcEvent::VideoPublished { identity, kind } if *identity != own => {
-                    let (user, device) = split_identity(identity);
+                    let (user, device) = session.who(identity);
                     if let Some(slot) = session.video_slot(identity, *kind) {
-                        self.video.frames().set_remote(user, device, *kind, slot);
+                        self.video.frames().set_remote(&user, &device, *kind, slot);
                     }
                 }
                 RtcEvent::VideoUnpublished { identity, kind } if *identity != own => {
-                    let (user, device) = split_identity(identity);
-                    self.video.frames().remove_remote(user, device, *kind);
+                    let (user, device) = session.who(identity);
+                    self.video.frames().remove_remote(&user, &device, *kind);
                 }
+                // The same people under other names: the list is read again.
+                RtcEvent::Names => self.emit(Event::CallParticipants {
+                    room: room.clone(),
+                    participants: participants_by(&rows, &|i| session.who(i)),
+                }),
                 RtcEvent::VideoEnded { kind, reason } => {
                     self.video_command(VideoCmd::Ended(*kind, reason.clone()));
                 }
@@ -1750,13 +1778,13 @@ impl Calls {
                 match &event {
                     RtcEvent::VideoPublished { identity, .. }
                     | RtcEvent::VideoUnpublished { identity, .. } => {
-                        let (user, device) = split_identity(identity);
+                        let (user, device) = session.who(identity);
                         let row = rows.iter().find(|r| r.identity == *identity);
-                        if let (Ok(user), Some(row)) = (UserId::new(user), row) {
+                        if let (Ok(user), Some(row)) = (UserId::new(&user), row) {
                             self.emit(Event::ParticipantVideo {
                                 room: room.clone(),
                                 user,
-                                device: device.to_owned(),
+                                device,
                                 camera: row.camera,
                                 screen: row.screen,
                             });
@@ -1764,7 +1792,7 @@ impl Calls {
                     }
                     _ => self.emit(Event::CallParticipants {
                         room: room.clone(),
-                        participants: participants(&rows),
+                        participants: participants_by(&rows, &|i| session.who(i)),
                     }),
                 }
             }
@@ -1907,14 +1935,207 @@ impl Calls {
     }
 }
 
-/// Hands every media key to the LiveKit session, ours and the others'.
-async fn pump_keys(
-    session: Arc<RtcSession>,
-    mut keys: tokio::sync::mpsc::UnboundedReceiver<gacast_matrix::CallKey>,
-) {
-    while let Some(k) = keys.recv().await {
-        if !session.set_key(&k.identity, k.index, &k.key) {
-            tracing::warn!("LiveKit refused the media key of {}", k.identity);
+/// How often the members of the call are looked at again without news of them, so that an
+/// SFU that could not be reached is tried again.
+const PEER_CHECK: Duration = Duration::from_secs(20);
+/// How many media keys are kept to hand to LiveKit again under another name.
+const HELD_KEYS: usize = 64;
+
+/// The Matrix user and device of the account.
+fn own_name(rtc: &Rtc) -> Option<(String, String)> {
+    Some((rtc.user_id().ok()?, rtc.device_id().ok()?))
+}
+
+/// Two addresses of one call server may differ in a trailing slash.
+fn same_address(a: &str) -> &str {
+    a.trim_end_matches('/')
+}
+
+/// The names `key` goes to LiveKit under. A key names its owner as `{mxid}:{device_id}`,
+/// which is also the owner's LiveKit identity where a JWT service gave the token. Where a
+/// homeserver gave it, the identity is a hash: the membership says which.
+fn key_names(key: &CallKey, peers: &[CallPeer], own_identity: &str) -> Vec<String> {
+    let mut names = vec![key.identity.clone()];
+    if key.local {
+        names.push(own_identity.to_owned());
+    }
+    for peer in peers {
+        if format!("{}:{}", peer.user, peer.device) == key.identity {
+            names.extend(peer.identities());
+        }
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The SFUs to listen on: where the others publish, less the one we publish on ourselves.
+fn other_transports(peers: &[CallPeer], me: Option<&(String, String)>, own: &Focus) -> Vec<Focus> {
+    let mut out: Vec<Focus> = Vec::new();
+    for peer in peers {
+        if me.is_some_and(|(user, device)| *user == peer.user && *device == peer.device) {
+            continue;
+        }
+        let Some(focus) = peer.transport() else {
+            continue;
+        };
+        let address = same_address(focus.address());
+        if address != same_address(own.address())
+            && !out.iter().any(|f| same_address(f.address()) == address)
+        {
+            out.push(focus.clone());
+        }
+    }
+    out
+}
+
+impl Calls {
+    /// A LiveKit token for `focus`: from its JWT service for an OpenID token, or from our
+    /// homeserver where the transport only names the SFU. `listen` asks for one to hear the
+    /// others with on an SFU we do not publish on.
+    async fn grant(
+        &self,
+        rtc: &Rtc,
+        focus: &Focus,
+        room: &RoomId,
+        listen: bool,
+    ) -> Result<SfuGrant, JoinFailure> {
+        match focus.auth() {
+            Some(FocusAuth::Service(service)) => {
+                let openid = rtc.openid_token().await.map_err(JoinFailure::from_matrix)?;
+                let openid = OpenIdToken {
+                    access_token: openid.access_token,
+                    token_type: openid.token_type,
+                    matrix_server_name: openid.matrix_server_name,
+                    expires_in: openid.expires_in,
+                };
+                let device = rtc.device_id().map_err(JoinFailure::from_matrix)?;
+                if listen {
+                    let user = rtc.user_id().map_err(JoinFailure::from_matrix)?;
+                    let member = rtc.member_id().map_err(JoinFailure::from_matrix)?;
+                    get_listener_jwt(
+                        &self.http,
+                        &service,
+                        &openid,
+                        room.as_str(),
+                        &user,
+                        &device,
+                        &member,
+                    )
+                    .await
+                } else {
+                    get_jwt(&self.http, &service, &openid, room.as_str(), &device).await
+                }
+                .map_err(jwt_failure)
+            }
+            Some(FocusAuth::Homeserver(url)) => {
+                let member = rtc.member_id().map_err(JoinFailure::from_matrix)?;
+                let jwt = rtc
+                    .livekit_token(&url, focus.server_name.as_deref(), room, &member)
+                    .await
+                    .map_err(JoinFailure::from_matrix)?;
+                Ok(SfuGrant { url, jwt })
+            }
+            None => Err(JoinFailure::other(Message::new("err.no_call_server"))),
+        }
+    }
+
+    /// Follows the members of the call for the media side. Every member publishes on the
+    /// call server of its own homeserver, so the others' SFUs are listened on as well as
+    /// ours. Media keys go to LiveKit under every name their owner may have there, and the
+    /// session learns who is behind the hashed names.
+    async fn pump_peers(
+        self: Arc<Self>,
+        room: RoomId,
+        rtc: Rtc,
+        session: Arc<RtcSession>,
+        own: Focus,
+        mut keys: tokio::sync::mpsc::UnboundedReceiver<CallKey>,
+    ) {
+        let me = own_name(&rtc);
+        let mut updates = rtc.member_updates();
+        // The keys so far, each with the names LiveKit has it under.
+        let mut held: Vec<(CallKey, Vec<String>)> = Vec::new();
+        let mut listeners: HashMap<String, Attached> = HashMap::new();
+        let mut tick = tokio::time::interval(PEER_CHECK);
+        loop {
+            tokio::select! {
+                key = keys.recv() => {
+                    let Some(key) = key else { break };
+                    held.retain(|(k, _)| !(k.identity == key.identity && k.index == key.index));
+                    if held.len() >= HELD_KEYS {
+                        held.remove(0);
+                    }
+                    held.push((key, Vec::new()));
+                }
+                update = updates.recv() => match update {
+                    Ok(update) if update.room != room.as_str() => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    Ok(_) | Err(_) => {}
+                },
+                _ = tick.tick() => {}
+            }
+            let peers = rtc.peers(&room);
+            let mut names: HashMap<String, (String, String)> = HashMap::new();
+            for peer in &peers {
+                for name in peer.identities() {
+                    names.insert(name, (peer.user.clone(), peer.device.clone()));
+                }
+            }
+            if let Some(me) = &me {
+                names.insert(session.identity().to_owned(), me.clone());
+            }
+            session.set_names(names);
+            for (key, given) in &mut held {
+                for name in key_names(key, &peers, session.identity()) {
+                    if given.contains(&name) {
+                        continue;
+                    }
+                    if !session.set_key(&name, key.index, &key.key) {
+                        tracing::warn!("LiveKit refused the media key of {}", key.identity);
+                    }
+                    given.push(name);
+                }
+            }
+            let wanted = other_transports(&peers, me.as_ref(), &own);
+            let gone: Vec<String> = listeners
+                .iter()
+                .filter(|(address, listener)| {
+                    listener.is_closed()
+                        || !wanted.iter().any(|f| same_address(f.address()) == *address)
+                })
+                .map(|(address, _)| address.clone())
+                .collect();
+            for address in gone {
+                if let Some(listener) = listeners.remove(&address) {
+                    tracing::info!("no longer listening on the call server {address}");
+                    listener.close().await;
+                }
+            }
+            for focus in wanted {
+                let address = same_address(focus.address()).to_owned();
+                if listeners.contains_key(&address) {
+                    continue;
+                }
+                let grant = match self.grant(&rtc, &focus, &room, true).await {
+                    Ok(grant) => grant,
+                    // `grant` logged why.
+                    Err(_) => continue,
+                };
+                match session.attach(&grant.url, &grant.jwt).await {
+                    Ok(listener) => {
+                        tracing::info!(
+                            "listening on the call server {address} too, LiveKit at {}",
+                            grant.url
+                        );
+                        listeners.insert(address, listener);
+                    }
+                    Err(e) => tracing::warn!(
+                        "could not listen on the call server {address}, LiveKit at {}: {e}",
+                        grant.url
+                    ),
+                }
+            }
         }
     }
 }
@@ -1954,6 +2175,97 @@ mod tests {
             muted,
             encrypted: true,
         }
+    }
+
+    fn peer(user: &str, device: &str, transport: Option<Focus>) -> CallPeer {
+        CallPeer {
+            user: user.into(),
+            device: device.into(),
+            member_id: format!("{user}:{device}"),
+            began: 0,
+            transports: transport.into_iter().collect(),
+        }
+    }
+
+    #[test]
+    fn the_sfus_of_the_others_are_listened_on_and_ours_is_not() {
+        let own = Focus::service("https://jwt.home/");
+        let me = ("@me:home".to_owned(), "ME".to_owned());
+        let service = |url: &str| Some(Focus::service(url));
+        let sfu = Focus {
+            kind: "m.livekit".to_owned(),
+            service_url: None,
+            url: Some("wss://sfu.new".to_owned()),
+            server_name: None,
+        };
+        let peers = [
+            peer("@me:home", "ME", service("https://jwt.home")),
+            // Same server as ours, written without the slash.
+            peer("@a:home", "A", service("https://jwt.home")),
+            peer("@b:far", "B", service("https://jwt.far")),
+            peer("@c:far", "C", service("https://jwt.far/")),
+            peer("@d:new", "D", Some(sfu)),
+            // No transport named: it is on ours, or nowhere we can find.
+            peer("@e:old", "E", None),
+        ];
+        let found = other_transports(&peers, Some(&me), &own);
+        let addresses: Vec<&str> = found.iter().map(Focus::address).collect();
+        assert_eq!(addresses, ["https://jwt.far", "wss://sfu.new"]);
+        // Someone else's device of ours on another server is listened on too.
+        let mine = [peer("@me:home", "OTHER", service("https://jwt.far"))];
+        assert_eq!(other_transports(&mine, Some(&me), &own).len(), 1);
+    }
+
+    #[test]
+    fn a_media_key_goes_to_every_name_its_owner_may_have() {
+        let key = |identity: &str, local| CallKey {
+            identity: identity.into(),
+            index: 0,
+            key: vec![1; 16].into(),
+            local,
+        };
+        let peers = [peer("@b:far", "B", None)];
+        let names = key_names(&key("@b:far:B", false), &peers, "own-hash");
+        assert_eq!(names.len(), 3, "{names:?}");
+        assert!(names.contains(&"@b:far:B".to_owned()));
+        assert!(!names.contains(&"own-hash".to_owned()));
+        // Before the membership is known, the key's own name is all there is.
+        assert_eq!(
+            key_names(&key("@x:far:X", false), &peers, "own-hash"),
+            ["@x:far:X"]
+        );
+        // Ours also goes under the name LiveKit gave us.
+        let names = key_names(&key("@me:home:ME", true), &peers, "own-hash");
+        assert_eq!(names, ["@me:home:ME", "own-hash"]);
+    }
+
+    #[test]
+    fn a_listener_under_a_hashed_name_is_no_participant() {
+        let rows = vec![
+            Row {
+                identity: "0hMfNcnI2D7jCotI6EdGGpdAEhEIQcKpDMGZu4PyeOM".into(),
+                speaking: false,
+                muted: false,
+                encrypted: true,
+                camera: false,
+                screen: false,
+            },
+            Row {
+                identity: "hash-of-bob".into(),
+                speaking: false,
+                muted: false,
+                encrypted: true,
+                camera: false,
+                screen: false,
+            },
+        ];
+        let out = participants_by(&rows, &|identity| match identity {
+            "hash-of-bob" => ("@bob:far".to_owned(), "B".to_owned()),
+            other => (other.to_owned(), String::new()),
+        });
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].user.as_str(), "@bob:far");
+        assert_eq!(out[0].device, "B");
     }
 
     // The status is the kind, not the body: a 500 that mentions "403" stays a plain failure.

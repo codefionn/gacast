@@ -186,7 +186,10 @@ fn join_is_disabled_after_the_server_refused_for_lack_of_power() {
     assert!(mentions(&sim, "Call failed"));
     click(&ui, &mut sim, Role::Button, calls::LEAVE);
     assert!(disabled(&sim, &calls::join(1)));
-    assert!(mentions(&sim, "You don't have permission to start calls in this room."));
+    assert!(mentions(
+        &sim,
+        "You don't have permission to start calls in this room."
+    ));
 }
 
 #[test]
@@ -541,7 +544,10 @@ fn a_room_where_the_user_lacks_power_starts_disabled_and_stays_so() {
     ui.apply_event(Event::RoomsChanged(ListDiff::Reset(rooms.clone())));
     open_bob(&ui, &mut sim);
     assert!(disabled(&sim, &calls::join(1)));
-    assert!(mentions(&sim, "You don't have permission to start calls in this room."));
+    assert!(mentions(
+        &sim,
+        "You don't have permission to start calls in this room."
+    ));
     // A new summary of the room (an unread count, say) does not unlock it.
     ui.apply_event(Event::RoomsChanged(ListDiff::Reset(rooms)));
     settle(&ui, &mut sim);
@@ -1096,7 +1102,10 @@ fn in_a_call_the_meter_shows_the_call_and_offers_no_test() {
     open_audio(&ui, &mut sim);
     assert!(!has_button(&sim, calls::TEST_MIC));
     assert!(mentions(&sim, calls::METER_INPUT));
-    assert!(mentions(&sim, "Your call is currently using the microphone"));
+    assert!(mentions(
+        &sim,
+        "Your call is currently using the microphone"
+    ));
     assert!(ui.shows_mic_meter());
 }
 

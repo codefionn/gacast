@@ -88,6 +88,9 @@ mod push_rules;
 mod push_rules_tests;
 #[cfg(test)]
 mod qr_tests;
+mod rail;
+#[cfg(test)]
+mod rail_tests;
 mod recording;
 #[cfg(test)]
 mod recording_tests;
@@ -193,6 +196,7 @@ pub use presence::{
 pub use preview::{LinkPreview, PreviewState, first_link, preview_url, room_is_encrypted};
 pub use profile::{MAX_DISPLAY_NAME, NameProblem, display_name_problem};
 pub use push_rules::{NotificationMode, PushRules, clean_keyword, is_muted, room_mode};
+pub use rail::{home_spaces, is_foreign_space, is_pinned_space, on_rail, rail_spaces};
 pub use recording::{MAX_RECORDING_MS, RecordPhase, VoiceRecording, elapsed_label};
 pub use room::{
     Access, MAX_ALIAS, NewRoom, RoomField, RoomKind, RoomProblem, alias_is_well_formed,
@@ -208,8 +212,8 @@ pub use room_settings::{
 };
 pub use setup::{Setup, SetupStep};
 pub use state::{
-    AppState, AuthState, Change, Command, Core, Event, ExploreState, InviteAnswer, OpenThread,
-    PendingOp, Selection, SidePanel, SyncMode, SyncState,
+    AppState, AuthState, Change, Command, Core, Event, ExploreState, InviteAnswer, LogExport,
+    OpenThread, PendingOp, Selection, SidePanel, SyncMode, SyncState,
 };
 pub use storage::{StorageSettings, StorageState};
 pub use trust::{

@@ -20,7 +20,8 @@ use super::{calls, extensions, licenses, profile};
 use crate::i18n::{self, Language};
 use crate::theme::{GROW, Layout, LayoutId, dark, size, space, tab_inset, text};
 use crate::ui::{
-    AnyViewRef, LayoutAsk, LayoutChoice, LayoutNote, NAV_BACK, NAV_FORWARD, NavKey, SettingsTab, Ui,
+    AnyViewRef, LayoutAsk, LayoutChoice, LayoutNote, LogNote, NAV_BACK, NAV_FORWARD, NavKey,
+    SettingsTab, Ui,
 };
 use strum::IntoEnumIterator as _;
 
@@ -462,6 +463,82 @@ fn setup_card(ui: &Ui, t: &Theme) -> AnyView {
                     });
                 }),
         ),
+    )
+}
+
+/// The group key of the Logs radio list, the same in every language.
+pub(super) const LOG_GROUP: &str = "logs";
+
+/// The Logs card of General: how far back, then Copy and Save file. The app keeps a week of
+/// what it logged on this device, and nothing of it leaves the device unless the user sends
+/// what these buttons hand out.
+fn logs_card(ui: &Ui, t: &Theme) -> AnyView {
+    let chosen = ui.log_span();
+    let choices = crate::ui::LOG_SPANS
+        .into_iter()
+        .map(|minutes| {
+            let pick_ui = ui.clone();
+            let name = ui.t(crate::ui::log_span_name(minutes));
+            Choice {
+                swatch: None,
+                split: false,
+                label: name.clone(),
+                name,
+                detail: None,
+                on: minutes == chosen,
+                pick: Box::new(move || pick_ui.choose_log_span(minutes)),
+            }
+        })
+        .collect();
+    let note = ui.log_note();
+    let working = note == LogNote::Working;
+    let (copy_ui, save_ui) = (ui.clone(), ui.clone());
+    let mut body = Column::new()
+        .gap(space::m())
+        .align(Align::Stretch)
+        .child(radio_list_keyed(
+            ui,
+            t,
+            LOG_GROUP,
+            &ui.t("settings.logs.span"),
+            true,
+            choices,
+        ))
+        .child(
+            Row::new()
+                .gap(space::s())
+                .align(Align::Center)
+                .child(
+                    crate::views::common::button(ui.t("settings.logs.copy"))
+                        .appearance(ButtonAppearance::Outline)
+                        .disabled(working)
+                        .on_click(move || copy_ui.export_logs(false)),
+                )
+                .child(
+                    crate::views::common::button(ui.t("settings.logs.save"))
+                        .appearance(ButtonAppearance::Outline)
+                        .disabled(working)
+                        .on_click(move || save_ui.export_logs(true)),
+                ),
+        );
+    body = match note {
+        LogNote::None | LogNote::Working => body,
+        LogNote::Copied => body.child(status_line(t, &ui.t("settings.logs.copied"))),
+        LogNote::Failed(message) => body.child(error_line(t, &ui.why(&message))),
+        LogNote::Saved(path) => body
+            .child(status_line(t, &ui.t("settings.logs.saved")))
+            .child(
+                Text::new(path)
+                    .size(text::body())
+                    .bold()
+                    .wrap(WrapMode::Anywhere),
+            ),
+    };
+    settings_card(
+        t,
+        ui.t("settings.logs.title"),
+        ui.t("settings.logs.about"),
+        body,
     )
 }
 
@@ -913,6 +990,7 @@ pub(crate) fn page(ui: &Ui, tab: SettingsTab) -> AnyView {
                 .child(typing_card(&ui, t))
                 .child(link_previews_card(&ui, t))
                 .child(setup_card(&ui, t))
+                .child(logs_card(&ui, t))
                 .child({
                     let key = ui.update_key();
                     AnyViewRef::new(

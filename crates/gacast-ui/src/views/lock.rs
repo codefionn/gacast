@@ -43,7 +43,8 @@ pub mod names {
     pub const NO_PASSPHRASE: &str = "No lock passphrase is set.";
     pub const HAS_PASSPHRASE: &str = "A lock passphrase is set.";
     /// What the switch says when nothing could unlock the app.
-    pub const NEEDS_METHOD: &str = "Set a lock passphrase first, as no other unlock method is available.";
+    pub const NEEDS_METHOD: &str =
+        "Set a lock passphrase first, as no other unlock method is available.";
     /// The method line when the platform offers nothing.
     pub const NO_METHOD: &str =
         "No fingerprint reader or other platform check found: set a lock passphrase.";

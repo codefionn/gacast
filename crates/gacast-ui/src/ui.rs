@@ -56,6 +56,7 @@ mod composer;
 mod forward_pins;
 mod layout_edit;
 mod leave_invite;
+mod logs;
 pub(crate) use account_settings::{DeactivateKey, ThreePidKey};
 pub(crate) use leave_invite::{InviteKey, InviteRowsKey};
 mod message_ops;
@@ -75,6 +76,7 @@ pub(crate) use composer::{
 };
 pub use layout_edit::LayoutChoice;
 pub(crate) use layout_edit::{LayoutAsk, LayoutNote};
+pub(crate) use logs::{LOG_SPANS, LogNote, log_span_name};
 pub(crate) use settings_nav::LicensesKey;
 pub use settings_nav::{Crumb, SettingsPlace};
 pub(crate) use settings_nav::{NAV_BACK, NAV_FORWARD, NavKey, NavUsed};
@@ -470,16 +472,66 @@ pub(crate) enum ListKey {
         in_call: bool,
     },
     Dms,
-    /// The rooms in no joined space, under the homeserver's host.
+    /// The spaces of the homeserver and the rooms in no joined space, under the
+    /// homeserver's host.
     Homeserver {
         host: String,
+        /// The spaces listed over the rooms.
+        spaces: Vec<HomeSpace>,
     },
     Space {
         id: RoomId,
         name: String,
         /// The user may add rooms to the space and remove them.
         can_add: bool,
+        /// Whether the user pinned the space to the sidebar. `None` for a space of another
+        /// server, which is always in the sidebar.
+        pinned: Option<bool>,
     },
+}
+
+/// What the main pane lists while a server or a space is open and no room is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OverviewKey {
+    /// What is open: the space's id, or the host of the homeserver.
+    pub id: String,
+    /// The host of the homeserver or the name of the space.
+    pub title: String,
+    /// The spaces of the homeserver. Empty in a space.
+    pub spaces: Vec<HomeSpace>,
+    /// The joined rooms of the open list, in its order.
+    pub rooms: Vec<OverviewRoom>,
+    /// The open space and whether it is pinned to the sidebar, where the user may change
+    /// that: not on the homeserver, and not in a space of another server.
+    pub pin: Option<(RoomId, bool)>,
+    /// How wide a row is: the page column, or what a narrow pane leaves.
+    pub width: u32,
+}
+
+/// A room as the overview shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OverviewRoom {
+    pub id: RoomId,
+    pub name: String,
+    pub avatar: Option<gacast_core::Thumbnail>,
+    pub unread: u32,
+    /// How many people are in the room's call.
+    pub in_call: usize,
+    /// What was said last, and when.
+    pub line: Option<String>,
+    pub time: Option<String>,
+}
+
+/// A space as the homeserver's list shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HomeSpace {
+    pub id: RoomId,
+    pub name: String,
+    pub avatar: Option<gacast_core::Thumbnail>,
+    /// The user pinned it to the sidebar.
+    pub pinned: bool,
+    /// Unread messages in its rooms.
+    pub unread: u32,
 }
 
 /// Where an open side panel sits in the shell.
@@ -540,6 +592,8 @@ pub(crate) struct MainSlot {
 pub(crate) enum MainKey {
     /// No room is open. True in the direct messages, where the panel asks for a chat.
     Welcome(bool),
+    /// A server or a space is open and no room is: its spaces and rooms, to pick from.
+    Overview(OverviewKey),
     /// The home page: notices and accounts.
     Home(HomeKey),
     /// Keyed by the id and by how the pane lays out the room's call: a header change must not
@@ -1812,6 +1866,9 @@ pub(crate) struct Inner {
     pub editor: RefCell<Option<crate::layouts::Editor>>,
     /// What the last export or import said.
     pub layout_note: RefCell<LayoutNote>,
+    /// The Logs card: how far back, and what the last copy or save said.
+    pub log_span: Cell<u32>,
+    pub log_note: RefCell<logs::LogNote>,
     /// A question about layouts waiting for the user.
     pub layout_ask: RefCell<Option<LayoutAsk>>,
     /// A slider of the layout in use moved and the window has not followed yet.
@@ -1829,6 +1886,9 @@ pub(crate) struct Inner {
     /// The settings tab `page_scroll` belongs to, and whether it is the tab's page under it.
     pub page_tab: Cell<Option<(SettingsTab, bool)>>,
     pub home_scroll: Cell<f32>,
+    /// Where the overview of a server or space is scrolled to, and whose it is.
+    pub overview_scroll: Cell<f32>,
+    pub overview_of: RefCell<String>,
     /// Whether the platform shows a dark window, as the window's color scheme observer last
     /// said. The Appearance list names it in the Follow the system radio. Unknown until then.
     pub platform_dark: Cell<Option<bool>>,
@@ -2161,6 +2221,8 @@ impl Ui {
             customs: RefCell::new(Vec::new()),
             editor: RefCell::new(None),
             layout_note: RefCell::new(LayoutNote::None),
+            log_span: Cell::new(logs::LOG_SPAN_DEFAULT),
+            log_note: RefCell::new(logs::LogNote::None),
             layout_ask: RefCell::new(None),
             slider_pending: RefCell::new(None),
             focus_key: RefCell::new(None),
@@ -2169,6 +2231,8 @@ impl Ui {
             page_scroll: Cell::new(0.0),
             page_tab: Cell::new(None),
             home_scroll: Cell::new(0.0),
+            overview_scroll: Cell::new(0.0),
+            overview_of: RefCell::new(String::new()),
             platform_dark: Cell::new(None),
             scroll_restore: Cell::new(0),
             clip_shape: RefCell::new(None),
@@ -2917,6 +2981,10 @@ impl Ui {
     /// Applies an adapter event and patches the mirrors by its changes.
     pub fn apply_event(&self, event: Event) -> Vec<Change> {
         match event {
+            Event::LogsExported(result) => {
+                self.logs_exported(result);
+                Vec::new()
+            }
             Event::LayoutExported(result) => {
                 self.layout_exported(result);
                 Vec::new()
@@ -2984,7 +3052,8 @@ impl Ui {
         let inner = &self.inner;
         for change in changes {
             match change {
-                Change::Spaces(diff) => inner.servers.apply(diff),
+                // The sidebar shows some of the spaces, so the diff's indexes are not its own.
+                Change::Spaces(_) | Change::PinnedSpaces => self.sync_servers(),
                 Change::Timeline { room, diff } => {
                     if inner.timeline_room.borrow().as_ref() == Some(room) {
                         inner.timeline.apply(diff);
@@ -4765,8 +4834,14 @@ impl Ui {
                 .map(|a| a.id.as_str().to_owned())
                 .unwrap_or_default(),
             dms_selected: !self.inner.home_open.get() && matches!(list_context(s), ListCtx::Dms),
+            // A space with no entry of its own was opened from the homeserver's list, so
+            // that entry stays the selected one.
             rooms_selected: !self.inner.home_open.get()
-                && matches!(list_context(s), ListCtx::Homeserver),
+                && match list_context(s) {
+                    ListCtx::Homeserver => true,
+                    ListCtx::Space(id) => !gacast_core::on_rail(s, &id),
+                    _ => false,
+                },
             home: self.inner.home_open.get(),
             unread: s.unread_notices(),
             others: {
@@ -4822,16 +4897,39 @@ impl Ui {
                 in_call: s.active_call.is_some(),
             },
             ListCtx::Dms => ListKey::Dms,
-            ListCtx::Homeserver => ListKey::Homeserver {
-                host: active_account(s)
-                    .map(|a| host(&a.homeserver).to_owned())
-                    .unwrap_or_default(),
-            },
+            ListCtx::Homeserver => {
+                let unread = space_unread(s);
+                ListKey::Homeserver {
+                    host: active_account(s)
+                        .map(|a| host(&a.homeserver).to_owned())
+                        .unwrap_or_default(),
+                    spaces: gacast_core::home_spaces(s)
+                        .into_iter()
+                        .map(|space| HomeSpace {
+                            pinned: gacast_core::is_pinned_space(s, &space.id),
+                            unread: unread
+                                .iter()
+                                .find(|(id, _)| *id == space.id)
+                                .map_or(0, |(_, count)| *count),
+                            avatar: space.avatar.and_then(|a| a.thumbnail),
+                            name: space.name,
+                            id: space.id,
+                        })
+                        .collect(),
+                }
+            }
             ListCtx::Space(id) => {
                 let space = s.spaces.iter().find(|sp| sp.id == id);
                 let name = space.map(|sp| sp.name.clone()).unwrap_or_default();
                 let can_add = space.is_some_and(|sp| sp.can_add_children);
-                ListKey::Space { id, name, can_add }
+                let pinned = (space.is_some() && !gacast_core::is_foreign_space(s, &id))
+                    .then(|| gacast_core::is_pinned_space(s, &id));
+                ListKey::Space {
+                    id,
+                    name,
+                    can_add,
+                    pinned,
+                }
             }
         })
     }
@@ -5004,6 +5102,11 @@ impl Ui {
             return MainKey::Home(self.home_key());
         }
         let layout = self.room_layout();
+        if self.with_state(|s| matches!(s.selection, Selection::Homeserver | Selection::Space(_)))
+            && let Some(key) = self.overview_key()
+        {
+            return MainKey::Overview(key);
+        }
         self.with_state(|s| match &s.selection {
             Selection::Explore => MainKey::Explore,
             Selection::Browse(_) => {
@@ -5029,6 +5132,76 @@ impl Ui {
             Selection::Room(id) => MainKey::Room(id.clone(), layout),
             Selection::Dms => MainKey::Welcome(true),
             Selection::Homeserver | Selection::Space(_) => MainKey::Welcome(false),
+        })
+    }
+
+    /// The overview of the open server or space, when it has something to list.
+    fn overview_key(&self) -> Option<OverviewKey> {
+        let (id, title, spaces, pin) = match self.list_key() {
+            ListKey::Homeserver { host, spaces } => (host.clone(), host, spaces, None),
+            ListKey::Space {
+                id, name, pinned, ..
+            } => (
+                id.as_str().to_owned(),
+                name,
+                Vec::new(),
+                pinned.map(|pinned| (id, pinned)),
+            ),
+            _ => return None,
+        };
+        // The joined rooms of the list, narrowed by its filter as the column is. An invite is
+        // answered in the column, where its buttons are.
+        let rooms = self.filtered_rooms(self.with_state(visible_rooms));
+        let (rooms, calls) = self.with_state(|s| {
+            let rooms: Vec<RoomSummary> = rooms.into_iter().filter(|r| !r.is_invited()).collect();
+            let calls: Vec<(RoomId, usize)> = s
+                .calls
+                .iter()
+                .map(|c| (c.room.clone(), c.members.len()))
+                .collect();
+            (rooms, calls)
+        });
+        // A homeserver with nothing on it keeps the welcome, which says how to start. An
+        // empty space says so and still has its pin.
+        if spaces.is_empty() && rooms.is_empty() && pin.is_none() {
+            return None;
+        }
+        let width = {
+            use crate::theme::{size, space};
+            let column = crate::theme::page_column();
+            let pane = self.main_pane_width() - size::GUTTER - 2.0 * space::l();
+            // No window yet: the column's own width.
+            if self.inner.window.get().0 > 0.0 {
+                column.min(pane).max(size::room_list()).floor() as u32
+            } else {
+                column as u32
+            }
+        };
+        let rooms = rooms
+            .iter()
+            .map(|room| OverviewRoom {
+                id: room.id.clone(),
+                name: room.name.clone(),
+                avatar: self.avatar_pixels(room.avatar.as_deref()),
+                unread: room.unread,
+                in_call: calls
+                    .iter()
+                    .find(|(id, _)| *id == room.id)
+                    .map_or(0, |(_, members)| *members),
+                line: self.preview_line(room),
+                time: room
+                    .preview
+                    .as_deref()
+                    .map(|preview| self.preview_time(preview.timestamp_ms)),
+            })
+            .collect();
+        Some(OverviewKey {
+            id,
+            title,
+            spaces,
+            rooms,
+            pin,
+            width,
         })
     }
 
@@ -6039,8 +6212,55 @@ impl Ui {
 
     // ---- mirrors ----
 
+    /// Brings the sidebar's servers in line with core: the spaces that have an entry there.
+    /// Entries that come in at the end are added as rows of their own, so the rows above
+    /// keep their widgets.
+    fn sync_servers(&self) {
+        let want = self.with_state(gacast_core::rail_spaces);
+        let have = self.inner.servers.values();
+        if want == have {
+            return;
+        }
+        let servers = &self.inner.servers;
+        if want.is_empty() {
+            servers.reset(&[]);
+            return;
+        }
+        let mut now = have;
+        for index in (0..now.len()).rev() {
+            if !want.iter().any(|space| space.id == now[index].id) {
+                servers.apply(&gacast_core::ListDiff::Remove { index });
+                now.remove(index);
+            }
+        }
+        // The entries that stay changed places: the user moved one.
+        let stay = want
+            .iter()
+            .filter(|space| now.iter().any(|n| n.id == space.id))
+            .map(|space| &space.id);
+        if !stay.eq(now.iter().map(|space| &space.id)) {
+            servers.reset(&want);
+            return;
+        }
+        for (index, space) in want.iter().enumerate() {
+            if now.get(index).map(|n| &n.id) != Some(&space.id) {
+                servers.apply(&gacast_core::ListDiff::Insert {
+                    index,
+                    value: space.clone(),
+                });
+                now.insert(index, space.clone());
+            } else if now[index] != *space {
+                servers.apply(&gacast_core::ListDiff::Set {
+                    index,
+                    value: space.clone(),
+                });
+            }
+        }
+    }
+
     fn reload_all(&self) {
-        let (spaces, explore) = self.with_state(|s| (s.spaces.clone(), s.explore.rooms.clone()));
+        let (spaces, explore) =
+            self.with_state(|s| (gacast_core::rail_spaces(s), s.explore.rooms.clone()));
         self.inner.servers.reset(&spaces);
         self.inner.explore.reset(&explore);
         self.reload_scalars();
@@ -6203,10 +6423,9 @@ impl Ui {
         });
         let visible = self.filtered_rooms(visible);
         // Core can swap lists without a Change (SwitchAccount), so compare.
-        let (spaces, explore) = self.with_state(|s| (s.spaces.clone(), s.explore.rooms.clone()));
-        if inner.servers.values() != spaces {
-            inner.servers.reset(&spaces);
-        }
+        // Core can swap lists without a Change (SwitchAccount), and a pin is a command.
+        self.sync_servers();
+        let explore = self.with_state(|s| s.explore.rooms.clone());
         if inner.explore.values() != explore {
             inner.explore.reset(&explore);
         }

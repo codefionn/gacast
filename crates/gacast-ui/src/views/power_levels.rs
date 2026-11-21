@@ -32,7 +32,8 @@ pub mod names {
     pub const CANCEL: &str = "Cancel";
     pub const CONFIRM: &str = "Save anyway";
     pub const BACK: &str = "Go back";
-    pub const READ_ONLY: &str = "You don't have permission to change roles or permissions in this room.";
+    pub const READ_ONLY: &str =
+        "You don't have permission to change roles or permissions in this room.";
     pub const WARN_LOWER_SELF: &str = "You are lowering your own level.";
     pub const WARN_LAST_ADMIN: &str = "This leaves the room without an admin.";
 

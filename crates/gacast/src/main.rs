@@ -5,7 +5,9 @@ use std::{path::PathBuf, process::ExitCode};
 
 use clap::{Parser, ValueEnum};
 use gacast_app::{AppConfig, SecretStoreChoice};
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::{
+    EnvFilter, Layer as _, layer::SubscriberExt as _, util::SubscriberInitExt as _,
+};
 
 /// A native Matrix client.
 #[derive(Debug, Parser)]
@@ -49,11 +51,35 @@ const DEFAULT_LOG_FILTER: &str = "info,zbus=error";
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    tracing_subscriber::fmt()
-        .with_env_filter(
+    let data_dir = match cli.resolve_data_dir() {
+        Ok(dir) => dir,
+        Err(message) => {
+            eprintln!("gacast: {message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    // The log book in the data dir keeps a week of lines for Settings > General to copy or
+    // save. Without it the app runs the same and only the terminal has the lines.
+    let logbook = match gacast_app::LogBook::open(&data_dir) {
+        Ok(book) => Some(book),
+        Err(e) => {
+            eprintln!("gacast: no log is kept: {e}");
+            None
+        }
+    };
+    // The terminal follows RUST_LOG. The book has its own levels.
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().with_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| DEFAULT_LOG_FILTER.into()),
-        )
+        ))
+        .with(logbook.as_ref().map(|book| book.layer()))
         .init();
+    tracing::info!(
+        "gacast {} on {} {}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
     // Before anything else talks to the portal, which takes the id only as a first call, and
     // before hardening: once the process is not dumpable the portal cannot open
     // /proc/<pid>/root to identify it and refuses the id.
@@ -69,15 +95,9 @@ fn main() -> ExitCode {
     } else {
         tracing::info!("memory hardening: {hardening}");
     }
-    let data_dir = match cli.resolve_data_dir() {
-        Ok(dir) => dir,
-        Err(message) => {
-            eprintln!("gacast: {message}");
-            return ExitCode::FAILURE;
-        }
-    };
     tracing::info!("data dir: {}", data_dir.display());
     let mut config = AppConfig::new(data_dir);
+    config.logbook = logbook;
     // A data download goes where the user looks for downloads. Without such a folder it
     // stays in the data dir.
     if let Some(downloads) = directories::UserDirs::new()

@@ -128,6 +128,9 @@ pub enum RtcEvent {
     Left {
         identity: String,
     },
+    /// Who the identities belong to changed ([`RtcSession::set_names`]): the list of
+    /// participants reads differently now.
+    Names,
     Speaking {
         identity: String,
         speaking: bool,
@@ -284,6 +287,8 @@ struct Shared {
     /// How loud the user hears each person, by Matrix user id: all their devices alike.
     /// Someone missing plays as they arrive.
     gains: Mutex<HashMap<String, Gains>>,
+    /// The Matrix user and device behind a LiveKit identity that does not say them.
+    names: Mutex<HashMap<String, (String, String)>>,
     /// Reader tasks by track SID.
     streams: Mutex<HashMap<String, JoinHandle<()>>>,
     /// Remote video by participant and kind.
@@ -365,6 +370,7 @@ impl RtcSession {
             level: gacast_media::LevelGauge::new(),
             remotes: Mutex::default(),
             gains: Mutex::default(),
+            names: Mutex::default(),
             streams: Mutex::default(),
             video: Mutex::default(),
         });
@@ -467,9 +473,13 @@ impl RtcSession {
                     mix.fill(0);
                     {
                         let gains = lock(&shared.gains).clone();
+                        let names = lock(&shared.names).clone();
                         let mut remotes = lock(&shared.remotes);
                         for (identity, remote) in remotes.iter_mut() {
-                            let (user, _) = split_identity(identity);
+                            let user = match names.get(identity) {
+                                Some((user, _)) => user.as_str(),
+                                None => split_identity(identity).0,
+                            };
                             let frame = remote.frame(gains.get(user).copied().unwrap_or_default());
                             // Someone the user turned down or muted still lights up when
                             // they speak.
@@ -493,36 +503,7 @@ impl RtcSession {
             }
         }));
 
-        // Room events. A participant can show up twice, in this snapshot and as a queued
-        // `ParticipantConnected`, so the identities reported so far are remembered.
-        let mut announced = HashSet::new();
-        for (_, p) in room.remote_participants() {
-            announced.insert(p.identity().as_str().to_owned());
-            let _ = tx.send(RtcEvent::Joined(remote_info(&p)));
-            for (_, publication) in p.track_publications() {
-                if let Some(RemoteTrack::Audio(track)) = publication.track() {
-                    start_stream(
-                        &shared,
-                        p.identity().as_str(),
-                        publication.sid().as_str(),
-                        publication.source(),
-                        track,
-                    );
-                }
-                if let Some(RemoteTrack::Video(track)) = publication.track()
-                    && let Some(kind) = VideoKind::of(publication.source())
-                {
-                    start_video(
-                        &shared,
-                        &tx,
-                        p.identity().as_str(),
-                        kind,
-                        publication.sid().as_str(),
-                        track,
-                    );
-                }
-            }
-        }
+        let mut announced = announce_present(&room, &shared, &tx);
         tasks.push(tokio::spawn({
             let shared = shared.clone();
             let tx = tx.clone();
@@ -548,9 +529,82 @@ impl RtcSession {
         ))
     }
 
-    /// Our own LiveKit identity, `{mxid}:{device_id}`.
+    /// Our own LiveKit identity: `{mxid}:{device_id}` from a JWT service, a hash from a
+    /// homeserver.
     pub fn identity(&self) -> &str {
         &self.local_identity
+    }
+
+    /// Connects to another SFU of the same call to hear and see who publishes there, without
+    /// publishing anything. Their sound joins this session's mix, their pictures its slots
+    /// and their events its receiver, and they are decrypted with the keys set here. It ends
+    /// with [`Attached::close`], or when it is dropped.
+    ///
+    /// # Errors
+    ///
+    /// If the SFU cannot be reached or refuses the token.
+    pub async fn attach(&self, url: &str, jwt: &str) -> Result<Attached> {
+        let mut options = RoomOptions::default();
+        options.auto_subscribe = true;
+        options.encryption = self.key_provider.clone().map(|key_provider| E2eeOptions {
+            encryption_type: EncryptionType::Gcm,
+            key_provider,
+        });
+        let (room, mut room_events) = Room::connect(url, jwt, options)
+            .await
+            .map_err(|e| Error::Connect(e.to_string()))?;
+        let room = Arc::new(room);
+        let closed = Arc::new(AtomicBool::new(false));
+        let mut announced = announce_present(&room, &self.shared, &self.events);
+        let task = tokio::spawn({
+            let shared = self.shared.clone();
+            let tx = self.events.clone();
+            let closed = closed.clone();
+            async move {
+                while let Some(event) = room_events.recv().await {
+                    match event {
+                        // The call is the room we publish in. This one comes and goes.
+                        RoomEvent::Reconnecting | RoomEvent::Reconnected => {}
+                        RoomEvent::Disconnected { .. } => {
+                            for identity in announced.drain() {
+                                forget_participant(&shared, &tx, &identity);
+                            }
+                            closed.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                        event => handle_room_event(&shared, &tx, &mut announced, event),
+                    }
+                }
+            }
+        });
+        Ok(Attached {
+            room,
+            shared: self.shared.clone(),
+            events: self.events.clone(),
+            closed,
+            task,
+        })
+    }
+
+    /// Says who is behind the LiveKit identities that do not name their Matrix user and
+    /// device: those a homeserver hashed. The volumes of a user reach such a participant
+    /// through it. Sends [`RtcEvent::Names`] when something changed.
+    pub fn set_names(&self, names: HashMap<String, (String, String)>) {
+        let mut held = lock(&self.shared.names);
+        if *held != names {
+            *held = names;
+            let _ = self.events.send(RtcEvent::Names);
+        }
+    }
+
+    /// The Matrix user and device of `identity`: what [`RtcSession::set_names`] said, else
+    /// the identity split at its last colon.
+    pub fn who(&self, identity: &str) -> (String, String) {
+        if let Some(name) = lock(&self.shared.names).get(identity) {
+            return name.clone();
+        }
+        let (user, device) = split_identity(identity);
+        (user.to_owned(), device.to_owned())
     }
 
     /// Everyone else in the room right now.
@@ -749,10 +803,123 @@ impl RtcSession {
     }
 }
 
+/// A second SFU of the call, listened to through an [`RtcSession`].
+pub struct Attached {
+    room: Arc<Room>,
+    shared: Arc<Shared>,
+    events: mpsc::UnboundedSender<RtcEvent>,
+    closed: Arc<AtomicBool>,
+    task: JoinHandle<()>,
+}
+
+impl Attached {
+    /// Whether the SFU ended the connection. Its participants are gone from the session
+    /// then.
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Relaxed)
+    }
+
+    /// Leaves the SFU. Its participants leave the session.
+    pub async fn close(self) {
+        self.forget();
+        let _ = self.room.close().await;
+    }
+
+    fn forget(&self) {
+        self.task.abort();
+        if self.closed.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        for p in self.room.remote_participants().values() {
+            forget_participant(&self.shared, &self.events, p.identity().as_str());
+        }
+    }
+}
+
+impl Drop for Attached {
+    fn drop(&mut self) {
+        if self.is_closed() {
+            return;
+        }
+        self.forget();
+        // Nobody waits for it: the room is left in the background.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let room = self.room.clone();
+            runtime.spawn(async move {
+                let _ = room.close().await;
+            });
+        }
+    }
+}
+
 impl Drop for RtcSession {
     fn drop(&mut self) {
         self.stop_tasks();
     }
+}
+
+/// Reports everyone who is in `room` already, and reads what they publish. A participant
+/// can show up twice, here and as a queued `ParticipantConnected`, so the identities
+/// reported come back to be remembered.
+fn announce_present(
+    room: &Room,
+    shared: &Arc<Shared>,
+    tx: &mpsc::UnboundedSender<RtcEvent>,
+) -> HashSet<String> {
+    let mut announced = HashSet::new();
+    for (_, p) in room.remote_participants() {
+        announced.insert(p.identity().as_str().to_owned());
+        let _ = tx.send(RtcEvent::Joined(remote_info(&p)));
+        for (_, publication) in p.track_publications() {
+            if let Some(RemoteTrack::Audio(track)) = publication.track() {
+                start_stream(
+                    shared,
+                    p.identity().as_str(),
+                    publication.sid().as_str(),
+                    publication.source(),
+                    track,
+                );
+            }
+            if let Some(RemoteTrack::Video(track)) = publication.track()
+                && let Some(kind) = VideoKind::of(publication.source())
+            {
+                start_video(
+                    shared,
+                    tx,
+                    p.identity().as_str(),
+                    kind,
+                    publication.sid().as_str(),
+                    track,
+                );
+            }
+        }
+    }
+    announced
+}
+
+/// Takes a participant who left out of the mix and the pictures, and says so.
+fn forget_participant(shared: &Arc<Shared>, tx: &mpsc::UnboundedSender<RtcEvent>, identity: &str) {
+    for (identity, kind) in drop_video(shared, Some(identity)) {
+        let _ = tx.send(RtcEvent::VideoUnpublished { identity, kind });
+    }
+    let removed = lock(&shared.remotes).remove(identity);
+    if let Some(r) = &removed {
+        let mut streams = lock(&shared.streams);
+        for sid in r.tracks.keys() {
+            if let Some(task) = streams.remove(sid) {
+                task.abort();
+            }
+        }
+    }
+    if removed.is_some_and(|r| r.detector.is_speaking()) {
+        let _ = tx.send(RtcEvent::Speaking {
+            identity: identity.to_owned(),
+            speaking: false,
+        });
+    }
+    let _ = tx.send(RtcEvent::Left {
+        identity: identity.to_owned(),
+    });
 }
 
 fn remote_info(p: &RemoteParticipant) -> Participant {
@@ -1018,25 +1185,7 @@ fn handle_room_event(
         RoomEvent::ParticipantDisconnected(p) => {
             let identity = p.identity().as_str().to_owned();
             announced.remove(&identity);
-            for (identity, kind) in drop_video(shared, Some(&identity)) {
-                let _ = tx.send(RtcEvent::VideoUnpublished { identity, kind });
-            }
-            let removed = lock(&shared.remotes).remove(&identity);
-            if let Some(r) = &removed {
-                let mut streams = lock(&shared.streams);
-                for sid in r.tracks.keys() {
-                    if let Some(task) = streams.remove(sid) {
-                        task.abort();
-                    }
-                }
-            }
-            if removed.is_some_and(|r| r.detector.is_speaking()) {
-                let _ = tx.send(RtcEvent::Speaking {
-                    identity: identity.clone(),
-                    speaking: false,
-                });
-            }
-            let _ = tx.send(RtcEvent::Left { identity });
+            forget_participant(shared, tx, &identity);
         }
         RoomEvent::TrackSubscribed {
             track: RemoteTrack::Audio(track),

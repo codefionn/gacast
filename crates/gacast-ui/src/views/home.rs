@@ -701,7 +701,7 @@ fn notice_card(ui: &Ui, t: &Theme, n: &HomeNotice) -> AnyView {
 /// `child` in the page column, in the middle of the pane: as wide as the column where the
 /// pane has room, as wide as the pane where it has not, so a narrow window never cuts a
 /// card's buttons off.
-fn centered(child: impl schnellui::widgets::View + 'static) -> Column {
+pub(super) fn centered(child: impl schnellui::widgets::View + 'static) -> Column {
     // Too thin to see: a rule claims all the width there is, so the row is as wide as the
     // page and has a middle to put the column in.
     Column::new()

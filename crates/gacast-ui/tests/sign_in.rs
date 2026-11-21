@@ -105,7 +105,11 @@ fn empty_form_sends_nothing_and_says_why() {
     sim.key(schnellui::UiKey::Enter);
     settle(&ui, &mut sim);
     assert!(sink.commands().is_empty());
-    assert!(status_values(&sim).iter().any(|v| v.contains("Enter your username and password")));
+    assert!(
+        status_values(&sim)
+            .iter()
+            .any(|v| v.contains("Enter your username and password"))
+    );
 }
 
 fn login(password: &str) -> Command {

@@ -33,6 +33,7 @@ mod members;
 mod message;
 mod moderation;
 mod notifications;
+mod overview;
 mod passphrase;
 mod people;
 mod pins;
@@ -561,6 +562,7 @@ pub(crate) fn main_pane(ui: &Ui, slot: &MainSlot) -> AnyView {
     let pane = boxed(themed(move |t| {
         let pane = match &key {
             MainKey::Welcome(dms) => welcome(&ui, t, *dms),
+            MainKey::Overview(key) => overview::overview(&ui, t, key),
             MainKey::Home(home) => home::home(&ui, t, home),
             MainKey::Room(_, layout) => timeline::timeline(&ui, t, *layout),
             MainKey::Explore => explore::explore(&ui, t),

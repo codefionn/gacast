@@ -1,7 +1,9 @@
 //! The left rail, in the order SOUL section 4 fixes: homeserver, Direct
 //! messages, servers, Explore, Add, then the profile icon at the bottom. The homeserver part is
 //! the home entry of the active account, then one entry per other signed-in account. The
-//! servers start with the homeserver itself, which lists the rooms that are in no space.
+//! servers start with the homeserver itself, which lists its spaces and the rooms that are in
+//! no space. After it come the spaces the user pinned and the spaces of other homeservers,
+//! which drag into another order.
 
 use gacast_core::{Command, space_initials};
 use schnellui::a11y::Role;
@@ -83,7 +85,38 @@ fn rail_button(
     outline: Outline,
     on_click: impl FnMut() + 'static,
 ) -> AnyView {
-    rail_button_kept(app, t, icon, selected, outline, None, on_click)
+    rail_button_kept(app, t, icon, selected, outline, Extra::default(), on_click)
+}
+
+/// What makes a server's entry movable with the pointer: `start` runs when a drag of it begins,
+/// `drop` when a dragged entry is let go on it.
+#[derive(Clone)]
+struct Drag {
+    start: std::rc::Rc<dyn Fn()>,
+    drop: std::rc::Rc<dyn Fn()>,
+}
+
+/// What only some rail buttons have: `keep` is the kept reference of the control, so the
+/// keyboard stays on it when its region is replaced, and `drag` makes a server's entry movable.
+#[derive(Default)]
+struct Extra {
+    keep: Option<ComponentRef>,
+    drag: Option<Drag>,
+}
+
+impl Extra {
+    fn kept(keep: ComponentRef) -> Self {
+        Self {
+            keep: Some(keep),
+            drag: None,
+        }
+    }
+}
+
+thread_local! {
+    /// The server whose entry is being dragged.
+    static DRAGGED: std::cell::RefCell<Option<gacast_core::RoomId>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// The palette of the button that takes an entry's clicks. The button paints nothing but its
@@ -117,11 +150,18 @@ fn click_button(
     icon: &ServerIcon,
     outline: Outline,
     selected: bool,
+    drag: Option<Drag>,
     on_click: impl FnMut() + 'static,
 ) -> ThemeProvider {
+    let mut button = crate::views::common::button(icon.name.clone());
+    if let Some(Drag { start, drop }) = drag {
+        button = button
+            .on_drag_start(move || start())
+            .on_drop(move || drop());
+    }
     ThemeProvider::new(
         click_theme(app, t, outline),
-        crate::views::common::button(icon.name.clone())
+        button
             .icon_only()
             .tooltip(icon.tooltip.clone())
             .tooltip_side(TooltipSide::After)
@@ -145,9 +185,10 @@ fn rail_button_kept(
     icon: &ServerIcon,
     selected: bool,
     outline: Outline,
-    keep: Option<ComponentRef>,
+    extra: Extra,
     on_click: impl FnMut() + 'static,
 ) -> AnyView {
+    let Extra { keep, drag } = extra;
     let indicator = if selected { t.accent } else { t.surface_muted };
     let button: AnyView = match &icon.face {
         Face::Initials(initials) | Face::Person { initials, .. } => {
@@ -195,7 +236,7 @@ fn rail_button_kept(
                 )
             };
             let button = with_value(
-                click_button(app, t, icon, outline, selected, on_click),
+                click_button(app, t, icon, outline, selected, drag.clone(), on_click),
                 initials.clone(),
             );
             boxed(
@@ -262,7 +303,15 @@ fn rail_button_kept(
                 Stack::new()
                     .size(size::icon(), size::icon())
                     .child(face)
-                    .child(click_button(app, t, icon, outline, selected, on_click)),
+                    .child(click_button(
+                        app,
+                        t,
+                        icon,
+                        outline,
+                        selected,
+                        drag.clone(),
+                        on_click,
+                    )),
             )
         }
         Face::Symbol(symbol) => symbol_face(app, t, icon, *symbol, selected, keep, on_click),
@@ -321,7 +370,7 @@ fn symbol_face(
     } else {
         (t.surface, t.text)
     };
-    let button = click_button(app, t, icon, Outline::Circle, selected, on_click);
+    let button = click_button(app, t, icon, Outline::Circle, selected, None, on_click);
     boxed(
         Stack::new()
             .size(size::icon(), size::icon())
@@ -556,7 +605,7 @@ pub(crate) fn sidebar_head(ui: &Ui, key: &HeadKey) -> AnyView {
                             &homeserver,
                             key.home,
                             Outline::Circle,
-                            Some(ui.kept_ref(HOME_ENTRY)),
+                            Extra::kept(ui.kept_ref(HOME_ENTRY)),
                             move || home_ui.open_home(),
                         ))
                         .child(badge_corner(unread_badge(
@@ -579,7 +628,7 @@ pub(crate) fn sidebar_head(ui: &Ui, key: &HeadKey) -> AnyView {
                             &symbol(&dms_name, dms_name.clone(), Symbol::Chat),
                             key.dms_selected,
                             Outline::Circle,
-                            Some(ui.kept_ref(DM_ENTRY)),
+                            Extra::kept(ui.kept_ref(DM_ENTRY)),
                             move || dm_ui.dispatch(Command::SelectDms),
                         ))
                         .child(badge_corner(unread_badge(
@@ -597,7 +646,7 @@ pub(crate) fn sidebar_head(ui: &Ui, key: &HeadKey) -> AnyView {
                     key.rooms_selected,
                     // The homeserver is the first server, so it has the shape of a space.
                     Outline::Square,
-                    Some(ui.kept_ref(ROOMS_ENTRY)),
+                    Extra::kept(ui.kept_ref(ROOMS_ENTRY)),
                     move || rooms_ui.dispatch(Command::SelectHomeserver),
                 )),
         ))
@@ -752,6 +801,28 @@ fn server_row(ui: &Ui) -> impl FnMut(&gacast_core::RoomId) -> AnyView + 'static 
                     let selected = ui.selected_space().as_ref() == Some(&space.id);
                     let id = space.id.clone();
                     let click_ui = ui.clone();
+                    // The entry moves with the pointer: dragged onto another server's entry it
+                    // takes that one's place. Its menu does the same for the keyboard, and
+                    // takes a pinned space off the sidebar.
+                    let drag = {
+                        let (from, to, drop_ui) = (space.id.clone(), space.id.clone(), ui.clone());
+                        Drag {
+                            start: std::rc::Rc::new(move || {
+                                DRAGGED.with(|d| *d.borrow_mut() = Some(from.clone()));
+                            }),
+                            drop: std::rc::Rc::new(move || {
+                                let dragged = DRAGGED.with(|d| d.borrow_mut().take());
+                                if let Some(dragged) = dragged.filter(|d| *d != to) {
+                                    drop_ui.dispatch(Command::MoveSpace {
+                                        space: dragged,
+                                        target: to.clone(),
+                                        order: Vec::new(),
+                                    });
+                                }
+                            }),
+                        }
+                    };
+                    let menu = server_menu(&ui, &space, &icon.name);
                     // A space whose rooms have unread messages has a short pill in the strip
                     // where the selected entry has its bar: a badge on the entry's rim lay
                     // under a space's picture. The selected space has its bar instead; its
@@ -784,16 +855,26 @@ fn server_row(ui: &Ui) -> impl FnMut(&gacast_core::RoomId) -> AnyView + 'static 
                         row_gap(space::s()).child(
                             Stack::new()
                                 .size(crate::theme::rail_item(), size::icon())
-                                .child(rail_button(
-                                    app,
-                                    t,
-                                    &icon,
-                                    selected,
-                                    Outline::Square,
-                                    move || {
-                                        click_ui.dispatch(Command::SelectSpace(id.clone()));
-                                    },
-                                ))
+                                .child(
+                                    // A right click on the entry opens its menu, and so does
+                                    // the menu key on the button inside.
+                                    schnellui::widgets::DragSource::new(icon.name.clone())
+                                        .child(rail_button_kept(
+                                            app,
+                                            t,
+                                            &icon,
+                                            selected,
+                                            Outline::Square,
+                                            Extra {
+                                                keep: None,
+                                                drag: Some(drag),
+                                            },
+                                            move || {
+                                                click_ui.dispatch(Command::SelectSpace(id.clone()));
+                                            },
+                                        ))
+                                        .context_menu(menu),
+                                )
                                 .child(pill),
                         ),
                     )
@@ -802,4 +883,42 @@ fn server_row(ui: &Ui) -> impl FnMut(&gacast_core::RoomId) -> AnyView + 'static 
             }
         }))
     }
+}
+
+/// The menu of a server's entry: its place among the servers, and off the sidebar for a space
+/// the user pinned there.
+fn server_menu(ui: &Ui, space: &gacast_core::Space, name: &str) -> schnellui::widgets::ContextMenu {
+    use schnellui::widgets::{ContextMenu, ContextMenuItem};
+    // The neighbour is looked up when the entry is picked: the row is not built again when
+    // another server moves.
+    let step = |words: &str, by: isize| {
+        let (move_ui, id) = (ui.clone(), space.id.clone());
+        ContextMenuItem::new(ui.t(words)).on_select(move || {
+            let servers = move_ui.inner.servers.values();
+            let target = servers
+                .iter()
+                .position(|s| s.id == id)
+                .and_then(|at| at.checked_add_signed(by))
+                .and_then(|at| servers.get(at));
+            if let Some(target) = target {
+                move_ui.dispatch(Command::MoveSpace {
+                    space: id.clone(),
+                    target: target.id.clone(),
+                    order: Vec::new(),
+                });
+            }
+        })
+    };
+    let mut menu = ContextMenu::new()
+        .text_size(text::control())
+        .row_height(crate::theme::menu_row())
+        .item(ContextMenuItem::heading(name.to_owned()))
+        .item(step("spaces.move_up", -1))
+        .item(step("spaces.move_down", 1));
+    if ui.with_state(|s| gacast_core::is_pinned_space(s, &space.id)) {
+        menu = menu
+            .item(ContextMenuItem::separator())
+            .item(super::rooms::pin_item(ui, &space.id, true));
+    }
+    menu
 }

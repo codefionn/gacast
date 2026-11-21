@@ -229,8 +229,10 @@ pub struct AppState {
     /// Commands core wants the app to send on, besides the one `dispatch`
     /// returns. Drained by [`Core::take_forwards`].
     pub(crate) forwards: Vec<Command>,
-    /// Top-level joined spaces, server order.
+    /// Top-level joined spaces, in the user's order (`m.space_order`).
     pub spaces: Vec<Space>,
+    /// The spaces the user pinned to the sidebar, saved for the account. See [`crate::on_rail`].
+    pub pinned_spaces: std::collections::BTreeSet<RoomId>,
     pub rooms: Vec<RoomSummary>,
     /// Derived: sum of `unread` over direct messages.
     pub dm_unread: u32,
@@ -574,6 +576,7 @@ impl Default for AppState {
             server_restricted: true,
             forwards: Vec::new(),
             spaces: Vec::new(),
+            pinned_spaces: std::collections::BTreeSet::new(),
             rooms: Vec::new(),
             dm_unread: 0,
             selection: Selection::Dms,
@@ -1641,6 +1644,13 @@ pub enum Command {
         name: String,
         json: String,
     },
+    /// Hands out what the app logged in the last `minutes`: as text for the clipboard, or
+    /// with `to_file` as a file in the user's Downloads folder. The app answers with
+    /// [`Event::LogsExported`].
+    ExportLogs {
+        minutes: u32,
+        to_file: bool,
+    },
     /// Opens the system's open-file dialog and reads the layout file the user picks. `title`
     /// and `filter` are the dialog's words in the window's language. The app answers with
     /// [`Event::LayoutFilePicked`], and sends nothing when the user closes the dialog.
@@ -1649,6 +1659,22 @@ pub enum Command {
         filter: String,
     },
     SelectSpace(RoomId),
+    /// Pins `space` to the sidebar or takes it off. Core fills `all` with every pinned space
+    /// after the change, which the app saves for the account. Dropped when nothing changes.
+    SetSpacePinned {
+        space: RoomId,
+        pinned: bool,
+        all: Vec<RoomId>,
+    },
+    /// Moves `space` to the place of `target` in the user's order of spaces. Core fills
+    /// `order` with every top-level space in the new order, and the adapter writes it as
+    /// `m.space_order` account data. The list changes once sync brings the order back.
+    /// Dropped when either space is unknown.
+    MoveSpace {
+        space: RoomId,
+        target: RoomId,
+        order: Vec<RoomId>,
+    },
     SelectDms,
     /// Opens the list of the rooms that are in no joined space.
     SelectHomeserver,
@@ -2285,6 +2311,8 @@ pub enum Event {
     },
     /// The saved "Send read receipts" setting of the account.
     SendReadReceipts(bool),
+    /// The spaces the account pinned to the sidebar, as saved.
+    PinnedSpaces(Vec<RoomId>),
     /// What runs the noise suppression, as the end of a sentence ("the CPU").
     DenoiseBackend(Message),
     /// The GPUs noise suppression can run on.
@@ -2359,6 +2387,9 @@ pub enum Event {
     /// A layout file was written: its path, or why it could not be. Core keeps nothing of it:
     /// the UI shows it.
     LayoutExported(Result<String, Message>),
+    /// The log of the last minutes is ready, or why it is not. Core keeps nothing of it: the
+    /// UI puts the text on the clipboard or shows the path.
+    LogsExported(Result<LogExport, Message>),
     /// The user picked a layout file: its text, or why it could not be read. Core keeps nothing
     /// of it: the UI checks it.
     LayoutFilePicked(Result<String, Message>),
@@ -2387,6 +2418,15 @@ pub enum Event {
 }
 
 /// A fine-grained state change, so the UI patches instead of rebuilding.
+/// What [`Command::ExportLogs`] made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LogExport {
+    /// The lines, for the clipboard.
+    Text(String),
+    /// The path of the file that holds them.
+    File(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
     Accounts,
@@ -2416,6 +2456,8 @@ pub enum Change {
     FullyRead,
     /// `send_read_receipts` changed.
     SendReadReceipts,
+    /// `pinned_spaces` changed.
+    PinnedSpaces,
     Selection,
     Timeline {
         room: RoomId,
@@ -4742,7 +4784,28 @@ impl Core {
             | Command::SetLayout(_)
             | Command::SetLayouts(_)
             | Command::ExportLayout { .. }
+            | Command::ExportLogs { .. }
             | Command::ImportLayout { .. } => Some(cmd),
+            Command::SetSpacePinned { space, pinned, .. } => {
+                let changed = if pinned {
+                    s.spaces.iter().any(|sp| sp.id == space)
+                        && s.pinned_spaces.insert(space.clone())
+                } else {
+                    s.pinned_spaces.remove(&space)
+                };
+                changed.then(|| Command::SetSpacePinned {
+                    space,
+                    pinned,
+                    all: s.pinned_spaces.iter().cloned().collect(),
+                })
+            }
+            Command::MoveSpace { space, target, .. } => {
+                crate::rail::moved(&s.spaces, &space, &target).map(|order| Command::MoveSpace {
+                    space,
+                    target,
+                    order,
+                })
+            }
             Command::SelectSpace(id) => {
                 // Opening a space core just reported as created is not a click.
                 if let Some(i) = s.created_unopened.iter().position(|r| *r == id) {
@@ -6641,6 +6704,13 @@ impl Core {
                     out.push(Change::FullyRead);
                 }
             }
+            Event::PinnedSpaces(spaces) => {
+                let spaces: std::collections::BTreeSet<RoomId> = spaces.into_iter().collect();
+                if s.pinned_spaces != spaces {
+                    s.pinned_spaces = spaces;
+                    out.push(Change::PinnedSpaces);
+                }
+            }
             Event::SendReadReceipts(on) => {
                 // The first load also tells the UI it may now send the receipt it held back.
                 if !s.read_settings_loaded || s.send_read_receipts != on {
@@ -6800,7 +6870,7 @@ impl Core {
                     out.push(Change::Password);
                 }
             }
-            Event::LayoutExported(_) | Event::LayoutFilePicked(_) => {}
+            Event::LayoutExported(_) | Event::LayoutFilePicked(_) | Event::LogsExported(_) => {}
             Event::KeyFilePicked { direction, picked } => {
                 // A dialog of the other direction (the user switched while it was open) is
                 // dropped: its file is not the one this dialog asked for.
@@ -7051,6 +7121,7 @@ fn reset_account_data(s: &mut AppState) {
     s.knocked.clear();
     s.violations.clear();
     s.spaces.clear();
+    s.pinned_spaces.clear();
     s.rooms.clear();
     s.dm_unread = 0;
     s.selection = Selection::Dms;

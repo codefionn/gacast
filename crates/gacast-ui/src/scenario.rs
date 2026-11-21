@@ -82,6 +82,9 @@ pub enum Scenario {
     SpaceRemoveRoom,
     /// The homeserver selected among the servers: the rooms in no space.
     HomeserverRooms,
+    /// The same with one space pinned to the sidebar and three not: the homeserver's list has
+    /// its spaces over its rooms, and the main pane offers them all.
+    HomeserverSpaces,
     /// A room open: the timeline.
     RoomTimeline,
     /// A room open with a draft typed into the composer.
@@ -679,6 +682,7 @@ impl Scenario {
             Scenario::SpaceAddRoomsSelected => "space-add-rooms-selected",
             Scenario::SpaceRemoveRoom => "space-remove-room",
             Scenario::HomeserverRooms => "homeserver-rooms",
+            Scenario::HomeserverSpaces => "homeserver-spaces",
             Scenario::RoomTimeline => "room-timeline",
             Scenario::RoomComposer => "room-composer",
             Scenario::ComposerReply => "composer-reply",
@@ -931,7 +935,8 @@ const PASSWORD_PAGE: &str =
 const DOWNLOAD_PATH: &str = "/home/alice/Downloads/gacast-alice-synapse.test-20261111-162300.json";
 
 /// The note under the Call server field when the homeserver advertises none but one is set.
-const AUDIO_NOTE: &str = "Your homeserver does not provide a call server, so calls use this address.";
+const AUDIO_NOTE: &str =
+    "Your homeserver does not provide a call server, so calls use this address.";
 
 /// The line under the microphone switches in the noise-settings scenario.
 const NOISE_BACKEND: &str = "Noise suppression runs on the Intel Arc B580 (dedicated GPU).";
@@ -2104,6 +2109,18 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
         | Scenario::SpaceAddRoomsSelected
         | Scenario::SpaceRemoveRoom => space_children_scenario(scenario),
         Scenario::HomeserverRooms => homeserver_rooms_scenario(),
+        Scenario::HomeserverSpaces => {
+            let mut core = fixtures::signed_in_with_homeserver_rooms();
+            core.apply(fixtures::pinned(&fixtures::spaces()[..1]));
+            let (ui, mut app, sink) = fresh(core);
+            click(
+                &ui,
+                &mut app,
+                Role::Button,
+                &fixtures::homeserver_rooms_button(),
+            )?;
+            Ok(Built { ui, app, sink })
+        }
         // With the header the core sends, as every picture of the room has it.
         Scenario::RoomTimeline => open_help(fixtures::conversation()),
         Scenario::RoomComposer => {
@@ -4346,6 +4363,7 @@ fn space_children_scenario(scenario: Scenario) -> Result<Built, String> {
         let mut core = fixtures::signed_in_empty();
         let rust = fixtures::room_id("rust");
         core.apply(Event::SpacesChanged(ListDiff::Reset(fixtures::spaces())));
+        core.apply(fixtures::pinned(&fixtures::spaces()));
         core.apply(Event::RoomsChanged(ListDiff::Reset(
             fixtures::rooms()
                 .into_iter()
@@ -5238,7 +5256,10 @@ fn check_people(
         }
         Scenario::UserPanelViolation => {
             user_panel_basics(tree, &built.app)?;
-            need_text(tree, "You verified this person before their identity changed.")?;
+            need_text(
+                tree,
+                "You verified this person before their identity changed.",
+            )?;
             need_text(tree, names::people::CHANGED_MARK)?;
             need(
                 tree,
@@ -6081,6 +6102,10 @@ fn check_general(tree: &a11y::A11yTreeDump, built: &Built) -> Result<(), String>
     let ui = &built.ui;
     let nodes = flat(tree);
     need_text(tree, &ui.t("settings.language.about"))?;
+    // The Logs card: how far back, then the two ways out.
+    need_text(tree, &ui.t("settings.logs.title"))?;
+    need(tree, "button", &ui.t("settings.logs.copy"))?;
+    need(tree, "button", &ui.t("settings.logs.save"))?;
     let system = i18n::resolve(Language::System, None);
     let system_name = i18n::messages(Language::En)
         .get(&format!("language.{}", system.language()))
@@ -7009,6 +7034,16 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             }
             Ok(())
         }
+        Scenario::HomeserverSpaces => {
+            need_text(&tree, "Spaces")?;
+            // The pinned space has its entry in the sidebar and is in the list too. The
+            // others are in the list only, with the rooms no space holds under them.
+            for name in ["Rust Lang", "Book Club", "Matrix HQ", "Gardeners", "Lobby"] {
+                need(&tree, "button", name)?;
+            }
+            need_text(&tree, "Pinned")?;
+            no_dialog(&tree)
+        }
         Scenario::HomeserverRooms => {
             need(&tree, "button", &fixtures::homeserver_rooms_button())?;
             need_text(&tree, "synapse.test")?;
@@ -7365,7 +7400,10 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::RoomVideoFailed => {
             need_text(&tree, "harbour-walk.mp4")?;
-            need_text(&tree, "Playing videos requires FFmpeg, which is not installed")?;
+            need_text(
+                &tree,
+                "Playing videos requires FFmpeg, which is not installed",
+            )?;
             need(&tree, "button", &names::message::save("harbour-walk.mp4"))
         }
         Scenario::RoomVoiceIdle => {
@@ -7917,10 +7955,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
                 return Err(format!("the refresh button shows: {stale}"));
             }
             if stale {
-                need_text(
-                    &tree,
-                    "Enter your recovery key to refresh it.",
-                )?;
+                need_text(&tree, "Enter your recovery key to refresh it.")?;
             }
             Ok(())
         }

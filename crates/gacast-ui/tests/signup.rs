@@ -209,7 +209,10 @@ fn the_email_step_waits_and_cancel_keeps_the_form() {
 fn a_browser_step_shows_the_page_to_open() {
     let _guard = serial();
     let (ui, mut sim, sink) = to_form(vec![vec![SignupStage::Browser("m.login.recaptcha".into())]]);
-    assert!(mentions(&sim, "additional verification step in your browser"));
+    assert!(mentions(
+        &sim,
+        "additional verification step in your browser"
+    ));
     fill(&ui, &mut sim, "hunter22", "hunter22");
     sim.click(Role::Button, Some("Create account")).unwrap();
     settle(&ui, &mut sim);

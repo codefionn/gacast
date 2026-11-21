@@ -58,7 +58,7 @@ pub(super) fn room_list(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
         ListKey::Hidden { in_call: false } => return boxed(Column::new()),
         ListKey::Hidden { in_call: true } => return call_only(ui, t),
         ListKey::Dms => ui.t("rail.direct_messages"),
-        ListKey::Homeserver { host } => host.clone(),
+        ListKey::Homeserver { host, .. } => host.clone(),
         ListKey::Space { name, .. } if name.trim().is_empty() => ui.t("rooms.unnamed_space"),
         ListKey::Space { name, .. } => name.clone(),
     };
@@ -98,6 +98,7 @@ pub(super) fn room_list(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
                             .height(size::list_header())
                             .gap(space::s())
                             .align(Align::Center)
+                            .child(back_button(ui, t, key))
                             .child(
                                 Flex::new()
                                     .grow(GROW)
@@ -123,6 +124,7 @@ pub(super) fn room_list(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
                     .child(Divider::new())
                     .child(filter_bar(ui, t))
                     .child(dm_banner(ui, t, is_dms))
+                    .child(space_rows(ui, t, key))
                     .child(
                         // The list takes the height that is left and no more. Without the
                         // zero basis a call bar under it made the column too tall, and the
@@ -338,6 +340,117 @@ fn dm_banner(ui: &Ui, t: &Theme, _is_dms: bool) -> AnyView {
         reference,
         super::trust::list_banner(ui, t),
     ))
+}
+
+/// The way back to the homeserver's list, in front of the title of a space that has no entry
+/// of its own in the sidebar: it was opened from that list.
+fn back_button(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
+    let ListKey::Space {
+        pinned: Some(false),
+        ..
+    } = key
+    else {
+        return boxed(Column::new());
+    };
+    let ui = ui.clone();
+    crate::views::common::icon_button(
+        t,
+        ui.t("spaces.back"),
+        MdIcon::outlined("arrow_back", outlined::ICON_ARROW_BACK),
+        move || ui.dispatch(Command::SelectHomeserver),
+    )
+}
+
+/// The message id of what the pin action does to a space that is `pinned`.
+pub(super) fn pin_words(pinned: bool) -> &'static str {
+    if pinned { "spaces.unpin" } else { "spaces.pin" }
+}
+
+/// The menu entry that pins `space` to the sidebar or takes it off.
+pub(super) fn pin_item(ui: &Ui, space: &gacast_core::RoomId, pinned: bool) -> ContextMenuItem {
+    let (pin_ui, id) = (ui.clone(), space.clone());
+    ContextMenuItem::new(ui.t(pin_words(pinned))).on_select(move || {
+        pin_ui.dispatch(Command::SetSpacePinned {
+            space: id.clone(),
+            pinned: !pinned,
+            all: Vec::new(),
+        });
+    })
+}
+
+/// The spaces of the homeserver, over its rooms: one row each under a caption. A click opens
+/// the space's rooms in this column. The row's menu pins the space to the sidebar.
+fn space_rows(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
+    let ListKey::Homeserver { spaces, .. } = key else {
+        return boxed(Column::new());
+    };
+    if spaces.is_empty() {
+        return boxed(Column::new());
+    }
+    let ground = list_theme(t);
+    let muted = t.text_muted;
+    let caption = |words: String| {
+        Pad::all(space::s()).child(
+            Text::new(words)
+                .size(text::caption())
+                .bold()
+                .reactive_attr(Attribute::Color, move || muted),
+        )
+    };
+    let mut rows = Column::new()
+        .width(crate::theme::room_row())
+        .align(Align::Stretch)
+        .child(caption(ui.t("spaces.heading")));
+    for home in spaces {
+        let name = if home.name.trim().is_empty() {
+            ui.t("rooms.unnamed_space")
+        } else {
+            home.name.clone()
+        };
+        let (click_ui, target) = (ui.clone(), home.id.clone());
+        let mut row = ListRow::new(name.clone())
+            .width(crate::theme::room_row())
+            .height(size::row())
+            .title_size(text::body())
+            .title_bold(home.unread > 0)
+            .meta_size(text::caption())
+            .padding(space::s())
+            .leading_mark(
+                gacast_core::space_initials(&name),
+                crate::theme::avatar_tint(&ground, home.id.as_str()),
+                crate::theme::avatar_ink(&ground, home.id.as_str()),
+                size::row_mark(),
+            )
+            .leading_mark_text(text::body())
+            .selected_radius(size::ROW_RADIUS)
+            .on_click(move || click_ui.dispatch(Command::SelectSpace(target.clone())))
+            .context_menu(
+                schnellui::widgets::ContextMenu::new()
+                    .text_size(crate::theme::text::control())
+                    .row_height(crate::theme::menu_row()),
+            )
+            .context_menu_item(ContextMenuItem::heading(name))
+            .context_menu_item(pin_item(ui, &home.id, home.pinned));
+        if let Some(thumb) = &home.avatar {
+            let (rgba, width, height) = crate::ui::avatars::round_face(thumb, size::row_mark());
+            row = row.leading_mark_picture(width, height, rgba);
+        }
+        if home.pinned {
+            // The row says it has an entry in the sidebar too.
+            let pinned = ui.t("spaces.pinned_value");
+            row = row.meta(pinned.clone()).value(pinned);
+        }
+        if home.unread > 0 {
+            let (color, ink) = crate::theme::strong_fill(t.accent);
+            row = row
+                .trailing(badge(home.unread))
+                .trailing_pill_ink(color, ink);
+        }
+        rows = rows
+            .child(row_gap(space::xs()).child(ThemeProvider::new(crate::theme::rows(ground), row)));
+    }
+    // The rooms under the spaces have a caption of their own, so they do not read as spaces.
+    boxed(rows.child(caption(ui.t("spaces.rooms_heading"))))
 }
 
 /// Browse rooms of the space beside its title: the rooms of its hierarchy, joined or not.

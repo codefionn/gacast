@@ -38,6 +38,7 @@ fn spec_scenario_names_exist() {
             "space-add-rooms-selected",
             "space-remove-room",
             "homeserver-rooms",
+            "homeserver-spaces",
             "room-timeline",
             "room-composer",
             "composer-reply",

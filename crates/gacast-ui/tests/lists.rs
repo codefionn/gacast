@@ -20,6 +20,9 @@ fn spaces_diff_patches_the_sidebar_list() {
 
     // Insert between Book Club and Matrix HQ.
     let hikers = fixtures::space("hike", "Hikers", None);
+    let mut pins = fixtures::spaces();
+    pins.push(hikers.clone());
+    ui.apply_event(fixtures::pinned(&pins));
     ui.apply_event(Event::SpacesChanged(ListDiff::Insert {
         index: 2,
         value: hikers,

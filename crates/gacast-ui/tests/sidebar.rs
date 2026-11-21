@@ -133,6 +133,7 @@ fn server_button_name_and_tooltip_are_the_full_space_name() {
     // The mounted button carries the same name.
     let mut core = fixtures::signed_in_empty();
     core.apply(Event::SpacesChanged(ListDiff::Reset(vec![long.clone()])));
+    core.apply(fixtures::pinned(std::slice::from_ref(&long)));
     let (_ui, sim, _sink) = start(core);
     assert!(
         sim.find(Role::Button, Some(&long.name)).is_ok(),
@@ -642,4 +643,180 @@ fn enter_in_the_filter_opens_the_first_match() {
         "{:?}",
         sink.commands()
     );
+}
+
+/// The fixture account in two spaces of its own server and one of another, none pinned.
+fn unpinned() -> gacast_core::Core {
+    let mut core = fixtures::signed_in_empty();
+    let far = Space {
+        id: gacast_core::RoomId::new("!far:other.test").expect("id"),
+        ..fixtures::space("far", "Far Away", None)
+    };
+    core.apply(Event::SpacesChanged(ListDiff::Reset(vec![
+        fixtures::space("rust", "Rust Lang", None),
+        far,
+        fixtures::space("books", "Book Club", None),
+    ])));
+    core.apply(Event::RoomsChanged(ListDiff::Reset(vec![
+        fixtures::room("general", "general", false, 2, &["rust"]),
+        fixtures::room("lobby", "lobby", false, 0, &[]),
+    ])));
+    core
+}
+
+/// A space of the account's own server is listed under the homeserver entry and has no entry
+/// of its own in the sidebar. A space of another server has no server entry to be under, so
+/// it keeps its own.
+#[test]
+fn a_space_is_listed_under_its_homeserver_and_not_in_the_sidebar() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(unpinned());
+    assert!(sim.find(Role::Button, Some("Far Away")).is_ok());
+    assert!(sim.find(Role::Button, Some("Rust Lang")).is_err());
+
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &fixtures::homeserver_rooms_button(),
+    );
+    let names = button_names(&sim);
+    let at = |name: &str| {
+        names
+            .iter()
+            .position(|n| n == name)
+            .unwrap_or_else(|| panic!("no button {name:?} in {names:?}"))
+    };
+    // The spaces come first, in the user's order, then the rooms no space holds.
+    assert!(at("Rust Lang") < at("Book Club"), "{names:?}");
+    assert!(at("Book Club") < at("lobby"), "{names:?}");
+    // The other server's space is in the sidebar only.
+    assert_eq!(names.iter().filter(|n| *n == "Far Away").count(), 1);
+
+    // Its rooms open in the list column, and the homeserver entry stays the selected one.
+    click(&ui, &mut sim, Role::Button, "Rust Lang");
+    assert!(sim.find(Role::Button, Some("general")).is_ok());
+    assert!(sim.has_state(
+        Role::Button,
+        Some(&fixtures::homeserver_rooms_button()),
+        "selected"
+    ));
+    // The way back.
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        "Back to the homeserver's rooms",
+    );
+    assert!(sim.find(Role::Button, Some("lobby")).is_ok());
+    assert_eq!(
+        ui.with_state(|s| s.selection.clone()),
+        gacast_core::Selection::Homeserver
+    );
+}
+
+/// The pin button of an open space puts it in the sidebar and the app saves the pins. The
+/// entry's menu takes it off again.
+#[test]
+fn a_space_is_pinned_to_the_sidebar_and_taken_off_again() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = start(unpinned());
+    let rust = fixtures::room_id("rust");
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &fixtures::homeserver_rooms_button(),
+    );
+    click(&ui, &mut sim, Role::Button, "Rust Lang");
+    click(&ui, &mut sim, Role::Button, "Pin to sidebar");
+    assert!(common::sent(&sink).contains(&Command::SetSpacePinned {
+        space: rust.clone(),
+        pinned: true,
+        all: vec![rust.clone()],
+    }));
+    // Its entry is there and carries the selection, and the list needs no way back.
+    assert!(sim.has_state(Role::Button, Some("Rust Lang"), "selected"));
+    assert!(
+        sim.find(Role::Button, Some("Back to the homeserver's rooms"))
+            .is_err()
+    );
+    assert!(sim.find(Role::Button, Some("Unpin from sidebar")).is_ok());
+
+    sim.action(
+        schnellui::accesskit_action::Action::ShowContextMenu,
+        Role::Group,
+        Some("Rust Lang"),
+        None,
+    )
+    .expect("the entry's menu");
+    settle(&ui, &mut sim);
+    click(&ui, &mut sim, Role::MenuItem, "Unpin from sidebar");
+    assert!(common::sent(&sink).contains(&Command::SetSpacePinned {
+        space: rust,
+        pinned: false,
+        all: vec![],
+    }));
+    assert!(sim.find(Role::Button, Some("Rust Lang")).is_err());
+    // A space of another server cannot leave the sidebar.
+    click(&ui, &mut sim, Role::Button, "Far Away");
+    assert!(sim.find(Role::Button, Some("Pin to sidebar")).is_err());
+    assert!(sim.find(Role::Button, Some("Unpin from sidebar")).is_err());
+}
+
+/// "Move down" in a server's menu asks for the place of the entry under it, with the whole
+/// order for the adapter. The entries move when the order comes back.
+#[test]
+fn a_server_moves_from_its_menu() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = start(fixtures::signed_in_with_spaces());
+    sim.action(
+        schnellui::accesskit_action::Action::ShowContextMenu,
+        Role::Group,
+        Some("Rust Lang"),
+        None,
+    )
+    .expect("the entry's menu");
+    settle(&ui, &mut sim);
+    click(&ui, &mut sim, Role::MenuItem, "Move down");
+    let ids: Vec<_> = fixtures::spaces().into_iter().map(|s| s.id).collect();
+    let mut order = ids.clone();
+    order.swap(0, 1);
+    assert!(
+        common::sent(&sink).contains(&Command::MoveSpace {
+            space: ids[0].clone(),
+            target: ids[1].clone(),
+            order: order.clone(),
+        }),
+        "{:?}",
+        common::sent(&sink)
+    );
+
+    // Sync brings the new order: the SDK replaces the list.
+    let by_id = |id: &gacast_core::RoomId| {
+        fixtures::spaces()
+            .into_iter()
+            .find(|s| s.id == *id)
+            .expect("space")
+    };
+    ui.apply_event(Event::SpacesChanged(ListDiff::Reset(
+        order.iter().map(by_id).collect(),
+    )));
+    settle(&ui, &mut sim);
+    let names = button_names(&sim);
+    let at = |name: &str| names.iter().position(|n| n == name).expect("entry");
+    assert!(at("Book Club") < at("Rust Lang"), "{names:?}");
+
+    // The first entry has nowhere to go up to.
+    let before = common::sent(&sink).len();
+    sim.action(
+        schnellui::accesskit_action::Action::ShowContextMenu,
+        Role::Group,
+        Some("Book Club"),
+        None,
+    )
+    .expect("the entry's menu");
+    settle(&ui, &mut sim);
+    click(&ui, &mut sim, Role::MenuItem, "Move up");
+    assert_eq!(common::sent(&sink).len(), before);
 }

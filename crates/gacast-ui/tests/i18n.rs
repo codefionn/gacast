@@ -272,8 +272,9 @@ fn the_language_list_names_what_the_system_resolves_to() {
         .collect();
     // The language list comes first, and the Appearance list follows it.
     assert_eq!(radios[..3], ["System (Deutsch)", "English", "Deutsch"]);
-    // Five colors and three sizes, Standard first among the sizes.
-    assert_eq!(radios.len(), 3 + 8);
+    // Five colors and three sizes, Standard first among the sizes. Then the four spans of
+    // the Logs card.
+    assert_eq!(radios.len(), 3 + 8 + 4);
     assert!(mentions(&sim, "Language"));
 }
 
@@ -307,7 +308,7 @@ fn general_is_the_first_tab_and_account_still_opens_first() {
     click(&ui, &mut sim, Role::Button, names::sidebar::PROFILE);
     assert_eq!(ui.settings_tab(), SettingsTab::Account);
     click(&ui, &mut sim, Role::Tab, "General");
-    assert_eq!(checked_radio(&sim), ["English"]);
+    assert_eq!(checked_radio(&sim), ["English", "Last hour"]);
 }
 
 #[test]
@@ -353,7 +354,7 @@ fn switching_the_language_rebuilds_the_window_and_keeps_the_keyboard() {
         ]
     );
     assert!(mentions(&sim, "Sprache"));
-    assert_eq!(checked_radio(&sim), ["Deutsch"]);
+    assert_eq!(checked_radio(&sim), ["Deutsch", "Letzte Stunde"]);
 
     // The keyboard stays on the radio.
     let focused = sim.focused().expect("something has focus");

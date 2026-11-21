@@ -182,7 +182,10 @@ fn add_dialog_creates_a_space_and_closes_when_it_finishes() {
         sim.find(Role::Dialog, Some("New room")).is_err(),
         "dialog closes on success"
     );
-    assert!(sim.find(Role::Button, Some("Weekend hikers")).is_ok());
+    // A new space is listed under the homeserver and has no entry of its own in the
+    // sidebar until the user pins it. Its list offers that.
+    assert!(sim.find(Role::Button, Some("Weekend hikers")).is_err());
+    assert!(sim.find(Role::Button, Some("Pin to sidebar")).is_ok());
     // The new space opens, as a space and not as a room.
     assert_eq!(
         ui.with_state(|s| s.selection.clone()),
@@ -512,6 +515,11 @@ fn switching_account_drops_the_old_servers() {
     ui.apply_event(Event::SpacesChanged(ListDiff::Append(vec![
         fixtures::space("new", "New Space", None),
     ])));
+    ui.apply_event(fixtures::pinned(&[fixtures::space(
+        "new",
+        "New Space",
+        None,
+    )]));
     settle(&ui, &mut sim);
     assert!(sim.find(Role::Button, Some("New Space")).is_ok());
     assert!(sim.find(Role::Button, Some("Rust Lang")).is_err());

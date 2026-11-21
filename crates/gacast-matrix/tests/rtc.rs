@@ -55,10 +55,13 @@ async fn rtc_testbed(server: ServerKind) -> Testbed {
         .unwrap_or_else(|e| panic!("start {server:?} with LiveKit: {e}"))
 }
 
+/// A room with no call, for asking which call server a join would use.
+fn nowhere() -> gacast_core::RoomId {
+    gacast_core::RoomId::new("!nowhere:example.test").unwrap()
+}
+
 fn focus(tb: &Testbed) -> Focus {
-    Focus {
-        service_url: tb.rtc().expect("an rtc stack").jwt_url.to_string(),
-    }
+    Focus::service(tb.rtc().expect("an rtc stack").jwt_url.as_ref())
 }
 
 /// A signed-in app of a user that already exists.
@@ -236,16 +239,10 @@ async fn the_membership_matches_the_element_call_fixture(server: ServerKind) {
     let got = state_content(&raw, &room, &key)
         .await
         .expect("a membership");
-    let want = fill(FIXTURE, &user, &device, room.as_str(), &focus.service_url);
+    let want = fill(FIXTURE, &user, &device, room.as_str(), focus.address());
     assert_eq!(got, want, "the sent membership differs from the fixture");
     // The same content, built and read back by gacast's own type.
-    let built = MemberContent::join(
-        &user,
-        &device,
-        room.as_str(),
-        &focus.service_url,
-        14_400_000,
-    );
+    let built = MemberContent::join(&user, &device, room.as_str(), focus.address(), 14_400_000);
     assert_eq!(serde_json::to_value(&built).unwrap(), want);
     let parsed: MemberContent = serde_json::from_value(got).unwrap();
     assert_eq!(parsed, built);
@@ -256,7 +253,7 @@ async fn the_membership_matches_the_element_call_fixture(server: ServerKind) {
         &user,
         &device,
         room.as_str(),
-        &focus.service_url,
+        focus.address(),
     );
     let refreshed = built.refreshed(1_700_000_000_000, 1_700_000_000_000 + 7_200_000, 14_400_000);
     assert_eq!(refreshed.expires, 21_600_000);
@@ -558,11 +555,8 @@ async fn an_advertised_call_server_wins_over_the_setting() {
     let rtc = alice.handle.rtc().await.unwrap();
     let jwt = tb.rtc().unwrap().jwt_url.to_string();
     for setting in [None, Some("https://other.test")] {
-        let f = rtc.focus(setting).await.expect("a focus");
-        assert_eq!(
-            f.service_url.trim_end_matches('/'),
-            jwt.trim_end_matches('/')
-        );
+        let f = rtc.focus(setting, &nowhere()).await.expect("a focus");
+        assert_eq!(f.address().trim_end_matches('/'), jwt.trim_end_matches('/'));
     }
     tb.shutdown().await.unwrap();
 }
@@ -575,13 +569,19 @@ async fn without_an_advertised_server_the_setting_is_the_call_server() {
     let (alice, _d) = signed_in(&tb, "alice", PW_A).await;
     let rtc = alice.handle.rtc().await.unwrap();
     let f = rtc
-        .focus(Some("  https://sfu.example.test  "))
+        .focus(Some("  https://sfu.example.test  "), &nowhere())
         .await
         .expect("the setting");
-    assert_eq!(f.service_url, "https://sfu.example.test");
-    let err = rtc.focus(None).await.expect_err("nothing to use");
+    assert_eq!(f.address(), "https://sfu.example.test");
+    let err = rtc
+        .focus(None, &nowhere())
+        .await
+        .expect_err("nothing to use");
     assert!(err.user_message().is("err.no_call_server"), "{err}");
-    let err = rtc.focus(Some("   ")).await.expect_err("blank is nothing");
+    let err = rtc
+        .focus(Some("   "), &nowhere())
+        .await
+        .expect_err("blank is nothing");
     assert!(err.user_message().is("err.no_call_server"), "{err}");
     // The OpenID token is the server's.
     let token = rtc.openid_token().await.expect("openid");

@@ -29,6 +29,7 @@ mod extensions;
 mod extensions;
 mod film;
 mod guard;
+mod logbook;
 mod player;
 mod recorder;
 #[cfg(feature = "testing")]
@@ -62,6 +63,7 @@ use calls::VideoCmd;
 pub use calls::{AudioBackend, DefaultsChanged, SystemAudio};
 use engine::Engine;
 pub use guard::{assert_off_ui_thread, is_ui_thread};
+pub use logbook::LogBook;
 pub use update::{SETTING_UPDATE_AUTO, SETTING_UPDATE_CHECK};
 pub use video::{PlatformVideo, VideoBackend, VideoFrames, VideoKind};
 
@@ -138,6 +140,9 @@ pub struct AppConfig {
     /// The open-file dialog of Import layout. [`AppConfig::new`] uses one that shows nothing, so
     /// a test never opens a real dialog. The binary sets `gacast_platform::SystemFilePicker`.
     pub file_picker: Arc<dyn gacast_platform::FilePicker>,
+    /// The log book that Settings > General copies and saves. [`AppConfig::new`] has none. The
+    /// binary opens one in the data dir and adds its layer to the `tracing` subscriber.
+    pub logbook: Option<Arc<LogBook>>,
     /// Shows OS notifications for new messages. [`AppConfig::new`] uses one that shows nothing,
     /// so a test never reaches the desktop; tests plug in `FakeNotifier`. The binary sets
     /// `gacast_platform::system_notifier(APP_ID)`.
@@ -189,6 +194,7 @@ impl AppConfig {
             video: Arc::new(PlatformVideo::system()),
             verifier: Arc::new(NoVerifier),
             file_picker: Arc::new(gacast_platform::NoFilePicker),
+            logbook: None,
             notifier: Arc::new(gacast_platform::NoNotifier),
             lock_wait: engine::LOCK_WAIT,
             idle_minute: Duration::from_secs(60),
@@ -548,6 +554,7 @@ pub fn build(config: AppConfig) -> (App, AppHandle) {
             verifier: config.verifier,
             file_picker: config.file_picker,
             lock_wait: config.lock_wait,
+            logbook: config.logbook,
         },
     );
     engine.set_language(language, system_locale);
@@ -657,6 +664,18 @@ pub fn build(config: AppConfig) -> (App, AppHandle) {
                                 engine::SETTING_NOTIFICATION_CONTENT,
                                 Some(on.to_string()),
                             )
+                            .await;
+                    }
+                    Command::SetSpacePinned { all, .. } => {
+                        // Nothing pinned is the default, and a default is not stored.
+                        let stored = (!all.is_empty()).then(|| {
+                            all.iter()
+                                .map(|id| id.as_str())
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        });
+                        engine
+                            .save_setting(engine::SETTING_PINNED_SPACES, stored)
                             .await;
                     }
                     Command::SetSendReadReceipts(on) => {
@@ -917,6 +936,10 @@ pub fn build(config: AppConfig) -> (App, AppHandle) {
                         tokio::spawn(async move {
                             engine.pick_key_file(direction, request, name).await;
                         });
+                    }
+                    Command::ExportLogs { minutes, to_file } => {
+                        let engine = engine.clone();
+                        tokio::spawn(async move { engine.export_logs(minutes, to_file).await });
                     }
                     Command::ExportRoomKeys { .. } => {
                         let engine = engine.clone();

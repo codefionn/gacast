@@ -116,6 +116,11 @@ pub fn space(local: &str, name: &str, avatar: Option<Thumbnail>) -> Space {
     }
 }
 
+/// The saved pins of an account that pinned each of `spaces` to the sidebar.
+pub fn pinned(spaces: &[Space]) -> Event {
+    Event::PinnedSpaces(spaces.iter().map(|s| s.id.clone()).collect())
+}
+
 /// Four servers: two with an avatar, two that show initials.
 pub fn spaces() -> Vec<Space> {
     vec![
@@ -478,6 +483,7 @@ pub fn signed_in_empty() -> Core {
 pub fn signed_in_with_spaces() -> Core {
     let mut core = signed_in_empty();
     core.apply(Event::SpacesChanged(ListDiff::Reset(spaces())));
+    core.apply(pinned(&spaces()));
     core.apply(Event::RoomsChanged(ListDiff::Reset(rooms())));
     core
 }
@@ -489,6 +495,7 @@ pub fn signed_in_with_homeserver_rooms() -> Core {
     all.push(room("lobby", "Lobby", false, 3, &[]));
     all.push(room("offtopic", "off-topic", false, 0, &[]));
     core.apply(Event::SpacesChanged(ListDiff::Reset(spaces())));
+    core.apply(pinned(&spaces()));
     core.apply(Event::RoomsChanged(ListDiff::Reset(all)));
     core
 }
@@ -591,6 +598,7 @@ pub fn signed_in_two_accounts() -> Core {
     core.dispatch(gacast_core::Command::SwitchAccount(account().id));
     core.apply(Event::SendReadReceipts(true));
     core.apply(Event::SpacesChanged(ListDiff::Reset(spaces())));
+    core.apply(pinned(&spaces()));
     core.apply(Event::RoomsChanged(ListDiff::Reset(rooms())));
     core
 }

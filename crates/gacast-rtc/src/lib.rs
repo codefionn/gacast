@@ -8,7 +8,12 @@
 //! Choices:
 //! - E2EE uses Element Call's `KeyProvider` options ([`element_call_key_options`]) so
 //!   gacast and Element Call can share a room. Keys are per participant identity
-//!   (`{mxid}:{device_id}`) and index, set with [`RtcSession::set_key`].
+//!   (`{mxid}:{device_id}`, or a hash where a homeserver gave the token) and index, set with
+//!   [`RtcSession::set_key`].
+//! - A call can span several SFUs: every member publishes on the one of its homeserver. The
+//!   session publishes on one and listens on the others through [`RtcSession::attach`],
+//!   which feeds the same mix, picture slots, events and keys. [`RtcSession::set_names`]
+//!   says who is behind a hashed identity.
 //! - Mute keeps the track published and mutes it. The session also sends silence while
 //!   muted, so nothing leaks if the SDK keeps a frame in flight.
 //! - Deafen keeps the remote tracks subscribed and writes silence to the sink.
@@ -56,11 +61,11 @@ pub fn load_pipewire() -> bool {
     true
 }
 
-pub use jwt::{OpenIdToken, SfuGrant, get_jwt};
+pub use jwt::{OpenIdToken, SfuGrant, get_jwt, get_listener_jwt};
 pub use livekit::e2ee::key_provider::{KeyDerivationAlgorithm, KeyProviderOptions};
 pub use session::{
-    ConnectionState, FIRST_FRAME_WAIT, Participant, RtcEvent, RtcSession, SinkFactory, VideoKind,
-    element_call_key_options,
+    Attached, ConnectionState, FIRST_FRAME_WAIT, Participant, RtcEvent, RtcSession, SinkFactory,
+    VideoKind, element_call_key_options,
 };
 
 /// Errors from [`get_jwt`] and [`RtcSession`].

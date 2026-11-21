@@ -830,6 +830,7 @@ fn a_thread_is_read_once_the_receipt_setting_loads() {
     let mut core = gacast_core::Core::new();
     core.apply(Event::SignedIn(fixtures::account()));
     core.apply(Event::SpacesChanged(ListDiff::Reset(fixtures::spaces())));
+    core.apply(fixtures::pinned(&fixtures::spaces()));
     core.apply(Event::RoomsChanged(ListDiff::Reset(fixtures::rooms())));
     let (ui, mut sim, sink) = common::start(core);
     click(&ui, &mut sim, Role::Button, "Rust Lang");

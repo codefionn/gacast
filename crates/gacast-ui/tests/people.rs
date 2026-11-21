@@ -223,7 +223,10 @@ fn a_loaded_violation_without_room_warnings_still_offers_withdraw_and_verify_aga
         fixtures::identity(false, true, fixtures::bob_devices()),
     );
     click(&ui, &mut sim, Role::Button, &names::people::show("Bob"));
-    assert!(mentions(&sim, "You verified this person before their identity changed."));
+    assert!(mentions(
+        &sim,
+        "You verified this person before their identity changed."
+    ));
     let now = button_names(&sim);
     assert!(now.contains(&gacast_ui::names::home::withdraw(bob().as_str())));
     assert!(now.contains(&gacast_ui::names::home::verify_again(bob().as_str())));
@@ -259,7 +262,10 @@ fn withdraw_and_verify_again_come_from_the_panel_on_a_verification_violation() {
     );
     warn(&ui, &mut sim, true);
     click(&ui, &mut sim, Role::Button, &names::people::show("Bob"));
-    assert!(mentions(&sim, "You verified this person before their identity changed."));
+    assert!(mentions(
+        &sim,
+        "You verified this person before their identity changed."
+    ));
     let names_now = button_names(&sim);
     assert!(!names_now.contains(&names::people::verify("Bob")));
     sink.clear();

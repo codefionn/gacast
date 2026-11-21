@@ -47,7 +47,10 @@ fn switching_the_layout_recolors_the_window_and_keeps_the_keyboard() {
     assert_eq!(ui.layout_id(), LayoutId::Dark);
     assert_eq!(sim.app().active_theme(), theme::dark());
     assert_eq!(sim.app().clear_color(), theme::dark().page);
-    assert_eq!(checked_radios(&sim), ["English", "Dark", "Standard"]);
+    assert_eq!(
+        checked_radios(&sim),
+        ["English", "Dark", "Standard", "Last hour"]
+    );
     let focused = sim.focused().expect("something has focus");
     assert_eq!(focused.role, "radio", "{focused:?}");
     assert_eq!(focused.name.as_deref(), Some("Dark"));

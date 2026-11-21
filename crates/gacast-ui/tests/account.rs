@@ -98,7 +98,10 @@ fn a_password_account_gives_the_old_password_and_the_new_one_twice() {
     type_into(&ui, &mut sim, profile::NEW_PASSWORD, "old one");
     type_into(&ui, &mut sim, profile::CONFIRM_PASSWORD, "old one");
     click(&ui, &mut sim, Role::Button, profile::CHANGE_PASSWORD);
-    assert!(mentions(&sim, "The new password must be different from your current password."));
+    assert!(mentions(
+        &sim,
+        "The new password must be different from your current password."
+    ));
     assert!(sink.commands().is_empty());
 
     type_into(&ui, &mut sim, profile::NEW_PASSWORD, "new one");
@@ -113,7 +116,10 @@ fn a_password_account_gives_the_old_password_and_the_new_one_twice() {
     );
     // Pending shows in the same frame, and a second press sends nothing.
     assert!(mentions(&sim, "Changing your password…"));
-    assert!(!mentions(&sim, "The new password must be different from your current password."));
+    assert!(!mentions(
+        &sim,
+        "The new password must be different from your current password."
+    ));
 
     // A refusal keeps what was typed, so one field can be corrected.
     apply(
@@ -258,7 +264,10 @@ fn an_oauth_account_opens_the_account_page_of_its_server() {
             Some("Your server does not provide an account management page."),
         ),
     );
-    assert!(mentions(&sim, "Your server does not provide an account management page"));
+    assert!(mentions(
+        &sim,
+        "Your server does not provide an account management page"
+    ));
 }
 
 #[test]

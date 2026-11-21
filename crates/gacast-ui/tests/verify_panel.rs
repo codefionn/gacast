@@ -467,10 +467,13 @@ fn with_no_room_open_the_list_stays_beside_the_panel() {
     let region = rect(&sim, Role::Group, names::trust::PANEL);
     assert!(region.width >= 300.0 - 0.5, "{region:?}");
 
-    // From 968 the welcome page fits as well.
+    // From 968 the main pane fits as well: the rooms of the space to pick from.
     sim.resize(968.0, 700.0);
     settle(&ui, &mut sim);
-    assert!(mentions(&sim, "Welcome to gacast"));
+    assert!(
+        sim.find(Role::ScrollView, Some("Rooms of Book Club"))
+            .is_ok()
+    );
     assert!(sim.find(Role::Button, Some("this-months-book")).is_ok());
 }
 

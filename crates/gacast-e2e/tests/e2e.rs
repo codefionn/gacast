@@ -706,6 +706,9 @@ fn create_space_shows_server_button_with_initials(server: ServerKind) {
     app.click("Create space");
     app.type_into("Space name", "Harbor Lights");
     app.click("Create");
+    // A new space is listed under the homeserver. Pinned, it has its entry in the sidebar.
+    app.wait_for_button("Pin to sidebar");
+    app.click("Pin to sidebar");
     app.wait_for_button("Harbor Lights");
     let initials = space_initials("Harbor Lights");
     assert!(!initials.is_empty());
@@ -748,6 +751,9 @@ fn restart_shows_the_space_from_the_cache_before_sync_finishes(server: ServerKin
         app.click("Create space");
         app.type_into("Space name", "Harbor Lights");
         app.click("Create");
+        // A new space is listed under the homeserver. Pinned, it has its entry in the sidebar.
+        app.wait_for_button("Pin to sidebar");
+        app.click("Pin to sidebar");
         app.wait_for_button("Harbor Lights");
     }
     // Server gone: only the cache can supply the space.
@@ -1310,6 +1316,9 @@ fn alice_verifies_bob_from_the_lobby_and_notices_his_identity_change(server: Ser
     alice.click("Create space");
     alice.type_into("Space name", "Harbor");
     alice.click("Create");
+    // A new space is listed under the homeserver. Pinned, it has its entry in the sidebar.
+    alice.wait_for_button("Pin to sidebar");
+    alice.click("Pin to sidebar");
     alice.wait_for_button("Harbor");
     alice.click("Harbor");
     alice.click("New room");
@@ -1468,7 +1477,9 @@ fn alice_verifies_bob_from_the_lobby_and_notices_his_identity_change(server: Ser
         "Bob's panel with Withdraw verification and Verify again",
         |d| {
             has_node(d, Role::Button, |n| n.starts_with("Withdraw verification"))
-                && has_node(d, Role::Button, |n| n.starts_with("Verify ") && n.ends_with(" again"))
+                && has_node(d, Role::Button, |n| {
+                    n.starts_with("Verify ") && n.ends_with(" again")
+                })
         },
     );
     alice.click_starting_with("Withdraw verification");
@@ -1697,6 +1708,9 @@ fn mas_oauth_login_through_the_ui_restores_without_a_browser(_server: ServerKind
     app.click("Create space");
     app.type_into("Space name", "After Restart");
     app.click("Create");
+    // A new space is listed under the homeserver. Pinned, it has its entry in the sidebar.
+    app.wait_for_button("Pin to sidebar");
+    app.click("Pin to sidebar");
     app.wait_for_button("After Restart");
     assert_eq!(browser.opened(), 0);
     drop(app);
@@ -3243,7 +3257,9 @@ fn alice_changes_her_password_and_downloads_her_data(server: ServerKind) {
     assert!(!rt.block_on(takes_password(&tb, "alice", "pw-alice-2-new")));
     alice.type_into("Current password", "pw-alice-1");
     alice.click("Change password");
-    alice.wait_for("the change", |d| mentions(d, "Your password has been changed."));
+    alice.wait_for("the change", |d| {
+        mentions(d, "Your password has been changed.")
+    });
     alice.wait_state("core's view of the change", |s| {
         s.password == PasswordStep::Changed
     });
@@ -3539,7 +3555,9 @@ fn an_sso_account_sets_a_password_after_confirming_with_dex(_server: ServerKind)
     app.type_into("New password", "a-first-password-1");
     app.type_into("Repeat new password", "a-first-password-1");
     app.click("Change password");
-    app.wait_for("the change", |d| mentions(d, "Your password has been changed."));
+    app.wait_for("the change", |d| {
+        mentions(d, "Your password has been changed.")
+    });
     assert_eq!(browser.opened(), 2, "the sign-in and the confirmation");
     let page = browser.last_opened().unwrap();
     assert!(
@@ -3590,7 +3608,10 @@ fn an_oauth_account_opens_its_account_page_for_the_password(_server: ServerKind)
     let page = browser.last_opened().unwrap();
     assert_eq!(page.origin(), tb.mas_url().unwrap().origin(), "{page}");
     assert!(mentions(&app.sim.tree(), page.as_str()));
-    assert!(!mentions(&app.sim.tree(), "Your password has been changed."));
+    assert!(!mentions(
+        &app.sim.tree(),
+        "Your password has been changed."
+    ));
     drop(app);
     rt.block_on(tb.shutdown()).unwrap();
 }

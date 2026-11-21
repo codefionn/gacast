@@ -34,6 +34,47 @@ fn to_space(r: &SpaceRoom, thumbs: &HashMap<String, Thumbnail>, perms: &Perms) -
     })
 }
 
+/// The `m.space_order` of the space at `index` of the user's order: four digits, so the
+/// strings sort as the indexes do.
+fn order_at(index: usize) -> String {
+    format!("{index:04}")
+}
+
+/// Writes `order` as the user's order of top-level spaces: `m.space_order` room account data
+/// (MSC3230) on each space whose stored order differs. The SDK sorts the top-level spaces by
+/// it, so the list moves once sync brings the account data back. Spaces the user is not in
+/// are skipped.
+pub(crate) async fn reorder(inner: &crate::service::Inner, order: Vec<RoomId>) {
+    use matrix_sdk::ruma::{OwnedSpaceChildOrder, events::space_order::SpaceOrderEventContent};
+    let Ok(client) = crate::service::active_client(inner).await else {
+        return;
+    };
+    let writes = order.iter().enumerate().filter_map(|(index, id)| {
+        let id = matrix_sdk::ruma::RoomId::parse(id.as_str()).ok()?;
+        let room = client.get_room(&id)?;
+        let want = OwnedSpaceChildOrder::try_from(order_at(index)).ok()?;
+        Some(async move {
+            let stored = room
+                .account_data_static::<SpaceOrderEventContent>()
+                .await
+                .ok()
+                .flatten()
+                .and_then(|raw| raw.deserialize().ok())
+                .map(|event| event.content.order);
+            if stored.as_ref() == Some(&want) {
+                return;
+            }
+            if let Err(e) = room
+                .set_account_data(SpaceOrderEventContent::new(want))
+                .await
+            {
+                tracing::warn!("saving the place of space {id} failed: {e}");
+            }
+        })
+    });
+    futures_util::future::join_all(writes).await;
+}
+
 /// Streams top-level joined spaces as `SpacesChanged` diffs and fills in
 /// avatar thumbnails with `Set` diffs once they are decoded.
 pub(crate) async fn run(client: Client, service: Arc<SpaceService>, sink: Arc<dyn EventSink>) {
