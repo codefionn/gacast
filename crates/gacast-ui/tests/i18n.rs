@@ -175,6 +175,13 @@ fn the_english_names_of_the_tests_are_what_en_toml_says() {
         ("data.download_again", names::profile::DOWNLOAD_AGAIN),
         ("data.cancel", names::profile::CANCEL_DOWNLOAD),
         ("data.warning", names::profile::DATA_WARNING),
+        ("changelog.card", names::changelog::CARD),
+        ("changelog.section.added", names::changelog::ADDED),
+        ("changelog.section.changed", names::changelog::CHANGED),
+        ("changelog.section.deprecated", names::changelog::DEPRECATED),
+        ("changelog.section.removed", names::changelog::REMOVED),
+        ("changelog.section.fixed", names::changelog::FIXED),
+        ("changelog.section.security", names::changelog::SECURITY),
         ("licenses.card", names::licenses::CARD),
         ("licenses.app", names::licenses::APP),
         ("licenses.rust", names::licenses::RUST),
@@ -350,6 +357,7 @@ fn switching_the_language_rebuilds_the_window_and_keeps_the_keyboard() {
             "Benachrichtigungen",
             "Audio und Anrufe",
             "Erweiterungen",
+            "Änderungsprotokoll",
             "Lizenzen"
         ]
     );

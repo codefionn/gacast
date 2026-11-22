@@ -18,6 +18,7 @@ use schnellui::scene::Rect;
 use schnellui::testing::{assert_enabled, find_by_role_name};
 use strum::{EnumIter, IntoEnumIterator as _};
 
+use crate::changelog;
 use crate::fixtures;
 use crate::i18n::{self, Language};
 use crate::licenses;
@@ -530,6 +531,9 @@ pub enum Scenario {
     /// Settings, General, after a layout file from a newer gacast was picked: the card says why
     /// it was refused and the list is unchanged.
     LayoutImportError,
+    /// Settings, Changelog: notable changes per release, with `[Unreleased]` attributed to the
+    /// version this build was released under.
+    SettingsChangelog,
     /// Settings, Licenses: everything gacast is built from with its license, as the tab
     /// opens: the parts first, then the start of the library list.
     SettingsLicenses,
@@ -886,6 +890,7 @@ impl Scenario {
             Scenario::LayoutEditor => "layout-editor",
             Scenario::LayoutEditorNarrow => "layout-editor-narrow",
             Scenario::LayoutImportError => "layout-import-error",
+            Scenario::SettingsChangelog => "settings-changelog",
             Scenario::SettingsLicenses => "settings-licenses",
             Scenario::SettingsLicensesEnd => "settings-licenses-end",
             Scenario::SetupLanguage => "setup-language",
@@ -2995,6 +3000,9 @@ fn build_rest(scenario: Scenario) -> Result<Built, String> {
             )));
             settle(&built.ui, &mut built.app);
             Ok(built)
+        }
+        Scenario::SettingsChangelog => {
+            open_settings(fixtures::signed_in_with_spaces(), SettingsTab::Changelog)
         }
         Scenario::SettingsLicenses => {
             open_settings(fixtures::signed_in_with_spaces(), SettingsTab::Licenses)
@@ -6256,6 +6264,42 @@ fn check_layout_import_error(tree: &a11y::A11yTreeDump, built: &Built) -> Result
     Ok(())
 }
 
+/// Settings, Changelog: the card, the current app version, its sections and items, and no
+/// raw "Unreleased" heading.
+fn check_changelog(tree: &a11y::A11yTreeDump, built: &Built) -> Result<(), String> {
+    check_tabs(tree, built, SettingsTab::Changelog)?;
+    let ui = &built.ui;
+    need_text(tree, &ui.t("changelog.about"))?;
+    need(tree, "label", &ui.t("changelog.card"))?;
+    let shown: std::collections::HashSet<&str> = flat(tree)
+        .iter()
+        .filter_map(|n| n.name.as_deref())
+        .collect();
+    if shown
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case("unreleased"))
+    {
+        return Err("Changelog still shows an Unreleased heading".to_owned());
+    }
+    let current = ui.f("changelog.version", &[("version", &changelog::APP_VERSION)]);
+    need(tree, "label", &current)?;
+    for release in changelog::releases() {
+        let heading = ui.f("changelog.version", &[("version", &release.version)]);
+        need(tree, "label", &heading)?;
+        for section in &release.sections {
+            if let Some(key) = section.kind.catalog_key() {
+                need(tree, "label", &ui.t(key))?;
+            }
+            for item in &section.items {
+                if !shown.contains(item.as_str()) {
+                    return Err(format!("changelog item {item:?} is missing"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Settings, Licenses: gacast, the toolchain and the denoise model with their licenses, then
 /// every library of the inventory under the license of its group.
 fn check_licenses(tree: &a11y::A11yTreeDump, built: &Built) -> Result<(), String> {
@@ -6486,6 +6530,7 @@ fn check_in(scenario: Scenario, built: &Built) -> Result<(), String> {
             check_layout_editor(scenario, &tree, built)
         }
         Scenario::LayoutImportError => check_layout_import_error(&tree, built),
+        Scenario::SettingsChangelog => check_changelog(&tree, built),
         Scenario::SettingsLicenses => check_licenses(&tree, built),
         Scenario::SettingsLicensesEnd => check_licenses(&tree, built),
         Scenario::SetupLanguage
@@ -8784,6 +8829,18 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             check_layout_editor(scenario, &tree, built)
         }
         Scenario::LayoutImportError => check_layout_import_error(&tree, built),
+        Scenario::SettingsChangelog => {
+            check_changelog(&tree, built)?;
+            let version = built
+                .ui
+                .f("changelog.version", &[("version", &changelog::APP_VERSION)]);
+            for name in [names::changelog::CARD, version.as_str()] {
+                if !fully_visible(&built.app, Role::Label, Some(name))? {
+                    return Err(format!("{name} is outside the visible scroll rect"));
+                }
+            }
+            Ok(())
+        }
         Scenario::SettingsLicenses => {
             check_licenses(&tree, built)?;
             // The tab opens on the parts, the filter and the start of the list, every group

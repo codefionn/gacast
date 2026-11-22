@@ -11,6 +11,7 @@
 //! 2. For each adapter event, `ui.apply_event(event)`.
 //! 3. After input and events, `ui.sync(&mut app)`, then run the frame.
 
+pub mod changelog;
 pub mod clipboard;
 pub mod emoji;
 pub mod fixtures;

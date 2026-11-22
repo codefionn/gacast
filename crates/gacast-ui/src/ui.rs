@@ -647,18 +647,20 @@ pub enum SettingsTab {
     Notifications,
     Audio,
     Extensions,
+    Changelog,
     Licenses,
 }
 
 impl SettingsTab {
     /// Every tab, top to bottom.
-    pub const ALL: [SettingsTab; 7] = [
+    pub const ALL: [SettingsTab; 8] = [
         SettingsTab::General,
         SettingsTab::Account,
         SettingsTab::Security,
         SettingsTab::Notifications,
         SettingsTab::Audio,
         SettingsTab::Extensions,
+        SettingsTab::Changelog,
         SettingsTab::Licenses,
     ];
 
@@ -673,6 +675,7 @@ impl SettingsTab {
             SettingsTab::Notifications => "Notifications",
             SettingsTab::Audio => "Audio and calls",
             SettingsTab::Extensions => "Extensions",
+            SettingsTab::Changelog => "Changelog",
             SettingsTab::Licenses => "Licenses",
         }
     }
@@ -686,6 +689,7 @@ impl SettingsTab {
             SettingsTab::Notifications => "notifications",
             SettingsTab::Audio => "audio",
             SettingsTab::Extensions => "extensions",
+            SettingsTab::Changelog => "changelog",
             SettingsTab::Licenses => "licenses",
         }
     }
@@ -4338,6 +4342,7 @@ impl Ui {
                     out.push(SubtreeReplacement::new(reference, view, "gacast updates"));
                 }
             }
+            SettingsTab::Changelog => {}
             SettingsTab::Licenses => {
                 let licenses = self.licenses_key();
                 if let Some(reference) = inner.regions.profile_licenses.update(&licenses) {

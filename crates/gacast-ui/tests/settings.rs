@@ -147,6 +147,7 @@ fn up_down_home_end_move_between_tabs_and_enter_or_space_activates() {
     press(&ui, &mut sim, up());
     press(&ui, &mut sim, up());
     press(&ui, &mut sim, up());
+    press(&ui, &mut sim, up());
     assert_eq!(focused_name(&sim).as_deref(), Some("Security"));
     press(&ui, &mut sim, space());
     assert_eq!(selected(&sim), "Security");
@@ -375,7 +376,7 @@ fn shows(sim: &Simulator, what: &str) -> bool {
 
 /// What the old Profile page showed, and the tab each part belongs to.
 fn homes() -> Vec<(&'static str, SettingsTab)> {
-    use SettingsTab::{Account, Audio, Extensions, Licenses, Security};
+    use SettingsTab::{Account, Audio, Changelog, Extensions, Licenses, Security};
     vec![
         (names::profile::NAME_FIELD, Account),
         ("User ID", Account),
@@ -398,6 +399,7 @@ fn homes() -> Vec<(&'static str, SettingsTab)> {
         (names::calls::CALL_SERVER, Audio),
         (names::extensions::INSTALLED, Extensions),
         (names::extensions::ADD, Extensions),
+        (names::changelog::CARD, Changelog),
         (names::licenses::CARD, Licenses),
         (names::licenses::MODEL, Licenses),
         (names::licenses::LIBRARIES, Licenses),

@@ -7,6 +7,7 @@ mod audio;
 mod call_volume;
 mod calls;
 pub(crate) use calls::row_marker;
+mod changelog;
 pub(crate) mod common;
 mod composer;
 mod create;
@@ -64,6 +65,7 @@ pub mod names {
     pub use super::audio::names as audio;
     pub use super::call_volume::names as call_volume;
     pub use super::calls::names as calls;
+    pub use super::changelog::names as changelog;
     pub use super::composer::names as composer;
     pub use super::create::dm_names as new_dm;
     pub use super::create::room_names as new_room;

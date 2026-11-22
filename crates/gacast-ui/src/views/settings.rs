@@ -16,7 +16,7 @@ use super::common::{
     Choice, boxed, error_line, muted, muted_wrapped, radio_list_keyed, settings_card, status_line,
     themed, titled, with_label, with_role,
 };
-use super::{calls, extensions, licenses, profile};
+use super::{calls, changelog, extensions, licenses, profile};
 use crate::i18n::{self, Language};
 use crate::theme::{GROW, Layout, LayoutId, dark, size, space, tab_inset, text};
 use crate::ui::{
@@ -67,6 +67,7 @@ impl SettingsTab {
             SettingsTab::Notifications => super::notifications::names::PAGE,
             SettingsTab::Audio => calls::names::PAGE,
             SettingsTab::Extensions => extensions::names::TITLE,
+            SettingsTab::Changelog => changelog::names::TITLE,
             SettingsTab::Licenses => licenses::names::TITLE,
         }
     }
@@ -81,6 +82,7 @@ impl SettingsTab {
             }
             SettingsTab::Audio => MdIcon::outlined("graphic_eq", outlined::ICON_GRAPHIC_EQ),
             SettingsTab::Extensions => MdIcon::outlined("extension", outlined::ICON_EXTENSION),
+            SettingsTab::Changelog => MdIcon::outlined("history", outlined::ICON_HISTORY),
             SettingsTab::Licenses => MdIcon::outlined("gavel", outlined::ICON_GAVEL),
         }
     }
@@ -125,6 +127,7 @@ fn entry(
         SettingsTab::Audio => ui.t("settings.tab_short.audio"),
         SettingsTab::Notifications => ui.t("settings.tab_short.notifications"),
         SettingsTab::Extensions => ui.t("settings.tab_short.extensions"),
+        SettingsTab::Changelog => ui.t("settings.tab_short.changelog"),
         _ => label.clone(),
     };
     // Both modes show the label, so the tab needs no tooltip.
@@ -1002,6 +1005,7 @@ pub(crate) fn page(ui: &Ui, tab: SettingsTab) -> AnyView {
                         super::settings_update(&ui, &key),
                     )
                 }),
+            SettingsTab::Changelog => body.child(changelog::card(&ui, t)),
             SettingsTab::Licenses => body.child(licenses::card(&ui, t)),
             SettingsTab::Account => {
                 let account = ui.with_state(|s| {

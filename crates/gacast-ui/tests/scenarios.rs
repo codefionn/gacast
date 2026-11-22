@@ -235,6 +235,7 @@ fn spec_scenario_names_exist() {
             "layout-editor",
             "layout-editor-narrow",
             "layout-import-error",
+            "settings-changelog",
             "settings-licenses",
             "settings-licenses-end",
             "setup-language",
