@@ -73,6 +73,28 @@ impl Ui {
         if !role.is_custom() {
             forms.power_member = role.level().to_string();
         }
+        drop(forms);
+        let typed = self.inner.sig.power_typed;
+        typed.set(typed.peek(|n| n.wrapping_add(1)));
+    }
+
+    /// Whether the form differs from the levels the room has: Save waits for a change. Text
+    /// that is no number counts as one, so Save can say what is wrong with it.
+    pub(crate) fn power_changed(&self) -> bool {
+        let Some((member, loaded)) = self.with_state(|s| {
+            s.power_levels
+                .as_ref()
+                .and_then(|d| d.loaded.clone().map(|l| (d.member.clone(), l)))
+        }) else {
+            return false;
+        };
+        let forms = self.inner.forms.borrow();
+        let differs = |typed: &str, was: i64| typed.trim().parse::<i64>().ok() != Some(was);
+        member.is_some_and(|m| differs(&forms.power_member, loaded.levels.level_of(&m)))
+            || forms
+                .power_requirements
+                .iter()
+                .any(|(field, typed)| differs(typed, loaded.levels.requirement(*field)))
     }
 
     pub(crate) fn set_power_field(&self, field: PowerField, value: &str) {

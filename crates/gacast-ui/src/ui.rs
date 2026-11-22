@@ -449,6 +449,8 @@ pub(crate) struct Sig {
     pub lock_ready: Signal<bool>,
     /// Every passphrase field of the Storage card has text: its button waits for it.
     pub storage_ready: Signal<bool>,
+    /// The password field of the Deactivate dialog has text: Deactivate waits for it.
+    pub deactivate_filled: Signal<bool>,
     /// Whether the homeserver field of the sign-in page has text: Continue waits for it.
     pub server_typed: Signal<bool>,
     /// The screen or window chosen in gacast's own picker, before Share sends it.
@@ -680,6 +682,9 @@ pub enum SettingsTab {
     #[default]
     Account,
     Security,
+    /// The lock screen and the storage passphrase: what keeps this computer's copy closed.
+    /// They stood under Security, where the page held seven cards and was hard to find in.
+    Lock,
     Notifications,
     Audio,
     Extensions,
@@ -689,10 +694,11 @@ pub enum SettingsTab {
 
 impl SettingsTab {
     /// Every tab, top to bottom.
-    pub const ALL: [SettingsTab; 8] = [
+    pub const ALL: [SettingsTab; 9] = [
         SettingsTab::General,
         SettingsTab::Account,
         SettingsTab::Security,
+        SettingsTab::Lock,
         SettingsTab::Notifications,
         SettingsTab::Audio,
         SettingsTab::Extensions,
@@ -708,6 +714,7 @@ impl SettingsTab {
             SettingsTab::General => "General",
             SettingsTab::Account => "Account",
             SettingsTab::Security => "Security",
+            SettingsTab::Lock => "App lock",
             SettingsTab::Notifications => "Notifications",
             SettingsTab::Audio => "Audio and calls",
             SettingsTab::Extensions => "Extensions",
@@ -722,6 +729,7 @@ impl SettingsTab {
             SettingsTab::General => "general",
             SettingsTab::Account => "account",
             SettingsTab::Security => "security",
+            SettingsTab::Lock => "app",
             SettingsTab::Notifications => "notifications",
             SettingsTab::Audio => "audio",
             SettingsTab::Extensions => "extensions",
@@ -2346,6 +2354,7 @@ impl Ui {
             passphrase_ready: create_signal(false),
             lock_ready: create_signal(false),
             storage_ready: create_signal(false),
+            deactivate_filled: create_signal(false),
             server_typed: create_signal(false),
             password_local: create_signal(None),
             password_pending: create_signal(false),
@@ -4441,6 +4450,13 @@ impl Ui {
                     }
                     out.push(replacement);
                 }
+                let recovery = self.recovery_key();
+                if let Some(reference) = inner.regions.profile_recovery.update(&recovery) {
+                    let view = views::profile_recovery(self, &recovery);
+                    out.push(SubtreeReplacement::new(reference, view, "gacast recovery"));
+                }
+            }
+            SettingsTab::Lock => {
                 let lock = self.lock_key();
                 if let Some(reference) = inner.regions.profile_lock.update(&lock) {
                     let view = views::profile_lock(self, &lock);
@@ -4450,11 +4466,6 @@ impl Ui {
                 if let Some(reference) = inner.regions.profile_storage.update(&storage) {
                     let view = views::profile_storage(self, &storage);
                     out.push(SubtreeReplacement::new(reference, view, "gacast storage"));
-                }
-                let recovery = self.recovery_key();
-                if let Some(reference) = inner.regions.profile_recovery.update(&recovery) {
-                    let view = views::profile_recovery(self, &recovery);
-                    out.push(SubtreeReplacement::new(reference, view, "gacast recovery"));
                 }
             }
             // The layout editor takes the place of the cards.

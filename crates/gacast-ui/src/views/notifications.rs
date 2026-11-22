@@ -41,13 +41,14 @@ const GROUP_GROUP: &str = "notify_group";
 pub(super) fn page(ui: &Ui, key: &NotificationsKey) -> AnyView {
     let (ui, key) = (ui.clone(), key.clone());
     boxed(themed(move |t| match &key.rules {
-        // The line stands in a card, where the rules will be, not loose on the page.
-        None => boxed(
-            schnellui::widgets::Panel::new()
-                .padding(space::l())
-                .radius(crate::theme::size::CARD_RADIUS)
-                .surface(t.surface)
-                .child(super::common::loading_line(t, ui.t("notify.loading"))),
+        // The line stands in a card, where the rules will be, not loose on the page. Its
+        // title says what is on the way and that it lives on the server, so the desktop
+        // switches above it read as ready while these are not.
+        None => settings_card(
+            t,
+            ui.t("notify.loading_title"),
+            ui.t("notify.loading_about"),
+            super::common::loading_line(t, ui.t("notify.loading")),
         ),
         Some(rules) => boxed(
             Column::new()

@@ -1169,7 +1169,9 @@ fn qr_sign_in() -> Result<Built, String> {
 
 /// Settings, Security, with Link a new device clicked.
 fn link_device() -> Result<Built, String> {
-    let (ui, mut app, sink) = fresh(fixtures::signed_in_with_spaces());
+    // Sessions and recovery as a signed-in account has them a moment after the page opens:
+    // their loading lines beside the code read as a page that never finished.
+    let (ui, mut app, sink) = fresh(fixtures::signed_in_with_sessions());
     // The section shows only where the server offers QR login. The adapter
     // reports the sync protocol right after sign-in, so the Profile reads it.
     ui.apply_event(Event::SyncModeChanged(gacast_core::SyncMode::Sliding));
@@ -1183,7 +1185,10 @@ fn link_device() -> Result<Built, String> {
         state: LinkDeviceState::ShowingCode { qr: qr_payload() },
     });
     settle(&ui, &mut app);
-    Ok(Built { ui, app, sink })
+    let mut built = Built { ui, app, sink };
+    // The user clicked Link a new device under the sessions: the code stands in its place.
+    scroll_until(&mut built, &[(Role::Button, names::link::CANCEL)])?;
+    Ok(built)
 }
 
 fn sso_methods() -> Vec<LoginMethod> {
@@ -2119,6 +2124,7 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
             });
             settle(&built.ui, &mut built.app);
             type_into(&built.ui, &mut built.app, names::login::CHECK_CODE, "47")?;
+            scroll_until(&mut built, &[(Role::Button, names::link::CANCEL)])?;
             Ok(built)
         }
         Scenario::LoginError => {
@@ -3060,9 +3066,9 @@ fn build_rest(scenario: Scenario) -> Result<Built, String> {
         }
         Scenario::LockInCall => locked(fixtures::signed_in_in_call_with_lock()),
         Scenario::SettingsSecurityLock => {
-            let mut built = open_settings(fixtures::signed_in_with_lock(), SettingsTab::Security)?;
-            // The card is the last on the page: scroll until all of it shows, from the
-            // title down to the passphrase buttons.
+            let mut built = open_settings(fixtures::signed_in_with_lock(), SettingsTab::Lock)?;
+            // Scroll until all of the card shows, from the title down to the passphrase
+            // buttons.
             let last_idle = names::lock::idle_label(60);
             let controls = lock_card_controls(&last_idle);
             scroll_until(&mut built, &controls)?;
@@ -3116,6 +3122,10 @@ fn build_rest(scenario: Scenario) -> Result<Built, String> {
                 r#"{"gacast_layout": 2, "name": "From the future"}"#.to_owned(),
             )));
             settle(&built.ui, &mut built.app);
+            // The user scrolled to Import layout to pick the file: the picture shows the
+            // button with the refusal beside it, as they see it.
+            let import = built.ui.t("layout.import_button");
+            scroll_until(&mut built, &[(Role::Button, &import)])?;
             Ok(built)
         }
         Scenario::SettingsChangelog => {
@@ -4346,7 +4356,13 @@ fn ignore_scenario(scenario: Scenario) -> Result<Built, String> {
         }
         Scenario::SettingsIgnoredEmpty => {
             let mut built = open_settings(fixtures::signed_in_with_spaces(), SettingsTab::Account)?;
-            scroll_until(&mut built, &[(Role::Label, names::ignore::NO_IGNORED)])?;
+            scroll_until(
+                &mut built,
+                &[
+                    (Role::Label, names::ignore::NO_IGNORED),
+                    (Role::Label, names::ignore::HOW_TO_IGNORE),
+                ],
+            )?;
             Ok(built)
         }
         _ => open_settings(fixtures::signed_in_with_spaces(), SettingsTab::Account),
@@ -4383,7 +4399,12 @@ fn check_ignore(
         Scenario::SettingsIgnoredEmpty => {
             need_tabs(tree, SettingsTab::Account)?;
             need_text(tree, names::ignore::IGNORED_LIST)?;
-            need_text(tree, names::ignore::NO_IGNORED)
+            need_text(tree, names::ignore::NO_IGNORED)?;
+            // The empty list is said once: the card's line about the people in it is gone.
+            if has_text(tree, &built.ui.t("ignore.list_about")) {
+                return Err("an empty list still says what its people cannot do".to_owned());
+            }
+            need_text(tree, names::ignore::HOW_TO_IGNORE)
         }
         Scenario::SettingsIgnored => {
             need_tabs(tree, SettingsTab::Account)?;
@@ -5168,11 +5189,11 @@ fn storage_card_controls(ui: &Ui, has_passphrase: bool) -> Vec<(Role, String)> {
     controls
 }
 
-/// Settings, Security, scrolled to the end where the Storage card is.
+/// Settings, Lock, scrolled to the end where the Storage card is.
 fn storage_card_scenario(has_passphrase: bool) -> Result<Built, String> {
     let mut built = open_settings(
         fixtures::signed_in_with_storage(has_passphrase),
-        SettingsTab::Security,
+        SettingsTab::Lock,
     )?;
     reveal_storage_card(&mut built, has_passphrase)?;
     Ok(built)
@@ -5305,7 +5326,12 @@ fn check_keys(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(), Strin
         return need_text(tree, &names::keys::imported(12, 14));
     }
     need(tree, "button", names::keys::CHOOSE)?;
-    need(tree, "button", names::keys::CLOSE)?;
+    // While the keys go, the way out is Close: the export goes on without the dialog.
+    if scenario == Scenario::SettingsKeysExportRunning {
+        need(tree, "button", names::keys::CLOSE_RUNNING)?;
+    } else {
+        need(tree, "button", names::keys::CLOSE)?;
+    }
     if scenario == Scenario::SettingsKeysExport {
         need_text(tree, "Strong passphrase.")?;
     } else if !export && has_text(tree, names::keys::CONFIRM) {
@@ -5868,7 +5894,7 @@ fn check_push_rules(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(),
             need_named(tree, "Remove keyword deploy")
         }
         Scenario::SettingsNotificationsLoading => {
-            need_text(tree, "Reading your notification settings from the server…")
+            need_text(tree, "Reading the rules from your homeserver…")
         }
         _ => Ok(()),
     }
@@ -7136,7 +7162,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::SettingsSecurityStorage | Scenario::SettingsSecurityStorageNone => {
             let has_passphrase = scenario == Scenario::SettingsSecurityStorage;
-            need_tabs(&tree, SettingsTab::Security)?;
+            need_tabs(&tree, SettingsTab::Lock)?;
             for (role, name) in storage_card_controls(&built.ui, has_passphrase) {
                 if !fully_visible(&built.app, role, Some(&name))? {
                     return Err(format!("{name} is outside the visible scroll rect"));
@@ -8995,7 +9021,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             Ok(())
         }
         Scenario::SettingsSecurityLock => {
-            need_tabs(&tree, SettingsTab::Security)?;
+            need_tabs(&tree, SettingsTab::Lock)?;
             need_text(&tree, names::lock::CARD)?;
             need(&tree, "switch", names::lock::SWITCH)?;
             need_text(&tree, "Unlocks with your fingerprint.")?;
@@ -9641,16 +9667,17 @@ fn check_power_levels(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(
         p::SETTINGS,
         p::NOTIFY_ROOM,
     ];
+    // A moderator's level does not reach these two: they are numbers with a lock.
+    let locked: &[&str] = if scenario == Scenario::PowerLevelsModerator {
+        &[p::BAN, p::SETTINGS]
+    } else {
+        &[]
+    };
     if scenario != Scenario::PowerLevelsReadOnly {
-        for f in fields {
+        for f in fields.into_iter().filter(|f| !locked.contains(f)) {
             need(tree, "text_input", f)?;
         }
     }
-    let disabled = |name: &str| match assert_enabled(tree, "text_input", Some(name)) {
-        Err(m) if m.contains("is disabled") => Ok(()),
-        Err(m) => Err(m),
-        Ok(()) => Err(format!("{name:?} should be disabled")),
-    };
     match scenario {
         Scenario::PowerLevelsCreator => {
             need_text(tree, "Role of Bob")?;
@@ -9673,7 +9700,8 @@ fn check_power_levels(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(
             for f in fields {
                 assert_enabled(tree, "text_input", Some(f))?;
             }
-            assert_enabled(tree, "button", Some(p::SAVE))?;
+            // Nothing changed yet, so there is nothing to save.
+            need_disabled(tree, p::SAVE)?;
             if has_text(tree, p::READ_ONLY) {
                 return Err("an admin may edit".to_owned());
             }
@@ -9684,13 +9712,17 @@ fn check_power_levels(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(
             if find_by_role_name(tree, "radio", Some(p::ADMIN)).is_some() {
                 return Err("a peer's role shows as text, not as choices".to_owned());
             }
-            for f in [p::BAN, p::SETTINGS] {
-                disabled(f)?;
+            for f in locked {
+                if find_by_role_name(tree, "text_input", Some(f)).is_some() {
+                    return Err(format!("{f:?} is a field a moderator may not use"));
+                }
             }
+            // Why they are locked is said once, under the list.
+            need_text(tree, p::LOCKED_NOTE)?;
             for f in [p::MESSAGES, p::INVITE, p::KICK, p::REDACT, p::NOTIFY_ROOM] {
                 assert_enabled(tree, "text_input", Some(f))?;
             }
-            assert_enabled(tree, "button", Some(p::SAVE))
+            need_disabled(tree, p::SAVE)
         }
         Scenario::PowerLevelsReadOnly => {
             need_text(tree, p::READ_ONLY)?;

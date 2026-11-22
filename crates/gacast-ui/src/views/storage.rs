@@ -1,4 +1,4 @@
-//! The Storage card of the Security tab: the app-wide storage passphrase. It shows only when
+//! The Storage card of the App lock tab: the app-wide storage passphrase. It shows only when
 //! the app keeps account keys itself, which is when no secret store is in use.
 
 use schnellui::widgets::{Align, AnyView, Attribute, Form, PasswordInput, Row, Text, View as _};
@@ -162,6 +162,28 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &StorageKey) -> 
         ));
     }
     body = body.child(buttons);
+    // A greyed button alone does not say why it waits: the line under it names what is
+    // missing until every field has text. It goes under the buttons, so they do not move
+    // when it goes.
+    let missing = ui.t(if has {
+        "storage.missing_change"
+    } else {
+        "storage.missing_set"
+    });
+    body = body.child(super::create::collapsing(
+        crate::views::common::muted_dynamic_wrapped(
+            t,
+            schnellui::widgets::TextAlign::Start,
+            move || {
+                if ready.get() {
+                    String::new()
+                } else {
+                    missing.clone()
+                }
+            },
+        ),
+        move || ready.get(),
+    ));
     boxed(settings_card(
         t,
         ui.t("storage.card"),

@@ -149,11 +149,15 @@ pub(super) fn deactivate_dialog(ui: &Ui, t: &Theme, key: &DeactivateKey) -> AnyV
                         .height(size::field())
                         .on_input(move |v| input_ui.set_deactivate_password(v)),
                 ));
-            boxed(danger(
+            // The last step of something that cannot be undone is the filled red of every
+            // such step, and it waits for the password the server asks for.
+            ui.note_deactivate_filled();
+            let (pending, filled) = (key.pending, ui.inner.sig.deactivate_filled);
+            boxed(super::common::danger_confirm(
                 t,
                 button(ui.t("deactivate.confirm"))
-                    .disabled(key.pending)
-                    .on_click(move || submit_ui.submit_deactivate()),
+                    .on_click(move || submit_ui.submit_deactivate())
+                    .reactive_attr(Attribute::Disabled, move || pending || !filled.get()),
             ))
         }
     };

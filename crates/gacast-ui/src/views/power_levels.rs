@@ -3,6 +3,7 @@
 
 use gacast_core::{PowerDialogState, PowerField, PowerWarning, REQUIREMENTS, Role};
 use schnellui::widgets::{AnyView, Attribute, Column, Scroll, Theme, View as _};
+use schnellui_icons_md::{MdIcon, outlined};
 
 use super::common::{
     Choice, body_wrapped, boxed, button, cancel_button, captioned, dialog_footer, error_line,
@@ -36,6 +37,8 @@ pub mod names {
         "You don't have permission to change roles or permissions in this room.";
     pub const WARN_LOWER_SELF: &str = "You are lowering your own level.";
     pub const WARN_LAST_ADMIN: &str = "This leaves the room without an admin.";
+    /// The note under the list when some rows are above the user's own level.
+    pub const LOCKED_NOTE: &str = "Rows with a lock need a higher level than yours to change.";
 
     pub fn open_named(name: &str) -> String {
         format!("Change the role of {name}")
@@ -97,6 +100,66 @@ fn who(ui: &Ui, typed: &str) -> String {
     }
 }
 
+/// A requirement the user cannot change: its words, and its number as text where a field would
+/// be. `locked` marks a row the user's own level does not reach with a lock before the number.
+fn fixed_row(ui: &Ui, t: &Theme, field: PowerField, label: String, locked: bool) -> AnyView {
+    let value = ui.power_field(field);
+    let heard = ui.f(
+        "power.read_value",
+        &[("who", &who(ui, &value)), ("level", &value.trim())],
+    );
+    // The same words as an editable row, and a row as tall as one with its field, so
+    // both dialogs have one grid.
+    let words = Column::new()
+        .gap(space::none())
+        .align(schnellui::widgets::Align::Stretch)
+        .child(body_wrapped(label.clone()))
+        .child(super::common::muted(t, who(ui, &value)));
+    let row = schnellui::widgets::Row::new()
+        .gap(space::s())
+        .min_height(size::field())
+        .align(schnellui::widgets::Align::Center)
+        .child(
+            schnellui::widgets::Flex::new()
+                .grow(crate::theme::GROW)
+                .shrink(crate::theme::SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(words),
+        )
+        .child(
+            // Where a field's number starts, so the read-only and the editable dialog
+            // share one grid and the number stands near its label.
+            Column::new()
+                .width(crate::theme::level_field())
+                .min_width(crate::theme::level_field())
+                .align(schnellui::widgets::Align::Start)
+                .child(
+                    schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                        left: space::s(),
+                        ..schnellui::layout::EdgeInsets::default()
+                    })
+                    .child({
+                        let mut number = schnellui::widgets::Row::new()
+                            .gap(space::xs())
+                            .align(schnellui::widgets::Align::Center);
+                        if locked {
+                            number = number.child(
+                                MdIcon::outlined("lock", outlined::ICON_LOCK)
+                                    .size(size::glyph_small())
+                                    .color(t.text_muted),
+                            );
+                        }
+                        number.child(
+                            schnellui::widgets::Text::new(value.trim().to_owned())
+                                .size(crate::theme::text::body()),
+                        )
+                    }),
+                ),
+        );
+    boxed(with_label(row, heard))
+}
+
 /// A number field for `field`, disabled when the user may not change it. A requirement says
 /// beside its number who that lets in, so the numbers read as roles; a field the user's
 /// level does not reach says why it is off.
@@ -104,51 +167,11 @@ fn number(ui: &Ui, t: &Theme, field: PowerField, enabled: bool, why_off: bool) -
     let label = ui.t(field_id(field));
     // Someone who may change nothing here reads the same rows with the number as text
     // where the field would be: no fields that would never wake up, and one look for the
-    // dialog either way.
-    if read_only(ui) && field != PowerField::Member {
-        let value = ui.power_field(field);
-        let heard = ui.f(
-            "power.read_value",
-            &[("who", &who(ui, &value)), ("level", &value.trim())],
-        );
-        // The same words as an editable row, and a row as tall as one with its field, so
-        // both dialogs have one grid.
-        let words = Column::new()
-            .gap(space::none())
-            .align(schnellui::widgets::Align::Stretch)
-            .child(body_wrapped(label.clone()))
-            .child(super::common::muted(t, who(ui, &value)));
-        let row = schnellui::widgets::Row::new()
-            .gap(space::s())
-            .min_height(size::field())
-            .align(schnellui::widgets::Align::Center)
-            .child(
-                schnellui::widgets::Flex::new()
-                    .grow(crate::theme::GROW)
-                    .shrink(crate::theme::SHRINK)
-                    .basis(space::none())
-                    .min_width(space::none())
-                    .child(words),
-            )
-            .child(
-                // Where a field's number starts, so the read-only and the editable dialog
-                // share one grid and the number stands near its label.
-                Column::new()
-                    .width(crate::theme::level_field())
-                    .min_width(crate::theme::level_field())
-                    .align(schnellui::widgets::Align::Start)
-                    .child(
-                        schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
-                            left: space::s(),
-                            ..schnellui::layout::EdgeInsets::default()
-                        })
-                        .child(
-                            schnellui::widgets::Text::new(value.trim().to_owned())
-                                .size(crate::theme::text::body()),
-                        ),
-                    ),
-            );
-        return boxed(with_label(row, heard));
+    // dialog either way. A requirement above the user's own level is such a row too, with
+    // a lock: a greyed field said the same less plainly, and one note under the list says
+    // why instead of a line under each locked row.
+    if (read_only(ui) || why_off) && field != PowerField::Member {
+        return fixed_row(ui, t, field, label, why_off);
     }
     let input_ui = ui.clone();
     let width = if field == PowerField::Member {
@@ -186,16 +209,7 @@ fn number(ui: &Ui, t: &Theme, field: PowerField, enabled: bool, why_off: bool) -
                 .child(words),
         )
         .child(input);
-    if !why_off {
-        return boxed(row);
-    }
-    boxed(
-        Column::new()
-            .gap(space::xs())
-            .align(schnellui::widgets::Align::Stretch)
-            .child(row)
-            .child(muted_wrapped(t, ui.t("power.above_own_field"))),
-    )
+    boxed(row)
 }
 
 fn form(ui: &Ui, t: &Theme, key: &PowerKey) -> Column {
@@ -284,15 +298,40 @@ fn form(ui: &Ui, t: &Theme, key: &PowerKey) -> Column {
     let mut rows = Column::new()
         .gap(space::s())
         .align(schnellui::widgets::Align::Stretch);
+    let mut any_locked = false;
     for field in REQUIREMENTS {
-        // Off only because the user's level does not reach it: it says so.
+        // Off only because the user's level does not reach it: it wears a lock.
         let why_off = enabled && !may_set(field);
+        any_locked |= why_off;
         rows = rows.child(number(ui, t, field, may_set(field), why_off));
         if let Some(line) = problem(ui, t, key, field) {
             rows = rows.child(line);
         }
     }
-    form.child(rows)
+    let form = form.child(rows);
+    // Why the locked rows are locked, once, under the list they are in.
+    if any_locked {
+        form.child(
+            schnellui::widgets::Row::new()
+                .gap(space::s())
+                .align(schnellui::widgets::Align::Start)
+                .child(
+                    MdIcon::outlined("lock", outlined::ICON_LOCK)
+                        .size(size::glyph_small())
+                        .color(t.text_muted),
+                )
+                .child(
+                    schnellui::widgets::Flex::new()
+                        .grow(crate::theme::GROW)
+                        .shrink(crate::theme::SHRINK)
+                        .basis(space::none())
+                        .min_width(space::none())
+                        .child(muted_wrapped(t, ui.t("power.above_own_field"))),
+                ),
+        )
+    } else {
+        form
+    }
 }
 
 /// The power levels editor of a room.
@@ -412,8 +451,8 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PowerKey) -> AnyView {
             button(ui.t("dialog.close")).on_click(move || close_ui.close_power_levels()),
         )]
     } else {
-        let save_ui = ui.clone();
-        let enabled = d.editable();
+        let (save_ui, changed_ui) = (ui.clone(), ui.clone());
+        let (enabled, typed) = (d.editable(), ui.inner.sig.power_typed);
         vec![
             boxed(
                 cancel_button(ui.t("dialog.cancel"))
@@ -422,7 +461,11 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PowerKey) -> AnyView {
             boxed(
                 button(ui.t("power.save"))
                     .on_click(move || save_ui.save_power_levels(false))
-                    .reactive_attr(Attribute::Disabled, move || !enabled),
+                    // Nothing to send until a level differs from the room's.
+                    .reactive_attr(Attribute::Disabled, move || {
+                        typed.get();
+                        !enabled || !changed_ui.power_changed()
+                    }),
             ),
         ]
     };

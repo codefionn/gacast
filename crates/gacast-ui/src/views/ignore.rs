@@ -16,6 +16,8 @@ pub mod names {
     /// The card of the Account tab.
     pub const IGNORED_LIST: &str = "Ignored users";
     pub const NO_IGNORED: &str = "You are not ignoring anyone.";
+    /// Under it, where ignoring someone starts.
+    pub const HOW_TO_IGNORE: &str = "To ignore someone, open their profile and choose Ignore.";
     /// The note in the person panel of an ignored person.
     pub const IGNORED_NOTE: &str =
         "You are ignoring this person. Their messages and invites are hidden.";
@@ -139,10 +141,18 @@ pub(crate) fn ignored_region(ui: &Ui, list: &[UserId]) -> AnyView {
 
 /// Everyone the account ignores, each with Unignore, which asks first.
 fn ignored_card(ui: &Ui, t: &Theme, list: &[UserId]) -> AnyView {
-    let mut body = Column::new().gap(space::s()).align(Align::Stretch);
+    // With nobody ignored, the line under the title says so and the body says where
+    // ignoring starts: "You see no messages from these people" over an empty list told the
+    // same nothing twice.
     if list.is_empty() {
-        body = body.child(muted_wrapped(t, ui.t("ignore.none")));
+        return settings_card(
+            t,
+            ui.t("ignore.list"),
+            ui.t("ignore.none"),
+            muted_wrapped(t, ui.t("ignore.none_how")),
+        );
     }
+    let mut body = Column::new().gap(space::s()).align(Align::Stretch);
     for user in list {
         let (open_ui, open_user) = (ui.clone(), user.clone());
         body = body.child(

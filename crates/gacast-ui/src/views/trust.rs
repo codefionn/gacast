@@ -281,14 +281,16 @@ fn session_row(ui: &Ui, t: &Theme, session: &Session, verify: &VerifyStatus) -> 
     }
     if !session.this_session {
         let (ui, device) = (ui.clone(), session.device_id.clone());
-        actions = actions.child(crate::views::common::danger(
-            t,
+        // Neutral, as Verify's neighbour: a red button on every row drowned the one alarm of
+        // the page, the banner of an unverified session. The dialog it opens asks in red.
+        actions = actions.child(
             crate::views::common::button(
                 ui.f("trust.sign_out_device", &[("device", &session.device_id)]),
             )
             .display(ui.t("home.sign_out"))
+            .appearance(ButtonAppearance::Outline)
             .on_click(move || ui.open_sign_out(&device)),
-        ));
+        );
     }
     let own = verify.of(&verify_target_device(&session.device_id));
     let mut details = Column::new()
@@ -1148,11 +1150,14 @@ pub(super) fn verification_panel(
             ));
         }
         VerificationPhase::Requested => {
-            body = body.child(waiting(
-                ui,
-                t,
-                ui.f("trust.waiting_accept", &[("who", &who.plain)]),
-            ));
+            body = body
+                .child(waiting(
+                    ui,
+                    t,
+                    ui.f("trust.waiting_accept", &[("who", &who.plain)]),
+                ))
+                // Where to accept it, as while the request was on its way.
+                .child(muted_wrapped(t, ui.t("trust.sending_next")));
         }
         VerificationPhase::Ready | VerificationPhase::QrShown { .. } => {
             let payload = match &v.phase {

@@ -1,5 +1,5 @@
 //! The app lock: the lock screen that replaces the window while the app is locked, and the
-//! Lock card of the Security tab.
+//! Lock card of the App lock tab.
 
 use gacast_core::{Command, IDLE_CHOICES, Message};
 use schnellui::widgets::{
@@ -30,7 +30,7 @@ pub mod names {
     pub const UNMUTE: &str = super::calls::names::UNMUTE;
     pub const HANG_UP: &str = "Hang up";
 
-    /// The title of the card in Security.
+    /// The title of the card in App lock.
     pub const CARD: &str = "Lock";
     pub const SWITCH: &str = "Lock gacast";
     pub const IDLE: &str = "Lock after idle time";
@@ -356,7 +356,7 @@ fn mark_lock_ready(ui: &Ui) {
     }
 }
 
-/// The Lock card of Security.
+/// The Lock card of App lock.
 pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &LockKey) -> AnyView {
     // The fields below start empty, so the stored text must too: a rebuild
     // (idle pick, switch, refused switch) must not leave hidden text behind.

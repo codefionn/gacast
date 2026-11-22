@@ -111,7 +111,21 @@ impl Ui {
         field.zeroize();
         field.push_str(typed);
         drop(field);
-        self.note_email_filled();
+        self.note_deactivate_filled();
+    }
+
+    /// Tells Deactivate whether the password field has text.
+    pub(crate) fn note_deactivate_filled(&self) {
+        let now = !self
+            .inner
+            .account_forms
+            .deactivate_password
+            .borrow()
+            .is_empty();
+        let filled = self.inner.sig.deactivate_filled;
+        if filled.peek(|was| *was != now) {
+            filled.set(now);
+        }
     }
 
     pub(crate) fn deactivate_password(&self) -> String {

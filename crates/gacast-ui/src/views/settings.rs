@@ -64,6 +64,7 @@ impl SettingsTab {
             SettingsTab::General => "General",
             SettingsTab::Account => profile::names::TITLE,
             SettingsTab::Security => "Security",
+            SettingsTab::Lock => "App lock",
             SettingsTab::Notifications => super::notifications::names::PAGE,
             SettingsTab::Audio => calls::names::PAGE,
             SettingsTab::Extensions => extensions::names::TITLE,
@@ -77,6 +78,7 @@ impl SettingsTab {
             SettingsTab::General => MdIcon::outlined("tune", outlined::ICON_TUNE),
             SettingsTab::Account => MdIcon::outlined("person", outlined::ICON_PERSON),
             SettingsTab::Security => MdIcon::outlined("shield", outlined::ICON_SHIELD),
+            SettingsTab::Lock => MdIcon::outlined("lock", outlined::ICON_LOCK),
             SettingsTab::Notifications => {
                 MdIcon::outlined("notifications", outlined::ICON_NOTIFICATIONS)
             }
@@ -1075,10 +1077,6 @@ pub(crate) fn page(ui: &Ui, tab: SettingsTab) -> AnyView {
             SettingsTab::Security => {
                 let card_key = ui.card_key();
                 let card_ref = regions.profile_card.begin(card_key.clone());
-                let lock_key = ui.lock_key();
-                let lock_ref = regions.profile_lock.begin(lock_key.clone());
-                let storage_key = ui.storage_key();
-                let storage_ref = regions.profile_storage.begin(storage_key.clone());
                 let sessions_key = ui.sessions_key();
                 let sessions_ref = regions.profile_sessions.begin(sessions_key.clone());
                 let link_key = ui.link_key();
@@ -1102,7 +1100,13 @@ pub(crate) fn page(ui: &Ui, tab: SettingsTab) -> AnyView {
                     super::profile_recovery(&ui, &recovery_key),
                 ))
                 .child(super::key_export::card(&ui, t))
-                .child(AnyViewRef::new(
+            }
+            SettingsTab::Lock => {
+                let lock_key = ui.lock_key();
+                let lock_ref = regions.profile_lock.begin(lock_key.clone());
+                let storage_key = ui.storage_key();
+                let storage_ref = regions.profile_storage.begin(storage_key.clone());
+                body.child(AnyViewRef::new(
                     lock_ref,
                     super::profile_lock(&ui, &lock_key),
                 ))

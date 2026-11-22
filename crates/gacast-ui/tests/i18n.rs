@@ -354,6 +354,7 @@ fn switching_the_language_rebuilds_the_window_and_keeps_the_keyboard() {
             "Allgemein",
             "Konto",
             "Sicherheit",
+            "App-Sperre",
             "Benachrichtigungen",
             "Audio und Anrufe",
             "Erweiterungen",

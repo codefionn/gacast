@@ -126,7 +126,7 @@ fn up_down_home_end_move_between_tabs_and_enter_or_space_activates() {
     assert_eq!(focused_name(&sim).as_deref(), Some("Security"));
     assert_eq!(selected(&sim), "Account");
     press(&ui, &mut sim, down());
-    assert_eq!(focused_name(&sim).as_deref(), Some("Notifications"));
+    assert_eq!(focused_name(&sim).as_deref(), Some("App lock"));
     press(&ui, &mut sim, up());
     assert_eq!(focused_name(&sim).as_deref(), Some("Security"));
     press(&ui, &mut sim, end());
@@ -143,11 +143,9 @@ fn up_down_home_end_move_between_tabs_and_enter_or_space_activates() {
     // The list kept the keyboard, so the walk goes on from the tab that was chosen.
     assert_eq!(focused_name(&sim).as_deref(), Some("Licenses"));
 
-    press(&ui, &mut sim, up());
-    press(&ui, &mut sim, up());
-    press(&ui, &mut sim, up());
-    press(&ui, &mut sim, up());
-    press(&ui, &mut sim, up());
+    for _ in 0..6 {
+        press(&ui, &mut sim, up());
+    }
     assert_eq!(focused_name(&sim).as_deref(), Some("Security"));
     press(&ui, &mut sim, space());
     assert_eq!(selected(&sim), "Security");
@@ -339,7 +337,7 @@ fn the_narrow_list_has_the_same_keyboard() {
     assert_eq!(focused_name(&sim).as_deref(), Some("Security"));
     assert_eq!(selected(&sim), "Account");
     press(&ui, &mut sim, down());
-    assert_eq!(focused_name(&sim).as_deref(), Some("Notifications"));
+    assert_eq!(focused_name(&sim).as_deref(), Some("App lock"));
     press(&ui, &mut sim, up());
     assert_eq!(focused_name(&sim).as_deref(), Some("Security"));
     press(&ui, &mut sim, end());
@@ -380,7 +378,7 @@ fn shows(sim: &Simulator, what: &str) -> bool {
 
 /// What the old Profile page showed, and the tab each part belongs to.
 fn homes() -> Vec<(&'static str, SettingsTab)> {
-    use SettingsTab::{Account, Audio, Changelog, Extensions, Licenses, Security};
+    use SettingsTab::{Account, Audio, Changelog, Extensions, Licenses, Lock, Security};
     vec![
         (names::profile::NAME_FIELD, Account),
         ("User ID", Account),
@@ -391,8 +389,8 @@ fn homes() -> Vec<(&'static str, SettingsTab)> {
         (names::trust::SESSIONS, Security),
         (names::trust::RECOVERY, Security),
         (names::link::TITLE, Security),
-        (names::lock::SWITCH, Security),
-        (names::lock::LOCK_NOW, Security),
+        (names::lock::SWITCH, Lock),
+        (names::lock::LOCK_NOW, Lock),
         (names::calls::MICROPHONE, Audio),
         (names::calls::SPEAKERS, Audio),
         (names::calls::NOISE_SUPPRESSION, Audio),

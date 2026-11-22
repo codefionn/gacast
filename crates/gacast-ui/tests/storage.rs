@@ -1,4 +1,4 @@
-//! The Storage card of Security: the app-wide storage passphrase, shown only when no secret
+//! The Storage card of App lock: the app-wide storage passphrase, shown only when no secret
 //! store is in use.
 
 mod common;
@@ -30,7 +30,7 @@ fn pass(s: &str) -> Zeroizing<String> {
 
 fn open_card(core: Core) -> (Ui, Simulator, RecordingSink) {
     let (ui, mut sim, sink) = start(core);
-    open_tab(&ui, &mut sim, SettingsTab::Security);
+    open_tab(&ui, &mut sim, SettingsTab::Lock);
     (ui, sim, sink)
 }
 

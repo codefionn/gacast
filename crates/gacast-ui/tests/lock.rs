@@ -1,4 +1,4 @@
-//! The app lock: the lock screen replaces the window, and the Lock card of Security.
+//! The app lock: the lock screen replaces the window, and the Lock card of App lock.
 
 mod common;
 
@@ -384,7 +384,7 @@ fn ctrl_l_does_nothing_while_the_lock_is_off() {
 
 fn open_card(core: Core) -> (Ui, Simulator, RecordingSink) {
     let (ui, mut sim, sink) = start(core);
-    open_tab(&ui, &mut sim, SettingsTab::Security);
+    open_tab(&ui, &mut sim, SettingsTab::Lock);
     (ui, sim, sink)
 }
 

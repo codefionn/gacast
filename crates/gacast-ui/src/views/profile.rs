@@ -156,6 +156,9 @@ pub(super) fn who_card(
             boxed(
                 Row::new()
                     .gap(space::m())
+                    // The spinner is taller than the words: centred, the name and "Checking"
+                    // keep one line.
+                    .align(Align::Center)
                     .child(
                         Column::new().width(size::FACT_NAME).child(
                             Text::new(ui.t("account.sync"))
@@ -728,24 +731,34 @@ pub(super) fn identity_card(ui: &Ui, t: &Theme, key: &IdentityKey) -> AnyView {
         // The refusal stands under the field it is about, as the picture's under its buttons.
         .child(super::create::collapsing(name_errors, move || {
             local.get().is_none() && !remote_shown
-        }))
-        .child(
-            Row::new()
-                .gap(space::m())
-                .align(Align::Center)
-                .child(
-                    crate::views::common::button(ui.t("identity.save"))
-                        .submit()
-                        .reactive_attr(Attribute::Disabled, move || {
-                            name_busy || refused || !changed.get()
-                        }),
-                )
-                .child(if name_busy {
-                    super::common::loading_line(t, saving)
-                } else {
-                    boxed(Column::new())
-                }),
-        );
+        }));
+    // Save name is off after such a refusal, so the card says why and who can change it: a
+    // greyed button under a red line left the user with nothing to do.
+    let form = if refused {
+        form.child(super::common::muted_wrapped(
+            t,
+            ui.t("identity.refused_next"),
+        ))
+    } else {
+        form
+    };
+    let form = form.child(
+        Row::new()
+            .gap(space::m())
+            .align(Align::Center)
+            .child(
+                crate::views::common::button(ui.t("identity.save"))
+                    .submit()
+                    .reactive_attr(Attribute::Disabled, move || {
+                        name_busy || refused || !changed.get()
+                    }),
+            )
+            .child(if name_busy {
+                super::common::loading_line(t, saving)
+            } else {
+                boxed(Column::new())
+            }),
+    );
     let body = Column::new()
         .gap(space::m())
         .align(Align::Stretch)
