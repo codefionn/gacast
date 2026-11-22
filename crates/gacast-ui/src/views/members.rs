@@ -106,8 +106,14 @@ pub(super) fn room_menu_button(
             .item(
                 ContextMenuItem::new(ui.t("thread.button"))
                     .on_select(move || threads_ui.toggle_threads()),
-            )
-            .item(ContextMenuItem::separator());
+            );
+    }
+    // A narrower one has no room for the person, Members and Invite either.
+    if key.crowded {
+        menu = crowded_items(ui, key, menu);
+    }
+    if key.folded || key.crowded {
+        menu = menu.item(ContextMenuItem::separator());
     }
     if settings {
         let settings_ui = ui.clone();
@@ -143,6 +149,34 @@ pub(super) fn room_menu_button(
                 .on_select(move || leave_ui.ask_leave_open_room()),
         );
     menu_button(t, ui.t("report.room_menu"), menu)
+}
+
+/// The header buttons a crowded header folds into its menu: a direct message's person, then
+/// Members and Invite.
+fn crowded_items(ui: &Ui, key: &crate::ui::HeaderKey, mut menu: ContextMenu) -> ContextMenu {
+    if let Some((user, name)) = &key.peer {
+        let (person_ui, user) = (ui.clone(), user.clone());
+        menu = menu.item(
+            ContextMenuItem::new(ui.f("people.show", &[("name", name)])).on_select(move || {
+                person_ui.dispatch(gacast_core::Command::OpenUserPanel(user.clone()));
+            }),
+        );
+    }
+    if key.members.is_some() {
+        let members_ui = ui.clone();
+        menu = menu.item(
+            ContextMenuItem::new(ui.t("people.members"))
+                .on_select(move || members_ui.dispatch(gacast_core::Command::OpenMembers)),
+        );
+        if key.can_invite {
+            let invite_ui = ui.clone();
+            menu = menu.item(
+                ContextMenuItem::new(ui.t("invite.button"))
+                    .on_select(move || invite_ui.open_invite()),
+            );
+        }
+    }
+    menu
 }
 
 /// The button beside a member that opens the menu of what the user may do to them, or

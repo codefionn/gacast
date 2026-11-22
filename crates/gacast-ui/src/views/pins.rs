@@ -55,7 +55,6 @@ pub(super) fn bar(ui: &Ui, t: &Theme, key: &PinsKey) -> AnyView {
     let inner = crate::theme::card_inner(key.width as f32, space::xs());
     let mut column = Column::new().align(Align::Stretch);
     if let Some(newest) = key.pins.first() {
-        let many = key.pins.len() > 1;
         let count = Text::new(ui.n("pins.count", key.pins.len() as u64, &[]))
             .size(text::caption())
             .bold()
@@ -70,7 +69,7 @@ pub(super) fn bar(ui: &Ui, t: &Theme, key: &PinsKey) -> AnyView {
                     .size(size::glyph_small())
                     .color(t.accent),
             );
-        if many && key.expanded {
+        if key.expanded {
             // Opened: the count heads the list, and every pin has a row of its own with its
             // Unpin at the end.
             column = column.child(
@@ -93,32 +92,31 @@ pub(super) fn bar(ui: &Ui, t: &Theme, key: &PinsKey) -> AnyView {
             }
         } else {
             // Shut: one line. The newest pin takes the width, the count and the toggle stand
-            // at its end. A single pin has no toggle, so its Unpin stands there.
+            // at its end, for one pin as for many, so the bar looks the same either way and
+            // Unpin waits in the opened list.
             // The count lies in the pin's row, so the row's hover and focus span the bar up
             // to the toggle.
-            let (room, count) = if many {
-                (inner - size::ACTION - size::ACTION, Some(boxed(count)))
-            } else {
-                (inner - size::ACTION, None)
-            };
-            let mut line = Row::new().align(Align::Center).child(mark).child(pin_row(
-                ui,
-                t,
-                newest,
-                room,
-                count,
-                key.can_pin && !many,
-                key.loading,
-            ));
-            if many {
-                line = line.child(toggle(ui, t, false));
-            }
-            column = column.child(line);
+            let room = inner - size::ACTION - size::ACTION;
+            column = column.child(
+                Row::new()
+                    .align(Align::Center)
+                    .child(mark)
+                    .child(pin_row(
+                        ui,
+                        t,
+                        newest,
+                        room,
+                        Some(boxed(count)),
+                        false,
+                        key.loading,
+                    ))
+                    .child(toggle(ui, t, false)),
+            );
         }
     }
     // The wait and the failure lines start where the pin's words do, past the pin, so they
     // read as the pin's and not as the strip's own state.
-    let inset = if key.pins.is_empty() || (key.expanded && key.pins.len() > 1) {
+    let inset = if key.pins.is_empty() || key.expanded {
         space::s()
     } else {
         size::ACTION + space::s()

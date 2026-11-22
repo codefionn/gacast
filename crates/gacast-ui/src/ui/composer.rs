@@ -764,12 +764,16 @@ impl Ui {
     }
 
     /// The rows of the mention list and the one the arrow keys are on, above whichever field
-    /// it belongs to; `None` while closed.
+    /// it belongs to; `None` while closed. While an @ or # word matches nobody the rows are
+    /// empty and the list says so: a list that stayed away read as broken. The keys pass
+    /// through to the field then.
     #[must_use]
     pub fn mention_key(&self) -> Option<(Vec<MentionSuggestion>, usize)> {
         let shown = self.mention_suggestions();
         if shown.is_empty() {
-            return None;
+            let typing = self.inner.mention_query.borrow().is_some()
+                && self.mention_room(self.inner.mention_field.get()).is_some();
+            return typing.then(|| (Vec::new(), 0));
         }
         let at = self.inner.mention_cursor.get().min(shown.len() - 1);
         Some((shown, at))
@@ -837,7 +841,7 @@ impl Ui {
     /// Moves over the mention list above `field`, or takes the row the keys are on. Returns
     /// false while no list shows there.
     fn mention_step(&self, field: MentionField, step: MentionStep) -> bool {
-        let Some((shown, at)) = self.mention_key_in(field) else {
+        let Some((shown, at)) = self.mention_key_in(field).filter(|(s, _)| !s.is_empty()) else {
             return false;
         };
         match step {
@@ -860,7 +864,10 @@ impl Ui {
         key: &schnellui::RawKeyEvent,
     ) -> bool {
         use schnellui::raw_keyboard::{Key, NamedKey};
-        if self.mention_key_in(field).is_none() {
+        if self
+            .mention_key_in(field)
+            .is_none_or(|(shown, _)| shown.is_empty())
+        {
             return false;
         }
         let m = &key.modifiers;

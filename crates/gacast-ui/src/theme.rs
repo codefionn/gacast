@@ -2775,6 +2775,109 @@ pub fn ext_panel_least() -> f32 {
 }
 
 // ---- end calls additions ----
+// ---- timeline additions ----
+
+/// Height of the Forward dialog's room list in a window `window_h` high: whole rows, up to
+/// about 320 pixels, so the list uses the room the window has under the dialog. The rest of
+/// the dialog (title, help, the message, the filter, a failure and the buttons) takes about
+/// ten rows; a short window or large text gives the list less, down to the usual list.
+#[must_use]
+pub fn forward_list(window_h: f32) -> f32 {
+    let row = size::field();
+    let room = window_h - 2.0 * dialog_top(window_h) - 10.0 * row;
+    let tall = room.clamp(size::dialog_list(), 320.0_f32.max(size::dialog_list()));
+    (tall / row).floor() * row
+}
+
+/// The air above and under the typing line, so its words stand clear of the last message and
+/// of the rule above the composer.
+#[must_use]
+pub fn typing_pad() -> f32 {
+    space::xs()
+}
+
+/// The "Not encrypted" pill of a room in the Forward dialog: the caution's amber on its own
+/// tint, as a warning, since the copy of a message goes there in the clear.
+#[must_use]
+pub fn clear_room_pill(t: &Theme) -> (Color, Color) {
+    let amber = caution(t);
+    (
+        laid_over(
+            Color::rgba(amber.r, amber.g, amber.b, MENTION_WASH),
+            t.surface,
+        ),
+        amber,
+    )
+}
+
+/// The tint behind words an edit added, in the edit history: the positive green laid thin over
+/// the dialog's surface, so the words keep the text ink's contrast.
+#[must_use]
+pub fn edit_added(t: &Theme) -> Color {
+    let green = t.positive;
+    laid_over(
+        Color::rgba(green.r, green.g, green.b, MENTION_WASH),
+        t.surface,
+    )
+}
+
+/// Width of the menu that More opens under a message's actions: room for "Copy text" and
+/// its German words beside the icon.
+#[must_use]
+pub fn message_menu() -> f32 {
+    200.0
+}
+
+/// A hidden spoiler: the page's color on the muted ink, a dark block in a light layout and a
+/// light one in a dark layout, so it reads as covered and not as selected text. 5:1 and more.
+#[must_use]
+pub fn spoiler_cover(t: &Theme) -> (Color, Color) {
+    (t.text_muted, t.page)
+}
+
+/// The faint tint a spoiler keeps once shown.
+#[must_use]
+pub fn spoiler_shown(t: &Theme) -> Color {
+    laid_over(Color::rgba(t.text.r, t.text.g, t.text.b, 0x10), t.page)
+}
+
+/// The chip behind inline code: a thin wash of the text ink over the page.
+#[must_use]
+pub fn code_chip(t: &Theme) -> Color {
+    laid_over(Color::rgba(t.text.r, t.text.g, t.text.b, 0x18), t.page)
+}
+
+/// How many rows at the timeline's end open a message's menu above its actions instead of
+/// under them: the menu under the last rows ran past the list's bottom edge.
+pub const MENU_UP_ROWS: usize = 4;
+
+/// How far above its row the layer of a menu that opens upward may reach: more than the
+/// tallest menu of a message.
+#[must_use]
+pub fn menu_up_reach() -> f32 {
+    400.0
+}
+
+/// The round Play button over a video: a near-black disc under a white glyph, in every
+/// layout, so it stands out on a light poster, a dark one and the empty place alike. A
+/// see-through one let the picture's placeholder mark show through it.
+#[must_use]
+pub fn video_play_disc() -> (Color, Color) {
+    (Color::rgb(0x22, 0x24, 0x2C), Color::rgb(0xFF, 0xFF, 0xFF))
+}
+
+/// How tall the layer of a menu that opens upward is when its bar starts `bar_up` above the
+/// row: from [`menu_up_reach`] above the row down to the foot of the bar and its outline.
+#[must_use]
+pub fn menu_up_layer(bar_up: f32) -> f32 {
+    menu_up_reach() - bar_up + message_action() + 2.0 * size::HAIRLINE
+}
+
+/// The most words of a version the edit history compares. Past it the whole text counts as
+/// changed, so a long message cannot make the dialog slow.
+pub const EDIT_DIFF_MOST: usize = 400;
+
+// ---- end timeline additions ----
 
 #[cfg(test)]
 mod level_tests {

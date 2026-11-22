@@ -55,6 +55,18 @@ impl Ui {
         }
     }
 
+    /// Covers the spoiler `index` of the message `id` again.
+    pub fn hide_spoiler(&self, id: &TimelineId, index: u16) {
+        let gone = self
+            .inner
+            .spoilers_shown
+            .borrow_mut()
+            .remove(&(id.clone(), index));
+        if gone {
+            self.refresh_message(id);
+        }
+    }
+
     /// Rebuilds every row that shows the picture `media`, in the room and in the open thread.
     pub(crate) fn refresh_media_rows(&self, media: &MediaId) {
         let shows = |i: &TimelineItem| match &i.body {

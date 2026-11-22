@@ -65,9 +65,15 @@ impl Ui {
     }
 
     /// Narrows the rooms of the Forward dialog to those whose name contains `text`, whatever
-    /// the case.
+    /// the case. A filter that leaves one room picks it, so Enter forwards there.
     pub fn set_forward_filter(&self, text: &str) {
         text.clone_into(&mut self.inner.forward_filter.borrow_mut());
+        if let [(only, ..)] = self.forward_rows_key().rooms.as_slice() {
+            let pick = self.inner.sig.forward_pick;
+            if pick.peek(|p| p.as_ref() != Some(only)) {
+                pick.set(Some(only.clone()));
+            }
+        }
     }
 
     /// The Forward dialog that shows.

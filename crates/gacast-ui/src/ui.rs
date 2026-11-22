@@ -1145,26 +1145,23 @@ impl EchoKey {
     }
 }
 
-/// How wide the buttons of the room header are before Search and Threads fold into the
-/// room's menu: the person's button of a direct message, Search, Threads, Members with its
-/// count, Invite, the menu and the call's button, a small gap between each two. The call's
-/// button with people in the call has their count beside it, about two buttons wide.
+/// How wide the buttons of the room header are: the person's button of a direct message,
+/// Search, Threads, Members with its count, Invite, the menu and the call's button, a small
+/// gap between each two. Those folded into the room's menu (`folded`, `crowded`) count
+/// nothing. The call's button with people in the call has their count beside it, about two
+/// buttons wide.
 fn header_actions(key: &HeaderKey) -> f32 {
     use crate::theme::{size, space};
     let room = key.peer.is_some() || key.members.is_some();
     let mut widths = Vec::new();
-    if key.peer.is_some() {
+    if key.peer.is_some() && !key.crowded {
         widths.push(size::ACTION);
     }
-    if room {
+    if room && !key.folded {
         widths.extend([size::ACTION, size::ACTION]);
     }
-    if let Some(count) = key.members {
-        let digits = if count == 0 {
-            0
-        } else {
-            count.to_string().len()
-        };
+    if let Some(count) = key.members.filter(|_| !key.crowded) {
+        let digits = if count == 0 { 0 } else { count.to_string().len() };
         widths.push(crate::theme::counted_action(digits));
         if key.can_invite {
             widths.push(size::ACTION);
@@ -1204,6 +1201,12 @@ pub(crate) struct HeaderKey {
     pub can_invite: bool,
     /// The pane is narrow: Search and Threads are entries of the room's menu.
     pub folded: bool,
+    /// The pane is narrower still: Members, Invite and a direct message's person button are
+    /// entries of the room's menu too.
+    pub crowded: bool,
+    /// Even then the name would not keep its least width: Back and Forward give way too.
+    /// The mouse's back and forward buttons still go through the history.
+    pub no_nav: bool,
     /// The open room, its tag and its notification mode: the entries of the room's menu.
     pub room: Option<gacast_core::RoomId>,
     pub tag: Option<gacast_core::RoomTag>,
@@ -5582,6 +5585,8 @@ impl Ui {
                     join: None,
                     can_invite: false,
                     folded: false,
+                    crowded: false,
+                    no_nav: false,
                     room: None,
                     tag: None,
                     mode: None,
@@ -5608,6 +5613,8 @@ impl Ui {
                     .as_ref()
                     .is_some_and(|(r, rights)| r == id && rights.can_invite),
                 folded,
+                crowded: false,
+                no_nav: false,
                 room: Some(id.clone()),
                 tag: gacast_core::tag_of(s, id),
                 mode: gacast_core::room_mode(s, id),
@@ -5617,8 +5624,16 @@ impl Ui {
             // Search and Threads fold into the room's menu too where the buttons would leave
             // the name less than its least width: in a narrow pane a direct message with a
             // call and its person's button showed its name as "...".
-            key.folded |=
-                bare.is_some_and(|pane| pane < crate::theme::header_keeps(header_actions(&key)));
+            key.folded |= bare.is_some_and(|pane| {
+                pane < crate::theme::header_keeps(header_actions(&key))
+            });
+            // Where that is not enough, Members and Invite fold next. Last, Back and Forward
+            // give way, so the name never shrinks to "...". Both on the bare pane as well: a
+            // panel that opens must not take away the button that opened it.
+            if let Some(bare) = bare {
+                key.crowded = bare < crate::theme::header_keeps(header_actions(&key));
+                key.no_nav = bare < crate::theme::header_keeps(header_actions(&key));
+            }
             key
         })
     }

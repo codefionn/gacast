@@ -482,16 +482,18 @@ fn the_header_actions_wrap_inside_a_small_pane() {
         .expect("timeline");
     let pane = sim.app().scene().layout(list).expect("layout").rect;
     let edge = pane.x + pane.width;
-    // So narrow a pane folds Search and Threads into the room's menu.
+    // So narrow a pane folds Search, Threads and Members into the room's menu.
     assert!(sim.find(Role::Button, Some(names::search::BUTTON)).is_err());
-    for name in [names::people::members(5), "Room options".to_owned()] {
-        let button = rect(&name);
-        assert!(
-            button.x + button.width <= edge + 0.5,
-            "{name} ends at {}, the pane at {edge}",
-            button.x + button.width,
-        );
-    }
+    assert!(
+        sim.find(Role::Button, Some(&names::people::members(5)))
+            .is_err()
+    );
+    let button = rect("Room options");
+    assert!(
+        button.x + button.width <= edge + 0.5,
+        "Room options ends at {}, the pane at {edge}",
+        button.x + button.width,
+    );
 }
 
 #[test]

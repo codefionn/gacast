@@ -230,7 +230,20 @@ pub(super) fn body_words(ui: &Ui, body: &TimelineBody) -> String {
         TimelineBody::Encrypted => ui.t("timeline.undecryptable"),
         TimelineBody::Notice(words) => ui.m(words),
         TimelineBody::Poll(poll) => ui.f("poll.line", &[("question", &poll.question)]),
-        TimelineBody::Other(kind) => ui.f("timeline.unknown_kind", &[("kind", &ui.m(kind))]),
+        TimelineBody::Other(kind) => other_words(ui, kind),
+    }
+}
+
+/// The line of a message gacast cannot show. An event or message type gacast does not know
+/// says so in one sentence: "Unsupported message type: unsupported event" said it twice.
+pub(super) fn other_words(ui: &Ui, kind: &gacast_core::Message) -> String {
+    if matches!(
+        kind.id(),
+        "timeline.kind.unsupported_event" | "timeline.kind.unsupported_message"
+    ) {
+        ui.t("timeline.unsupported")
+    } else {
+        ui.f("timeline.unknown_kind", &[("kind", &ui.m(kind))])
     }
 }
 
@@ -242,13 +255,9 @@ fn more_button(ui: &Ui, t: &Theme, item: &TimelineItem, shown: bool) -> AnyView 
     // The text color of every icon button of the bar. Alone and unseen, it waits for the
     // keyboard.
     let ink = if shown { t.text } else { crate::theme::CLEAR };
-    // Once the bar is held open, the button says what it does next: it closes the bar. Under
-    // the pointer alone it is the dots, and a click holds the bar open.
-    let glyph = if ui.message_actions_open(&item.id) {
-        MdIcon::outlined("close", outlined::ICON_CLOSE)
-    } else {
-        MdIcon::outlined("more_horiz", outlined::ICON_MORE_HORIZ)
-    };
+    // The dots, opened or not: the menu under the bar shows that it is open, and a close
+    // mark in a bar of actions read as one more action.
+    let glyph = MdIcon::outlined("more_horiz", outlined::ICON_MORE_HORIZ);
     if shown {
         return small_icon_button(ui.t("message.actions"), glyph, ink, move || {
             toggle_ui.toggle_message_actions(&toggle_id);
@@ -352,7 +361,19 @@ impl View for Layer {
 /// only a message the server has takes a reaction or an answer, and only an own one can be
 /// changed or deleted. React swaps the actions for the quick reactions, in the same place.
 /// One message has them at a time.
-pub(super) fn toolbar(ui: &Ui, t: &Theme, item: &TimelineItem, hovered: bool) -> AnyView {
+///
+/// The bar holds the everyday actions as icons: React, Reply, Reply in thread and Edit. More
+/// opens a menu under it whose entries say what they do in words: Copy, Forward, Pin, Report
+/// and Delete. A strip of nine bare icons made the rarer ones a guess.
+/// With `menu_up` the menu opens above the bar instead, for a row near the timeline's end,
+/// where a menu under it would run past the list's bottom edge.
+pub(super) fn toolbar(
+    ui: &Ui,
+    t: &Theme,
+    item: &TimelineItem,
+    hovered: bool,
+    menu_up: bool,
+) -> AnyView {
     let remote = item.is_remote();
     // Copy takes the words of a location too. Forward does not: core forwards only
     // texts, files and pictures.
@@ -367,7 +388,6 @@ pub(super) fn toolbar(ui: &Ui, t: &Theme, item: &TimelineItem, hovered: bool) ->
             | TimelineBody::Video(_)
     );
     let can_forward = has_words && !matches!(item.body, TimelineBody::Location(_));
-    let can_delete = item.own && remote && ui.message_actions_open(&item.id);
     // A change to the room takes no reaction and no answer.
     if matches!(item.body, TimelineBody::Notice(_)) || (!remote && !has_words) {
         // Nothing to do with it yet.
@@ -384,11 +404,6 @@ pub(super) fn toolbar(ui: &Ui, t: &Theme, item: &TimelineItem, hovered: bool) ->
     if !open && !hovered {
         return more_button(ui, t, item, false);
     }
-    // Under the pointer the bar holds the everyday actions only. More holds it open with all
-    // of them: Forward, Pin, Report and Delete wait there, so a bar of ten icons does not lie
-    // over the row's name and time in a narrow pane, and a reach for Copy does not land on
-    // Report. The keyboard opens the whole bar at once.
-    let full = open;
     let mut row = Row::new().align(Align::Center);
     if remote {
         let (react_ui, react_id) = (ui.clone(), item.id.clone());
@@ -413,32 +428,6 @@ pub(super) fn toolbar(ui: &Ui, t: &Theme, item: &TimelineItem, hovered: bool) ->
                 t.text,
                 move || thread_ui.reply_in_thread(&thread_id),
             ));
-        if can_forward && full {
-            let (forward_ui, forward_id) = (ui.clone(), item.id.clone());
-            row = row.child(small_icon_button(
-                ui.t("message.forward"),
-                MdIcon::outlined("forward", outlined::ICON_FORWARD),
-                t.text,
-                move || forward_ui.open_forward(&forward_id),
-            ));
-        }
-        if let Some(event) = item.event_id.as_ref().filter(|_| full && ui.can_pin()) {
-            let (pin_ui, pin_id) = (ui.clone(), item.id.clone());
-            let (name, glyph) = if ui.is_pinned(event) {
-                (
-                    ui.t("message.unpin"),
-                    MdIcon::outlined("keep_off", outlined::ICON_KEEP_OFF),
-                )
-            } else {
-                (
-                    ui.t("message.pin"),
-                    MdIcon::outlined("push_pin", outlined::ICON_PUSH_PIN),
-                )
-            };
-            row = row.child(small_icon_button(name, glyph, t.text, move || {
-                pin_ui.toggle_pin(&pin_id);
-            }));
-        }
     }
     if item.can_edit {
         let (edit_ui, edit_id) = (ui.clone(), item.id.clone());
@@ -449,51 +438,145 @@ pub(super) fn toolbar(ui: &Ui, t: &Theme, item: &TimelineItem, hovered: bool) ->
             move || edit_ui.begin_edit(&edit_id),
         ));
     }
+    // More stays in its place at the end, opened or under the pointer, and keeps the
+    // keyboard: it closes the menu again, and so does Escape.
+    row = row.child(more_button(ui, t, item, true));
+    let bar = floating(t, row, ui.t("message.actions"));
+    if !open {
+        return bar;
+    }
+    // The menu under the bar, its right edge on the bar's.
+    let mut entries: Vec<AnyView> = Vec::new();
     if has_words {
         let (copy_ui, copy_id) = (ui.clone(), item.id.clone());
-        row = row.child(small_icon_button(
+        entries.push(menu_entry(
             ui.t("message.copy"),
             MdIcon::outlined("content_copy", outlined::ICON_CONTENT_COPY),
             t.text,
             move || copy_ui.copy_message(&copy_id),
         ));
     }
-    // Report is not an everyday action: it stands behind the rule, where Delete does on an
-    // own message, so a reach for Copy does not land on it.
-    let can_report = full && remote && !item.own && item.event_id.is_some();
-    if can_report {
+    if remote && can_forward {
+        let (forward_ui, forward_id) = (ui.clone(), item.id.clone());
+        entries.push(menu_entry(
+            ui.t("message.forward"),
+            MdIcon::outlined("forward", outlined::ICON_FORWARD),
+            t.text,
+            move || forward_ui.open_forward(&forward_id),
+        ));
+    }
+    if let Some(event) = item.event_id.as_ref().filter(|_| remote && ui.can_pin()) {
+        let (pin_ui, pin_id) = (ui.clone(), item.id.clone());
+        let (name, glyph) = if ui.is_pinned(event) {
+            (
+                ui.t("message.unpin"),
+                MdIcon::outlined("keep_off", outlined::ICON_KEEP_OFF),
+            )
+        } else {
+            (
+                ui.t("message.pin"),
+                MdIcon::outlined("push_pin", outlined::ICON_PUSH_PIN),
+            )
+        };
+        entries.push(menu_entry(name, glyph, t.text, move || {
+            pin_ui.toggle_pin(&pin_id);
+        }));
+    }
+    let mut last: Vec<AnyView> = Vec::new();
+    if remote && !item.own && item.event_id.is_some() {
         let (report_ui, report_id) = (ui.clone(), item.id.clone());
-        row = row.child(action_rule(t)).child(small_icon_button(
+        last.push(menu_entry(
             ui.t("message.report"),
             MdIcon::outlined("flag", outlined::ICON_FLAG),
             t.text,
             move || report_ui.open_report_message(&report_id),
         ));
     }
-    if can_delete {
+    if item.own && remote {
         let (delete_ui, delete_id) = (ui.clone(), item.id.clone());
-        // Apart from Copy and Edit behind a rule with a button's worth of air around it, so a
-        // slip lands on the gap, not on Delete, and the rule says the action is of another kind.
-        row = row.child(action_fence(t)).child(small_icon_button(
+        // In the attention color, as every action that takes something away is.
+        last.push(menu_entry(
             ui.t("message.delete"),
             MdIcon::outlined("delete", outlined::ICON_DELETE),
-            // In the attention color, as every action that takes something away is.
             t.attention,
             move || delete_ui.ask_delete_message(&delete_id),
         ));
     }
-    // The More button stays in its place at the end, opened or under the pointer, and keeps
-    // the keyboard: it closes the bar again, and so does Escape. A bar under the pointer
-    // without it had Delete slide into More's place when More closed the bar, right under
-    // the pointer.
-    // Delete is fenced on this side too, so a reach for More does not land on it.
-    if can_delete {
-        row = row.child(action_fence(t));
-    } else if can_report {
-        row = row.child(action_rule(t));
+    let mut menu = Column::new().align(Align::Stretch);
+    let any_first = !entries.is_empty();
+    for entry in entries {
+        menu = menu.child(entry);
     }
-    row = row.child(more_button(ui, t, item, true));
-    floating(t, row, ui.t("message.actions"))
+    // Report and Delete are of another kind: a rule keeps them apart, so a reach for Copy
+    // does not land on them.
+    if any_first && !last.is_empty() {
+        menu = menu.child(
+            Pad::insets(schnellui::layout::EdgeInsets {
+                top: space::xs(),
+                bottom: space::xs(),
+                ..schnellui::layout::EdgeInsets::default()
+            })
+            .child(schnellui::widgets::Divider::new()),
+        );
+    }
+    for entry in last {
+        menu = menu.child(entry);
+    }
+    let menu = with_label(
+        with_role(
+            Panel::new()
+                .padding(space::xs())
+                .radius(size::ROW_RADIUS)
+                .outline(t.outline)
+                .surface(t.surface)
+                .shadow()
+                .child(menu),
+            Role::Menu,
+        ),
+        ui.t("message.more_menu"),
+    );
+    let column = Column::new().align(Align::End).gap(space::xs());
+    boxed(if menu_up {
+        column.child(menu).child(bar)
+    } else {
+        column.child(bar).child(menu)
+    })
+}
+
+/// One entry of a message's menu: an icon and the words of what it does, the whole row one
+/// button named by the words.
+fn menu_entry(
+    name: String,
+    glyph: MdIcon,
+    ink: Color,
+    on_click: impl FnMut() + 'static,
+) -> AnyView {
+    let (width, height) = (crate::theme::message_menu(), crate::theme::menu_row());
+    boxed(
+        Stack::new()
+            .size(width, height)
+            .child(
+                Row::new()
+                    .fill()
+                    .gap(space::s())
+                    .align(Align::Center)
+                    .child(Column::new().width(space::xs()))
+                    .child(glyph.size(size::glyph_small()).color(ink))
+                    .child(
+                        Text::new(name.clone())
+                            .size(text::control())
+                            .reactive_attr(Attribute::Color, move || ink),
+                    ),
+            )
+            .child(
+                button(name)
+                    .icon_only()
+                    .appearance(ButtonAppearance::Ghost)
+                    .width(width)
+                    .height(height)
+                    .on_click(on_click),
+            ),
+    )
 }
 
 /// A thin upright rule with a gap on each side, between actions of another kind.
@@ -511,18 +594,6 @@ pub(super) fn action_rule(t: &Theme) -> AnyView {
                     .radius(space::none())
                     .surface(rule),
             )
-            .child(Column::new().width(space::xs())),
-    )
-}
-
-/// `action_rule` with a wider gap on each side, around the one action of the bar that takes
-/// something away.
-fn action_fence(t: &Theme) -> AnyView {
-    boxed(
-        Row::new()
-            .align(Align::Center)
-            .child(Column::new().width(space::xs()))
-            .child(action_rule(t))
             .child(Column::new().width(space::xs())),
     )
 }
@@ -867,7 +938,18 @@ pub(super) fn receipts(ui: &Ui, t: &Theme, item: &TimelineItem) -> Option<AnyVie
         );
     }
     let label = ui.f("receipts.read_by", &[("names", &names)]);
-    Some(boxed(with_label(with_role(row, Role::Image), label)))
+    // A little air before the scrollbar's strip, so the faces do not touch it.
+    Some(boxed(with_label(
+        with_role(
+            Pad::insets(schnellui::layout::EdgeInsets {
+                right: space::xs(),
+                ..schnellui::layout::EdgeInsets::default()
+            })
+            .child(row),
+            Role::Image,
+        ),
+        label,
+    )))
 }
 
 /// The "(edited)" of a message whose sender changed it, a link that opens the edit
@@ -1394,6 +1476,8 @@ pub(super) fn delete_dialog(ui: &Ui, t: &Theme, ask: &DeleteAsk) -> AnyView {
 /// The link target of a hidden spoiler. Real links are http, https or mailto, so it never
 /// meets one.
 const SPOILER_TARGET: &str = "gacast-spoiler:";
+/// The link target of a shown spoiler: a click covers its words again.
+const SPOILER_HIDE: &str = "gacast-spoiler-hide:";
 
 /// A written message with its formatting: blocks, inline styles, links and spoilers. An emote
 /// starts with "* Alice" and is italic; a notice is in the muted color. Links open in the
@@ -1425,13 +1509,15 @@ pub(super) fn rich(
             if let Some(index) = hidden(span) {
                 if shown_hidden != Some(index) {
                     shown_hidden = Some(index);
-                    // A covered block, not a link: the hint on a muted fill, as a chip in the
-                    // flow of the words.
+                    // A covered block, not a link: the hint in the page's color on a dark
+                    // fill, as a chip in the flow of the words. A light grey fill read as
+                    // selected text.
+                    let (fill, ink) = crate::theme::spoiler_cover(t);
                     let mut s = Span::new(
                         ui.t("message.spoiler"),
                         SpanStyle {
-                            color: Some(t.text),
-                            background: Some(t.separator),
+                            color: Some(ink),
+                            background: Some(fill),
                             ..SpanStyle::PLAIN
                         },
                     );
@@ -1448,6 +1534,11 @@ pub(super) fn rich(
                 .mention
                 .as_ref()
                 .map(|target| chip_colors(t, mention_is_mine(target, me.as_ref(), item)));
+            // A shown spoiler keeps a faint tint, so it still reads as one, and a click on
+            // it covers it again.
+            let shown_spoiler = span.spoiler.filter(|_| span.link.is_none());
+            // Inline code is a neutral chip, as the code block is: red words read as an error.
+            let code = span.style.code.then(|| crate::theme::code_chip(t));
             let style = SpanStyle {
                 bold: span.style.bold || pill.is_some(),
                 italic: span.style.italic || emote,
@@ -1455,8 +1546,15 @@ pub(super) fn rich(
                 strike: span.style.strike,
                 underline: span.style.underline,
                 link: false,
-                color: pill.map(|(_, ink)| ink).or(color),
-                background: pill.map(|(fill, _)| fill),
+                color: pill
+                    .map(|(_, ink)| ink)
+                    .or(color)
+                    .or(code.map(|_| t.text))
+                    .or(shown_spoiler.map(|_| t.text)),
+                background: pill
+                    .map(|(fill, _)| fill)
+                    .or(code)
+                    .or(shown_spoiler.map(|_| crate::theme::spoiler_shown(t))),
             };
             let words = if let Some(target) = span.mention.as_ref() {
                 pill_words(pill_label(&span.text, target, me.as_ref()))
@@ -1470,6 +1568,9 @@ pub(super) fn rich(
                 if pill.is_some() {
                     s.style.underline = span.style.underline;
                 }
+            } else if let Some(index) = shown_spoiler {
+                s = s.href(format!("{SPOILER_HIDE}{index}"));
+                s.style.underline = span.style.underline;
             }
             out.push(s);
         }
@@ -1491,7 +1592,11 @@ pub(super) fn rich(
             RichText::new(doc)
                 .size(text::body())
                 .on_link(move |target| {
-                    if let Some(index) = target.strip_prefix(SPOILER_TARGET) {
+                    if let Some(index) = target.strip_prefix(SPOILER_HIDE) {
+                        if let Ok(index) = index.parse() {
+                            link_ui.hide_spoiler(&id, index);
+                        }
+                    } else if let Some(index) = target.strip_prefix(SPOILER_TARGET) {
                         if let Ok(index) = index.parse() {
                             link_ui.show_spoiler(&id, index);
                         }

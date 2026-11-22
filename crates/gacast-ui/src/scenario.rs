@@ -1847,10 +1847,11 @@ fn check_pinned(tree: &a11y::A11yTreeDump, all: bool) -> Result<(), String> {
 fn check_edit_history(tree: &a11y::A11yTreeDump) -> Result<(), String> {
     need_text(tree, names::edit_history::TITLE)?;
     need_text(tree, names::edit_history::ORIGINAL)?;
-    // Newest first: the formatted last edit, then the first edit, then the original.
+    // Newest first: the last edit, then the first edit, then the original. An edit shows
+    // what it removed beside what it added, so the needles are words each one added.
     let order = [
-        "with the fix for the",
-        "Changelog is up, with the fix.",
+        "fix for the sync loop.",
+        "up, with the fix.",
         "Changelog is up.",
     ];
     let texts: Vec<String> = flat(tree)
@@ -3661,7 +3662,7 @@ fn check_search(
         }
         Scenario::RoomSearchEmpty => need_text(tree, "No messages contain \"sync\"."),
         Scenario::RoomSearchError => {
-            need_text(tree, "You are not allowed to do that")?;
+            need_text(tree, "Your server does not allow searching this room")?;
             if need_hit(tree, "Dave").is_ok() {
                 return Err("hits show after a failed search".to_owned());
             }
@@ -3695,7 +3696,7 @@ fn check_search(
             Ok(())
         }
         _ => {
-            need_text(tree, "Searching for sync…")?;
+            need_text(tree, "Searching for \"sync\"…")?;
             if need_hit(tree, "Dave").is_ok() {
                 return Err("hits show while the search runs".to_owned());
             }
@@ -7328,7 +7329,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         Scenario::RoomTimeline => {
             need_text(&tree, "Did the new Synapse image come up")?;
             need_text(&tree, "Encrypted message")?;
-            need_text(&tree, "Unsupported message type: unsupported event")?;
+            need_text(&tree, "This message type isn't supported yet.")?;
             // Four messages were unread when the room was opened: the line is above them.
             need_text(&tree, names::composer::UNREAD)?;
             // No row is under the pointer and none was opened: no actions show, and each
@@ -7599,9 +7600,11 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         Scenario::RoomPinnedOne => {
             let line = "Bob: Thanks. I will tag it tonight.";
             need(&tree, "button", &names::pins::jump(line))?;
-            need(&tree, "button", &names::pins::unpin(line))?;
-            if has_button(&tree, names::pins::SHOW_ALL) {
-                return Err("one pin has nothing to open".into());
+            // One pin has the bar of many: its count and the toggle, Unpin in the list.
+            need_text(&tree, &names::pins::count(1))?;
+            need(&tree, "button", names::pins::SHOW_ALL)?;
+            if has_button(&tree, &names::pins::unpin(line)) {
+                return Err("Unpin waits in the opened list".into());
             }
             Ok(())
         }
@@ -7664,10 +7667,9 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::RoomVideoFailed => {
             need_text(&tree, "harbour-walk.mp4")?;
-            need_text(
-                &tree,
-                "Playing videos requires FFmpeg, which is not installed",
-            )?;
+            need_text(&tree, "This video can't play here.")?;
+            // The reason (FFmpeg missing) waits behind Details: the chat has the short line.
+            need(&tree, "button", "Details")?;
             need(&tree, "button", &names::message::save("harbour-walk.mp4"))
         }
         Scenario::RoomVoiceIdle => {

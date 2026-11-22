@@ -49,22 +49,46 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
         return super::message::file(ui, t, item, &video.file);
     };
     if let Some(why) = ui.audio_failed(media) {
-        let words = ui.f(
-            "message.reasoned",
-            &[
-                ("what", &ui.t("message.video_failed")),
-                ("why", &ui.why(&why)),
-            ],
-        );
+        // One short line in the chat, and the way on: save it for another player. Why it
+        // does not play (FFmpeg missing, a codec it lacks) waits behind Details, so a setup
+        // hint does not read as a log in the conversation.
+        let shown = schnellui::signal::create_signal(false);
+        let (reason, ink) = (ui.why(&why), t.text_muted);
+        let words = move || {
+            if shown.get() {
+                reason.clone()
+            } else {
+                String::new()
+            }
+        };
+        let line = Row::new()
+            .gap(space::s())
+            .align(Align::Center)
+            .child(note(
+                MdIcon::outlined("error", outlined::ICON_ERROR),
+                ui.t("message.video_failed"),
+                t.attention,
+            ))
+            .child(
+                super::common::inline_button(ui.t("timeline.details"))
+                    .appearance(schnellui::widgets::ButtonAppearance::Link)
+                    .text_size(text::caption())
+                    .on_click(move || shown.set(!shown.peek(|s| *s))),
+            );
         return boxed(
             Column::new()
                 .gap(space::xs())
                 .align(Align::Stretch)
                 .child(super::message::file(ui, t, item, &video.file))
-                .child(note(
-                    MdIcon::outlined("error", outlined::ICON_ERROR),
-                    words,
-                    t.attention,
+                .child(line)
+                .child(super::create::collapsing(
+                    boxed(
+                        Text::dynamic(words)
+                            .size(text::caption())
+                            .wrap(schnellui::widgets::WrapMode::Word)
+                            .reactive_attr(Attribute::Color, move || ink),
+                    ),
+                    move || !shown.get(),
                 )),
         );
     }
@@ -84,20 +108,13 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
             true,
         ));
     if !playing && clip.as_ref().is_none_or(|c| c.phase != ClipPhase::Loading) {
-        picture = picture.child(play_over(ui, t, item));
+        picture = picture.child(play_over(ui, item));
     }
     let muted = t.text_muted;
     let (share, times) = timing(ui, clip.as_ref(), video.duration_ms);
-    // One Play at a time: while the round one lies over the picture, the controls keep its
-    // place empty, and they take Pause (or the spinner) while the video plays.
-    let over = clip
-        .as_ref()
-        .is_none_or(|c| !matches!(c.phase, ClipPhase::Playing | ClipPhase::Loading));
-    let control = if over {
-        boxed(Column::new().size(crate::theme::PLAY_ROUND, crate::theme::PLAY_ROUND))
-    } else {
-        play_button(ui, t, item, clip.as_ref())
-    };
+    // The controls start with Play or Pause at every phase, so the row starts at the card's
+    // left edge and keeps its shape: an empty slot there read as a gap.
+    let control = play_button(ui, t, item, clip.as_ref());
     let controls = Row::new()
         .width(width)
         .gap(space::s())
@@ -183,9 +200,12 @@ fn backdrop(ui: &Ui, t: &Theme, video: &VideoAttachment, (width, height): (f32, 
 
 /// The round Play button in the middle of the picture: a disc of the surface color, drawn as
 /// a picture so it lies over the poster, with the button on it.
-fn play_over(ui: &Ui, t: &Theme, item: &TimelineItem) -> AnyView {
+fn play_over(ui: &Ui, item: &TimelineItem) -> AnyView {
     let (play_ui, id) = (ui.clone(), item.id.clone());
-    let (rgba, across, down) = disc(t.surface, size::VIDEO_PLAY);
+    // A dark see-through disc with a white glyph: it stands out on a light poster, a dark
+    // one and the empty place alike.
+    let (ground, ink) = crate::theme::video_play_disc();
+    let (rgba, across, down) = disc(ground, size::VIDEO_PLAY);
     boxed(
         Row::new()
             .fill()
@@ -203,7 +223,7 @@ fn play_over(ui: &Ui, t: &Theme, item: &TimelineItem) -> AnyView {
                         size::glyph(),
                         ui.t("message.video_play"),
                         MdIcon::outlined_filled("play_arrow", outlined::filled::ICON_PLAY_ARROW),
-                        t.text,
+                        ink,
                         move || play_ui.play_audio(&id),
                     )),
             ),

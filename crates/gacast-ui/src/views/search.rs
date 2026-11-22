@@ -57,6 +57,10 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
         Some(ui.f("search.searching", &[("term", &term)]))
     } else if hits.is_empty() {
         Some(ui.f("search.none_for", &[("term", &term)]))
+    } else if search.is_some_and(|s| s.next_batch.is_some()) {
+        // More pages wait on the server: the count is of those so far, not of all, so it
+        // does not contradict "More results" under the list.
+        Some(ui.n("search.count_more", hits.len() as u64, &[]))
     } else {
         Some(ui.n("search.count", hits.len() as u64, &[]))
     };
@@ -93,10 +97,20 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
         // Retry follows the reason, as on every failed list, unless the server refused the
         // user: asking again gets the same answer.
         let retry_ui = ui.clone();
-        body = body
-            .child(error_line(t, &ui.t("search.failed")))
-            .child(muted_wrapped(t, ui.why(error)));
-        if error.id() != "err.forbidden" {
+        // The reason under the headline's words, as every failure block has it. A refusal
+        // says what the server refused, so the user knows asking again will not help.
+        let forbidden = error.id() == "err.forbidden";
+        let why = if forbidden {
+            ui.t("search.forbidden")
+        } else {
+            ui.why(error)
+        };
+        body = body.child(super::common::error_with_cause(
+            t,
+            &ui.t("search.failed"),
+            &why,
+        ));
+        if !forbidden {
             body = body.child(
                 // A button, not a link: it is the one way on from the failure.
                 schnellui::widgets::Row::new().child(
@@ -210,8 +224,8 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         "search.hit",
         &[("name", &name), ("time", &ui.date_time(found.timestamp_ms))],
     );
-    // While the message loads the row has a spinner where its time was: no selection fill,
-    // which reads as a room that is open, and no line more, so the rows under it stay put.
+    // While the message loads the row is the picked one, with its time and a spinner after
+    // it, and no line more, so the rows under it stay put.
     let busy = clicked && d.jumping;
     // The sender in bold, the time muted at the row's end, as a message's own line has them.
     let row = ListRow::new(name)
@@ -221,13 +235,14 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         .title_size(text::body())
         .title_bold(true)
         .meta_size(text::caption())
-        .trailing(if busy {
-            String::new()
+        .trailing(ui.date_time(found.timestamp_ms))
+        .end_room(if busy {
+            size::glyph_small() + space::s()
         } else {
-            ui.date_time(found.timestamp_ms)
+            space::none()
         })
-        // The hit the timeline shows, once it is there.
-        .selected(clicked && !d.jumping && d.jump_error.is_none())
+        // The hit that was clicked, while the timeline goes there and once it shows it.
+        .selected(clicked && d.jump_error.is_none())
         .value(plain)
         .on_click(move || row_ui.jump_to(&event));
     let row: AnyView = if busy {

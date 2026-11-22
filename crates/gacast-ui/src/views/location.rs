@@ -21,7 +21,7 @@ pub mod names {
     pub const LATITUDE: &str = "Latitude";
     pub const LONGITUDE: &str = "Longitude";
     pub const GEO_URI: &str = "Paste coordinates, a map link or a geo: URI";
-    pub const DESCRIPTION: &str = "Description";
+    pub const DESCRIPTION: &str = "Description (optional)";
     pub const SEND: &str = "Send location";
 }
 
@@ -161,7 +161,9 @@ pub(super) fn body(ui: &Ui, t: &Theme, _item: &TimelineItem, location: &Location
                 .description()
                 .map_or_else(|| ui.t("location.untitled"), str::to_owned),
         )
+        // The place's name heads the card, so it reads as a place and not as a form.
         .size(text::body())
+        .bold()
         .wrap(WrapMode::Word),
     );
     let place = coordinates.map_or_else(|| location.geo_uri.clone(), |c| c.display());
@@ -460,10 +462,35 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &LocationKey) -> AnyView {
             LocationField::GeoUri,
             ui.t("location.geo_uri"),
         ));
+    // A rule with words between the paste and the number fields says they are two ways to
+    // one answer: the paste fills the numbers, or the user types them.
+    let muted = t.text_muted;
+    let or_line = Row::new()
+        .gap(space::s())
+        .align(Align::Center)
+        .width(dialog_body())
+        .child(
+            schnellui::widgets::Flex::new()
+                .grow(GROW)
+                .basis(space::none())
+                .child(schnellui::widgets::Divider::new()),
+        )
+        .child(
+            Text::new(ui.t("location.or_manual"))
+                .size(text::caption())
+                .reactive_attr(Attribute::Color, move || muted),
+        )
+        .child(
+            schnellui::widgets::Flex::new()
+                .grow(GROW)
+                .basis(space::none())
+                .child(schnellui::widgets::Divider::new()),
+        );
     let mut body = Column::new()
         .align(Align::Stretch)
         .gap(space::m())
         .width(dialog_body())
+        .child(or_line)
         .child(field(
             ui,
             t,
@@ -475,27 +502,32 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &LocationKey) -> AnyView {
             t,
             LocationField::Longitude,
             ui.t("location.longitude"),
-        ))
-        .child(field(
-            ui,
-            t,
-            LocationField::Description,
-            ui.t("location.description"),
         ));
     // A refusal no field owns stands above the buttons. No refusal, no line: an empty one
-    // reads as a hole between the fields and the buttons.
+    // reads as a hole between the fields and the buttons. It lies in the description's
+    // column, so its gap is not left under the last field while it is away.
     let (local, said_ui) = (ui.inner.sig.dialog_local, ui.clone());
     let unowned = move || local.get().is_some_and(|m| refused_field(m.id()).is_none());
-    body = body.child(super::create::collapsing(
-        error_dynamic(t, move || {
-            if unowned() {
-                said_ui.said(local.get().as_ref())
-            } else {
-                String::new()
-            }
-        }),
-        move || !unowned(),
-    ));
+    body = body.child(
+        Column::new()
+            .align(Align::Stretch)
+            .child(field(
+                ui,
+                t,
+                LocationField::Description,
+                ui.t("location.description"),
+            ))
+            .child(super::create::collapsing(
+                error_dynamic(t, move || {
+                    if unowned() {
+                        said_ui.said(local.get().as_ref())
+                    } else {
+                        String::new()
+                    }
+                }),
+                move || !unowned(),
+            )),
+    );
     let sending = key.state == LocationState::Sending;
     // How the send went stays beside the buttons, out of the scroll, so it is never under
     // the fold.
@@ -545,11 +577,19 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &LocationKey) -> AnyView {
                     .appearance(ButtonAppearance::Outline)
                     .on_click(move || close_ui.close_location()),
             )
-            .child(button(ui.t("location.send")).on_click(move || {
-                if !sending {
-                    send_ui.send_location();
-                }
-            })),
+            // Off while a refusal shows: a field is wrong, and a click would only say so
+            // again. Typing in a field takes the refusal away and turns Send back on.
+            .child(
+                button(ui.t("location.send"))
+                    .on_click(move || {
+                        if !sending {
+                            send_ui.send_location();
+                        }
+                    })
+                    .reactive_attr(Attribute::Disabled, move || {
+                        sending || local.get().is_some_and(|m| refused_field(m.id()).is_some())
+                    }),
+            ),
     );
     super::common::dialog_frame(ui, t, ui.t("location.title"), body, move || {
         dismiss_ui.close_location()

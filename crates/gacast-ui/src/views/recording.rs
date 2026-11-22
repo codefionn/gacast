@@ -4,7 +4,7 @@
 
 use gacast_core::{RecordPhase, VoiceRecording, elapsed_label};
 use schnellui::widgets::{
-    Align, AnyView, Attribute, Column, Flex, Panel, Row, Text, Theme, View as _, WrapMode,
+    Align, AnyView, Attribute, Column, Flex, Panel, Row, Text, Theme, View as _,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -87,17 +87,18 @@ pub(crate) fn recording_bar(ui: &Ui, t: &Theme, rec: &VoiceRecording) -> AnyView
             Text::new(status)
                 .size(text::caption())
                 .bold()
-                .wrap(WrapMode::Word)
                 .reactive_attr(Attribute::Color, move || dot),
         )
-        // The meter keeps its width at the bar's end, before Send: the room goes before it.
+        // The meter follows the words, so the level stands by what is recording and not
+        // across an empty stretch of the bar. The room left goes before Send.
+        .child(Column::new().width(space::s()))
+        .child(meter(ui, t))
         .child(
             Flex::new()
                 .grow(GROW)
                 .basis(space::none())
                 .min_width(space::none()),
-        )
-        .child(meter(ui, t));
+        );
     let send_ui = ui.clone();
     // Air before Send, twice the bar's gap, so the meter's last bar does not run into it.
     row = row.child(Column::new().width(space::s()));

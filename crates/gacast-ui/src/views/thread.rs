@@ -322,9 +322,25 @@ pub(super) fn thread_list(ui: &Ui, t: &Theme, d: &ThreadsDock) -> AnyView {
         None => rows = rows.child(super::common::loading_line(t, ui.t("thread.list_loading"))),
         Some(list) if list.is_empty() => {
             rows = match d.paging {
-                ThreadsPaging::Failed | ThreadsPaging::Loading => {
-                    rows.child(more_threads(ui, t, d.paging, true))
+                // No list to stand under: the failure and its Retry in the middle of the
+                // panel, the one error block of the list with its parts stacked.
+                ThreadsPaging::Failed => {
+                    let retry_ui = ui.clone();
+                    rows.child(
+                        Column::new()
+                            .width(d.room as f32)
+                            .gap(space::s())
+                            .align(Align::Center)
+                            .child(Column::new().height(space::l()))
+                            .child(super::common::error_line(t, &ui.t("thread.first_failed")))
+                            .child(
+                                super::common::button(ui.t("thread.retry_more"))
+                                    .appearance(ButtonAppearance::Outline)
+                                    .on_click(move || retry_ui.load_more_threads()),
+                            ),
+                    )
                 }
+                ThreadsPaging::Loading => rows.child(more_threads(ui, t, d.paging, true)),
                 _ => rows.child(muted_wrapped(t, ui.t("thread.none"))),
             };
         }

@@ -31,8 +31,8 @@ pub mod names {
 }
 
 pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
-    let (input_ui, close_ui, dismiss_ui, send_ui) =
-        (ui.clone(), ui.clone(), ui.clone(), ui.clone());
+    let (input_ui, close_ui, dismiss_ui, send_ui, submit_ui) =
+        (ui.clone(), ui.clone(), ui.clone(), ui.clone(), ui.clone());
     let pick = ui.inner.sig.forward_pick;
     let sending = matches!(key.state, ForwardState::Sending(_));
     let rows_key = ui.forward_rows_key();
@@ -63,7 +63,13 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
                 .text_size(text::body())
                 .height(size::field())
                 .width(dialog_body())
-                .on_input(move |typed| input_ui.set_forward_filter(typed)),
+                .on_input(move |typed| input_ui.set_forward_filter(typed))
+                // Enter forwards to the picked room, which a filter with one match picks.
+                .on_submit(move || {
+                    if !sending {
+                        submit_ui.forward_picked();
+                    }
+                }),
         )
         .child(super::common::scroll_frame(
             Scroll::new()
@@ -71,7 +77,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
                 .scrollbar(true)
                 .size(
                     dialog_body(),
-                    (size::dialog_list() / size::field()).floor() * size::field(),
+                    crate::theme::forward_list(ui.inner.window.get().1),
                 )
                 .child(AnyViewRef::new(rows, forward_rows(ui, t, &rows_key))),
         ));
@@ -140,9 +146,11 @@ pub(super) fn forward_rows(ui: &Ui, t: &Theme, key: &ForwardRowsKey) -> AnyView 
                 .align(Align::Center)
                 .child(schnellui::widgets::Column::new().height(space::l()))
                 .child(
-                    schnellui::widgets::Text::new(ui.t("forward.no_rooms"))
-                        .size(text::body())
-                        .role(schnellui::a11y::Role::Status),
+                    schnellui::widgets::Text::new(
+                        ui.f("forward.no_rooms", &[("term", &ui.forward_filter().trim())]),
+                    )
+                    .size(text::body())
+                    .role(schnellui::a11y::Role::Status),
                 )
                 .child(
                     schnellui::widgets::Text::new(ui.t("forward.no_rooms_hint"))
@@ -194,8 +202,12 @@ pub(super) fn forward_rows(ui: &Ui, t: &Theme, key: &ForwardRowsKey) -> AnyView 
             .title_size(text::body())
             .meta_size(text::caption())
             .selected(key.picked.as_ref() == Some(&room));
+        // A warning, not a detail: the copy goes there in the clear.
         if !encrypted {
-            row = row.trailing(ui.t("forward.not_encrypted"));
+            let (fill, ink) = crate::theme::clear_room_pill(t);
+            row = row
+                .trailing(ui.t("forward.not_encrypted"))
+                .trailing_pill_ink(fill, ink);
         }
         // The picked room has the room list's selection fill, as every picked row has.
         list = list.child(schnellui::widgets::ThemeProvider::new(

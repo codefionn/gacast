@@ -181,8 +181,35 @@ pub(crate) fn mention_list(ui: &Ui, field: MentionField) -> AnyView {
     };
     let ui = ui.clone();
     let width = ui.mention_width(field);
+    // Nobody matches the word: one quiet row says so, at a row's height.
+    let rooms = ui
+        .inner
+        .mention_query
+        .borrow()
+        .as_ref()
+        .is_some_and(|(r, _)| *r);
     boxed(themed(move |t| {
         let mut rows = Column::new().gap(space::none()).align(Align::Stretch);
+        if shown.is_empty() {
+            let ink = t.text_muted;
+            rows = rows.child(
+                Row::new()
+                    .width(width)
+                    .height(crate::theme::menu_row())
+                    .align(Align::Center)
+                    .child(Column::new().width(space::s()))
+                    .child(
+                        Text::new(ui.t(if rooms {
+                            "composer.mention_no_rooms"
+                        } else {
+                            "composer.mention_no_people"
+                        }))
+                        .size(text::body())
+                        .role(schnellui::a11y::Role::Status)
+                        .reactive_attr(Attribute::Color, move || ink),
+                    ),
+            );
+        }
         for (index, pick) in shown.iter().enumerate() {
             let name = if pick.detail.is_empty() {
                 ui.f("composer.mention_everyone", &[("label", &pick.label)])
@@ -293,9 +320,13 @@ pub(crate) fn typing_line(ui: &Ui) -> AnyView {
                         .reactive_attr(Attribute::Color, move || ink),
                 );
         }
+        // Air above and under the words, so they stand clear of the last message and of
+        // the rule, and do not look squeezed into what was left.
         boxed(
             schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
                 left: crate::theme::typing_indent(),
+                top: crate::theme::typing_pad(),
+                bottom: crate::theme::typing_pad(),
                 ..schnellui::layout::EdgeInsets::default()
             })
             .child(row),
@@ -515,11 +546,11 @@ fn closed_bar(t: &Theme, words: &str) -> AnyView {
 
 /// Attach, Location and Poll, each a button; in a narrow pane one "+" menu that holds them.
 /// While a message is `editing` none of them shows: an edit changes the words and takes no
-/// file, place or poll. Their place stays empty then.
+/// file, place or poll. Their place goes too, so the words of the edit start at the field's
+/// left edge: an empty slot there read as an indent by mistake.
 pub(super) fn tools(ui: &Ui, t: &Theme, (tight, editing, narrow): (bool, bool, bool)) -> AnyView {
     if editing {
-        // Their place stays, empty, so the text does not jump to the left when an edit starts.
-        return boxed(Column::new().width(crate::theme::composer_tools_w(tight)));
+        return crate::views::common::nothing();
     }
     let (attach_ui, poll_ui, location_ui) = (ui.clone(), ui.clone(), ui.clone());
     if tight {

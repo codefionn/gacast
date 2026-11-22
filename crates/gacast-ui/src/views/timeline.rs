@@ -395,7 +395,8 @@ fn header_view(ui: &Ui, t: &Theme, key: &HeaderKey) -> AnyView {
         .justify(Justify::End)
         .wrap();
     let mut any = false;
-    // The other person of a direct message: their identity mark, and their panel.
+    // The other person of a direct message: their identity mark, and their panel. In a
+    // crowded header the panel is an entry of the room's menu.
     if let Some((user, name)) = &key.peer {
         // The banner under the bar says that the identity changed, and what to do about it.
         // The bar does not say it a second time.
@@ -414,7 +415,9 @@ fn header_view(ui: &Ui, t: &Theme, key: &HeaderKey) -> AnyView {
             state = state.child(mark);
             any_state = true;
         }
-        actions = actions.child(super::people::person_button(ui, t, user, name));
+        if !key.crowded {
+            actions = actions.child(super::people::person_button(ui, t, user, name));
+        }
         any = true;
     }
     // In a narrow pane, Search and Threads are entries of the room's menu.
@@ -422,11 +425,11 @@ fn header_view(ui: &Ui, t: &Theme, key: &HeaderKey) -> AnyView {
         actions = actions.child(super::search::search_button(ui));
         actions = actions.child(super::thread::threads_button(ui));
     }
-    if let Some(count) = key.members {
+    if let Some(count) = key.members.filter(|_| !key.crowded) {
         actions = actions.child(super::people::members_button(ui, count));
         any = true;
     }
-    if key.members.is_some() && key.can_invite {
+    if key.members.is_some() && key.can_invite && !key.crowded {
         let invite_ui = ui.clone();
         actions = actions.child(crate::views::common::icon_button(
             t,
@@ -457,16 +460,18 @@ fn header_view(ui: &Ui, t: &Theme, key: &HeaderKey) -> AnyView {
     let mut bar = Row::new()
         .height(size::header())
         .gap(space::m())
-        .align(Align::Center)
-        .child(super::settings::nav_buttons(ui, t, key.back, key.forward))
-        .child(
-            Flex::new()
-                .grow(GROW)
-                .shrink(SHRINK)
-                .basis(space::none())
-                .min_width(space::none())
-                .child(column),
-        );
+        .align(Align::Center);
+    if !key.no_nav {
+        bar = bar.child(super::settings::nav_buttons(ui, t, key.back, key.forward));
+    }
+    let mut bar = bar.child(
+        Flex::new()
+            .grow(GROW)
+            .shrink(SHRINK)
+            .basis(space::none())
+            .min_width(space::none())
+            .child(column),
+    );
     if any {
         bar = bar.child(actions);
     }
@@ -614,11 +619,14 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
         if !continues {
             let mark = ui.with_state(|s| crate::ui::identity_mark(s, &item.sender));
             // Every group of a marked person carries the same icon, so the time after the
-            // name never jumps. Verified is the icon alone. A changed identity is also said
-            // in words, once per person and day: the banner under the room's name has the
-            // rest, and red words on every message drown the room.
+            // name never jumps. Each mark is also said in words, once per person and day, so
+            // the green shield is not a guess: the banner under the room's name has the rest
+            // of a changed identity, and words on every message drown the room.
             let mark = match mark {
                 crate::ui::IdentityMark::None => None,
+                crate::ui::IdentityMark::Verified if !said_today(&ui, key, &item) => {
+                    super::people::mark_view(&ui, t, mark)
+                }
                 crate::ui::IdentityMark::Verified => Some(verified_icon(&ui, t)),
                 crate::ui::IdentityMark::Changed if !said_today(&ui, key, &item) => {
                     super::people::mark_view(&ui, t, mark)
@@ -791,29 +799,48 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
         // on it.
         // A small gap in from the row's right end, so the bar stands on the row and is not
         // glued to its edge.
+        // The menu of More opens above the bar on the last rows, so it stays inside the list.
+        let menu_up = ui.message_actions_open(&item.id)
+            && ui
+                .inner
+                .timeline
+                .keys()
+                .iter()
+                .rev()
+                .take(crate::theme::MENU_UP_ROWS)
+                .any(|k| *k == key);
         let toolbar = boxed(
             Pad::insets(EdgeInsets {
                 right: space::s(),
                 ..EdgeInsets::default()
             })
-            .child(super::message::toolbar(&ui, t, &item, hovered)),
+            .child(super::message::toolbar(&ui, t, &item, hovered, menu_up)),
         );
         let actions_ui = ui.clone();
+        let bar_up = if continues {
+            // No name line to lie on: their bottom edge is a few pixels into the row at
+            // most, so they never lie on its words. The rest is on the end of the row
+            // before, which is the same person's.
+            (crate::theme::message_action() - above - size::ACTIONS_INTO_ROW).max(space::none())
+        } else {
+            // The first row of a group has them inside its fill, on the far end of the
+            // name line, so they plainly belong to this row and stay under a date or a
+            // New messages rule above it. They start a little over the fill's top edge, so
+            // they and their shadow end above the row's first line of words.
+            -(above - size::ACTIONS_OVER_FILL).max(space::none())
+        };
+        // A menu above the bar: the layer reaches far up and ends at the bar's foot, its
+        // content at the bottom, so the bar stays where it is and the menu grows upward.
+        let (up, height) = if menu_up {
+            let reach = crate::theme::menu_up_reach();
+            (reach, Some(crate::theme::menu_up_layer(bar_up)))
+        } else {
+            (bar_up, None)
+        };
         let actions = super::message::Layer {
-            up: if continues {
-                // No name line to lie on: their bottom edge is a few pixels into the row at
-                // most, so they never lie on its words. The rest is on the end of the row
-                // before, which is the same person's.
-                (crate::theme::message_action() - above - size::ACTIONS_INTO_ROW).max(space::none())
-            } else {
-                // The first row of a group has them inside its fill, on the far end of the
-                // name line, so they plainly belong to this row and stay under a date or a
-                // New messages rule above it. They start a little over the fill's top edge, so
-                // they and their shadow end above the row's first line of words.
-                -(above - size::ACTIONS_OVER_FILL).max(space::none())
-            },
-            height: None,
-            bottom: false,
+            up,
+            height,
+            bottom: menu_up,
             // Shown, they lie over the row before and take the pointer from it: the way from
             // this row up to them does not hand the actions to that row on the way. The
             // pointer on them counts as on this message. At rest the button that opens
@@ -1373,7 +1400,7 @@ pub(super) fn plain_body(ui: &Ui, t: &Theme, item: &TimelineItem) -> AnyView {
                         .basis(space::none())
                         .min_width(space::none())
                         .child(
-                            Text::new(ui.f("timeline.unknown_kind", &[("kind", &ui.m(kind))]))
+                            Text::new(super::message::other_words(ui, kind))
                                 .size(text::body())
                                 .wrap(WrapMode::Word)
                                 .reactive_attr(Attribute::Color, move || color),

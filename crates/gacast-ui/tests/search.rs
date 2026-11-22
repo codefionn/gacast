@@ -88,7 +88,7 @@ fn search_sends_the_term_shows_the_hits_and_pages() {
             from: None,
         })
     );
-    assert!(mentions(&sim, "Searching for sync…"));
+    assert!(mentions(&sim, "Searching for \"sync\"…"));
     assert!(sim.has_state(Role::Button, Some(names::search::GO), "disabled"));
     assert!(!mentions(
         &sim,
