@@ -8,13 +8,16 @@ use gacast_core::{
     Command, EchoChange, EchoProfile, EchoRound, EchoSetupRun, EchoSetupStep, Speaker, SpeakerEcho,
 };
 use schnellui::widgets::{
-    Align, AnyView, ButtonAppearance, Column, LoadingSpinner, Row, Text, Theme,
+    Align, AnyView, Button, ButtonAppearance, Column, ComponentInteractions, Flex, LoadingSpinner,
+    Row, Text, Theme, ThemeProvider,
 };
+use schnellui_icons_md::{MdIcon, outlined};
 
 use super::common::{
-    body_wrapped, boxed, danger, error_line, muted, muted_wrapped, settings_card, themed,
+    body_wrapped, boxed, error_line, loading_line, muted, muted_wrapped, settings_card,
+    success_line, themed, warning_wrapped,
 };
-use crate::theme::{size, space, text};
+use crate::theme::{GROW, SHRINK, size, space, text};
 use crate::ui::{AnyViewRef, AudioKey, EchoKey, Ui};
 
 /// Names the tests click and read.
@@ -28,6 +31,8 @@ pub mod names {
     pub const CANCEL: &str = "Cancel echo setup";
     pub const REMOVE: &str = "Remove echo profile";
     pub const OTHERS: &str = "Other echo profiles";
+    /// The button that shows and hides what the setup measured.
+    pub const DETAILS: &str = "Echo profile details";
 
     /// The remove button of the profile for another microphone and speakers.
     pub fn remove_other(input: &str, output: &str) -> String {
@@ -82,7 +87,7 @@ pub(crate) fn page(ui: &Ui, key: &EchoKey) -> AnyView {
             .align(Align::Stretch)
             .child(setup_card(&ui, t, &key));
         if let Some(profile) = &key.profile {
-            column = column.child(profile_card(&ui, t, profile, key.running()));
+            column = column.child(profile_card(&ui, t, profile, key.running(), key.details));
         }
         if !key.others.is_empty() {
             column = column.child(others_card(&ui, t, &key.others));
@@ -228,7 +233,75 @@ fn round_line(ui: &Ui, n: usize, r: &EchoRound) -> String {
     }
 }
 
-fn profile_card(ui: &Ui, t: &Theme, p: &EchoProfile, running: bool) -> AnyView {
+/// A button that takes something away, as words in the attention color with no outline: it
+/// stands at the end of a header line, where an outlined red button under every profile and
+/// extension made a dead band and a row of red boxes.
+pub(super) fn remove_button(t: &Theme, button: Button) -> AnyView {
+    let red = t.attention;
+    boxed(ThemeProvider::new(
+        Theme {
+            text: red,
+            accent: red,
+            // The wash under the pointer is a red tint, not the accent's blue.
+            component_interactions: ComponentInteractions {
+                button: Some(crate::theme::button_interactions(red, t.text)),
+                ..t.component_interactions
+            },
+            ..*t
+        },
+        button.appearance(ButtonAppearance::Ghost),
+    ))
+}
+
+/// The verdict on a profile in one line, with a green check when echo cancellation does its
+/// job and the amber triangle when some echo may remain. The numbers behind it are under
+/// Details.
+fn verdict(ui: &Ui, t: &Theme, p: &EchoProfile) -> AnyView {
+    match p.removed_db() {
+        Some(db) if p.rounds.iter().any(|r| r.good) => {
+            success_line(t, ui.f("echo.verdict.good", &[("db", &db)]))
+        }
+        Some(db) => warning_wrapped(t, ui.f("echo.verdict.short", &[("db", &db)])),
+        None if p.heard() => success_line(t, ui.t("echo.verdict.quiet")),
+        None => success_line(t, ui.t("echo.verdict.unheard")),
+    }
+}
+
+/// The row that shows and hides the details under it: the arrow says which.
+fn details_toggle(ui: &Ui, t: &Theme, open: bool) -> AnyView {
+    let toggle_ui = ui.clone();
+    boxed(
+        Row::new()
+            .gap(space::xs())
+            .align(Align::Center)
+            .child(
+                if open {
+                    MdIcon::outlined("expand_more", outlined::ICON_EXPAND_MORE)
+                } else {
+                    MdIcon::outlined("chevron_right", outlined::ICON_CHEVRON_RIGHT)
+                }
+                .size(size::glyph())
+                .color(t.text),
+            )
+            .child(AnyViewRef::new(
+                ui.kept_ref(names::DETAILS),
+                super::common::button(names::DETAILS)
+                    .display(ui.t(if open {
+                        "echo.details_hide"
+                    } else {
+                        "echo.details_show"
+                    }))
+                    .appearance(ButtonAppearance::Ghost)
+                    // The arrow belongs to these words, so little room lies between them.
+                    .side_pad(space::xs())
+                    .on_click(move || toggle_ui.toggle_echo_details()),
+            )),
+    )
+}
+
+/// What the setup measured: each speaker's echo, the room's noise, how echo cancellation is
+/// set up, and the check rounds.
+fn measured(ui: &Ui, t: &Theme, p: &EchoProfile) -> AnyView {
     let mut body = Column::new().gap(space::m()).align(Align::Stretch);
     for s in &p.speakers {
         body = body.child(speaker_line(ui, t, s));
@@ -265,19 +338,41 @@ fn profile_card(ui: &Ui, t: &Theme, p: &EchoProfile, running: bool) -> AnyView {
     } else {
         details = details.child(muted_wrapped(t, ui.t("echo.no_rounds")));
     }
-    body = body.child(details);
+    boxed(body.child(details))
+}
+
+/// The profile of the devices in use: a verdict with Remove at its end, and what the setup
+/// measured behind Details. While a run measures again, the old numbers make way for a
+/// spinner: under "Check 2" they read as the running check's result.
+fn profile_card(ui: &Ui, t: &Theme, p: &EchoProfile, running: bool, open: bool) -> AnyView {
+    let about = ui.t("echo.profile_about");
+    if running {
+        return settings_card(
+            t,
+            ui.t("echo.profile"),
+            about,
+            loading_line(t, ui.t("echo.profile_running")),
+        );
+    }
     let remove_ui = ui.clone();
     let (input, output) = (p.input.clone(), p.output.clone());
-    body = body.child(
-        Row::new().child(AnyViewRef::new(
+    let head = Row::new()
+        .gap(space::m())
+        .align(Align::Center)
+        .child(
+            Flex::new()
+                .grow(GROW)
+                .shrink(SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(verdict(ui, t, p)),
+        )
+        .child(AnyViewRef::new(
             ui.kept_ref(names::REMOVE),
-            danger(
+            remove_button(
                 t,
                 super::common::button(names::REMOVE)
                     .display(ui.t("echo.remove"))
-                    // A run replaces the profile when it is done; removing it under the run
-                    // would only bring it back.
-                    .disabled(running)
                     .on_click(move || {
                         remove_ui.dispatch(Command::RemoveEchoProfile {
                             input: input.clone(),
@@ -285,17 +380,38 @@ fn profile_card(ui: &Ui, t: &Theme, p: &EchoProfile, running: bool) -> AnyView {
                         });
                     }),
             ),
-        )),
-    );
-    settings_card(t, ui.t("echo.profile"), ui.t("echo.profile_about"), body)
+        ));
+    let mut body = Column::new()
+        .gap(space::s())
+        .align(Align::Stretch)
+        .child(head)
+        .child(details_toggle(ui, t, open));
+    if open {
+        body = body.child(measured(ui, t, p));
+    }
+    settings_card(t, ui.t("echo.profile"), about, body)
 }
 
-/// What a profile of another setup removes, in one line.
-fn other_summary(ui: &Ui, p: &EchoProfile) -> String {
+/// The devices of a profile in one line: one name when the microphone and the speakers are
+/// one device, as a headset is.
+fn pair(ui: &Ui, p: &EchoProfile) -> String {
+    if p.input == p.output {
+        p.input.clone()
+    } else {
+        ui.f("echo.pair", &[("input", &p.input), ("output", &p.output)])
+    }
+}
+
+/// What a profile of another setup does, in one line with its mark: green when there is
+/// nothing left to worry about, amber when some echo may remain.
+fn other_summary(ui: &Ui, t: &Theme, p: &EchoProfile) -> AnyView {
     match p.removed_db() {
-        Some(db) => ui.f("echo.other_removes", &[("db", &db)]),
-        None if p.heard() => ui.t("echo.other_quiet"),
-        None => ui.t("echo.other_unheard"),
+        Some(db) if p.rounds.iter().any(|r| r.good) => {
+            success_line(t, ui.f("echo.other_removes", &[("db", &db)]))
+        }
+        Some(db) => warning_wrapped(t, ui.f("echo.other_removes", &[("db", &db)])),
+        None if p.heard() => success_line(t, ui.t("echo.other_quiet")),
+        None => success_line(t, ui.t("echo.other_unheard")),
     }
 }
 
@@ -307,33 +423,39 @@ fn others_card(ui: &Ui, t: &Theme, others: &[EchoProfile]) -> AnyView {
         let name = names::remove_other(&p.input, &p.output);
         let remove_ui = ui.clone();
         let (input, output) = (p.input.clone(), p.output.clone());
+        // The devices head the profile with Remove at the end of their line, and the verdict
+        // under them.
+        let head = Row::new()
+            .gap(space::m())
+            .align(Align::Center)
+            .child(
+                Flex::new()
+                    .grow(GROW)
+                    .shrink(SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(Text::new(pair(ui, p)).size(text::body()).bold().ellipsis()),
+            )
+            .child(AnyViewRef::new(
+                ui.kept_ref(&name),
+                remove_button(
+                    t,
+                    super::common::button(name.clone())
+                        .display(ui.t("echo.remove"))
+                        .on_click(move || {
+                            remove_ui.dispatch(Command::RemoveEchoProfile {
+                                input: input.clone(),
+                                output: output.clone(),
+                            });
+                        }),
+                ),
+            ));
         body = body.child(boxed(
             Column::new()
-                .gap(space::xs())
+                .gap(space::none())
                 .align(Align::Stretch)
-                .child(
-                    Text::new(ui.f("echo.microphone", &[("name", &p.input)]))
-                        .size(text::body())
-                        .bold(),
-                )
-                .child(muted(t, ui.f("echo.speakers", &[("name", &p.output)])))
-                .child(muted_wrapped(t, other_summary(ui, p)))
-                .child(
-                    Row::new().child(AnyViewRef::new(
-                        ui.kept_ref(&name),
-                        danger(
-                            t,
-                            super::common::button(name.clone())
-                                .display(ui.t("echo.remove"))
-                                .on_click(move || {
-                                    remove_ui.dispatch(Command::RemoveEchoProfile {
-                                        input: input.clone(),
-                                        output: output.clone(),
-                                    });
-                                }),
-                        ),
-                    )),
-                ),
+                .child(head)
+                .child(other_summary(ui, t, p)),
         ));
     }
     settings_card(t, ui.t("echo.others"), ui.t("echo.others_about"), body)

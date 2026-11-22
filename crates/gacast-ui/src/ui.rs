@@ -666,6 +666,9 @@ pub(crate) enum MainKey {
     ExtensionPanel {
         extension: String,
         name: String,
+        /// The extension's version and description, for the head of its panel.
+        version: String,
+        about: String,
         panel: Option<Panel>,
     },
 }
@@ -1124,6 +1127,8 @@ pub(crate) struct EchoKey {
     pub run: gacast_core::EchoSetupRun,
     /// A call has the devices, so the setup cannot start.
     pub call: bool,
+    /// What the setup measured shows under the profile's verdict.
+    pub details: bool,
 }
 
 impl EchoKey {
@@ -2203,6 +2208,8 @@ pub(crate) struct Inner {
     pub extensions_available: Cell<bool>,
     /// The page of the echo setup shows under Audio and calls.
     pub echo_page: Cell<bool>,
+    /// The echo profile's details are open on that page.
+    pub echo_details: Cell<bool>,
     /// The places visited in the shell (rooms, spaces, Home, Explore, Settings), for Back and
     /// Forward.
     pub nav_history: RefCell<settings_nav::NavHistory>,
@@ -2463,6 +2470,7 @@ impl Ui {
             settings_tab: Cell::new(SettingsTab::Account),
             extensions_available: Cell::new(true),
             echo_page: Cell::new(false),
+            echo_details: Cell::new(false),
             nav_history: RefCell::new(settings_nav::NavHistory::new(initial_place)),
             navigating: Cell::new(false),
             nav_used: Cell::new(None),
@@ -5398,13 +5406,12 @@ impl Ui {
             }
             Selection::Profile => {
                 if let Some(id) = self.inner.open_panel.borrow().as_ref() {
+                    let info = s.extensions.iter().find(|e| e.id == *id);
                     return MainKey::ExtensionPanel {
                         extension: id.clone(),
-                        name: s
-                            .extensions
-                            .iter()
-                            .find(|e| e.id == *id)
-                            .map_or_else(|| id.clone(), |e| e.name.clone()),
+                        name: info.map_or_else(|| id.clone(), |e| e.name.clone()),
+                        version: info.map(|e| e.version.clone()).unwrap_or_default(),
+                        about: info.map(|e| e.description.clone()).unwrap_or_default(),
                         panel: s.panels.iter().find(|p| p.extension == *id).cloned(),
                     };
                 }
@@ -5887,7 +5894,14 @@ impl Ui {
             others: s.other_echo_profiles().cloned().collect(),
             run: s.echo.run.clone(),
             call: s.call_holds_mic(),
+            details: self.inner.echo_details.get(),
         })
+    }
+
+    /// Shows or hides what the echo setup measured under the profile's verdict.
+    pub(crate) fn toggle_echo_details(&self) {
+        let open = self.inner.echo_details.get();
+        self.inner.echo_details.set(!open);
     }
 
     /// Whether the page of the echo setup shows in place of Audio and calls.

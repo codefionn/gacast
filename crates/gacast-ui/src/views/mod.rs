@@ -592,7 +592,22 @@ pub(crate) fn main_pane(ui: &Ui, slot: &MainSlot) -> AnyView {
             MainKey::Profile(account, ..) => {
                 settings::settings(&ui, t, account.as_ref().map(|(a, sync)| (a, *sync)))
             }
-            MainKey::ExtensionPanel { panel, .. } => extensions::panel_pane(&ui, t, panel.as_ref()),
+            MainKey::ExtensionPanel {
+                name,
+                version,
+                about,
+                panel,
+                ..
+            } => extensions::panel_pane(
+                &ui,
+                t,
+                extensions::PanelHead {
+                    name,
+                    version,
+                    about,
+                },
+                panel.as_ref(),
+            ),
         };
         // The pad stretches to the pane's width, so the pane's own `fill` has a
         // definite box to fill.

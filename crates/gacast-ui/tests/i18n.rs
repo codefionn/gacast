@@ -606,7 +606,6 @@ fn the_english_names_of_the_remaining_views_are_what_en_toml_says() {
         ("call.bar", names::calls::BAR),
         ("call.participants", names::calls::PARTICIPANTS),
         ("call.volume.mute", names::call_volume::MUTE),
-        ("call.volume.unmute", names::call_volume::UNMUTE),
         ("call.volume.reset", names::call_volume::RESET),
         ("call.volume.marker_muted", names::call_volume::MUTED),
         ("call.server", names::calls::CALL_SERVER),

@@ -247,24 +247,21 @@ pub fn mark_tint(t: &Theme, accent: Color, ground: Color) -> (Color, Color) {
     (fill, t.text)
 }
 
-/// Fill and glyph of a call control that means nobody hears you, or you hear nobody: muted or
-/// deafened. In a light layout it is the attention tint of the badges. A dark layout's
-/// attention color is a light salmon, whose thin tint read as a dull mauve beside the grey
-/// controls, so there the fill is the hang-up red, laid thicker over the surface, with a light
-/// glyph.
+/// Fill and glyph of a call control the user turned off: muted, deafened, the camera off. A
+/// solid disc in the muted text's grey with the glyph in the surface's color, in every layout:
+/// it stands out from the neutral discs of what is on, and it is not red, which is Leave's
+/// alone. A red "off" beside the red pill had the two fight for the eye.
 #[must_use]
 pub fn off_tint(t: &Theme) -> (Color, Color) {
-    if !is_dark(t) {
-        return mark_tint(t, t.attention, t.surface);
-    }
-    let fill = laid_over(
-        Color::rgba(HANG_UP.r, HANG_UP.g, HANG_UP.b, OFF_TINT_DARK),
-        t.surface,
-    );
-    let ink = if schnellui::widgets::contrast_ratio(t.text, fill) >= 4.5 {
-        t.text
-    } else {
+    let fill = t.text_muted;
+    let ink = if schnellui::widgets::contrast_ratio(t.surface, fill) >= 4.5 {
+        t.surface
+    } else if schnellui::widgets::contrast_ratio(Color::WHITE, fill)
+        >= schnellui::widgets::contrast_ratio(t.text, fill)
+    {
         Color::WHITE
+    } else {
+        t.text
     };
     (fill, ink)
 }
@@ -2730,6 +2727,54 @@ pub fn poll_answers_tall() -> f32 {
 }
 
 // ---- end of the timeline block ----
+
+// ---- calls additions ----
+
+/// How much black lies over the hang-up pill under the pointer, of 255: the same red a step
+/// deeper, about #A12020.
+const HANG_UP_HOVER: u8 = 0x30;
+/// The same while it is pressed.
+const HANG_UP_PRESSED: u8 = 0x50;
+
+/// `base` for the button over the hang-up pill: under the pointer and while pressed it darkens
+/// the red with black, in every layout. The accent's wash of the other call controls turned
+/// it magenta. Its focus ring is the text's color, as on any filled button.
+#[must_use]
+pub fn hang_up_button(base: Theme) -> Theme {
+    let filled = on_fill(base);
+    let shade = |alpha: u8| InteractionStyle::background(Color::rgba(0, 0, 0, alpha));
+    let states = InteractionStates {
+        hover: shade(HANG_UP_HOVER),
+        active: shade(HANG_UP_PRESSED),
+        ..filled
+            .component_interactions
+            .button
+            .unwrap_or(filled.interactions)
+    };
+    Theme {
+        component_interactions: ComponentInteractions {
+            button: Some(states),
+            ..filled.component_interactions
+        },
+        ..filled
+    }
+}
+
+/// The fill of a level meter that shows sound getting through: the positive green, not the
+/// accent, which made the meters read as progress bars.
+#[must_use]
+pub fn level_ink(t: &Theme) -> Color {
+    t.positive
+}
+
+/// The least width of an extension's panel card: a dialog's, so a card with one short line
+/// still has room for the extension's name and the link back to its permissions.
+#[must_use]
+pub fn ext_panel_least() -> f32 {
+    size::dialog()
+}
+
+// ---- end calls additions ----
 
 #[cfg(test)]
 mod level_tests {

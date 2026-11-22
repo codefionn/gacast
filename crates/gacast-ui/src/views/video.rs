@@ -70,12 +70,6 @@ pub mod names {
         format!("Choose {source}")
     }
 
-    /// What the picker says once `source` is chosen.
-    #[must_use]
-    pub fn picker_chosen(source: &str) -> String {
-        format!("Share will show {source} to the call.")
-    }
-
     /// The button that picks `device` as the camera.
     #[must_use]
     pub fn camera(device: &str) -> String {
@@ -131,37 +125,12 @@ fn label(
     if let Some(mark) = heard.and_then(|v| super::call_volume::marker(ui, t, v)) {
         row = row.child(mark);
     }
-    let mut under = None;
     if let Some(p) = p {
         // The card's title says the call is encrypted. A tile speaks up only when its device
         // is not.
         if !p.encrypted {
             let words = ui.t("call.not_encrypted");
-            if label_under(Some(p), width, room) > space::none() {
-                // A narrow tile of a stacked card says it on a line of its own under the
-                // name: the triangle alone left the user to guess what it warns of.
-                let color = crate::theme::caution(t);
-                under = Some(
-                    Row::new()
-                        .width(width)
-                        .height(label_line())
-                        .gap(space::xs())
-                        .align(Align::Center)
-                        .child(
-                            MdIcon::outlined("warning", outlined::ICON_WARNING)
-                                .size(size::glyph_small())
-                                .color(color),
-                        )
-                        .child(
-                            Flex::new().shrink(SHRINK).child(
-                                schnellui::widgets::Text::new(words)
-                                    .size(text::caption())
-                                    .ellipsis()
-                                    .reactive_attr(Attribute::Color, move || color),
-                            ),
-                        ),
-                );
-            } else if width > size::thumb_w() + size::thumb_h() {
+            if width > size::thumb_w() + size::thumb_h() {
                 // A tile with room says it in words beside the triangle. The words are the
                 // name, so the icon has none. Amber: a caution, nothing is lost.
                 let color = crate::theme::caution(t);
@@ -177,7 +146,9 @@ fn label(
                             .reactive_attr(Attribute::Color, move || color),
                     );
             } else {
-                // A thumbnail has room for the triangle alone. The words are its name.
+                // A thumbnail has room for the triangle alone. The words are its name, and
+                // the card's title line says the call is not encrypted for everyone. A line
+                // of its own under the name made this one tile taller than the others.
                 row = row.child(icon_marker(
                     MdIcon::outlined("warning", outlined::ICON_WARNING),
                     &words,
@@ -186,16 +157,7 @@ fn label(
             }
         }
     }
-    match under {
-        Some(under) => boxed(
-            Column::new()
-                .gap(space::none())
-                .align(Align::Start)
-                .child(row)
-                .child(under),
-        ),
-        None => boxed(row),
-    }
+    boxed(row)
 }
 
 /// What the line under a tile leaves room for.
@@ -203,8 +165,6 @@ fn label(
 struct Room {
     /// Width at the line's end the tile's volume button takes.
     reserve: f32,
-    /// The call is stacked over the chat, so a tile may grow by a line.
-    stacked: bool,
 }
 
 /// Height of the line under a tile.
@@ -215,18 +175,6 @@ fn label_line() -> f32 {
 /// Edge of the volume button at the end of the line under a tile.
 fn more_edge() -> f32 {
     label_line()
-}
-
-/// Height of the second line under a tile `width` wide, which says that `p` does not
-/// encrypt: none where the first line has room for the words, and none where the tiles are
-/// sized for a box, which has no line to spare.
-fn label_under(p: Option<&CallParticipant>, width: f32, room: Room) -> f32 {
-    let narrow = width <= size::thumb_w() + size::thumb_h();
-    if room.stacked && narrow && p.is_some_and(|p| !p.encrypted) {
-        label_line()
-    } else {
-        space::none()
-    }
 }
 
 /// A caption marker: the icon alone, with the words as its accessible name. Words next to
@@ -245,7 +193,8 @@ fn muted_badge(t: &Theme, name: &str) -> AnyView {
     icon_marker(
         MdIcon::outlined("mic_off", outlined::ICON_MIC_OFF),
         name,
-        // Red, as the muted mic control is: the others cannot hear this person.
+        // Red: nobody in the call hears this person. The user's own muted control is grey,
+        // since it is a choice and not a warning.
         t.attention,
     )
 }
@@ -524,7 +473,18 @@ pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
     // not full stands in the middle of its block: at the left it left a blank column. Beside
     // a large tile the people are a grid that starts at its left edge, so a last tile alone
     // stands under the first column and not in the middle of a hole.
-    let mut people = Column::new().gap(space::m()).align(if theater && !beside {
+    // Beside a large tile the rows of people spread over its height, so the names under the
+    // last row stand on the line of the large tile's name: rows packed at the top ended
+    // short of it, and the two lines of names were staggered.
+    let rows = small.len().div_ceil(per_row.max(1));
+    let row_gap = if beside && large.len() == 1 && !call.sharing && rows > 1 {
+        let line = |height: f32| ringed(height) + space::xs() + label_line();
+        let spare = line(sizes.screen.1) - rows as f32 * line(tile.1);
+        (spare / (rows - 1) as f32).max(space::m())
+    } else {
+        space::m()
+    };
+    let mut people = Column::new().gap(row_gap).align(if theater && !beside {
         Align::Center
     } else {
         Align::Start
@@ -667,17 +627,7 @@ fn tile_view(
         } else {
             space::none()
         },
-        stacked: call.stage.is_none(),
     };
-    let person = match id {
-        TileId::Own => own,
-        TileId::Person { user, device } => call
-            .participants
-            .iter()
-            .find(|p| p.user.as_str() == user && p.device == *device),
-        TileId::Screen { .. } => None,
-    };
-    let under = label_under(person, size.0, room);
     let face = match (id, picture_of(ui, call, id)) {
         (TileId::Screen { user, device }, Some(picture)) => {
             let name = picture.alt.clone();
@@ -760,16 +710,16 @@ fn tile_view(
         ui.f("video.focus", &[("name", &name)])
     };
     // The picture and the line under it, as the tile has them.
-    let (width, height) = (
-        ringed(size.0),
-        ringed(size.1) + space::xs() + label_line() + under,
-    );
+    let (width, height) = (ringed(size.0), ringed(size.1) + space::xs() + label_line());
     let (click_ui, clicked) = (ui.clone(), id.clone());
     // The tooltip says what a click does, with the whole name: under a narrow tile a long
     // name ends in an ellipsis.
+    // Below the tile: above it, the tooltip of a tile in the first row covered the card's
+    // title line.
     let button = crate::views::common::button(words.clone())
         .icon_only()
         .tooltip(words)
+        .tooltip_side(schnellui::widgets::TooltipSide::Below)
         .appearance(ButtonAppearance::Ghost)
         .width(width)
         .height(height)
@@ -794,7 +744,6 @@ fn tile_view(
                 .child(
                     Pad::insets(schnellui::layout::EdgeInsets {
                         right: size::RING_WIDTH,
-                        bottom: under,
                         ..schnellui::layout::EdgeInsets::default()
                     })
                     .child(volume_button(ui, t, id, title, menu)),
@@ -975,7 +924,8 @@ pub(super) fn camera_section(
         column = column.child(error_line(t, error));
     }
     if preview {
-        column = column.child(boxed(Row::new().child(live_image(
+        // Rounded as a call's tiles are: it is the picture the others will see there.
+        column = column.child(boxed(Row::new().child(live_image_rounded(
             ui,
             PictureSpot::Preview,
             true,
@@ -983,6 +933,7 @@ pub(super) fn camera_section(
             size::preview_w(),
             size::preview_h(),
             false,
+            size::TILE_RADIUS,
         ))));
     }
     column = column.child(muted_wrapped(t, ui.t("video.camera_note")));
@@ -1247,39 +1198,28 @@ pub(super) fn screen_picker(ui: &Ui, t: &Theme, sources: &[ScreenSource]) -> Any
                 ),
         );
     }
-    // What Share will send, in words, once a card is chosen: the border alone left the user
-    // to work out what the others are about to see. The capture backend gives a name and
-    // nothing else, no size and no picture, so the name is all the line can say.
-    let chosen: Vec<(gacast_core::ScreenSourceId, String)> = sources
-        .iter()
-        .map(|source| {
-            let name = ui.m(&source.name);
-            (
-                source.id.clone(),
-                ui.f("video.picker_chosen", &[("name", &name)]),
-            )
-        })
-        .collect();
+    // Beside the buttons, while nothing is chosen, why Share waits. Once a card is chosen its
+    // border, tint and check say what goes out: a line that named it again said nothing new.
+    // The capture backend gives a name and nothing else, no picture, so the cards show what
+    // kind each source is.
     let nothing = ui.t("video.picker_none");
-    let says =
-        super::common::muted_dynamic_wrapped(t, schnellui::widgets::TextAlign::Start, move || {
-            let picked = choice.get();
-            chosen
-                .iter()
-                .find(|(id, _)| picked.as_ref() == Some(id))
-                .map_or_else(|| nothing.clone(), |(_, words)| words.clone())
-        });
+    let waits = super::common::muted_dynamic(t, move || {
+        if choice.get().is_some() {
+            String::new()
+        } else {
+            nothing.clone()
+        }
+    });
     let body = Column::new()
         .gap(space::m())
         .width(dialog_body())
         .child(super::common::body_wrapped(ui.t("video.picker_hint")))
         .child(list)
-        .child(says)
         // A second gap over the buttons, so the tiles' names do not read as the footer's.
         .child(Column::new().height(space::none()))
         .child(crate::views::common::dialog_footer(
             dialog_body(),
-            None,
+            Some(waits),
             vec![
                 boxed(
                     crate::views::common::cancel_button(ui.t("video.picker_cancel"))

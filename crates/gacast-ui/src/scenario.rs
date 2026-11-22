@@ -451,6 +451,9 @@ pub enum Scenario {
     /// The echo setup scrolled down to the profiles of the account's other setups: the
     /// headset alone and the built-in pair.
     EchoSetupOthers,
+    /// The echo setup with Details open: what each speaker's echo looks like, the room's
+    /// noise, how echo cancellation is set up and the check rounds.
+    EchoSetupDetails,
     /// In a call with cameras and a screen share: the video grid and our own preview.
     CallVideo,
     /// The same call in a wide window: the call has the middle, the chat sits beside it, and
@@ -870,6 +873,7 @@ impl Scenario {
             Scenario::EchoSetup => "echo-setup",
             Scenario::EchoSetupRunning => "echo-setup-running",
             Scenario::EchoSetupOthers => "echo-setup-others",
+            Scenario::EchoSetupDetails => "echo-setup-details",
             Scenario::CallVideo => "call-video",
             Scenario::CallWide => "call-wide",
             Scenario::CallTheater => "call-theater",
@@ -979,7 +983,7 @@ const NOISE_BACKEND: &str = "Noise suppression runs on the Intel Arc B580 (dedic
 
 /// The lines of the audio-denoise-device scenario.
 const DENOISE_BACKEND: &str = "Noise suppression runs on the CPU.";
-const DENOISE_REASON: &str = "Intel UHD 770 is too slow: 9.1 ms per hop, needs under 8.0 ms. Pick Automatic or another device.";
+const DENOISE_REASON: &str = "Intel UHD 770 is too slow for live noise suppression, so the CPU is used. Choose Automatic or another device.";
 
 /// Window size of the scenarios.
 pub const WIDTH: u32 = 1100;
@@ -2752,7 +2756,10 @@ fn build_rest(scenario: Scenario) -> Result<Built, String> {
             settle(&built.ui, &mut built.app);
             Ok(built)
         }
-        Scenario::EchoSetup | Scenario::EchoSetupRunning | Scenario::EchoSetupOthers => {
+        Scenario::EchoSetup
+        | Scenario::EchoSetupRunning
+        | Scenario::EchoSetupOthers
+        | Scenario::EchoSetupDetails => {
             let mut built =
                 open_settings(fixtures::signed_in_with_echo_profile(), SettingsTab::Audio)?;
             scroll_until(&mut built, &[(Role::Button, names::echo::OPEN)])?;
@@ -2760,6 +2767,14 @@ fn build_rest(scenario: Scenario) -> Result<Built, String> {
             if scenario == Scenario::EchoSetupOthers {
                 let last = names::echo::remove_other("Built-in Microphone", "Built-in Speakers");
                 scroll_until(&mut built, &[(Role::Button, last.as_str())])?;
+            }
+            if scenario == Scenario::EchoSetupDetails {
+                click(
+                    &built.ui,
+                    &mut built.app,
+                    Role::Button,
+                    names::echo::DETAILS,
+                )?;
             }
             if scenario == Scenario::EchoSetupRunning {
                 click(&built.ui, &mut built.app, Role::Button, names::echo::START)?;
@@ -8470,7 +8485,10 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             }
             Ok(())
         }
-        Scenario::EchoSetup | Scenario::EchoSetupRunning | Scenario::EchoSetupOthers => {
+        Scenario::EchoSetup
+        | Scenario::EchoSetupRunning
+        | Scenario::EchoSetupOthers
+        | Scenario::EchoSetupDetails => {
             let ui = &built.ui;
             need_tabs(&tree, SettingsTab::Audio)?;
             // The page is a step under the tab: the crumb of the tab leads back to it.
@@ -8481,13 +8499,26 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
                 &tree,
                 &ui.f("echo.speakers", &[("name", &"Built-in Speakers")]),
             )?;
-            need_text(&tree, &ui.t("echo.speaker.left"))?;
-            need_text(&tree, &ui.t("echo.speaker.right"))?;
-            need_text(&tree, &ui.t("echo.change.stronger"))?;
+            // The profile opens with its verdict; the numbers wait behind Details.
+            let measured = [
+                ui.t("echo.speaker.left"),
+                ui.t("echo.speaker.right"),
+                ui.t("echo.change.stronger"),
+            ];
+            if scenario == Scenario::EchoSetupDetails {
+                for words in &measured {
+                    need_text(&tree, words)?;
+                }
+            } else if has_text(&tree, &measured[0]) {
+                return Err("the measured numbers show with Details closed".to_owned());
+            }
             if scenario == Scenario::EchoSetupRunning {
                 need(&tree, "button", names::echo::CANCEL)?;
                 need_text(&tree, &ui.f("echo.step.check", &[("n", &2)]))?;
+                // The old profile makes way while the run measures again.
+                need_text(&tree, &ui.t("echo.profile_running"))?;
             } else {
+                need_text(&tree, &ui.f("echo.verdict.good", &[("db", &28)]))?;
                 need(&tree, "button", names::echo::START)?;
                 need(&tree, "button", names::echo::REMOVE)?;
             }
@@ -8790,14 +8821,23 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             Ok(())
         }
         Scenario::CallNarrow => {
-            // The words, not the triangle alone, and inside Carol's tile.
-            let words = rect_of(&built.app, Role::Label, Some(calls::NOT_ENCRYPTED))?;
+            // The triangle, named "Not encrypted", inside Carol's tile; the card's title line
+            // says it in words. Her tile is as tall as Bob's: a line of its own under her name
+            // made the row ragged.
+            let mark = rect_of(&built.app, Role::Image, Some(calls::NOT_ENCRYPTED))?;
             let tile = rect_of(&built.app, Role::Button, Some(&video::focus("Carol")))?;
-            if words.x < tile.x || words.x + words.width > tile.x + tile.width + 1.0 {
+            if mark.x < tile.x || mark.x + mark.width > tile.x + tile.width + 1.0 {
                 return Err(format!(
-                    "\"Not encrypted\" {words:?} is not inside Carol's tile {tile:?}"
+                    "\"Not encrypted\" {mark:?} is not inside Carol's tile {tile:?}"
                 ));
             }
+            let bob = rect_of(&built.app, Role::Button, Some(&video::focus("Bob")))?;
+            if (bob.height - tile.height).abs() > 1.0 {
+                return Err(format!(
+                    "Carol's tile {tile:?} is not as tall as Bob's {bob:?}"
+                ));
+            }
+            need_text(&tree, &built.ui.t("call.partly_encrypted"))?;
             Ok(())
         }
         Scenario::CallVideoNarrow => {
@@ -8832,8 +8872,10 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "button", &video::share_source("Terminal window"))?;
             need(&tree, "button", video::PICKER_CANCEL)?;
             need(&tree, "button", video::PICKER_SHARE)?;
-            // The dialog says in words what Share will send.
-            need_text(&tree, &video::picker_chosen("Screen 1"))?;
+            // A card is chosen, so nothing says that Share waits for one.
+            if has_text(&tree, &built.ui.t("video.picker_none")) {
+                return Err("the picker still says nothing is chosen".to_owned());
+            }
             if built.sink.commands().last() != Some(&Command::StartScreenShare(None)) {
                 return Err(format!(
                     "Share screen sent {:?}, not StartScreenShare(None)",

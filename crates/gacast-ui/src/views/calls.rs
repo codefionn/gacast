@@ -328,8 +328,9 @@ pub fn row_marker_inline(ui: &Ui, members: usize) -> String {
 /// How a call bar control is painted. One scheme for every toggle, in the dock and in the
 /// call card alike: what runs as it should (the microphone open, the sound on, the camera
 /// sending) is a neutral disc with a plain icon, as a control that only starts something
-/// is. What the user cut off (muted, deafened, the camera off) is a red tint with a slashed
-/// icon, so a glance at the row finds what is off. Sending the screen has the accent's tint:
+/// is. What the user cut off (muted, deafened, the camera off) is a solid grey disc with a
+/// slashed icon, so a glance at the row finds what is off. Red is for Leave alone: a red "off"
+/// beside the red pill had both fight for the eye. Sending the screen has the accent's tint:
 /// the others see something of the user's that they did not see before. Leaving is solid
 /// red. The icon changes with the state, so the color is never the only sign, and the
 /// tooltip names what a click does and how things stand now. Under the pointer the disc has
@@ -338,8 +339,8 @@ pub fn row_marker_inline(ui: &Ui, members: usize) -> String {
 enum Tone {
     /// At rest: a toggle that is on, or a control that starts something. A neutral disc.
     Live,
-    /// A toggle the user turned off: muted, deafened, the camera off. A red tint, the
-    /// slashed icon in red.
+    /// A toggle the user turned off: muted, deafened, the camera off. A solid grey disc
+    /// with the slashed icon in the surface's ink.
     Off,
     /// Sharing the screen. An accent tint.
     Sending,
@@ -440,7 +441,6 @@ fn control_over(
     let (disc, ink) = match tone {
         _ if disabled => (t.surface_muted, crate::theme::pale_ink(t)),
         Tone::Live => (t.surface_muted, t.text),
-        // The muted participant's mark under a tile is red too: one red for "not heard".
         Tone::Off => crate::theme::off_tint(t),
         Tone::Sending => crate::theme::mark_tint(t, t.accent, t.surface),
         // A saturated red with a white glyph in every layout: in a dark one the attention
@@ -462,8 +462,8 @@ fn control_over(
         .radius(size::ROUND)
         .surface(disc);
     // A tinted disc has an edge in its glyph's color, so the row does not alternate
-    // between discs with an edge and discs without.
-    let tinted = !disabled && matches!(tone, Tone::Off | Tone::Sending);
+    // between discs with an edge and discs without. A solid disc, off or Leave, has none.
+    let tinted = !disabled && matches!(tone, Tone::Sending);
     let face = if plain {
         face.outline(crate::theme::tint_edge(t.text_muted, disc))
     } else if tinted {
@@ -485,7 +485,13 @@ fn control_over(
             )
             .child(layer.unwrap_or_else(|| boxed(Column::new())))
             .child(ThemeProvider::new(
-                round(*t),
+                // Leave darkens its own red under the pointer; the accent's wash of the other
+                // controls turned it magenta.
+                if matches!(tone, Tone::Leave) {
+                    crate::theme::hang_up_button(round(*t))
+                } else {
+                    round(*t)
+                },
                 crate::views::common::button(name)
                     .icon_only()
                     .tooltip(tip)
@@ -993,22 +999,19 @@ fn view_buttons(ui: &Ui, t: &Theme, call: &PanelCall) -> Vec<AnyView> {
     }
     if let RoomLayout::Theater { chat } = call.layout {
         let chat_ui = ui.clone();
+        // In words: a crossed speech bubble was a puzzle, and theater mode leaves the title
+        // line room for them.
         buttons.push(kept(
             ui,
             crate::ui::CALL_CHAT_FOCUS,
-            crate::views::common::icon_button(
-                t,
-                ui.t(if chat {
+            boxed(
+                crate::views::common::button(ui.t(if chat {
                     "call.hide_chat"
                 } else {
                     "call.show_chat"
-                }),
-                if chat {
-                    MdIcon::outlined("comments_disabled", outlined::ICON_COMMENTS_DISABLED)
-                } else {
-                    MdIcon::outlined("chat", outlined::ICON_CHAT)
-                },
-                move || chat_ui.show_theater_chat(!chat),
+                }))
+                .appearance(ButtonAppearance::Ghost)
+                .on_click(move || chat_ui.show_theater_chat(!chat)),
             ),
         ));
     }
@@ -1024,10 +1027,12 @@ fn view_buttons(ui: &Ui, t: &Theme, call: &PanelCall) -> Vec<AnyView> {
             } else {
                 "call.theater"
             }),
+            // Arrows that point out of the card and back in: the corners of Fill window
+            // beside it looked like the same button.
             if theater {
                 MdIcon::outlined("close_fullscreen", outlined::ICON_CLOSE_FULLSCREEN)
             } else {
-                MdIcon::outlined("fit_screen", outlined::ICON_FIT_SCREEN)
+                MdIcon::outlined("open_in_full", outlined::ICON_OPEN_IN_FULL)
             },
             move || theater_ui.set_theater(!theater),
         ),
@@ -1062,9 +1067,9 @@ fn with_controls(ui: &Ui, t: &Theme, call: &PanelCall, mut column: Column) -> Co
 /// controls, and the picture under it on a black ground, edge to edge. The rail and the pane's
 /// padding are gone. `None` when the tile has no picture.
 ///
-/// The bar is part of the stage: the rail's dark strip with the rail's light ink, in every
+/// The bar is part of the stage: the stage's black with the rail's light ink, in every
 /// layout. A light bar over the black stage was a bright band that drew the eye off the
-/// picture, and its grey time was hard to read.
+/// picture, and a navy one stood apart from the black bars beside the picture.
 fn full_view(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
     let (name, picture) = video::full_picture(ui, call)?;
     let back_ui = ui.clone();
@@ -1122,7 +1127,7 @@ fn full_view(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
             .padding(space::none())
             .radius(space::none())
             .no_outline()
-            .surface(dark.surface_muted)
+            .surface(crate::theme::STAGE)
             .child(head),
     );
     // The picture in the middle of a black ground: a window of another shape than the
@@ -1245,42 +1250,45 @@ pub(super) fn audio_section(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
         (Some(false), Some(_)) => ui.t("call.note_fallback"),
         (None, _) => ui.t("call.note_unknown"),
     };
-    // The field, what it is for, and Save under them at the left, as every settings card
-    // puts its button.
-    // Stretched, so the note wraps at the card's width; the field and the button keep their
-    // own widths in rows.
+    // The field with Save beside it, as the path of an extension has Add: Save acts on the
+    // field and waits for an edit of it. The field is as wide as that path's, for a long
+    // address. The note under them wraps at the card's width.
     let server = Column::new()
         .gap(space::s())
         .align(Align::Stretch)
-        .child(Row::new().child(AnyViewRef::new(
-            ui.kept_ref(names::CALL_SERVER),
-            crate::views::common::field_input(
-                ui.t("call.server"),
-                crate::theme::settings_field(),
-                &draft,
-                move |v| {
-                    input_ui.inner.forms.borrow_mut().call_server = v.to_owned();
-                    let differs = v.trim() != saved.trim();
-                    if changed.get() != differs {
-                        changed.set(differs);
-                    }
-                },
-            ),
-        )))
-        .child(muted_wrapped(t, note))
         .child(
-            Row::new().child(AnyViewRef::new(
-                ui.kept_ref(names::SAVE_SERVER),
-                crate::views::common::button(ui.t("call.save_server"))
-                    .display(ui.t("call.save"))
-                    .on_click(move || {
-                        let text = save_ui.inner.forms.borrow().call_server.trim().to_owned();
-                        save_ui
-                            .dispatch(Command::SetCallServer((!text.is_empty()).then_some(text)));
-                    })
-                    .reactive_attr(Attribute::Disabled, move || !changed.get()),
-            )),
-        );
+            Row::new()
+                .gap(space::s())
+                .align(Align::Center)
+                .child(AnyViewRef::new(
+                    ui.kept_ref(names::CALL_SERVER),
+                    crate::views::common::field_input(
+                        ui.t("call.server"),
+                        size::ext_path(),
+                        &draft,
+                        move |v| {
+                            input_ui.inner.forms.borrow_mut().call_server = v.to_owned();
+                            let differs = v.trim() != saved.trim();
+                            if changed.get() != differs {
+                                changed.set(differs);
+                            }
+                        },
+                    ),
+                ))
+                .child(AnyViewRef::new(
+                    ui.kept_ref(names::SAVE_SERVER),
+                    crate::views::common::button(ui.t("call.save_server"))
+                        .display(ui.t("call.save"))
+                        .on_click(move || {
+                            let text = save_ui.inner.forms.borrow().call_server.trim().to_owned();
+                            save_ui.dispatch(Command::SetCallServer(
+                                (!text.is_empty()).then_some(text),
+                            ));
+                        })
+                        .reactive_attr(Attribute::Disabled, move || !changed.get()),
+                )),
+        )
+        .child(muted_wrapped(t, note));
     boxed(
         Column::new()
             .gap(space::m())
@@ -1308,6 +1316,7 @@ pub(super) fn audio_section(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
                     )))
                     .child(level_slider(
                         ui,
+                        t,
                         names::MIC_LEVEL,
                         ui.t("call.mic_level"),
                         key.audio.input_level,
@@ -1334,6 +1343,7 @@ pub(super) fn audio_section(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
                     )))
                     .child(level_slider(
                         ui,
+                        t,
                         names::SPEAKERS_LEVEL,
                         ui.t("call.speakers_level"),
                         key.audio.output_level,
@@ -1381,23 +1391,32 @@ fn processing_switches(
     let row = |key: &'static str, id: &str, on: bool, command: fn(bool) -> Command| {
         let ui = ui.clone();
         let (name, about) = (ui.t(id), ui.t(&format!("{id}_about")));
+        // The name and its line at the left, the switch at the row's end: every switch of
+        // Settings stands there, as an extension's does.
         Row::new()
             .gap(space::m())
             .align(Align::Center)
+            .child(
+                Flex::new()
+                    .grow(GROW)
+                    .shrink(SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(
+                        Column::new()
+                            .gap(space::xs())
+                            .align(Align::Stretch)
+                            .child(Text::new(name.clone()).size(text::body()).bold())
+                            .child(muted_wrapped(t, about)),
+                    ),
+            )
             .child(AnyViewRef::new(
                 ui.kept_ref(key),
                 with_label(
                     Switch::new(on).on_toggle(move |v| ui.dispatch(command(v))),
-                    name.clone(),
+                    name,
                 ),
             ))
-            .child(
-                Column::new()
-                    .gap(space::xs())
-                    .align(Align::Start)
-                    .child(Text::new(name).size(text::body()).bold())
-                    .child(muted_wrapped(t, about)),
-            )
     };
     // What runs it, or a spinner beside the words while the app finds out: the words alone
     // read as a state that stays.
@@ -1621,16 +1640,17 @@ fn mic_test(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
     if key.meter {
         let sig = &ui.inner.sig;
         let (input, output, open) = (sig.meter_input, sig.meter_output, sig.meter_open);
-        let (quiet, accent) = (t.text_muted, t.accent);
+        // Green, the color of sound that gets through: in the accent the bars read as
+        // progress bars. A grey bar read as an idle one, so only a shut gate turns the second
+        // bar grey.
+        let (quiet, live) = (t.text_muted, crate::theme::level_ink(t));
         column = column
             .child(meter_row(
                 t,
                 ui.t("call.meter_input"),
                 MeterBar {
                     level: input,
-                    // The accent, as the bar of what the others hear: a grey bar read as an
-                    // idle one. Only a shut gate turns the second bar grey.
-                    color: Box::new(move || accent),
+                    color: Box::new(move || live),
                     mark: None,
                 },
             ))
@@ -1641,7 +1661,7 @@ fn mic_test(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
                     level: output,
                     // Silence goes out while the gate is shut: a fill left over from the
                     // fade turns grey with it.
-                    color: Box::new(move || if open.get() { accent } else { quiet }),
+                    color: Box::new(move || if open.get() { live } else { quiet }),
                     mark: None,
                 },
             ));
@@ -1853,16 +1873,19 @@ fn gate_slider(ui: &Ui, s: GateSlider, gate: impl Fn(f32) -> VoiceGate + 'static
     slider_row(ui, s, move |v| Command::SetVoiceGate(gate(v)))
 }
 
-/// The level slider of the microphone or the speakers, from 50 to 150 %.
+/// The level slider of the microphone or the speakers, from 50 to 150 %, with the ends of
+/// its range under the track: with 100 % in the middle and nothing at the ends, the range
+/// was a guess.
 fn level_slider(
     ui: &Ui,
+    t: &Theme,
     key: &'static str,
     label: String,
     percent: u16,
     command: fn(u16) -> Command,
 ) -> AnyView {
     use gacast_core::AudioSettings;
-    slider_row(
+    let row = slider_row(
         ui,
         GateSlider {
             key,
@@ -1879,6 +1902,49 @@ fn level_slider(
             ),
         },
         move |v| command(v.round() as u16),
+    );
+    let end = |level: u16| {
+        let ink = t.text_muted;
+        Text::new(ui.f(
+            "call.level_percent",
+            &[("percent", &ui.number(f32::from(level)))],
+        ))
+        .size(text::caption())
+        .reactive_attr(Attribute::Color, move || ink)
+    };
+    // Under the track, from its start to its end: the names' column before it and the
+    // values' after it, as the slider's row has them.
+    let scale = Row::new()
+        .gap(space::s())
+        .align(Align::Center)
+        .child(Column::new().width(size::FACT_NAME))
+        .child(
+            Flex::new()
+                .grow(GROW)
+                .shrink(SHRINK)
+                .basis(space::none())
+                .child(
+                    Pad::insets(EdgeInsets {
+                        left: size::SLIDER_TRACK_INSET,
+                        right: size::SLIDER_TRACK_INSET,
+                        ..EdgeInsets::default()
+                    })
+                    .child(
+                        Row::new()
+                            .align(Align::Center)
+                            .child(end(AudioSettings::MIN_LEVEL))
+                            .child(Flex::new().grow(GROW).child(Column::new()))
+                            .child(end(AudioSettings::MAX_LEVEL)),
+                    ),
+                ),
+        )
+        .child(Column::new().width(size::TOKEN_VALUE));
+    boxed(
+        Column::new()
+            .gap(space::none())
+            .align(Align::Stretch)
+            .child(row)
+            .child(scale),
     )
 }
 

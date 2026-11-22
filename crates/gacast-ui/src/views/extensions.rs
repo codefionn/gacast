@@ -200,26 +200,29 @@ fn extension_card(ui: &Ui, t: &Theme, key: &ExtensionsKey, info: &ExtensionInfo)
     if !info.version.is_empty() {
         title = title.child(muted(t, ui.f("ext.version", &[("version", &info.version)])));
     }
-    let mut actions = Row::new().gap(space::s()).align(Align::Center);
     let (remove_ui, id) = (ui.clone(), info.id.clone());
-    // Remove closes the extension's part at its left, as a settings card has its actions:
-    // away from the switch at the right, so a click meant for one does not land on the other.
-    // One look on every extension, working or not: the red outline every action that takes
-    // something away has. A red link on a working one beside the blue permission links was
-    // one more link of theirs.
-    let remove = crate::views::common::danger(
+    // Remove ends the extension's head line, red words with no outline, before the switch
+    // and a wide gap away from it, so a click meant for one does not land on the other. On
+    // a line of its own under the permissions, an outlined red button left a dead band in
+    // every extension.
+    let remove = super::echo::remove_button(
         t,
         crate::views::common::button(ui.f("ext.remove", &[("name", &name)]))
             .display(ui.t("ext.remove_word"))
             .on_click(move || remove_ui.dispatch(Command::RemoveExtension { id: id.clone() })),
     );
+    let mut actions = Row::new()
+        .gap(space::s())
+        .align(Align::Center)
+        .child(remove);
     // An extension that cannot load has no switch.
     if !invalid {
         let toggle_ui = ui.clone();
         let id = info.id.clone();
         // The word stands before the switch, so the switch ends the row at the card's
-        // padding, as Remove starts it at the other edge.
+        // padding, as every switch of Settings does.
         actions = actions
+            .child(Column::new().width(space::l()))
             .child(Text::new(ui.t("ext.enabled")).size(text::body()))
             .child(with_label(
                 Switch::new(info.enabled).on_toggle(move |on| {
@@ -258,11 +261,6 @@ fn extension_card(ui: &Ui, t: &Theme, key: &ExtensionsKey, info: &ExtensionInfo)
     for grant in &info.capabilities {
         details = details.child(capability_row(ui, t, key, info, grant));
     }
-    // Remove stands a gap further off the permissions than they stand from one another, so
-    // it does not read as one more of their links.
-    details = details
-        .child(Column::new().height(space::xs()))
-        .child(Row::new().child(remove));
     boxed(details)
 }
 
@@ -451,12 +449,13 @@ pub(super) fn picker_dialog(ui: &Ui, t: &Theme, key: &PickerKey) -> AnyView {
     for (room, room_name, granted, dm) in &key.rooms {
         if heading != Some(*dm) {
             heading = Some(*dm);
-            // Small and bold in the text color, as the captions over the radio groups of the
-            // New room dialog. It starts at the dialog's text edge and its boxes stand in
+            // Small and bold in the muted ink, at the foot of its row: the room above it
+            // stands a gap off, and the heading sits on the rows it heads, so it does not read
+            // as one more room. It starts at the dialog's text edge and its boxes stand in
             // from it, as a caption stands over its radio circles.
-            let muted = t.text;
+            let muted = t.text_muted;
             list = list.child(
-                Row::new().height(size::field()).align(Align::Center).child(
+                Row::new().height(size::field()).align(Align::End).child(
                     Text::new(ui.t(if *dm {
                         "ext.picker_dms"
                     } else {
@@ -644,15 +643,63 @@ pub(super) fn confirm_dialog(ui: &Ui, t: &Theme, key: &ConfirmKey) -> AnyView {
     )
 }
 
-/// The main pane for an extension's panel: plain text and buttons.
+/// What heads an extension's panel: whose it is.
+pub(super) struct PanelHead<'a> {
+    pub name: &'a str,
+    pub version: &'a str,
+    pub about: &'a str,
+}
+
+/// The head of an extension's panel: the extension's name and version, its description, and
+/// a link back to its permissions. A card of bare buttons said nothing of whose they were.
+fn panel_head(ui: &Ui, t: &Theme, head: &PanelHead<'_>) -> AnyView {
+    let mut title = Row::new()
+        .gap(space::s())
+        .align(Align::Center)
+        .child(Text::new(head.name.to_owned()).size(text::lead()).bold());
+    if !head.version.is_empty() {
+        title = title.child(muted(t, ui.f("ext.version", &[("version", &head.version)])));
+    }
+    let mut words = Column::new()
+        .gap(space::xs())
+        .align(Align::Start)
+        .child(title);
+    if !head.about.is_empty() {
+        words = words.child(muted_wrapped(t, head.about.to_owned()));
+    }
+    let back_ui = ui.clone();
+    boxed(
+        Row::new()
+            .gap(space::l())
+            .align(Align::Start)
+            .child(Flex::new().grow(GROW).shrink(SHRINK).child(words))
+            .child(
+                crate::views::common::button(
+                    ui.f("ext.panel_permissions", &[("name", &head.name)]),
+                )
+                .display(ui.t("ext.panel_permissions_word"))
+                .appearance(ButtonAppearance::Link)
+                .on_click(move || back_ui.select_settings_tab(SettingsTab::Extensions)),
+            ),
+    )
+}
+
+/// The main pane for an extension's panel: its head, then plain text and buttons.
 /// The breadcrumb above the card ends in the extension's name and leads back to Settings.
-pub(super) fn panel_pane(ui: &Ui, t: &Theme, panel: Option<&Panel>) -> AnyView {
-    let mut body = Column::new().gap(space::m()).align(Align::Stretch);
+pub(super) fn panel_pane(
+    ui: &Ui,
+    t: &Theme,
+    head: PanelHead<'_>,
+    panel: Option<&Panel>,
+) -> AnyView {
+    let mut body = Column::new()
+        .gap(space::m())
+        .align(Align::Stretch)
+        .child(panel_head(ui, t, &head))
+        .child(super::common::part_rule());
     match panel {
         None => body = body.child(muted_wrapped(t, ui.t("ext.no_panel"))),
         Some(panel) => {
-            // The last crumb of the bar above names the panel, so the card starts with what
-            // the extension put in it.
             for item in &panel.items {
                 body = body.child(match item {
                     PanelItem::Text(content) => boxed(
@@ -714,7 +761,19 @@ pub(super) fn panel_pane(ui: &Ui, t: &Theme, panel: Option<&Panel>) -> AnyView {
                                                 right: size::SCROLLBAR,
                                                 ..EdgeInsets::default()
                                             })
-                                            .child(super::common::card_grow(t, body)),
+                                            // As wide as what the extension put in it,
+                                            // not the pane: a page-wide card around a line
+                                            // and a button was mostly empty.
+                                            .child(
+                                                Row::new().align(Align::Start).child(
+                                                    Surface::new()
+                                                        .padding(space::l())
+                                                        .radius(size::CARD_RADIUS)
+                                                        .surface(t.surface)
+                                                        .min_width(crate::theme::ext_panel_least())
+                                                        .child(body),
+                                                ),
+                                            ),
                                         )),
                                 ),
                             ),

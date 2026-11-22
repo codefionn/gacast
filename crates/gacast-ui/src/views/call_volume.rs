@@ -18,8 +18,8 @@ use crate::ui::{PanelCall, TileId, Ui, is_own_device};
 
 /// Names the tests click and read.
 pub mod names {
+    /// The row that mutes the sound for the user; it carries a check while it is muted.
     pub const MUTE: &str = "Mute for me";
-    pub const UNMUTE: &str = "Unmute for me";
     pub const RESET: &str = "Back to 100%";
     /// The mark under a tile the user muted.
     pub const MUTED: &str = "Muted for you";
@@ -91,8 +91,8 @@ pub(super) fn heard(call: &PanelCall, user: &UserId, audio: CallAudio) -> Volume
 }
 
 /// The volume menu of the tile `id` with its accessible name, or `None` when the tile has no
-/// sound the user can change: a heading with the level, a slider, the mute row and a row that
-/// puts it back.
+/// sound the user can change: a heading with the level, a slider, the mute row and, once the
+/// sound is changed, a row that puts it back.
 pub(super) fn menu(ui: &Ui, call: &PanelCall, id: &TileId) -> Option<(String, ContextMenu)> {
     let Sound { user, audio, name } = sound(ui, call, id)?;
     let set = |volume: Volume| {
@@ -138,11 +138,6 @@ pub(super) fn menu(ui: &Ui, call: &PanelCall, id: &TileId) -> Option<(String, Co
             },
         });
     });
-    let mute = if now.muted {
-        "call.volume.unmute"
-    } else {
-        "call.volume.mute"
-    };
     // Back to 100% puts the sound back. On a person's tile it also clears a microphone level
     // saved before the tile had one slider: it still plays under the person's, and no
     // slider shows it any more.
@@ -153,29 +148,35 @@ pub(super) fn menu(ui: &Ui, call: &PanelCall, id: &TileId) -> Option<(String, Co
     if audio == CallAudio::Person && !call.volume(&user, CallAudio::Microphone).is_default() {
         changed.push(CallAudio::Microphone);
     }
-    let (reset_ui, reset_user, any) = (ui.clone(), user.clone(), !changed.is_empty());
-    // The words of the app's controls on full rows, as the room list's menu has them.
-    let menu = ContextMenu::new()
+    let (reset_ui, reset_user) = (ui.clone(), user.clone());
+    // The words of the app's controls on full rows, as the room list's menu has them. Mute is
+    // one row that carries a check while the sound is muted, as a switch in a menu does: its
+    // words do not flip between two commands.
+    let mut menu = ContextMenu::new()
         .name(title.clone())
         .text_size(crate::theme::text::control())
         .row_height(crate::theme::menu_row())
         .item(ContextMenuItem::heading(heading))
         .item(slider)
-        .item(ContextMenuItem::new(ui.t(mute)).on_select(set(now.with_muted(!now.muted))))
-        .item(ContextMenuItem::separator())
         .item(
-            ContextMenuItem::new(ui.t("call.volume.reset"))
-                .enabled(any)
-                .on_select(move || {
-                    for audio in &changed {
-                        reset_ui.dispatch(Command::SetCallVolume {
-                            user: reset_user.clone(),
-                            audio: *audio,
-                            volume: Volume::default(),
-                        });
-                    }
-                }),
+            ContextMenuItem::new(ui.t("call.volume.mute"))
+                .selected(now.muted)
+                .on_select(set(now.with_muted(!now.muted))),
         );
+    // Only a sound the user changed has a way back: a greyed row at 100% said nothing of why.
+    if !changed.is_empty() {
+        menu = menu.item(ContextMenuItem::separator()).item(
+            ContextMenuItem::new(ui.t("call.volume.reset")).on_select(move || {
+                for audio in &changed {
+                    reset_ui.dispatch(Command::SetCallVolume {
+                        user: reset_user.clone(),
+                        audio: *audio,
+                        volume: Volume::default(),
+                    });
+                }
+            }),
+        );
+    }
     Some((title, menu))
 }
 

@@ -737,7 +737,7 @@ fn the_noise_device_picker_sends_the_choice_and_says_why_the_cpu_runs() {
     assert!(mentions(&sim, "(too slow, using the CPU)"));
     assert!(mentions(
         &sim,
-        "Intel UHD 770 is too slow: 9.1 ms per hop, needs under 8.0 ms. Pick Automatic or another device."
+        "Intel UHD 770 is too slow for live noise suppression, so the CPU is used. Choose Automatic or another device."
     ));
     let nvidia = GpuDevice {
         name: "NVIDIA GeForce RTX 4070".into(),
@@ -1175,8 +1175,8 @@ fn a_right_click_on_a_tile_sets_the_persons_volume_with_a_slider() {
     open_bob(&ui, &mut sim);
     let bob = fixtures::user_id("bob");
     open_volume_menu(&ui, &mut sim, &volume::menu("Bob"));
-    // One slider for Bob at 100%, his mute row and the way back. The heading with the level
-    // is only painted: menu headings have no accessible node.
+    // One slider for Bob at 100% and his mute row. The way back shows once he is changed.
+    // The heading with the level is only painted: menu headings have no accessible node.
     let sliders = sim.names(Role::Slider);
     assert_eq!(sliders, vec![volume::slider("Bob")]);
     let at = sim
@@ -1187,10 +1187,7 @@ fn a_right_click_on_a_tile_sets_the_persons_volume_with_a_slider() {
         Some("100")
     );
     let rows = sim.names(Role::MenuItem);
-    assert_eq!(
-        rows,
-        vec![volume::MUTE.to_owned(), volume::RESET.to_owned()]
-    );
+    assert_eq!(rows, vec![volume::MUTE.to_owned()]);
     sink.clear();
     // The slider sets Bob, and the menu stays open on it for the next move.
     slide_volume(&mut sim, &volume::slider("Bob"), 70);

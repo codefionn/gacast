@@ -29,17 +29,17 @@ fn the_level_sliders_start_at_100_and_move_in_steps_of_5() {
     open_tab(&ui, &mut sim, gacast_ui::SettingsTab::Audio);
     assert!(sim.find(Role::Slider, Some(calls::MIC_LEVEL)).is_ok());
     assert!(sim.find(Role::Slider, Some(calls::SPEAKERS_LEVEL)).is_ok());
-    assert!(mentions(&sim, "100 %"));
+    assert!(mentions(&sim, "100%"));
     sink.clear();
 
     step(&ui, &mut sim, calls::MIC_LEVEL, true);
     assert_eq!(sink.commands(), vec![Command::SetInputLevel(105)]);
-    assert!(mentions(&sim, "105 %"));
+    assert!(mentions(&sim, "105%"));
 
     sink.clear();
     step(&ui, &mut sim, calls::SPEAKERS_LEVEL, false);
     assert_eq!(sink.commands(), vec![Command::SetOutputLevel(95)]);
-    assert!(mentions(&sim, "95 %"));
+    assert!(mentions(&sim, "95%"));
 
     // Levels loaded for the account show on the sliders.
     let audio = ui.with_state(|s| s.audio.clone());
@@ -49,6 +49,9 @@ fn the_level_sliders_start_at_100_and_move_in_steps_of_5() {
         ..audio
     }));
     settle(&ui, &mut sim);
-    assert!(mentions(&sim, "50 %"));
-    assert!(mentions(&sim, "150 %"));
+    assert!(mentions(&sim, "50%"));
+    assert!(mentions(&sim, "150%"));
+    // The scale under each track names 50% and 150% at all times, so the values show by
+    // 100% being gone.
+    assert!(!mentions(&sim, "100%"));
 }

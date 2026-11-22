@@ -200,6 +200,7 @@ fn spec_scenario_names_exist() {
             "echo-setup",
             "echo-setup-running",
             "echo-setup-others",
+            "echo-setup-details",
             "call-video",
             "call-wide",
             "call-theater",
