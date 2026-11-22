@@ -567,7 +567,7 @@ pub(crate) fn main_pane(ui: &Ui, slot: &MainSlot) -> AnyView {
             MainKey::Room(_, layout) => timeline::timeline(&ui, t, *layout),
             MainKey::Explore { back, forward } => explore::explore(&ui, t, *back, *forward),
             MainKey::Hierarchy(key) => hierarchy::hierarchy(&ui, t, key),
-            MainKey::Profile(account, _) => {
+            MainKey::Profile(account, ..) => {
                 settings::settings(&ui, t, account.as_ref().map(|(a, sync)| (a, *sync)))
             }
             MainKey::ExtensionPanel { panel, .. } => extensions::panel_pane(&ui, t, panel.as_ref()),

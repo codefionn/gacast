@@ -624,9 +624,39 @@ fn the_call_bar_stays_on_screens_without_a_list() {
     assert!(has_button(&sim, calls::LEAVE));
     let leave = rect_of(&sim, calls::LEAVE);
     assert!(leave.x >= size::sidebar(), "{leave:?}");
+    // One column holds the settings tabs and the bar: the tabs stand over it, and the pane
+    // has no tab list of its own.
+    assert_eq!(tab_lists(&sim), 1);
+    let general = tab_rect(&sim, gacast_ui::SettingsTab::General.label());
+    assert!(
+        general.x < leave.x && general.y + general.height < leave.y,
+        "{general:?} {leave:?}"
+    );
+    assert!(
+        general.width >= gacast_ui::theme::room_row() - 1.0,
+        "{general:?}"
+    );
     sink.clear();
     click(&ui, &mut sim, Role::Button, calls::LEAVE);
     assert_eq!(sink.commands(), vec![Command::LeaveCall]);
+    // The call ends: the bar goes and the tabs go back into the pane, still one list.
+    settle(&ui, &mut sim);
+    assert!(!has_button(&sim, calls::LEAVE));
+    assert_eq!(tab_lists(&sim), 1);
+    let general = tab_rect(&sim, gacast_ui::SettingsTab::General.label());
+    assert!(general.width < gacast_ui::theme::room_row(), "{general:?}");
+}
+
+fn tab_lists(sim: &Simulator) -> usize {
+    flatten(&sim.tree())
+        .into_iter()
+        .filter(|n| n.role == "tab_list" && n.name.as_deref() == Some("Settings"))
+        .count()
+}
+
+fn tab_rect(sim: &Simulator, name: &str) -> schnellui::scene::Rect {
+    let id = sim.find(Role::Tab, Some(name)).expect("the tab");
+    sim.app().scene().layout(id).expect("a layout").rect
 }
 
 fn switch_on(sim: &Simulator, name: &str) -> bool {

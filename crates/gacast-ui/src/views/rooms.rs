@@ -57,6 +57,7 @@ pub(super) fn room_list(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
     let title = match key {
         ListKey::Hidden { in_call: false } => return boxed(Column::new()),
         ListKey::Hidden { in_call: true } => return call_only(ui, t),
+        ListKey::SettingsCall => return settings_with_call(ui, t),
         ListKey::Dms => ui.t("rail.direct_messages"),
         ListKey::Homeserver { host, .. } => host.clone(),
         ListKey::Space { name, .. } if name.trim().is_empty() => ui.t("rooms.unnamed_space"),
@@ -326,6 +327,32 @@ fn call_only(ui: &Ui, t: &Theme) -> AnyView {
                 Column::new()
                     .fill()
                     .align(Align::Start)
+                    .child(Flex::new().grow(GROW).child(Column::new()))
+                    .child(call_bar(ui)),
+            ),
+    )
+}
+
+/// Settings during a call: the settings tab list at the top of the column and the call bar at
+/// its foot, so Settings has one sidebar and not the tab list beside the call's column.
+fn settings_with_call(ui: &Ui, t: &Theme) -> AnyView {
+    let tab = ui.settings_tab();
+    let tabs_ref = ui.inner.regions.settings_tabs.begin(tab);
+    with_edge(
+        t,
+        Panel::new()
+            .width(size::room_list())
+            .padding(space::s())
+            .no_outline()
+            .surface(crate::theme::list_surface(t))
+            .child(
+                Column::new()
+                    .fill()
+                    .align(Align::Start)
+                    .child(AnyViewRef::new(
+                        tabs_ref,
+                        super::settings::tabs(ui, tab, None),
+                    ))
                     .child(Flex::new().grow(GROW).child(Column::new()))
                     .child(call_bar(ui)),
             ),
@@ -603,7 +630,7 @@ fn create_button(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
                     )),
             )
         }
-        ListKey::Hidden { .. } => boxed(Column::new()),
+        ListKey::Hidden { .. } | ListKey::SettingsCall => boxed(Column::new()),
     }
 }
 

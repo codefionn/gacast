@@ -103,13 +103,20 @@ fn entry(
     tab: SettingsTab,
     selected: SettingsTab,
     focus: Option<ComponentRef>,
+    in_list: bool,
 ) -> AnyView {
     let pick = ui.clone();
     let on = tab == selected;
     // The text color, selected or not, as a selected room row has it: the fill and the bar
     // mark the selection.
     let ink = t.text;
-    let wide = ResponsiveQuery::viewport().min_width(size::NARROW);
+    // In the list column the tab is as wide as a room row at every window width, so it is
+    // always the wide one.
+    let wide = if in_list {
+        ResponsiveQuery::viewport()
+    } else {
+        ResponsiveQuery::viewport().min_width(size::NARROW)
+    };
     let narrow = ResponsiveQuery::viewport().max_width(size::NARROW_MAX);
     let label = ui.tab_label(tab);
     // The narrow strip has room for one short word. A tab whose label is longer has a short
@@ -137,11 +144,13 @@ fn entry(
     boxed(
         Column::new()
             .align(Align::Stretch)
-            .child(
+            .child(if in_list {
+                Row::new().child(width_of(crate::theme::room_row(), wide))
+            } else {
                 Row::new()
                     .child(width_of(size::settings_tabs(), wide))
-                    .child(width_of(size::settings_tabs_narrow(), narrow)),
-            )
+                    .child(width_of(size::settings_tabs_narrow(), narrow))
+            })
             .child({
                 // The selected entry has the fill of a selected room row, so the two lists
                 // show one selection.
@@ -158,71 +167,65 @@ fn entry(
                     };
                     stack = stack.child(plate);
                 }
-                stack
-                    // The icon and label lie under the tab, so the pointer reaches the tab
-                    // whatever it meets. The tab's own wash is translucent.
-                    .child(
-                        Row::new()
-                            .align(Align::Center)
-                            .child(
-                                Responsive::new(wide).child(
-                                    Pad::all(tab_inset()).child(
-                                        Row::new()
-                                            .gap(space::s())
-                                            .align(Align::Center)
-                                            .child(tab.icon().size(size::glyph()).color(ink))
-                                            .child(
-                                                Text::new(label.clone())
-                                                    .size(text::body())
-                                                    .reactive_attr(Attribute::Color, move || ink),
-                                            ),
-                                    ),
+                let marks = Row::new().align(Align::Center).child(
+                    Responsive::new(wide).child(
+                        Pad::all(tab_inset()).child(
+                            Row::new()
+                                .gap(space::s())
+                                .align(Align::Center)
+                                .child(tab.icon().size(size::glyph()).color(ink))
+                                .child(
+                                    Text::new(label.clone())
+                                        .size(text::body())
+                                        .reactive_attr(Attribute::Color, move || ink),
                                 ),
-                            )
-                            .child(
-                                // Narrow: the icon over its label in small letters. A label
-                                // too long for the strip ends in an ellipsis.
-                                Responsive::new(narrow).child(
+                        ),
+                    ),
+                );
+                // The narrow strip, under `size::NARROW`: the icon over its label in small
+                // letters. A label too long for the strip ends in an ellipsis.
+                let marks = if in_list {
+                    marks
+                } else {
+                    marks.child(
+                        Responsive::new(narrow).child(
+                            Column::new()
+                                .width(size::settings_tabs_narrow())
+                                .height(size::tab())
+                                .align(Align::Center)
+                                .justify(Justify::Center)
+                                .child(tab.icon().size(size::glyph_nav()).color(ink))
+                                .child(
+                                    // A label that fits is as wide as its words,
+                                    // so the column centres it under the icon. A
+                                    // text that ends in an ellipsis takes the
+                                    // whole width, so only a label too long for
+                                    // the strip is one.
+                                    // The words keep clear of the pill's edges
+                                    // and of the selected tab's bar at its left:
+                                    // a little room on each side, and the bar's
+                                    // width once more, so no letter touches it.
                                     Column::new()
-                                        .width(size::settings_tabs_narrow())
-                                        .height(size::tab())
+                                        .width(
+                                            size::settings_tabs_narrow()
+                                                - space::xs()
+                                                - space::xs()
+                                                - space::xs(),
+                                        )
                                         .align(Align::Center)
-                                        .justify(Justify::Center)
-                                        .child(tab.icon().size(size::glyph_nav()).color(ink))
-                                        .child(
-                                            // A label that fits is as wide as its words,
-                                            // so the column centres it under the icon. A
-                                            // text that ends in an ellipsis takes the
-                                            // whole width, so only a label too long for
-                                            // the strip is one.
-                                            // The words keep clear of the pill's edges
-                                            // and of the selected tab's bar at its left:
-                                            // a little room on each side, and the bar's
-                                            // width once more, so no letter touches it.
-                                            Column::new()
-                                                .width(
-                                                    size::settings_tabs_narrow()
-                                                        - space::xs()
-                                                        - space::xs()
-                                                        - space::xs(),
-                                                )
-                                                .align(Align::Center)
-                                                .child({
-                                                    let fits =
-                                                        short.chars().count() <= size::NAV_LABEL;
-                                                    let label =
-                                                        Text::new(short).size(text::caption());
-                                                    if fits { label } else { label.ellipsis() }
-                                                        .reactive_attr(
-                                                            Attribute::Color,
-                                                            move || ink,
-                                                        )
-                                                }),
-                                        ),
+                                        .child({
+                                            let fits = short.chars().count() <= size::NAV_LABEL;
+                                            let label = Text::new(short).size(text::caption());
+                                            if fits { label } else { label.ellipsis() }
+                                                .reactive_attr(Attribute::Color, move || ink)
+                                        }),
                                 ),
-                            ),
+                        ),
                     )
-                    .child(view)
+                };
+                // The icon and label lie under the tab, so the pointer reaches the tab
+                // whatever it meets. The tab's own wash is translucent.
+                stack.child(marks).child(view)
             }),
     )
 }
@@ -231,13 +234,14 @@ fn entry(
 /// replacement of the list can hand the keyboard back to that tab.
 pub(crate) fn tabs(ui: &Ui, selected: SettingsTab, focus: Option<ComponentRef>) -> AnyView {
     let ui = ui.clone();
+    let in_list = ui.settings_tabs_in_list();
     boxed(themed(move |t| {
         let mut column = Column::new().gap(space::xs()).align(Align::Start);
         for id in SettingsTab::ALL {
             if id == SettingsTab::Extensions && !ui.extensions_available() {
                 continue;
             }
-            column = column.child(entry(&ui, t, id, selected, focus));
+            column = column.child(entry(&ui, t, id, selected, focus, in_list));
         }
         boxed(with_label(
             with_role(column, Role::TabList),
@@ -1169,35 +1173,36 @@ pub(super) fn settings(
     }
     let tab = ui.settings_tab();
     let regions = &ui.inner.regions;
-    let tabs_ref = regions.settings_tabs.begin(tab);
+    // During a call the tab list stands over the call bar in the list column.
+    let tabs = (!ui.settings_tabs_in_list()).then(|| {
+        let tabs_ref = regions.settings_tabs.begin(tab);
+        Flex::new()
+            .shrink(space::none())
+            .child(AnyViewRef::new(tabs_ref, tabs(ui, tab, None)))
+    });
     let page_ref = regions.settings_page.begin(ui.settings_page_key());
     let nav_key = ui.settings_nav_key();
     let nav_ref = regions.settings_nav.begin(nav_key.clone());
+    let mut row = Row::new().fill().gap(space::l()).align(Align::Stretch);
+    if let Some(tabs) = tabs {
+        row = row.child(tabs);
+    }
     boxed(
-        Row::new()
-            .fill()
-            .gap(space::l())
-            .align(Align::Stretch)
-            .child(
-                Flex::new()
-                    .shrink(space::none())
-                    .child(AnyViewRef::new(tabs_ref, tabs(ui, tab, None))),
-            )
-            .child(
-                Flex::new().grow(GROW).basis(space::none()).child(
-                    Column::new()
-                        .fill()
-                        .gap(space::m())
-                        .align(Align::Stretch)
-                        .child(nav_bar(AnyViewRef::new(nav_ref, nav(ui, &nav_key))))
-                        .child(
-                            Flex::new()
-                                .grow(GROW)
-                                .basis(space::none())
-                                .child(AnyViewRef::new(page_ref, page(ui, tab))),
-                        ),
-                ),
+        row.child(
+            Flex::new().grow(GROW).basis(space::none()).child(
+                Column::new()
+                    .fill()
+                    .gap(space::m())
+                    .align(Align::Stretch)
+                    .child(nav_bar(AnyViewRef::new(nav_ref, nav(ui, &nav_key))))
+                    .child(
+                        Flex::new()
+                            .grow(GROW)
+                            .basis(space::none())
+                            .child(AnyViewRef::new(page_ref, page(ui, tab))),
+                    ),
             ),
+        ),
     )
 }
 

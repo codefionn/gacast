@@ -471,6 +471,9 @@ pub(crate) enum ListKey {
     Hidden {
         in_call: bool,
     },
+    /// Settings during a call: the settings tab list over the call bar. One column holds
+    /// both, so the settings pane has no tab list of its own.
+    SettingsCall,
     Dms,
     /// The spaces of the homeserver and the rooms in no joined space, under the
     /// homeserver's host.
@@ -622,7 +625,9 @@ pub(crate) enum MainKey {
     /// last-seen update keeps the pane's scroll offset and focus.
     /// The second field counts the times something opened a settings tab on
     /// purpose, so the tab list follows a link even when Settings is open.
-    Profile(Option<(Account, Option<SyncMode>)>, u32),
+    /// The third field is whether the tab list stands in the list column (see
+    /// `ListKey::SettingsCall`), so a call that starts or ends moves it.
+    Profile(Option<(Account, Option<SyncMode>)>, u32, bool),
     /// The panel of a running extension, opened from Profile. Keyed by what
     /// the panel shows, so a changed panel rebuilds the pane.
     ExtensionPanel {
@@ -4429,7 +4434,7 @@ impl Ui {
         } else {
             // A rebuilt column begins its banner and its call bar afresh, so only an untouched
             // column needs these.
-            if !matches!(list, ListKey::Hidden { .. })
+            if !matches!(list, ListKey::Hidden { .. } | ListKey::SettingsCall)
                 && let Some(reference) = inner.regions.list_banner.update(&self.list_banner_key())
             {
                 let view = views::list_banner(self);
@@ -4439,7 +4444,7 @@ impl Ui {
                     "gacast trust banner",
                 ));
             }
-            if !matches!(list, ListKey::Hidden { .. }) {
+            if !matches!(list, ListKey::Hidden { .. } | ListKey::SettingsCall) {
                 self.filter_updates(out);
             }
             // A hidden list without a call has no bar. A call starting or ending there changes
@@ -4587,7 +4592,7 @@ impl Ui {
             out.push(replacement);
         } else if matches!(main, MainKey::Explore { .. }) {
             self.explore_updates(out);
-        } else if matches!(main, MainKey::Profile(Some(_), _)) {
+        } else if matches!(main, MainKey::Profile(Some(_), ..)) {
             self.settings_updates(out, nav_focus);
         } else if let MainKey::Room(_, layout) = main {
             // One tile filling the window has no room bar and no chat: only the call.
@@ -4955,6 +4960,19 @@ impl Ui {
         }
     }
 
+    /// Whether the settings tab list stands in the list column, over the call bar. During a
+    /// call that column is there anyway, and a tab list beside it would be a second sidebar.
+    pub(crate) fn settings_tabs_in_list(&self) -> bool {
+        !self.inner.home_open.get()
+            && !self.room_layout().fills()
+            && self.inner.open_panel.borrow().is_none()
+            && self.with_state(|s| {
+                s.selection == Selection::Profile
+                    && s.active_call.is_some()
+                    && active_account(s).is_some()
+            })
+    }
+
     pub(crate) fn list_key(&self) -> ListKey {
         // The home page has the window to itself: the notices already say what the list's
         // banner would, and a list next to them would look like part of the page.
@@ -4966,6 +4984,9 @@ impl Ui {
         // A call that fills the window has the call bar's controls in its own card.
         if self.room_layout().fills() {
             return ListKey::Hidden { in_call: false };
+        }
+        if self.settings_tabs_in_list() {
+            return ListKey::SettingsCall;
         }
         self.with_state(|s| match list_context(s) {
             ListCtx::Hidden => ListKey::Hidden {
@@ -5189,6 +5210,7 @@ impl Ui {
             return MainKey::Overview(key);
         }
         let (back, forward) = (self.can_back(), self.can_forward());
+        let tabs_in_list = self.settings_tabs_in_list();
         self.with_state(|s| match &s.selection {
             Selection::Explore => MainKey::Explore { back, forward },
             Selection::Browse(_) => {
@@ -5209,6 +5231,7 @@ impl Ui {
                 MainKey::Profile(
                     active_account(s).cloned().map(|a| (a, s.sync_mode)),
                     self.inner.settings_opened.get(),
+                    tabs_in_list,
                 )
             }
             Selection::Room(id) => MainKey::Room(id.clone(), layout),
