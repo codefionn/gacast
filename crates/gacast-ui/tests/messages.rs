@@ -149,7 +149,11 @@ fn every_id_the_other_crates_name_is_in_both_files_and_says_its_error() {
 /// The capture backends' error text is detail for the log. The app shows it only as the `error`
 /// argument of its own translated sentence (`video.camera_refused` and the like), and the
 /// device and screen names there are names the OS gives, like a room name.
-const RAW_DETAIL_DIRS: &[&str] = &["gacast-platform/src/capture/"];
+/// The hardening report and its step details go only to the log at startup (gacast's main.rs).
+const RAW_DETAIL_DIRS: &[&str] = &[
+    "gacast-platform/src/capture/",
+    "gacast-platform/src/harden/",
+];
 
 const NOT_USER_TEXT: &[&str] = &[
     // The reason of an m.key.verification.cancel event, which the other client reads.
