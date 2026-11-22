@@ -6,10 +6,12 @@ mod common;
 use common::{button_names, click, flatten, open_tab, serial, settle, start};
 use gacast_ui::names::extensions as ext;
 use gacast_ui::names::settings::{BACK, CLOSE, FORWARD, ROOT};
-use gacast_ui::{Crumb, SettingsPlace, SettingsTab, Ui, fixtures, names};
+use gacast_ui::{
+    Crumb, NavPlace, RoomListContext, SettingsPlace, SettingsTab, Ui, fixtures, names,
+};
 use schnellui::a11y::Role;
 use schnellui::testing::Simulator;
-use schnellui::{Navigation, UiKey};
+use schnellui::{Navigation, Shortcut, UiKey};
 
 fn disabled(sim: &Simulator, name: &str) -> bool {
     flatten(&sim.tree())
@@ -44,14 +46,16 @@ fn has_label(sim: &Simulator, name: &str) -> bool {
 }
 
 #[test]
-fn settings_open_with_nowhere_to_go_back_or_forward() {
+fn settings_opened_from_dms_can_step_back_to_dms_and_has_no_forward() {
     let _guard = serial();
     let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
+    assert!(!ui.can_back());
+    assert!(!ui.can_forward());
     click(&ui, &mut sim, Role::Button, names::sidebar::PROFILE);
-    assert!(disabled(&sim, BACK));
+    assert!(!disabled(&sim, BACK));
     assert!(disabled(&sim, FORWARD));
-    assert!(!ui.can_settings_back());
-    assert!(!ui.can_settings_forward());
+    assert!(ui.can_back());
+    assert!(!ui.can_forward());
     assert_eq!(
         crumbs(&ui),
         [("Settings".to_owned(), true), ("Account".to_owned(), false)]
@@ -86,10 +90,22 @@ fn back_and_forward_step_through_the_tabs_that_were_opened() {
     click(&ui, &mut sim, Role::Button, BACK);
     assert_eq!(ui.settings_tab(), SettingsTab::Account);
     assert!(
+        !disabled(&sim, BACK),
+        "Direct messages lies before Settings"
+    );
+
+    click(&ui, &mut sim, Role::Button, BACK);
+    assert_eq!(ui.nav_place(), NavPlace::Dms);
+    assert!(
         disabled(&sim, BACK),
         "the first place has nothing before it"
     );
 
+    click(&ui, &mut sim, Role::Button, FORWARD);
+    assert_eq!(
+        ui.nav_place(),
+        NavPlace::Settings(SettingsPlace::Tab(SettingsTab::Account))
+    );
     click(&ui, &mut sim, Role::Button, FORWARD);
     click(&ui, &mut sim, Role::Button, FORWARD);
     assert_eq!(ui.settings_tab(), SettingsTab::Licenses);
@@ -101,7 +117,7 @@ fn back_and_forward_step_through_the_tabs_that_were_opened() {
 fn the_mouse_back_and_forward_buttons_step_like_the_arrows() {
     let _guard = serial();
     let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
-    // Outside Settings the buttons have nothing to do.
+    // At the start of history the buttons have nowhere to go.
     assert!(!sim.app_mut().dispatch_navigation(Navigation::Back));
 
     click(&ui, &mut sim, Role::Button, names::sidebar::PROFILE);
@@ -111,11 +127,17 @@ fn the_mouse_back_and_forward_buttons_step_like_the_arrows() {
     settle(&ui, &mut sim);
     assert_eq!(ui.settings_tab(), SettingsTab::Account);
     assert_eq!(selected_tab(&sim), "Account");
+    assert!(sim.app_mut().dispatch_navigation(Navigation::Back));
+    settle(&ui, &mut sim);
+    assert_eq!(ui.nav_place(), NavPlace::Dms);
     assert!(
         !sim.app_mut().dispatch_navigation(Navigation::Back),
         "the first place has nothing before it"
     );
 
+    assert!(sim.app_mut().dispatch_navigation(Navigation::Forward));
+    settle(&ui, &mut sim);
+    assert_eq!(ui.settings_tab(), SettingsTab::Account);
     assert!(sim.app_mut().dispatch_navigation(Navigation::Forward));
     settle(&ui, &mut sim);
     assert_eq!(ui.settings_tab(), SettingsTab::Security);
@@ -147,7 +169,10 @@ fn selecting_the_tab_that_shows_is_no_step() {
     let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
     click(&ui, &mut sim, Role::Button, names::sidebar::PROFILE);
     click(&ui, &mut sim, Role::Tab, "Account");
-    assert!(!ui.can_settings_back());
+    // Clicking the already-selected tab adds no duplicate step: one Back leaves Settings.
+    click(&ui, &mut sim, Role::Button, BACK);
+    assert_eq!(ui.nav_place(), NavPlace::Dms);
+    assert!(!ui.can_back());
 }
 
 #[test]
@@ -242,7 +267,7 @@ fn a_panel_that_is_gone_is_skipped() {
 }
 
 #[test]
-fn leaving_settings_starts_the_steps_over() {
+fn leaving_settings_keeps_the_unified_history() {
     let _guard = serial();
     let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
     click(&ui, &mut sim, Role::Button, names::sidebar::PROFILE);
@@ -250,8 +275,15 @@ fn leaving_settings_starts_the_steps_over() {
     click(&ui, &mut sim, Role::Button, names::sidebar::EXPLORE);
     click(&ui, &mut sim, Role::Button, names::sidebar::PROFILE);
     assert_eq!(ui.settings_tab(), SettingsTab::Security, "the tab is kept");
-    assert!(disabled(&sim, BACK));
+    assert!(!disabled(&sim, BACK));
     assert!(disabled(&sim, FORWARD));
+    click(&ui, &mut sim, Role::Button, BACK);
+    assert_eq!(ui.nav_place(), NavPlace::Explore);
+    click(&ui, &mut sim, Role::Button, BACK);
+    assert_eq!(
+        ui.nav_place(),
+        NavPlace::Settings(SettingsPlace::Tab(SettingsTab::Security))
+    );
 }
 
 #[test]
@@ -296,6 +328,10 @@ fn the_keyboard_stays_on_back_and_moves_to_forward_at_the_first_place() {
     sim.key(UiKey::Enter);
     settle(&ui, &mut sim);
     assert_eq!(ui.settings_tab(), SettingsTab::Account);
+    assert_eq!(sim.focused().and_then(|n| n.name).as_deref(), Some(BACK));
+    sim.key(UiKey::Enter);
+    settle(&ui, &mut sim);
+    assert_eq!(ui.nav_place(), NavPlace::Dms);
     // Back is disabled now, so the keyboard goes to the button that undoes the step.
     assert_eq!(sim.focused().and_then(|n| n.name).as_deref(), Some(FORWARD));
 }
@@ -330,9 +366,9 @@ fn close_goes_back_to_what_showed_before_settings() {
     click(&ui, &mut sim, Role::Button, CLOSE);
     assert_eq!(ui.with_state(|s| s.selection.clone()), before);
     assert!(!button_names(&sim).iter().any(|n| n == CLOSE));
-    // Settings open at the start again, with nowhere to go back to.
+    // Re-opening Settings still allows stepping back to the homeserver.
     click(&ui, &mut sim, Role::Button, names::sidebar::PROFILE);
-    assert!(disabled(&sim, BACK));
+    assert!(!disabled(&sim, BACK));
 }
 
 /// Escape leaves Settings like Close, and with nothing remembered the direct messages show.
@@ -485,4 +521,229 @@ fn the_echo_setup_is_a_page_under_audio_and_calls() {
     click(&ui, &mut sim, Role::Tab, "Security");
     click(&ui, &mut sim, Role::Tab, &ui.tab_label(SettingsTab::Audio));
     assert_eq!(ui.settings_place(), SettingsPlace::Tab(SettingsTab::Audio));
+}
+
+#[test]
+fn back_and_forward_navigate_across_dms_space_rooms_home_explore_and_settings() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
+    let bob = fixtures::room_id("dm-bob");
+    let rust = fixtures::room_id("rust");
+    let help = fixtures::room_id("help");
+
+    // Start on Direct messages, open DM with Bob.
+    assert_eq!(ui.nav_place(), NavPlace::Dms);
+    click(&ui, &mut sim, Role::Button, "Bob");
+    assert_eq!(
+        ui.nav_place(),
+        NavPlace::Room {
+            id: bob.clone(),
+            context: RoomListContext::Dms,
+        }
+    );
+    assert!(!disabled(&sim, BACK));
+    assert!(disabled(&sim, FORWARD));
+
+    // Switch to Rust Lang space, open #help.
+    click(&ui, &mut sim, Role::Button, "Rust Lang");
+    assert_eq!(ui.nav_place(), NavPlace::Space(rust.clone()));
+    click(&ui, &mut sim, Role::Button, "help");
+    assert_eq!(
+        ui.nav_place(),
+        NavPlace::Room {
+            id: help.clone(),
+            context: RoomListContext::Space(rust.clone()),
+        }
+    );
+
+    // Open Home, then Explore, then Settings > Security.
+    click(&ui, &mut sim, Role::Button, &fixtures::homeserver_button());
+    assert_eq!(ui.nav_place(), NavPlace::Home);
+    click(&ui, &mut sim, Role::Button, names::sidebar::EXPLORE);
+    assert_eq!(ui.nav_place(), NavPlace::Explore);
+    click(&ui, &mut sim, Role::Button, names::sidebar::PROFILE);
+    click(&ui, &mut sim, Role::Tab, "Security");
+    assert_eq!(
+        ui.nav_place(),
+        NavPlace::Settings(SettingsPlace::Tab(SettingsTab::Security))
+    );
+
+    // Step all the way back using the header Back button.
+    click(&ui, &mut sim, Role::Button, BACK);
+    assert_eq!(
+        ui.nav_place(),
+        NavPlace::Settings(SettingsPlace::Tab(SettingsTab::Account))
+    );
+    click(&ui, &mut sim, Role::Button, BACK);
+    assert_eq!(ui.nav_place(), NavPlace::Explore);
+    click(&ui, &mut sim, Role::Button, BACK);
+    assert_eq!(ui.nav_place(), NavPlace::Home);
+    click(&ui, &mut sim, Role::Button, BACK);
+    assert_eq!(
+        ui.nav_place(),
+        NavPlace::Room {
+            id: help.clone(),
+            context: RoomListContext::Space(rust.clone()),
+        }
+    );
+    // Rust Lang's room list is restored beside #help.
+    assert!(sim.find(Role::Button, Some("general")).is_ok());
+
+    click(&ui, &mut sim, Role::Button, BACK);
+    assert_eq!(ui.nav_place(), NavPlace::Space(rust.clone()));
+    click(&ui, &mut sim, Role::Button, BACK);
+    assert_eq!(
+        ui.nav_place(),
+        NavPlace::Room {
+            id: bob.clone(),
+            context: RoomListContext::Dms,
+        }
+    );
+    // The DM list is restored beside Bob.
+    assert!(sim.find(Role::Button, Some("Carol")).is_ok());
+
+    click(&ui, &mut sim, Role::Button, BACK);
+    assert_eq!(ui.nav_place(), NavPlace::Dms);
+    assert!(disabled(&sim, BACK));
+    assert!(!disabled(&sim, FORWARD));
+
+    // Step forward again across rooms and back into Settings.
+    click(&ui, &mut sim, Role::Button, FORWARD);
+    assert_eq!(
+        ui.nav_place(),
+        NavPlace::Room {
+            id: bob,
+            context: RoomListContext::Dms,
+        }
+    );
+    click(&ui, &mut sim, Role::Button, FORWARD);
+    assert_eq!(ui.nav_place(), NavPlace::Space(rust.clone()));
+    click(&ui, &mut sim, Role::Button, FORWARD);
+    assert_eq!(
+        ui.nav_place(),
+        NavPlace::Room {
+            id: help,
+            context: RoomListContext::Space(rust),
+        }
+    );
+    click(&ui, &mut sim, Role::Button, FORWARD);
+    assert_eq!(ui.nav_place(), NavPlace::Home);
+    click(&ui, &mut sim, Role::Button, FORWARD);
+    assert_eq!(ui.nav_place(), NavPlace::Explore);
+    click(&ui, &mut sim, Role::Button, FORWARD);
+    assert_eq!(
+        ui.nav_place(),
+        NavPlace::Settings(SettingsPlace::Tab(SettingsTab::Account))
+    );
+    click(&ui, &mut sim, Role::Button, FORWARD);
+    assert_eq!(
+        ui.nav_place(),
+        NavPlace::Settings(SettingsPlace::Tab(SettingsTab::Security))
+    );
+    assert!(disabled(&sim, FORWARD));
+}
+
+#[test]
+fn mouse_buttons_and_shortcuts_navigate_between_rooms_and_settings() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
+    let bob = fixtures::room_id("dm-bob");
+    let carol = fixtures::room_id("dm-carol");
+
+    click(&ui, &mut sim, Role::Button, "Bob");
+    click(&ui, &mut sim, Role::Button, "Carol");
+    click(&ui, &mut sim, Role::Button, names::sidebar::PROFILE);
+    assert_eq!(
+        ui.nav_place(),
+        NavPlace::Settings(SettingsPlace::Tab(SettingsTab::Account))
+    );
+
+    // Mouse Back steps from Settings -> Carol -> Bob.
+    assert!(sim.app_mut().dispatch_navigation(Navigation::Back));
+    settle(&ui, &mut sim);
+    assert_eq!(
+        ui.nav_place(),
+        NavPlace::Room {
+            id: carol.clone(),
+            context: RoomListContext::Dms,
+        }
+    );
+    assert!(sim.app_mut().dispatch_shortcut(Shortcut::command('[')));
+    settle(&ui, &mut sim);
+    assert_eq!(
+        ui.nav_place(),
+        NavPlace::Room {
+            id: bob,
+            context: RoomListContext::Dms,
+        }
+    );
+
+    // Shortcut and mouse Forward step back to Carol and Settings.
+    assert!(sim.app_mut().dispatch_shortcut(Shortcut::command(']')));
+    settle(&ui, &mut sim);
+    assert_eq!(
+        ui.nav_place(),
+        NavPlace::Room {
+            id: carol,
+            context: RoomListContext::Dms,
+        }
+    );
+    assert!(sim.app_mut().dispatch_navigation(Navigation::Forward));
+    settle(&ui, &mut sim);
+    assert_eq!(
+        ui.nav_place(),
+        NavPlace::Settings(SettingsPlace::Tab(SettingsTab::Account))
+    );
+    assert!(!sim.app_mut().dispatch_shortcut(Shortcut::command(']')));
+}
+
+#[test]
+fn a_room_that_was_left_is_skipped_on_back_and_forward() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
+    let bob = fixtures::room_id("dm-bob");
+    let carol = fixtures::room_id("dm-carol");
+
+    click(&ui, &mut sim, Role::Button, "Bob");
+    click(&ui, &mut sim, Role::Button, "Carol");
+    click(&ui, &mut sim, Role::Button, names::sidebar::PROFILE);
+
+    // Carol's room disappears from the room list.
+    let carol_idx = ui
+        .with_state(|s| s.rooms.iter().position(|r| r.id == carol))
+        .expect("carol index");
+    ui.apply_event(gacast_core::Event::RoomsChanged(
+        gacast_core::ListDiff::Remove { index: carol_idx },
+    ));
+    settle(&ui, &mut sim);
+
+    // Stepping back skips Carol and lands directly on Bob.
+    click(&ui, &mut sim, Role::Button, BACK);
+    assert_eq!(
+        ui.nav_place(),
+        NavPlace::Room {
+            id: bob,
+            context: RoomListContext::Dms,
+        }
+    );
+    // Stepping forward skips Carol and returns to Settings.
+    click(&ui, &mut sim, Role::Button, FORWARD);
+    assert_eq!(
+        ui.nav_place(),
+        NavPlace::Settings(SettingsPlace::Tab(SettingsTab::Account))
+    );
+}
+
+#[test]
+fn switching_account_resets_navigation_history() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_two_accounts());
+    click(&ui, &mut sim, Role::Button, &fixtures::homeserver_button());
+    click(&ui, &mut sim, Role::Button, names::sidebar::PROFILE);
+    assert!(ui.can_back());
+
+    click(&ui, &mut sim, Role::Button, &fixtures::homeserver_button());
+    click(&ui, &mut sim, Role::Button, "@carol:other.test");
+    assert!(!ui.can_back());
+    assert!(!ui.can_forward());
 }

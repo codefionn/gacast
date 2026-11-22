@@ -78,7 +78,7 @@ pub use layout_edit::LayoutChoice;
 pub(crate) use layout_edit::{LayoutAsk, LayoutNote};
 pub(crate) use logs::{LOG_SPANS, LogNote, log_span_name};
 pub(crate) use settings_nav::LicensesKey;
-pub use settings_nav::{Crumb, SettingsPlace};
+pub use settings_nav::{Crumb, NavPlace, RoomListContext, SettingsPlace};
 pub(crate) use settings_nav::{NAV_BACK, NAV_FORWARD, NavKey, NavUsed};
 pub(crate) use threads::THREAD_INPUT;
 
@@ -506,6 +506,8 @@ pub(crate) struct OverviewKey {
     pub pin: Option<(RoomId, bool)>,
     /// How wide a row is: the page column, or what a narrow pane leaves.
     pub width: u32,
+    pub back: bool,
+    pub forward: bool,
 }
 
 /// A room as the overview shows it.
@@ -596,8 +598,12 @@ pub(crate) struct MainSlot {
 /// What the main pane shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MainKey {
-    /// No room is open. True in the direct messages, where the panel asks for a chat.
-    Welcome(bool),
+    /// No room is open. `dms` is true in direct messages, where the panel asks for a chat.
+    Welcome {
+        dms: bool,
+        back: bool,
+        forward: bool,
+    },
     /// A server or a space is open and no room is: its spaces and rooms, to pick from.
     Overview(OverviewKey),
     /// The home page: notices and accounts.
@@ -605,7 +611,10 @@ pub(crate) enum MainKey {
     /// Keyed by the id and by how the pane lays out the room's call: a header change must not
     /// rebuild the pane, or the composer would lose focus. The header is its own region.
     Room(RoomId, RoomLayout),
-    Explore,
+    Explore {
+        back: bool,
+        forward: bool,
+    },
     /// Browse rooms of a space, keyed by everything it shows.
     Hierarchy(crate::views::hierarchy::HierarchyKey),
     /// Keyed by the account and the sync protocol its adapter reported, if
@@ -1105,6 +1114,8 @@ pub(crate) struct HeaderKey {
     pub room: Option<gacast_core::RoomId>,
     pub tag: Option<gacast_core::RoomTag>,
     pub mode: Option<gacast_core::NotificationMode>,
+    pub back: bool,
+    pub forward: bool,
 }
 
 /// The banners under the room header: the unverified session and identity
@@ -1214,6 +1225,8 @@ pub(crate) struct HomeNotice {
 pub(crate) struct HomeKey {
     pub notices: Vec<HomeNotice>,
     pub accounts: Vec<HomeAccount>,
+    pub back: bool,
+    pub forward: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2077,8 +2090,12 @@ pub(crate) struct Inner {
     pub extensions_available: Cell<bool>,
     /// The page of the echo setup shows under Audio and calls.
     pub echo_page: Cell<bool>,
-    /// The places visited in Settings, for Back and Forward.
-    pub settings_history: RefCell<settings_nav::SettingsHistory>,
+    /// The places visited in the shell (rooms, spaces, Home, Explore, Settings), for Back and
+    /// Forward.
+    pub nav_history: RefCell<settings_nav::NavHistory>,
+    /// True while a Back/Forward/Close step is replaying commands, so it does not push onto
+    /// `nav_history`.
+    pub navigating: Cell<bool>,
     /// The control of the Back, Forward and breadcrumb bar used since the last update.
     pub nav_used: Cell<Option<NavUsed>>,
     /// One reference per control that keeps the keyboard when its region is rebuilt, by key.
@@ -2214,6 +2231,7 @@ impl Ui {
             profile_name_local: create_signal(None),
         };
         let counter = Cell::new(0u64);
+        let initial_place = settings_nav::initial_nav_place(&core.state, SettingsTab::Account);
         let inner = Inner {
             core: RefCell::new(core),
             sink: Box::new(sink),
@@ -2329,9 +2347,8 @@ impl Ui {
             settings_tab: Cell::new(SettingsTab::Account),
             extensions_available: Cell::new(true),
             echo_page: Cell::new(false),
-            settings_history: RefCell::new(settings_nav::SettingsHistory::new(
-                SettingsTab::Account,
-            )),
+            nav_history: RefCell::new(settings_nav::NavHistory::new(initial_place)),
+            navigating: Cell::new(false),
             nav_used: Cell::new(None),
             kept: RefCell::new(HashMap::new()),
             settings_opened: Cell::new(0),
@@ -2835,11 +2852,18 @@ impl Ui {
         app.register_focused_key_handler(Role::TextInput, None, move |key| {
             ui.thread_mention_key(&key)
         });
-        // The mouse's back and forward buttons, and the keyboard's browser keys, step through
-        // the places opened in Settings, like the arrows above the page. Elsewhere they do
-        // nothing.
+        // The mouse's back and forward buttons, the keyboard's browser keys, and Ctrl/Cmd+[ / ]
+        // step through the places opened across chats, rooms, spaces, Home, Explore and Settings.
         let ui = self.clone();
         app.register_navigation_handler(move |navigation| ui.navigate(navigation));
+        let ui = self.clone();
+        app.register_shortcut_if(schnellui::Shortcut::command('['), move || {
+            ui.navigate(schnellui::Navigation::Back)
+        });
+        let ui = self.clone();
+        app.register_shortcut_if(schnellui::Shortcut::command(']'), move || {
+            ui.navigate(schnellui::Navigation::Forward)
+        });
         // Ctrl+L (Cmd+L on macOS) locks at once. Nothing happens while the lock is off.
         let ui = self.clone();
         app.register_shortcut(schnellui::Shortcut::command('l'), move || {
@@ -2931,6 +2955,23 @@ impl Ui {
             Command::RequestUserVerification { user } => Some(verify_target_user(user)),
             _ => None,
         };
+        let switching_account = matches!(
+            &command,
+            Command::SwitchAccount(id)
+                if self.with_state(|s| s.active_account.as_ref() != Some(id))
+        ) || matches!(command, Command::SignOut);
+        let nav_command = matches!(
+            command,
+            Command::SelectSpace(_)
+                | Command::SelectDms
+                | Command::SelectHomeserver
+                | Command::SelectRoom(_)
+                | Command::OpenExplore
+                | Command::BrowseSpace { .. }
+                | Command::OpenProfile
+        ) || (matches!(command, Command::SwitchAccount(_))
+            && !switching_account
+            && self.inner.home_open.get());
         if matches!(
             command,
             Command::SelectSpace(_)
@@ -2938,20 +2979,21 @@ impl Ui {
                 | Command::SelectHomeserver
                 | Command::SelectRoom(_)
                 | Command::OpenExplore
+                | Command::BrowseSpace { .. }
                 | Command::OpenProfile
                 | Command::SwitchAccount(_)
                 | Command::AddAccount
                 | Command::SignOut
         ) {
-            // A link to another settings tab stays in Settings and is a step of its own.
-            // Anything else leaves, and the steps start over.
-            let stays = matches!(command, Command::OpenProfile)
+            // Leaving Settings for elsewhere, or entering Settings afresh from outside, starts
+            // on the tab rather than on a sub-page like Echo setup.
+            let stays_in_settings = matches!(command, Command::OpenProfile)
                 && !self.extension_panel_is_open()
                 && !self.inner.home_open.get()
                 && self.with_state(|s| s.selection == Selection::Profile);
             self.close_extension_views();
-            if !stays {
-                self.reset_settings_history();
+            if !stays_in_settings && !self.inner.navigating.get() {
+                self.inner.echo_page.set(false);
             }
             self.inner.home_open.set(false);
             self.inner.device_open.set(None);
@@ -2973,6 +3015,11 @@ impl Ui {
         }
         self.reload_scalars();
         self.reconcile_lists();
+        if switching_account {
+            self.reset_nav_history();
+        } else if nav_command {
+            self.visit_nav(self.nav_place());
+        }
         // What core queued ends work of the account this call leaves, so it
         // goes before the command itself.
         for command in extra {
@@ -3142,7 +3189,7 @@ impl Ui {
                     inner.home_open.set(false);
                     self.close_trust_dialogs();
                     self.close_extension_views();
-                    self.reset_settings_history();
+                    self.reset_nav_history();
                     inner.ext_add_submitted.set(false);
                     inner.forms.borrow_mut().extension_path.clear();
                     self.clear_password_form();
@@ -3757,6 +3804,7 @@ impl Ui {
     pub fn open_home(&self) {
         self.inner.home_open.set(true);
         self.dispatch(Command::OpenNotices);
+        self.visit_nav(NavPlace::Home);
     }
 
     /// Whether the home page fills the main pane.
@@ -4509,12 +4557,19 @@ impl Ui {
             .nav_used
             .take()
             .and_then(|used| self.nav_focus_key(used));
+        let has_nav_buttons = |key: &MainKey| match key {
+            MainKey::Room(_, RoomLayout::Full) => false,
+            MainKey::Welcome {
+                back: false,
+                forward: false,
+                ..
+            } => false,
+            _ => true,
+        };
         if let Some(reference) = inner.regions.main.update(&slot) {
             let view = views::main_pane(self, &slot);
             let mut replacement = SubtreeReplacement::new(reference, view, "gacast main pane");
-            if let Some(key) = nav_focus
-                .filter(|_| matches!(main, MainKey::Profile(..) | MainKey::ExtensionPanel { .. }))
-            {
+            if let Some(key) = nav_focus.filter(|_| has_nav_buttons(&main)) {
                 replacement = replacement.with_focus_after(self.kept_ref(key));
             } else if let Some(kept) = inner
                 .call_view_focus
@@ -4530,7 +4585,7 @@ impl Ui {
                 replacement = replacement.with_focus_after(self.kept_ref(COMPOSER_INPUT));
             }
             out.push(replacement);
-        } else if matches!(main, MainKey::Explore) {
+        } else if matches!(main, MainKey::Explore { .. }) {
             self.explore_updates(out);
         } else if matches!(main, MainKey::Profile(Some(_), _)) {
             self.settings_updates(out, nav_focus);
@@ -4541,11 +4596,12 @@ impl Ui {
                 && let Some(reference) = inner.regions.header.update(&header)
             {
                 let view = views::header(self, &header);
-                out.push(SubtreeReplacement::new(
-                    reference,
-                    view,
-                    "gacast room header",
-                ));
+                let mut replacement =
+                    SubtreeReplacement::new(reference, view, "gacast room header");
+                if let Some(key) = nav_focus {
+                    replacement = replacement.with_focus_after(self.kept_ref(key));
+                }
+                out.push(replacement);
             }
             let panel = self.call_panel_key();
             if let Some(reference) = inner.regions.call_panel.update(&panel) {
@@ -4957,6 +5013,7 @@ impl Ui {
     }
 
     pub(crate) fn home_key(&self) -> HomeKey {
+        let (back, forward) = (self.can_back(), self.can_forward());
         self.with_state(|s| {
             let active = active_account(s).map(|a| a.id.clone());
             HomeKey {
@@ -5000,6 +5057,8 @@ impl Ui {
                         active: active.as_ref() == Some(&a.id),
                     })
                     .collect(),
+                back,
+                forward,
             }
         })
     }
@@ -5129,10 +5188,11 @@ impl Ui {
         {
             return MainKey::Overview(key);
         }
+        let (back, forward) = (self.can_back(), self.can_forward());
         self.with_state(|s| match &s.selection {
-            Selection::Explore => MainKey::Explore,
+            Selection::Explore => MainKey::Explore { back, forward },
             Selection::Browse(_) => {
-                MainKey::Hierarchy(crate::views::hierarchy::HierarchyKey::of(s))
+                MainKey::Hierarchy(crate::views::hierarchy::HierarchyKey::of(s, back, forward))
             }
             Selection::Profile => {
                 if let Some(id) = self.inner.open_panel.borrow().as_ref() {
@@ -5152,8 +5212,16 @@ impl Ui {
                 )
             }
             Selection::Room(id) => MainKey::Room(id.clone(), layout),
-            Selection::Dms => MainKey::Welcome(true),
-            Selection::Homeserver | Selection::Space(_) => MainKey::Welcome(false),
+            Selection::Dms => MainKey::Welcome {
+                dms: true,
+                back,
+                forward,
+            },
+            Selection::Homeserver | Selection::Space(_) => MainKey::Welcome {
+                dms: false,
+                back,
+                forward,
+            },
         })
     }
 
@@ -5217,6 +5285,7 @@ impl Ui {
                     .map(|preview| self.preview_time(preview.timestamp_ms)),
             })
             .collect();
+        let (back, forward) = (self.can_back(), self.can_forward());
         Some(OverviewKey {
             id,
             title,
@@ -5224,12 +5293,15 @@ impl Ui {
             rooms,
             pin,
             width,
+            back,
+            forward,
         })
     }
 
     /// The name and encryption state of the open room, from its header, else
     /// from the room list.
     pub(crate) fn header_key(&self) -> HeaderKey {
+        let (back, forward) = (self.can_back(), self.can_forward());
         let folded = self.inner.window.get().0 > 0.0
             && self.main_pane_width() < crate::theme::size::header_fold();
         self.with_state(|s| {
@@ -5246,6 +5318,8 @@ impl Ui {
                     room: None,
                     tag: None,
                     mode: None,
+                    back,
+                    forward,
                 };
             };
             let header = s.header.as_ref().filter(|(room, _)| room == id);
@@ -5270,6 +5344,8 @@ impl Ui {
                 room: Some(id.clone()),
                 tag: gacast_core::tag_of(s, id),
                 mode: gacast_core::room_mode(s, id),
+                back,
+                forward,
             }
         })
     }

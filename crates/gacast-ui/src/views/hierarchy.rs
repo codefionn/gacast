@@ -63,10 +63,12 @@ pub(crate) struct HierarchyKey {
     pub error: Option<Message>,
     /// Rows the user is in by now, as sync reports it.
     pub in_rooms: BTreeSet<RoomId>,
+    pub back: bool,
+    pub forward: bool,
 }
 
 impl HierarchyKey {
-    pub(crate) fn of(s: &AppState) -> Self {
+    pub(crate) fn of(s: &AppState, back: bool, forward: bool) -> Self {
         let in_rooms = s
             .hierarchy
             .rooms
@@ -81,6 +83,8 @@ impl HierarchyKey {
             pending: s.hierarchy.pending(),
             error: s.hierarchy.error.clone(),
             in_rooms,
+            back,
+            forward,
         }
     }
 
@@ -92,28 +96,41 @@ impl HierarchyKey {
 pub(super) fn hierarchy(ui: &Ui, t: &Theme, key: &HierarchyKey) -> AnyView {
     let h = &key.state;
     let name = h.trail.last().map(|c| c.name.clone()).unwrap_or_default();
-    let mut head = Row::new().gap(space::s()).align(Align::Start);
+    let mut head_bar = Row::new()
+        .height(size::ACTION)
+        .gap(space::s())
+        .align(Align::Center)
+        .child(super::settings::nav_buttons(ui, t, key.back, key.forward));
     // The space browsed into is last; the one before it is where Back goes.
     if let [.., parent, _] = h.trail.as_slice() {
         let parent = parent.name.clone();
         let back = ui.clone();
-        head = head.child(super::common::icon_button(
+        head_bar = head_bar.child(super::common::icon_button(
             t,
             ui.f("hierarchy.back_named", &[("space", &parent)]),
             MdIcon::outlined("arrow_back", outlined::ICON_ARROW_BACK),
             move || back.dispatch(Command::HierarchyBack),
         ));
     }
-    let head = head.child(
-        Flex::new()
-            .grow(GROW)
-            .shrink(SHRINK)
-            .basis(space::none())
-            .min_width(space::none())
-            .child(super::common::page_header(
-                ui.f("hierarchy.title", &[("space", &name)]),
-            )),
-    );
+    let head = Column::new()
+        .gap(space::m())
+        .align(Align::Stretch)
+        .child(
+            head_bar.child(
+                Flex::new()
+                    .grow(GROW)
+                    .shrink(SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(
+                        Text::new(ui.f("hierarchy.title", &[("space", &name)]))
+                            .size(text::title())
+                            .bold()
+                            .ellipsis(),
+                    ),
+            ),
+        )
+        .child(Divider::new());
     // A failed first page has only its error: no count of rooms it never read.
     let status = if !h.loaded {
         Some(ui.t("hierarchy.loading"))

@@ -70,6 +70,12 @@ pub(super) fn overview(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
                                             .height(size::ACTION)
                                             .gap(space::m())
                                             .align(Align::Center)
+                                            .child(super::settings::nav_buttons(
+                                                ui,
+                                                t,
+                                                key.back,
+                                                key.forward,
+                                            ))
                                             .child(
                                                 Flex::new()
                                                     .grow(GROW)

@@ -1220,32 +1220,42 @@ pub(crate) fn nav_bar(bar: impl schnellui::widgets::View + 'static) -> AnyView {
     )
 }
 
+/// Back and Forward buttons shared by Settings, rooms and every page in the shell.
+pub(crate) fn nav_buttons(ui: &Ui, t: &Theme, back: bool, forward: bool) -> AnyView {
+    let (back_ui, forward_ui) = (ui.clone(), ui.clone());
+    boxed(
+        Row::new()
+            .gap(space::xs())
+            .align(Align::Center)
+            .child(nav_button(
+                ui,
+                t,
+                (ui.t("settings.nav.back"), NAV_BACK),
+                MdIcon::outlined("arrow_back", outlined::ICON_ARROW_BACK),
+                back,
+                move || back_ui.go_back_from_button(),
+            ))
+            .child(nav_button(
+                ui,
+                t,
+                (ui.t("settings.nav.forward"), NAV_FORWARD),
+                MdIcon::outlined("arrow_forward", outlined::ICON_ARROW_FORWARD),
+                forward,
+                move || forward_ui.go_forward_from_button(),
+            )),
+    )
+}
+
 /// Back, Forward and the breadcrumb, above a settings page or an extension's panel. The last
 /// crumb is the page's title. Each crumb before it is a button that goes there.
 pub(crate) fn nav(ui: &Ui, key: &NavKey) -> AnyView {
     let (ui, key) = (ui.clone(), key.clone());
     boxed(themed(move |t| {
-        let (back_ui, forward_ui) = (ui.clone(), ui.clone());
         let named_by_extension = ui.inner.open_panel.borrow().is_some();
         let mut row = Row::new()
             .gap(space::xs())
             .align(Align::Center)
-            .child(nav_button(
-                &ui,
-                t,
-                (ui.t("settings.nav.back"), NAV_BACK),
-                MdIcon::outlined("arrow_back", outlined::ICON_ARROW_BACK),
-                key.back,
-                move || back_ui.settings_back(),
-            ))
-            .child(nav_button(
-                &ui,
-                t,
-                (ui.t("settings.nav.forward"), NAV_FORWARD),
-                MdIcon::outlined("arrow_forward", outlined::ICON_ARROW_FORWARD),
-                key.forward,
-                move || forward_ui.settings_forward(),
-            ))
+            .child(nav_buttons(&ui, t, key.back, key.forward))
             .child(Column::new().width(space::xs()));
         for (index, crumb) in key.crumbs.iter().enumerate() {
             if index > 0 {

@@ -429,6 +429,7 @@ fn header_view(ui: &Ui, t: &Theme, key: &HeaderKey) -> AnyView {
         .height(size::header())
         .gap(space::m())
         .align(Align::Center)
+        .child(super::settings::nav_buttons(ui, t, key.back, key.forward))
         .child(
             Flex::new()
                 .grow(GROW)

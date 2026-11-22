@@ -155,7 +155,7 @@ fn loading_view(t: &Theme, words: Option<String>) -> AnyView {
     loading(t, words)
 }
 
-pub(super) fn explore(ui: &Ui, t: &Theme) -> AnyView {
+pub(super) fn explore(ui: &Ui, t: &Theme, back: bool, forward: bool) -> AnyView {
     let loaded = ui.inner.sig.explore_loaded;
     let searching = ui.inner.sig.explore_pending;
     let search_error = ui.inner.sig.explore_error;
@@ -186,6 +186,7 @@ pub(super) fn explore(ui: &Ui, t: &Theme) -> AnyView {
                         // list keeps a strip free for its scrollbar, so the rest ends there
                         // too.
                         .child(beside_gutter(super::common::page_header(
+                            super::settings::nav_buttons(ui, t, back, forward),
                             ui.t("rail.explore"),
                         )))
                         // Air under the head's rule, as much as the pages of Settings have.

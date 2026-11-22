@@ -483,12 +483,15 @@ fn badge_corner(badge: AnyView) -> AnyView {
     )
 }
 
-/// The mark on another account's entry: a switch glyph on a small disc, ringed in the strip's
-/// color like the unread badge, at the entry's lower right.
-fn switch_mark(t: &Theme) -> AnyView {
+/// A small icon disc ringed in the rail strip's color at an entry's lower right rim: it hangs
+/// a little below the entry so it rims the disc and does not sit on the initials or avatar.
+fn rim_mark(t: &Theme, glyph: MdIcon, selected: bool) -> AnyView {
     let strip = crate::theme::current(|l| l.rail.strip);
-    // It hangs a little below the entry, so it rims the disc and does not sit on the
-    // initials.
+    let (fill, ink) = if selected {
+        crate::theme::rail_badge()
+    } else {
+        (t.surface, t.text)
+    };
     boxed(
         Row::new()
             .size(crate::theme::rail_item_badged(), size::icon() + space::xs())
@@ -505,14 +508,30 @@ fn switch_mark(t: &Theme) -> AnyView {
                             .padding(size::HAIRLINE)
                             .no_outline()
                             .radius(size::icon_radius())
-                            .surface(t.surface)
-                            .child(
-                                MdIcon::outlined("swap_horiz", outlined::ICON_SWAP_HORIZ)
-                                    .size(size::glyph_small())
-                                    .color(t.text),
-                            ),
+                            .surface(fill)
+                            .child(glyph.size(size::glyph_small()).color(ink)),
                     ),
             ),
+    )
+}
+
+/// The mark on another account's entry: a switch glyph on a small disc, ringed in the strip's
+/// color like the unread badge, at the entry's lower right.
+fn switch_mark(t: &Theme) -> AnyView {
+    rim_mark(
+        t,
+        MdIcon::outlined("swap_horiz", outlined::ICON_SWAP_HORIZ),
+        false,
+    )
+}
+
+/// The mark on the profile entry at the bottom of the rail: a settings gear on a small disc,
+/// ringed in the strip's color, so it is clear at a glance that the entry opens Settings.
+fn settings_mark(t: &Theme, selected: bool) -> AnyView {
+    rim_mark(
+        t,
+        MdIcon::outlined("settings", outlined::ICON_SETTINGS),
+        selected,
     )
 }
 
@@ -708,16 +727,23 @@ pub(crate) fn sidebar_tail(ui: &Ui, key: &TailKey) -> AnyView {
                     Outline::Circle,
                     move || add_ui.open_add(),
                 ))
-                .child(rail_button(
-                    app,
-                    t,
-                    &profile,
-                    key.profile,
-                    Outline::Circle,
-                    move || {
-                        profile_ui.dispatch(Command::OpenProfile);
-                    },
-                )),
+                .child(
+                    // A small settings gear on the entry's lower rim shows at first glance
+                    // that the profile icon is where Settings live.
+                    Stack::new()
+                        .size(crate::theme::rail_item_badged(), size::icon())
+                        .child(rail_button(
+                            app,
+                            t,
+                            &profile,
+                            key.profile,
+                            Outline::Circle,
+                            move || {
+                                profile_ui.dispatch(Command::OpenProfile);
+                            },
+                        ))
+                        .child(settings_mark(t, key.profile)),
+                ),
         )
     }))
 }

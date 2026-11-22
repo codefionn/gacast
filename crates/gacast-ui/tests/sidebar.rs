@@ -120,6 +120,39 @@ fn profile_sits_below_every_other_entry_on_screen() {
 }
 
 #[test]
+fn profile_icon_shows_a_settings_badge_on_its_lower_right_corner() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
+    let profile = rect_of(&sim, Role::Button, Some("Profile"));
+    let app = sim.app();
+    let settings_icon = app
+        .scene()
+        .preorder()
+        .filter(|id| {
+            app.scene()
+                .a11y(*id)
+                .is_some_and(|a| a.role == Role::Image.as_u16())
+        })
+        .filter_map(|id| app.scene().layout(id).map(|l| l.rect))
+        .find(|r| {
+            r.x >= profile.x + profile.width / 2.0
+                && r.x < profile.x + profile.width + 8.0
+                && r.y >= profile.y + profile.height / 2.0
+                && r.y < profile.y + profile.height + 8.0
+        });
+    assert!(
+        settings_icon.is_some(),
+        "expected a settings glyph on the lower-right corner of Profile ({profile:?})"
+    );
+    // Clicking the profile button still opens Settings.
+    click(&ui, &mut sim, Role::Button, "Profile");
+    assert_eq!(
+        ui.with_state(|s| s.selection.clone()),
+        gacast_core::Selection::Profile
+    );
+}
+
+#[test]
 fn server_button_name_and_tooltip_are_the_full_space_name() {
     let _guard = serial();
     let long = Space {
@@ -219,12 +252,13 @@ fn mounted_icons_show_initials_without_avatar_and_an_image_with_one() {
         "an avatar icon paints the picture, not initials"
     );
     let images = nodes.iter().filter(|n| n.role == "image").count();
-    // Two avatars, the Material icons of home, DMs, Explore and Add, and the plus that
-    // makes a room in the list header. The filter field has no glyph: it spans the row.
+    // Two avatars, the Material icons of home, DMs, Explore and Add, the settings gear mark
+    // on the profile icon, and the plus that makes a room in the list header. The filter field
+    // has no glyph: it spans the row.
     assert_eq!(
         images,
-        2 + 4 + 1,
-        "two avatars, four rail icons and the plus"
+        2 + 4 + 1 + 1,
+        "two avatars, four rail icons, profile settings mark and the plus"
     );
 }
 

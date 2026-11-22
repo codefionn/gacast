@@ -1,9 +1,17 @@
-//! Where the user is in Settings and where they were: the places Back and Forward step
-//! through, and the breadcrumb above the page.
+//! Where the user is and where they were: unified Back and Forward navigation across chats,
+//! rooms, spaces, Home, Explore and Settings, plus the breadcrumb above Settings pages.
 
-use gacast_core::{Command, RoomId, Selection};
+use gacast_core::{AppState, Command, RoomId, Selection};
 
-use super::{MainKey, SettingsTab, Ui};
+use super::{ListCtx, RootKey, SettingsTab, Ui, list_context};
+
+/// Which room list was beside an open room, so stepping back to that room restores its list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RoomListContext {
+    Dms,
+    Homeserver,
+    Space(RoomId),
+}
 
 /// A place in Settings that Back and Forward can return to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +23,30 @@ pub enum SettingsPlace {
     EchoSetup,
 }
 
+/// Any place in the shell that Back and Forward step through.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NavPlace {
+    /// Direct messages with no chat open.
+    Dms,
+    /// The homeserver's list with no room open.
+    Homeserver,
+    /// A space with no room open.
+    Space(RoomId),
+    /// An open chat or room, with the list it was opened from.
+    Room {
+        id: RoomId,
+        context: RoomListContext,
+    },
+    /// Explore public rooms.
+    Explore,
+    /// Browse rooms of a space.
+    Browse(RoomId),
+    /// The home page (notifications and accounts).
+    Home,
+    /// A tab or sub-page of Settings.
+    Settings(SettingsPlace),
+}
+
 /// What the library list of Licenses is built from: the filter typed over it and the groups
 /// the user opened, by their place in the list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -24,43 +56,43 @@ pub(crate) struct LicensesKey {
     pub open: Vec<usize>,
 }
 
-/// The places visited in Settings, oldest first, and the one that shows.
+/// The places visited in the shell, oldest first, and the one that shows.
 #[derive(Debug)]
-pub(crate) struct SettingsHistory {
-    places: Vec<SettingsPlace>,
+pub(crate) struct NavHistory {
+    places: Vec<NavPlace>,
     at: usize,
-    /// What showed before Settings opened: Close goes back there.
-    from: Option<CameFrom>,
+    /// The last non-Settings place shown before Settings opened: Close and Escape return there.
+    from: Option<NavPlace>,
 }
 
-/// What showed before Settings opened: the selection, and whether the home page lay over it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct CameFrom {
-    selection: Selection,
-    home: bool,
-}
-
-impl SettingsHistory {
+impl NavHistory {
     /// More places than this and the oldest is forgotten.
     const KEPT: usize = 64;
 
-    pub(crate) fn new(start: SettingsTab) -> Self {
+    pub(crate) fn new(start: NavPlace) -> Self {
         Self {
-            places: vec![SettingsPlace::Tab(start)],
+            places: vec![start],
             at: 0,
             from: None,
         }
     }
 
-    fn current(&self) -> &SettingsPlace {
+    fn current(&self) -> &NavPlace {
         &self.places[self.at]
     }
 
     /// Goes to `place` as a new step: the places Forward led to are dropped. Going to the
     /// place that shows is no step.
-    fn visit(&mut self, place: SettingsPlace) {
+    pub(crate) fn visit(&mut self, place: NavPlace) {
         if *self.current() == place {
             return;
+        }
+        // Remember what showed outside Settings before stepping into Settings, so Close and
+        // Escape leave Settings in one step even after visiting several tabs.
+        if matches!(place, NavPlace::Settings(_))
+            && !matches!(self.current(), NavPlace::Settings(_))
+        {
+            self.from = Some(self.current().clone());
         }
         self.places.truncate(self.at + 1);
         self.places.push(place);
@@ -119,6 +151,37 @@ pub(crate) enum NavUsed {
 pub(crate) const NAV_BACK: &str = "settings/nav/back";
 pub(crate) const NAV_FORWARD: &str = "settings/nav/forward";
 
+/// Derives the room list context for an open room from `s`.
+pub(super) fn room_list_context(s: &AppState, room: &RoomId) -> RoomListContext {
+    match list_context(s) {
+        ListCtx::Space(id) => RoomListContext::Space(id),
+        ListCtx::Homeserver => RoomListContext::Homeserver,
+        ListCtx::Dms | ListCtx::Hidden => {
+            if s.rooms.iter().any(|r| r.id == *room && r.is_dm) {
+                RoomListContext::Dms
+            } else {
+                RoomListContext::Homeserver
+            }
+        }
+    }
+}
+
+/// Derives the starting navigation place from `s` and the default settings tab.
+pub(super) fn initial_nav_place(s: &AppState, tab: SettingsTab) -> NavPlace {
+    match &s.selection {
+        Selection::Dms => NavPlace::Dms,
+        Selection::Homeserver => NavPlace::Homeserver,
+        Selection::Space(id) => NavPlace::Space(id.clone()),
+        Selection::Room(id) => NavPlace::Room {
+            id: id.clone(),
+            context: room_list_context(s, id),
+        },
+        Selection::Explore => NavPlace::Explore,
+        Selection::Browse(id) => NavPlace::Browse(id.clone()),
+        Selection::Profile => NavPlace::Settings(SettingsPlace::Tab(tab)),
+    }
+}
+
 impl Ui {
     /// The place in Settings that shows now or opens next.
     #[must_use]
@@ -130,54 +193,111 @@ impl Ui {
         }
     }
 
+    /// The place in the shell that shows right now.
+    #[must_use]
+    pub fn nav_place(&self) -> NavPlace {
+        if self.inner.home_open.get() {
+            return NavPlace::Home;
+        }
+        self.with_state(|s| match &s.selection {
+            Selection::Dms => NavPlace::Dms,
+            Selection::Homeserver => NavPlace::Homeserver,
+            Selection::Space(id) => NavPlace::Space(id.clone()),
+            Selection::Room(id) => NavPlace::Room {
+                id: id.clone(),
+                context: room_list_context(s, id),
+            },
+            Selection::Explore => NavPlace::Explore,
+            Selection::Browse(id) => NavPlace::Browse(id.clone()),
+            Selection::Profile => NavPlace::Settings(self.settings_place()),
+        })
+    }
+
     /// The layout editor covers the General page that shows. Back and the crumbs leave it
     /// before they go anywhere else.
     fn editor_covers(&self) -> bool {
-        self.editing()
+        self.settings_showing()
+            && self.editing()
             && self.inner.open_panel.borrow().is_none()
             && self.settings_tab() == SettingsTab::General
     }
 
+    /// Whether `place` can still be navigated to (its room, space or extension panel exists).
+    fn nav_place_available(&self, place: &NavPlace) -> bool {
+        match place {
+            NavPlace::Room { id, .. } => self.with_state(|s| s.rooms.iter().any(|r| r.id == *id)),
+            NavPlace::Space(id) | NavPlace::Browse(id) => {
+                self.with_state(|s| s.spaces.iter().any(|sp| sp.id == *id))
+            }
+            NavPlace::Settings(SettingsPlace::Panel(id)) => {
+                self.with_state(|s| s.panels.iter().any(|p| p.extension == *id))
+            }
+            NavPlace::Dms
+            | NavPlace::Homeserver
+            | NavPlace::Explore
+            | NavPlace::Home
+            | NavPlace::Settings(SettingsPlace::Tab(_) | SettingsPlace::EchoSetup) => true,
+        }
+    }
+
     /// Whether Back has somewhere to go.
     #[must_use]
-    pub fn can_settings_back(&self) -> bool {
-        self.editor_covers() || self.inner.settings_history.borrow().at > 0
+    pub fn can_back(&self) -> bool {
+        if self.editor_covers() {
+            return true;
+        }
+        let history = self.inner.nav_history.borrow();
+        history.places[..history.at]
+            .iter()
+            .any(|p| self.nav_place_available(p))
     }
 
     /// Whether Forward has somewhere to go.
     #[must_use]
+    pub fn can_forward(&self) -> bool {
+        let history = self.inner.nav_history.borrow();
+        history
+            .places
+            .get(history.at + 1..)
+            .is_some_and(|rest| rest.iter().any(|p| self.nav_place_available(p)))
+    }
+
+    /// Whether Back has somewhere to go (alias kept for settings tests).
+    #[must_use]
+    pub fn can_settings_back(&self) -> bool {
+        self.can_back()
+    }
+
+    /// Whether Forward has somewhere to go (alias kept for settings tests).
+    #[must_use]
     pub fn can_settings_forward(&self) -> bool {
-        let history = self.inner.settings_history.borrow();
-        history.at + 1 < history.places.len()
+        self.can_forward()
     }
 
-    /// Records `place` as the step that shows now.
+    /// Records `place` as the step that shows now, unless an internal history step is running.
+    pub(super) fn visit_nav(&self, place: NavPlace) {
+        if self.inner.navigating.get() {
+            return;
+        }
+        self.inner.nav_history.borrow_mut().visit(place);
+    }
+
+    /// Records a Settings place when Settings is currently on screen.
     pub(super) fn visit_settings(&self, place: SettingsPlace) {
-        self.inner.settings_history.borrow_mut().visit(place);
+        if self.settings_showing() {
+            self.visit_nav(NavPlace::Settings(place));
+        }
     }
 
-    /// Settings were left, or opened from elsewhere: the steps start over at the tab that
-    /// shows.
-    ///
-    /// This runs before the command that leaves or opens Settings reaches core, so the
-    /// selection read here is the one Settings opens over. From inside Settings the place
-    /// remembered before stays.
-    pub(super) fn reset_settings_history(&self) {
-        let selection = self.with_state(|s| s.selection.clone());
-        let home = self.inner.home_open.get();
-        let mut history = self.inner.settings_history.borrow_mut();
-        let from = match selection {
-            Selection::Profile if !home => history.from.take(),
-            selection => Some(CameFrom { selection, home }),
-        };
-        // A page under a tab is a step from the tab: a fresh start shows the tab.
+    /// Starts the navigation history over at the current place (on account switch or reset).
+    pub(super) fn reset_nav_history(&self) {
         self.inner.echo_page.set(false);
-        *history = SettingsHistory::new(self.settings_tab());
-        history.from = from;
+        let place = self.nav_place();
+        *self.inner.nav_history.borrow_mut() = NavHistory::new(place);
     }
 
     /// Whether Settings (a tab's page or an extension's panel) fills the main pane.
-    fn settings_showing(&self) -> bool {
+    pub(super) fn settings_showing(&self) -> bool {
         !self.inner.home_open.get() && self.with_state(|s| s.selection == Selection::Profile)
     }
 
@@ -185,29 +305,14 @@ impl Ui {
     /// A room or space that is gone by now, or nothing remembered, leads to the direct
     /// messages.
     pub fn close_settings(&self) {
-        let from = self.inner.settings_history.borrow_mut().from.take();
-        let room = |id: &RoomId| self.with_state(|s| s.rooms.iter().any(|r| r.id == *id));
-        let space = |id: &RoomId| self.with_state(|s| s.spaces.iter().any(|r| r.id == *id));
-        let home = from.as_ref().is_some_and(|f| f.home);
-        self.dispatch(match from.map(|f| f.selection) {
-            Some(Selection::Room(id)) if room(&id) => Command::SelectRoom(id),
-            Some(Selection::Space(id)) if space(&id) => Command::SelectSpace(id),
-            Some(Selection::Homeserver) => Command::SelectHomeserver,
-            Some(Selection::Explore) => Command::OpenExplore,
-            Some(Selection::Browse(id)) if space(&id) => Command::BrowseSpace {
-                name: self.with_state(|s| {
-                    s.spaces
-                        .iter()
-                        .find(|sp| sp.id == id)
-                        .map(|sp| sp.name.clone())
-                        .unwrap_or_default()
-                }),
-                space: id,
-            },
-            _ => Command::SelectDms,
-        });
-        if home {
-            self.open_home();
+        let from = self.inner.nav_history.borrow_mut().from.take();
+        let target = from
+            .filter(|place| {
+                !matches!(place, NavPlace::Settings(_)) && self.nav_place_available(place)
+            })
+            .unwrap_or(NavPlace::Dms);
+        if self.show_nav_place(&target) {
+            self.visit_nav(self.nav_place());
         }
     }
 
@@ -269,8 +374,92 @@ impl Ui {
         true
     }
 
-    /// Shows `place` without recording a step. False when the place is gone: an extension
-    /// that has no panel now.
+    /// Runs `f` with `navigating` set so internal dispatches do not push onto history.
+    fn while_navigating<R>(&self, f: impl FnOnce() -> R) -> R {
+        let prev = self.inner.navigating.replace(true);
+        let out = f();
+        self.inner.navigating.set(prev);
+        out
+    }
+
+    /// Shows `place` without recording a step. False when the place is gone: a room or space
+    /// the user left, or an extension that has no panel now.
+    fn show_nav_place(&self, place: &NavPlace) -> bool {
+        if !self.nav_place_available(place) {
+            return false;
+        }
+        self.while_navigating(|| match place {
+            NavPlace::Dms => {
+                self.dispatch(Command::SelectDms);
+                true
+            }
+            NavPlace::Homeserver => {
+                self.dispatch(Command::SelectHomeserver);
+                true
+            }
+            NavPlace::Space(id) => {
+                self.dispatch(Command::SelectSpace(id.clone()));
+                true
+            }
+            NavPlace::Room { id, context } => {
+                let is_dm = self.with_state(|s| s.rooms.iter().any(|r| r.id == *id && r.is_dm));
+                match context {
+                    RoomListContext::Space(space_id)
+                        if self.with_state(|s| s.spaces.iter().any(|sp| sp.id == *space_id)) =>
+                    {
+                        self.dispatch(Command::SelectSpace(space_id.clone()));
+                    }
+                    RoomListContext::Homeserver if !is_dm => {
+                        self.dispatch(Command::SelectHomeserver);
+                    }
+                    RoomListContext::Dms => {
+                        self.dispatch(Command::SelectDms);
+                    }
+                    _ if is_dm => {
+                        self.dispatch(Command::SelectDms);
+                    }
+                    _ => {
+                        self.dispatch(Command::SelectHomeserver);
+                    }
+                }
+                self.dispatch(Command::SelectRoom(id.clone()));
+                true
+            }
+            NavPlace::Explore => {
+                self.dispatch(Command::OpenExplore);
+                true
+            }
+            NavPlace::Browse(id) => {
+                let name = self.with_state(|s| {
+                    s.spaces
+                        .iter()
+                        .find(|sp| sp.id == *id)
+                        .map(|sp| sp.name.clone())
+                        .unwrap_or_default()
+                });
+                self.dispatch(Command::BrowseSpace {
+                    space: id.clone(),
+                    name,
+                });
+                true
+            }
+            NavPlace::Home => {
+                self.inner.home_open.set(true);
+                self.dispatch(Command::OpenNotices);
+                self.end_preview_off_profile();
+                true
+            }
+            NavPlace::Settings(settings_place) => {
+                if !self.settings_showing() {
+                    self.dispatch(Command::OpenProfile);
+                }
+                self.show_settings_place(settings_place)
+            }
+        })
+    }
+
+    /// Shows `place` inside Settings without recording a step. False when the place is gone: an
+    /// extension that has no panel now.
     fn show_settings_place(&self, place: &SettingsPlace) -> bool {
         match place {
             SettingsPlace::Tab(tab) => {
@@ -293,6 +482,8 @@ impl Ui {
                 if !self.with_state(|s| s.panels.iter().any(|p| p.extension == *id)) {
                     return false;
                 }
+                self.inner.settings_tab.set(SettingsTab::Extensions);
+                self.inner.echo_page.set(false);
                 *self.inner.open_panel.borrow_mut() = Some(id.clone());
                 true
             }
@@ -314,67 +505,87 @@ impl Ui {
         self.inner.nav_used.set(Some(NavUsed::Crumb));
     }
 
-    /// One step from the mouse's back or forward button. Returns whether Settings shows and
-    /// had somewhere to go.
+    /// One step from the mouse's back or forward button, browser keys, or keyboard shortcut.
+    /// Returns whether the shell shows and had somewhere to go.
     pub fn navigate(&self, navigation: schnellui::Navigation) -> bool {
-        let shows = matches!(
-            self.main_key(),
-            MainKey::Profile(..) | MainKey::ExtensionPanel { .. }
-        );
+        if self.root_key() != RootKey::Shell {
+            return false;
+        }
         match navigation {
-            schnellui::Navigation::Back if shows && self.can_settings_back() => {
-                self.settings_back();
+            schnellui::Navigation::Back if self.can_back() => {
+                self.go_back();
                 true
             }
-            schnellui::Navigation::Forward if shows && self.can_settings_forward() => {
-                self.settings_forward();
+            schnellui::Navigation::Forward if self.can_forward() => {
+                self.go_forward();
                 true
             }
             _ => false,
         }
     }
 
-    /// Back: leaves the layout editor when it covers the page, else shows the place before
-    /// this one. A place that is gone is skipped and forgotten.
-    pub fn settings_back(&self) {
+    /// Back from a UI button: steps back and keeps keyboard focus on the nav buttons.
+    pub(crate) fn go_back_from_button(&self) {
         self.inner.nav_used.set(Some(NavUsed::Back));
+        self.go_back();
+    }
+
+    /// Forward from a UI button: steps forward and keeps keyboard focus on the nav buttons.
+    pub(crate) fn go_forward_from_button(&self) {
+        self.inner.nav_used.set(Some(NavUsed::Forward));
+        self.go_forward();
+    }
+
+    /// Back: leaves the layout editor when it covers the page, else shows the place before
+    /// this one across rooms, chats, spaces, Home, Explore and Settings. A place that is gone
+    /// is skipped and forgotten.
+    pub fn go_back(&self) {
         if self.editor_covers() {
             self.editor_cancel();
             return;
         }
         loop {
             let (index, place) = {
-                let history = self.inner.settings_history.borrow();
+                let history = self.inner.nav_history.borrow();
                 if history.at == 0 {
                     return;
                 }
                 (history.at - 1, history.places[history.at - 1].clone())
             };
-            if self.show_settings_place(&place) {
-                self.inner.settings_history.borrow_mut().at = index;
+            if self.show_nav_place(&place) {
+                self.inner.nav_history.borrow_mut().at = index;
                 return;
             }
-            self.inner.settings_history.borrow_mut().forget(index);
+            self.inner.nav_history.borrow_mut().forget(index);
         }
     }
 
     /// Forward: shows the place Back came from.
-    pub fn settings_forward(&self) {
-        self.inner.nav_used.set(Some(NavUsed::Forward));
+    pub fn go_forward(&self) {
         loop {
             let (index, place) = {
-                let history = self.inner.settings_history.borrow();
+                let history = self.inner.nav_history.borrow();
                 if history.at + 1 >= history.places.len() {
                     return;
                 }
                 (history.at + 1, history.places[history.at + 1].clone())
             };
-            if self.show_settings_place(&place) {
-                self.inner.settings_history.borrow_mut().at = index;
+            if self.show_nav_place(&place) {
+                self.inner.nav_history.borrow_mut().at = index;
                 return;
             }
-            self.inner.settings_history.borrow_mut().forget(index);
+            self.inner.nav_history.borrow_mut().forget(index);
         }
+    }
+
+    /// Back (alias kept for settings callers and tests).
+    pub fn settings_back(&self) {
+        self.go_back_from_button();
+    }
+
+    /// Forward (alias kept for settings callers and tests).
+    pub fn settings_forward(&self) {
+        self.go_forward_from_button();
     }
 
     /// The breadcrumb of the place that shows: Settings, the tab, and the page under the tab
@@ -442,8 +653,8 @@ impl Ui {
     pub(crate) fn settings_nav_key(&self) -> NavKey {
         NavKey {
             crumbs: self.settings_crumbs(),
-            back: self.can_settings_back(),
-            forward: self.can_settings_forward(),
+            back: self.can_back(),
+            forward: self.can_forward(),
         }
     }
 
@@ -451,7 +662,7 @@ impl Ui {
     /// the button that was used while it still leads somewhere, else the other one. A crumb
     /// is gone after its click, so Back, which undoes it, takes over.
     pub(crate) fn nav_focus_key(&self, used: NavUsed) -> Option<&'static str> {
-        let (back, forward) = (self.can_settings_back(), self.can_settings_forward());
+        let (back, forward) = (self.can_back(), self.can_forward());
         match used {
             NavUsed::Back | NavUsed::Crumb if back => Some(NAV_BACK),
             NavUsed::Back | NavUsed::Crumb => forward.then_some(NAV_FORWARD),
@@ -465,13 +676,20 @@ impl Ui {
 mod tests {
     use super::*;
 
-    fn tab(tab: SettingsTab) -> SettingsPlace {
-        SettingsPlace::Tab(tab)
+    fn tab(tab: SettingsTab) -> NavPlace {
+        NavPlace::Settings(SettingsPlace::Tab(tab))
+    }
+
+    fn room(id: &str) -> NavPlace {
+        NavPlace::Room {
+            id: RoomId::new(id).expect("id"),
+            context: RoomListContext::Dms,
+        }
     }
 
     #[test]
     fn a_visit_after_going_back_drops_the_forward_places() {
-        let mut history = SettingsHistory::new(SettingsTab::Account);
+        let mut history = NavHistory::new(tab(SettingsTab::Account));
         history.visit(tab(SettingsTab::Security));
         history.visit(tab(SettingsTab::Audio));
         history.at = 1;
@@ -489,15 +707,15 @@ mod tests {
 
     #[test]
     fn visiting_the_place_that_shows_is_no_step() {
-        let mut history = SettingsHistory::new(SettingsTab::Account);
+        let mut history = NavHistory::new(tab(SettingsTab::Account));
         history.visit(tab(SettingsTab::Account));
         assert_eq!(history.places.len(), 1);
     }
 
     #[test]
     fn forgetting_a_place_joins_equal_neighbors() {
-        let mut history = SettingsHistory::new(SettingsTab::Extensions);
-        history.visit(SettingsPlace::Panel("x".into()));
+        let mut history = NavHistory::new(tab(SettingsTab::Extensions));
+        history.visit(NavPlace::Settings(SettingsPlace::Panel("x".into())));
         history.visit(tab(SettingsTab::Extensions));
         history.forget(1);
         assert_eq!(history.places, [tab(SettingsTab::Extensions)]);
@@ -506,11 +724,21 @@ mod tests {
 
     #[test]
     fn the_oldest_place_is_forgotten_past_the_limit() {
-        let mut history = SettingsHistory::new(SettingsTab::Account);
-        for i in 0..SettingsHistory::KEPT * 2 {
+        let mut history = NavHistory::new(tab(SettingsTab::Account));
+        for i in 0..NavHistory::KEPT * 2 {
             history.visit(tab(SettingsTab::ALL[i % SettingsTab::ALL.len()]));
         }
-        assert_eq!(history.places.len(), SettingsHistory::KEPT);
-        assert_eq!(history.at, SettingsHistory::KEPT - 1);
+        assert_eq!(history.places.len(), NavHistory::KEPT);
+        assert_eq!(history.at, NavHistory::KEPT - 1);
+    }
+
+    #[test]
+    fn entering_settings_remembers_the_room_before_it_across_tabs() {
+        let mut history = NavHistory::new(NavPlace::Dms);
+        history.visit(room("!a:x"));
+        history.visit(tab(SettingsTab::Account));
+        assert_eq!(history.from, Some(room("!a:x")));
+        history.visit(tab(SettingsTab::Security));
+        assert_eq!(history.from, Some(room("!a:x")));
     }
 }

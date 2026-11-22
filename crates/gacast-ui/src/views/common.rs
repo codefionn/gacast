@@ -216,7 +216,10 @@ pub(crate) fn cancel_button(label: impl Into<std::borrow::Cow<'static, str>>) ->
 /// The head of a page that has the main pane to itself: its title on a line as tall as the
 /// bar of Settings, and a rule under it. Home, Explore and Settings start at the same height,
 /// and what scrolls under the head is cut by the rule.
-pub(crate) fn page_header(title: impl Into<std::borrow::Cow<'static, str>>) -> AnyView {
+pub(crate) fn page_header(
+    nav: AnyView,
+    title: impl Into<std::borrow::Cow<'static, str>>,
+) -> AnyView {
     boxed(
         Column::new()
             .gap(space::m())
@@ -224,7 +227,9 @@ pub(crate) fn page_header(title: impl Into<std::borrow::Cow<'static, str>>) -> A
             .child(
                 Row::new()
                     .height(size::ACTION)
+                    .gap(space::s())
                     .align(Align::Center)
+                    .child(nav)
                     .child(Text::new(title).size(text::title()).bold()),
             )
             .child(Divider::new()),

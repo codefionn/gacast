@@ -142,7 +142,10 @@ pub(super) fn home(ui: &Ui, t: &Theme, key: &HomeKey) -> AnyView {
                         Flex::new().grow(GROW).basis(space::none()).child(centered(
                             Column::new()
                                 .align(Align::Stretch)
-                                .child(super::common::page_header(ui.t("home.page"))),
+                                .child(super::common::page_header(
+                                    super::settings::nav_buttons(ui, t, key.back, key.forward),
+                                    ui.t("home.page"),
+                                )),
                         )),
                     )
                     // As wide as the strip the scroll under it keeps free for its bar, so the

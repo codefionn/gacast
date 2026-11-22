@@ -561,11 +561,11 @@ pub(crate) fn main_pane(ui: &Ui, slot: &MainSlot) -> AnyView {
     let key = slot.key.clone();
     let pane = boxed(themed(move |t| {
         let pane = match &key {
-            MainKey::Welcome(dms) => welcome(&ui, t, *dms),
+            MainKey::Welcome { dms, back, forward } => welcome(&ui, t, *dms, *back, *forward),
             MainKey::Overview(key) => overview::overview(&ui, t, key),
             MainKey::Home(home) => home::home(&ui, t, home),
             MainKey::Room(_, layout) => timeline::timeline(&ui, t, *layout),
-            MainKey::Explore => explore::explore(&ui, t),
+            MainKey::Explore { back, forward } => explore::explore(&ui, t, *back, *forward),
             MainKey::Hierarchy(key) => hierarchy::hierarchy(&ui, t, key),
             MainKey::Profile(account, _) => {
                 settings::settings(&ui, t, account.as_ref().map(|(a, sync)| (a, *sync)))
@@ -600,18 +600,30 @@ pub(crate) fn main_pane(ui: &Ui, slot: &MainSlot) -> AnyView {
 /// bottom, and only while there is something to say: a sync that is up to date says nothing.
 /// The panel where no room is open: what to do next. In the direct messages a new chat is the
 /// filled button and the line asks for a chat; elsewhere public rooms come first.
-fn welcome(ui: &Ui, t: &schnellui::widgets::Theme, dms: bool) -> AnyView {
+fn welcome(
+    ui: &Ui,
+    t: &schnellui::widgets::Theme,
+    dms: bool,
+    back: bool,
+    forward: bool,
+) -> AnyView {
     let sync = ui.inner.sig.sync;
     let rooms = ui.inner.sig.rooms_shown;
     let (rooms_ui, sync_ui) = (ui.clone(), ui.clone());
     let (explore_ui, add_ui, dm_ui) = (ui.clone(), ui.clone(), ui.clone());
     let healthy = ui.t("sync.idle");
     let muted = t.text_muted;
+    let mut page = Column::new().fill().align(Align::Stretch);
+    if back || forward {
+        page = page.child(
+            Row::new()
+                .height(size::ACTION)
+                .align(Align::Center)
+                .child(settings::nav_buttons(ui, t, back, forward)),
+        );
+    }
     boxed(
-        Column::new()
-            .fill()
-            .align(Align::Stretch)
-            .child(
+        page.child(
                 Flex::new().grow(GROW).basis(space::none()).child(
                     Column::new()
                         .fill()

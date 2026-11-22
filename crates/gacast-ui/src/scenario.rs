@@ -7038,9 +7038,13 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
                     "the DM badge {badge:?} is not on the DM button {dm:?}"
                 ));
             }
-            // Two avatars, the four Material icons of the rail and the plus of the list header.
-            if nodes.iter().filter(|n| n.role == "image").count() != 7 {
-                return Err("expected two avatar images, four rail icons and the plus".to_owned());
+            // Two avatars, the four Material icons of the rail, the settings gear mark on the
+            // profile icon, and the plus of the list header.
+            if nodes.iter().filter(|n| n.role == "image").count() != 8 {
+                return Err(
+                    "expected two avatar images, four rail icons, profile settings mark and the plus"
+                        .to_owned(),
+                );
             }
             Ok(())
         }
