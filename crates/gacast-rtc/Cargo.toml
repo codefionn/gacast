@@ -13,7 +13,10 @@ workspace = true
 [dependencies]
 gacast-core = { path = "../gacast-core" }
 gacast-media = { path = "../gacast-media" }
-livekit = { version = "0.10.1", features = ["rustls-tls-webpki-roots"] }
+# Both root sets. livekit-net only tunnels wss through HTTPS_PROXY when
+# rustls-tls-native-roots is on, and fails the connect otherwise. webpki-roots keeps direct
+# connections working on systems without a CA store.
+livekit = { version = "0.10.1", features = ["rustls-tls-webpki-roots", "rustls-tls-native-roots"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
