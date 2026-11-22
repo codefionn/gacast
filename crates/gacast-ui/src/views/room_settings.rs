@@ -103,7 +103,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
         }
         Some(settings) => {
             if settings.power == gacast_core::SettingsPower::default() {
-                form = form.child(muted_wrapped(
+                form = form.child(read_only_note(
                     t,
                     words(
                         ui,
@@ -166,7 +166,22 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
         ))
         .child(dialog_footer(
             dialog_body(),
-            None,
+            // A name or topic typed and not saved yet: Done saves it, so the line says so
+            // beside Done. Escape drops it.
+            (!loading).then(|| {
+                let (changed, unsaved) = (
+                    ui.inner.sig.room_drafts_changed,
+                    ui.t("room_settings.unsaved"),
+                );
+                super::common::muted_dynamic(t, move || {
+                    let (name, topic) = changed.get();
+                    if name || topic {
+                        unsaved.clone()
+                    } else {
+                        String::new()
+                    }
+                })
+            }),
             // Before the settings are there, Cancel is the way out; Done once they are.
             vec![if loading {
                 boxed(
@@ -235,9 +250,89 @@ fn section(
         column = column.child(super::common::loading_line(t, ui.t("room_settings.saving")));
     }
     if let Some(error) = panel.errors.get(&field) {
-        column = column.child(error_line(t, &ui.why(error)));
+        // The server's "not allowed" names no cause. Here the cause is known: the user's
+        // power level in the room is below what the change needs.
+        let said = if forbidden(error) {
+            words(
+                ui,
+                panel,
+                "room_settings.forbidden",
+                "room_settings.forbidden_space",
+            )
+        } else {
+            ui.why(error)
+        };
+        column = column.child(error_line(t, &said));
+        // A refused name or topic stays in its field with its Save, so it can be sent again.
+        // Undo puts the room's value back, so the field does not keep words the room does
+        // not have.
+        let typed = {
+            let drafts = ui.inner.room_settings_drafts.borrow();
+            match field {
+                SettingsField::Name => drafts.name.is_some(),
+                SettingsField::Topic => drafts.topic.is_some(),
+                _ => false,
+            }
+        };
+        if typed {
+            let (undo_ui, name) = (ui.clone(), field == SettingsField::Name);
+            column = column.child(super::login::link_row(super::common::link_action(
+                button(ui.t("room_settings.undo"))
+                    .side_pad(space::none())
+                    .on_click(move || undo_ui.undo_room_draft(name)),
+            )));
+        }
     }
     boxed(column)
+}
+
+/// Whether the server refused because the user may not do it: the plain refusal, or the
+/// server's M_FORBIDDEN in whatever message carries it.
+pub(super) fn forbidden(message: &gacast_core::Message) -> bool {
+    matches!(message.id(), "err.forbidden" | "err.code.M_FORBIDDEN")
+        || message.args().iter().any(|(_, arg)| match arg {
+            gacast_core::Arg::Text(raw) => raw.contains("M_FORBIDDEN"),
+            gacast_core::Arg::Message(inner) => forbidden(inner),
+            gacast_core::Arg::Count(_) => false,
+        })
+}
+
+/// The line over a dialog the user may only read: a lock and why nothing can be changed. It
+/// stands on the muted ground, so it reads as the state of the whole dialog and not as one
+/// more hint under a field.
+fn read_only_note(t: &Theme, words: String) -> AnyView {
+    let (muted, ink) = (t.text_muted, t.text);
+    boxed(
+        super::common::inset_panel(t)
+            .radius(size::ROW_RADIUS)
+            .padding(space::s())
+            .child(
+                Row::new()
+                    .gap(space::s())
+                    .align(Align::Start)
+                    .child(
+                        schnellui_icons_md::MdIcon::outlined(
+                            "lock",
+                            schnellui_icons_md::outlined::ICON_LOCK,
+                        )
+                        .size(size::glyph_small())
+                        .color(muted),
+                    )
+                    .child(
+                        Flex::new()
+                            .grow(GROW)
+                            .shrink(SHRINK)
+                            .basis(space::none())
+                            .min_width(space::none())
+                            .child(
+                                Text::new(words)
+                                    .size(text::body())
+                                    .wrap(WrapMode::Word)
+                                    .reactive_attr(Attribute::Color, move || ink),
+                            ),
+                    ),
+            ),
+    )
 }
 
 /// `view` disabled unless `on`.
@@ -562,6 +657,11 @@ fn join_section(ui: &Ui, t: &Theme, key: &RoomSettingsKey, s: &RoomSettings) -> 
         Box::new(move || ui.change_room_setting(SettingChange::JoinRule(rule.clone())))
     };
     let restricted_now = matches!(s.join_rule, JoinRule::Restricted(_));
+    let space_name = key
+        .space
+        .as_ref()
+        .and_then(|p| key.spaces.iter().find(|(id, _)| id == p))
+        .map(|(_, name)| name.clone());
     let mut picks = vec![Pick {
         label: ui.t("room_settings.join_invite"),
         hint: Some(ui.t("create.room.access_private_about")),
@@ -570,8 +670,14 @@ fn join_section(ui: &Ui, t: &Theme, key: &RoomSettingsKey, s: &RoomSettings) -> 
     }];
     let offer_space = key.restricted && !key.spaces.is_empty();
     if offer_space || restricted_now {
+        // Read only, the rule names its space in the same words, so no second caption with
+        // its own size stands under it.
+        let label = match (&space_name, panel.allowed(SettingsField::JoinRule)) {
+            (Some(space), false) => ui.f("room_settings.join_space_named", &[("space", space)]),
+            _ => ui.t("room_settings.join_space"),
+        };
         picks.push(Pick {
-            label: ui.t("room_settings.join_space"),
+            label,
             hint: Some(ui.t("create.room.access_space_about")),
             on: restricted_now,
             pick: pick(JoinRule::Restricted(key.space.clone())),
@@ -603,23 +709,15 @@ fn join_section(ui: &Ui, t: &Theme, key: &RoomSettingsKey, s: &RoomSettings) -> 
         ));
     // The space only counts while Space members is the rule: under another rule the
     // dropdown asked a question that changed nothing, so it shows with that rule alone.
-    if offer_space && restricted_now {
-        // The dropdown says what it picks: the space whose members may join.
-        // Someone who may not change the rule reads the space as words, as the name.
-        let space = if panel.allowed(SettingsField::JoinRule) {
-            space_dropdown(ui, key, on && key.restricted)
-        } else {
-            let current = key
-                .space
-                .as_ref()
-                .and_then(|p| key.spaces.iter().find(|(id, _)| id == p))
-                .map_or_else(|| ui.t("room_settings.unset"), |(_, name)| name.clone());
-            super::common::body_wrapped(current)
-        };
+    // Someone who may not change the rule reads the space in the rule's own line.
+    if offer_space && restricted_now && panel.allowed(SettingsField::JoinRule) {
         // What the dropdown picks, in its caption, and when it counts, under it: "Space"
         // alone did not say what the choice was for.
         column = column
-            .child(super::common::captioned(ui.t("room_settings.space"), space))
+            .child(super::common::captioned(
+                ui.t("room_settings.space"),
+                space_dropdown(ui, key, on && key.restricted),
+            ))
             .child(muted_wrapped(t, ui.t("room_settings.space_about")));
     }
     if s.join_rule == JoinRule::Other {

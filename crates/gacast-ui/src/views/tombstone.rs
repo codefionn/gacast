@@ -4,7 +4,8 @@
 
 use gacast_core::{Command, Message, RoomId};
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Row, Spacer, Text, Theme, View,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Panel, Row, Spacer, Text, Theme,
+    View,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -92,12 +93,22 @@ pub(super) fn bar(ui: &Ui, t: &Theme, key: &TombstoneKey) -> AnyView {
                 })
         };
         label = ui.t("tombstone.replaced");
-        column = column.child(line(
-            t,
-            MdIcon::outlined("upgrade", outlined::ICON_UPGRADE),
-            ui.t("tombstone.replaced"),
-            boxed(action),
-        ));
+        // On a thin tint of the accent, so it reads as a notice about the whole room and not
+        // as one more line of the timeline's ground.
+        let (tint, _) = crate::theme::mark_tint(t, t.accent, t.page);
+        column = column.child(
+            Panel::new()
+                .padding(space::s())
+                .radius(size::ROW_RADIUS)
+                .no_outline()
+                .surface(tint)
+                .child(line(
+                    t,
+                    MdIcon::outlined("upgrade", outlined::ICON_UPGRADE),
+                    ui.t("tombstone.replaced"),
+                    boxed(action),
+                )),
+        );
         if let Some(error) = &key.error
             && !*joined
         {

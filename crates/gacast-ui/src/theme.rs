@@ -2811,6 +2811,17 @@ mod level_tests {
     }
 }
 
+// ---- onboarding additions ----
+
+/// The mark over a state of a whole list (a page that failed, a space with no rooms): large
+/// enough to read as the page's picture, not as an icon in a line.
+#[must_use]
+pub fn state_mark() -> f32 {
+    size::glyph() * 2.0
+}
+
+// ---- end onboarding additions ----
+
 #[cfg(test)]
 mod layout_tests {
     use super::*;

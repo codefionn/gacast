@@ -603,6 +603,12 @@ fn room_fields(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
                 ui.t("create.room.topic"),
             ),
         ))
+        // The space comes before who may join: "Space members" means the members of the
+        // space picked here, so the choice under it reads with the space already in view.
+        .child(labelled(
+            ui.t("create.room.in_space"),
+            space_dropdown(ui, key),
+        ))
         .child(labelled(
             ui.t("create.room.access"),
             boxed(
@@ -648,10 +654,6 @@ fn room_fields(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
         ));
     }
     column = column
-        .child(labelled(
-            ui.t("create.room.in_space"),
-            space_dropdown(ui, key),
-        ))
         // No rule above Advanced: at the scroll area's lower edge it stood right over the
         // area's own rule, two lines a few pixels apart.
         .child(advanced(ui, t, key));
@@ -673,13 +675,15 @@ pub(super) fn new_room_dialog(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
         "create.room.creating"
     });
     let (create_ui, close_ui, dismiss_ui) = (ui.clone(), ui.clone(), ui.clone());
-    // The line that says what the dialog makes scrolls with the form. The form has air inside
-    // the scroll area at both ends, and what scrolls out fades at the area's edges.
-    let about = super::common::body_wrapped(ui.t(if key.shape.kind == RoomKind::Space {
-        "create.room.about_space"
+    // A space gets a line that says what a space is, which scrolls with the form. A room
+    // gets none: its two lines pushed the access choices below the fold at 700 pixels, and
+    // the form's own labels say the same. The form has air inside the scroll area at both
+    // ends, and what scrolls out fades at the area's edges.
+    let about = if key.shape.kind == RoomKind::Space {
+        super::common::body_wrapped(ui.t("create.room.about_space"))
     } else {
-        "create.room.about"
-    }));
+        super::common::nothing()
+    };
     let form_height =
         crate::theme::room_form_height(crate::theme::dialog_window(ui.inner.window.get().1));
     let form = super::common::scroll_edges(

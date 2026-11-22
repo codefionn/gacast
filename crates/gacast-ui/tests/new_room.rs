@@ -470,8 +470,8 @@ fn tab_order_follows_the_form() {
         "Room",
         "Room name",
         "Topic",
-        "Space members",
         "In space",
+        "Space members",
         "Advanced options",
         "Founder user ID",
         "End-to-end encryption",
@@ -526,6 +526,9 @@ fn keyboard_reaches_every_control_of_the_form() {
     tab(&ui, &mut sim);
     tab(&ui, &mut sim);
     assert_eq!(focus_name(&sim).as_deref(), Some("Topic"));
+    // The space comes right after the topic, before who can join.
+    tab(&ui, &mut sim);
+    assert_eq!(focus_name(&sim).as_deref(), Some("In space"));
 
     // Access: Down twice from Space members reaches Public, Space picks it.
     sim.focus(Role::Radio, Some("Space members"))
@@ -545,8 +548,7 @@ fn keyboard_reaches_every_control_of_the_form() {
     assert!(mentions(&sim, "kbd-room"));
 
     // In space: Enter opens the list, Down moves, Enter picks None.
-    tab(&ui, &mut sim);
-    assert_eq!(focus_name(&sim).as_deref(), Some("In space"));
+    sim.focus(Role::ComboBox, Some("In space")).expect("focus");
     key(&ui, &mut sim, UiKey::Enter);
     assert!(exists(&sim, Role::ListBoxOption, "None"));
     // The list starts on Rust Lang, the open space. Down, then Up twice, lands on None.
@@ -557,7 +559,12 @@ fn keyboard_reaches_every_control_of_the_form() {
     assert!(!exists(&sim, Role::ListBoxOption, "None"));
     assert_eq!(focus_name(&sim).as_deref(), Some("In space"));
 
-    // Advanced options opens with Enter and keeps the focus.
+    // Advanced options opens with Enter and keeps the focus. Tab gets there past the access
+    // choice and the address.
+    tab(&ui, &mut sim);
+    assert_eq!(focus_name(&sim).as_deref(), Some("Public"));
+    tab(&ui, &mut sim);
+    assert_eq!(focus_name(&sim).as_deref(), Some("Address"));
     tab(&ui, &mut sim);
     assert_eq!(focus_name(&sim).as_deref(), Some("Advanced options"));
     key(&ui, &mut sim, UiKey::Enter);

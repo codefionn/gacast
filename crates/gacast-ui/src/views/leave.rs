@@ -2,10 +2,14 @@
 //! and when coming back needs an invite. Leave leaves the room, then forgets it.
 
 use gacast_core::LeaveDialog;
-use schnellui::widgets::{AnyView, ButtonAppearance, Column, Row, Spacer, Theme};
+use schnellui::widgets::{
+    Align, AnyView, Attribute, ButtonAppearance, Column, Flex, Panel, Row, Spacer, Text, Theme,
+    View as _, WrapMode,
+};
+use schnellui_icons_md::{MdIcon, outlined};
 
 use super::common::{body_wrapped, boxed, button, error_with_cause, warning_panel};
-use crate::theme::{dialog_body, space};
+use crate::theme::{dialog_body, size, space, text};
 use crate::ui::Ui;
 
 /// Names the tests look for.
@@ -49,19 +53,22 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
             ))
         }
         Some(rights) => {
+            // A card in the body color, not a thin amber line: it has to be read before the
+            // red button under it. Both warnings share one card: two amber cards stacked
+            // weighed more than the question.
+            let mut lines = Vec::new();
             if rights.last_admin {
-                // A card in the body color, not a thin amber line: it has to be read before
-                // the red button under it.
-                body = body.child(warning_panel(
-                    t,
-                    words("leave.last_admin", "leave.last_admin_space"),
-                ));
+                lines.push(words("leave.last_admin", "leave.last_admin_space"));
+                // The safer way, where to find it.
+                lines.push(words("leave.last_admin_way", "leave.last_admin_way_space"));
             }
             if !rights.public {
-                body = body.child(warning_panel(
-                    t,
-                    words("leave.private", "leave.private_space"),
-                ));
+                lines.push(words("leave.private", "leave.private_space"));
+            }
+            match lines.len() {
+                0 => {}
+                1 => body = body.child(warning_panel(t, lines.remove(0))),
+                _ => body = body.child(warnings(t, lines)),
             }
         }
     }
@@ -102,6 +109,47 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
             )),
     );
     super::common::dialog_frame(ui, t, title, body, move || dismiss_ui.close_leave_room())
+}
+
+/// One warning card with several paragraphs, built as `common::warning_panel` is: the mark
+/// once at the top and each paragraph a text of its own.
+fn warnings(t: &Theme, lines: Vec<String>) -> AnyView {
+    let mark = crate::theme::caution(t);
+    let ink = t.text;
+    let mut words = Column::new().gap(space::s()).align(Align::Stretch);
+    for line in lines {
+        words = words.child(
+            Text::new(line)
+                .size(text::body())
+                .wrap(WrapMode::Word)
+                .reactive_attr(Attribute::Color, move || ink),
+        );
+    }
+    boxed(
+        Panel::new()
+            .padding(space::s())
+            .radius(size::CARD_RADIUS)
+            .outline(mark)
+            .surface(crate::theme::attention_surface(&crate::theme::cautioned(t)))
+            .child(
+                Row::new()
+                    .gap(space::s())
+                    .align(Align::Start)
+                    .child(
+                        MdIcon::outlined("warning", outlined::ICON_WARNING)
+                            .size(size::glyph())
+                            .color(mark),
+                    )
+                    .child(
+                        Flex::new()
+                            .grow(crate::theme::GROW)
+                            .shrink(crate::theme::SHRINK)
+                            .basis(space::none())
+                            .min_width(space::none())
+                            .child(words),
+                    ),
+            ),
+    )
 }
 
 /// `button` as the filled red button that ends a question about taking something away, the

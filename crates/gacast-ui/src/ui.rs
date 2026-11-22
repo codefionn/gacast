@@ -4934,8 +4934,14 @@ impl Ui {
                 };
             }
             if let Some(w) = s.setup {
-                let account = active_account(s)
-                    .map(|a| a.display_name.clone().unwrap_or_else(|| a.id.to_string()));
+                // The user id names the account for sure; the display name alone ("Alice")
+                // did not say which server the account is on.
+                let account = active_account(s).map(|a| {
+                    match a.display_name.clone().filter(|n| !n.trim().is_empty()) {
+                        Some(name) => format!("{name} ({})", a.id),
+                        None => a.id.to_string(),
+                    }
+                });
                 let page = (w.step == gacast_core::SetupStep::SignIn)
                     .then(|| auth(message))
                     .filter(|key| *key != RootKey::Shell)

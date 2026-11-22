@@ -16,6 +16,9 @@ pub(crate) struct RoomSettingsDrafts {
     pub space: Option<RoomId>,
     /// The space dropdown is open.
     pub spaces_open: bool,
+    /// How often an edit was undone. The dialog is built again each time, so its field
+    /// shows the room's value again.
+    pub undone: u64,
 }
 
 /// The room settings dialog: the settings, the per-field state, and what the join rule
@@ -28,6 +31,8 @@ pub(crate) struct RoomSettingsKey {
     /// The space the dropdown shows.
     pub space: Option<RoomId>,
     pub spaces_open: bool,
+    /// Counts undone edits, so an undo builds the dialog again.
+    pub undone: u64,
     /// The server has room versions with the knock and the restricted join rule.
     pub knock: bool,
     pub restricted: bool,
@@ -110,6 +115,26 @@ impl Ui {
         }
     }
 
+    /// Drops what was typed into the name (`name`) or the topic field, so the field shows the
+    /// room's value again. For an edit the server refused.
+    pub(crate) fn undo_room_draft(&self, name: bool) {
+        self.edit_room_settings(|d| {
+            if name {
+                d.name = None;
+            } else {
+                d.topic = None;
+            }
+            d.undone += 1;
+        });
+        self.mark_room_draft(|c| {
+            if name {
+                c.0 = false;
+            } else {
+                c.1 = false;
+            }
+        });
+    }
+
     /// Makes the address typed into the dialog and adds it to the room.
     pub fn add_room_alias(&self) {
         let local = self.inner.room_settings_drafts.borrow().alias.clone();
@@ -179,6 +204,7 @@ impl Ui {
         Some(RoomSettingsKey {
             space,
             spaces_open: self.inner.room_settings_drafts.borrow().spaces_open,
+            undone: self.inner.room_settings_drafts.borrow().undone,
             panel,
             spaces,
             knock,

@@ -137,22 +137,23 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
     }
     // The third choice stands at the left of the footer, away from Cancel and the button that
     // submits. Its words say what it does: Cancel leaves the question open, this answers it.
+    // Both are text links: a third button outlined beside Cancel and the filled one stood at
+    // their level and was easy to hit for one of them.
     let mut aside = None;
     if creating {
-        // Outlined in the attention color, as Start over is: the warning above says what
-        // goes without a passphrase, and the button that leads there looks like a risk.
-        aside = Some(boxed(crate::views::common::danger(
-            t,
+        // The amber box right over it says what goes without a passphrase.
+        aside = Some(boxed(crate::views::common::link_action(
             crate::views::common::button(ui.t("passphrase.skip"))
+                .side_pad(space::none())
                 .on_click(move || skip_ui.answer_passphrase(PassphraseAnswer::Skip)),
         )));
     }
     if start_over {
-        // Outlined in the attention color, as every action that takes something away is:
-        // starting over throws the stored data away.
-        aside = Some(boxed(crate::views::common::danger(
-            t,
+        // Nothing is lost: no account uses the old passphrase, and the next dialog asks for
+        // the new one with a Cancel of its own. So not in the attention color either.
+        aside = Some(boxed(crate::views::common::link_action(
             crate::views::common::button(ui.t("passphrase.start_over"))
+                .side_pad(space::none())
                 .on_click(move || over_ui.answer_passphrase(PassphraseAnswer::StartOver)),
         )));
     }

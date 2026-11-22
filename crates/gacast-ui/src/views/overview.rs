@@ -28,24 +28,19 @@ pub(super) fn overview(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
         for space in &key.spaces {
             rows = rows.child(space_row(ui, t, space, key.width));
         }
-        body = body.child(section(
-            t,
-            ui.t("spaces.heading"),
-            ui.n("overview.spaces", key.spaces.len() as u64, &[]),
-            boxed(rows),
-        ));
+        // The line under the name counts them already.
+        body = body.child(section(t, ui.t("spaces.heading"), None, boxed(rows)));
     }
     // The rooms follow the filter of the list beside the page, as its rows do. The caption
     // says how many of them the filter leaves, and a filter that leaves none says so: "No
-    // rooms in this space yet" was not true then.
-    let count = if key.filter.is_empty() {
-        ui.n("overview.rooms", key.rooms.len() as u64, &[])
-    } else {
+    // rooms in this space yet" was not true then. Unfiltered, the line under the name has
+    // the count, and the caption repeated it.
+    let count = (!key.filter.is_empty()).then(|| {
         ui.f(
             "overview.rooms_filtered",
             &[("shown", &key.rooms.len()), ("all", &key.all_rooms)],
         )
-    };
+    });
     if !key.rooms.is_empty() {
         let mut rows = Column::new().align(Align::Stretch);
         for room in &key.rooms {
@@ -134,7 +129,7 @@ fn head(ui: &Ui, t: &Theme, key: &OverviewKey, title: &str) -> AnyView {
                             .ellipsis(),
                     ),
             )
-            .child(pin_button(ui, t, key)),
+            .child(pin_button(ui, key)),
     );
     if let Some(topic) = about.topic.clone().filter(|s| !s.trim().is_empty()) {
         words = words.child(Text::new(topic).size(text::body()).wrap(WrapMode::Word));
@@ -314,10 +309,11 @@ fn actions(ui: &Ui, key: &OverviewKey, title: &str) -> AnyView {
 }
 
 /// Pins the open space to the sidebar or takes it off: a button at the end of the name's
-/// line that says in words what a click does. Unpinned it is outlined, as the actions under
-/// the name are. Pinned it has the selection fill and accent words, as a header button whose
-/// panel is open: a lit pin with no words read as a lavender square. A space of another server is always there and has no button.
-fn pin_button(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
+/// line that says in words what a click does. It is outlined in both states, as the actions
+/// under the name are: its words say the state. A tonal fill made "Unpin from sidebar" the
+/// loudest button of the page, above Invite. A space of another server is always there and
+/// has no button.
+fn pin_button(ui: &Ui, key: &OverviewKey) -> AnyView {
     let Some((space, pinned)) = key.pin.clone() else {
         return boxed(Column::new());
     };
@@ -329,37 +325,29 @@ fn pin_button(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
             all: Vec::new(),
         });
     });
-    if !pinned {
-        return boxed(button.appearance(ButtonAppearance::Outline));
-    }
-    boxed(ThemeProvider::new(
-        Theme {
-            accent: t.selection,
-            on_accent: crate::theme::open_ink(t),
-            ..*t
-        },
-        button,
-    ))
+    boxed(button.appearance(ButtonAppearance::Outline))
 }
 
-/// A part of the page: its caption with how many rows it has, then the rows.
-fn section(t: &Theme, title: String, count: String, body: AnyView) -> AnyView {
+/// A part of the page: its caption, with how many rows a filter leaves when one is set, then
+/// the rows.
+fn section(t: &Theme, title: String, count: Option<String>, body: AnyView) -> AnyView {
     let muted = t.text_muted;
+    let mut caption = Row::new()
+        .gap(space::s())
+        .align(Align::Center)
+        .child(Text::new(title).size(text::caption()).bold());
+    if let Some(count) = count {
+        caption = caption.child(
+            Text::new(count)
+                .size(text::caption())
+                .reactive_attr(Attribute::Color, move || muted),
+        );
+    }
     boxed(
         Column::new()
             .gap(space::s())
             .align(Align::Stretch)
-            .child(
-                Row::new()
-                    .gap(space::s())
-                    .align(Align::Center)
-                    .child(Text::new(title).size(text::caption()).bold())
-                    .child(
-                        Text::new(count)
-                            .size(text::caption())
-                            .reactive_attr(Attribute::Color, move || muted),
-                    ),
-            )
+            .child(caption)
             .child(body),
     )
 }
@@ -491,10 +479,11 @@ fn room_row(ui: &Ui, t: &Theme, room: &OverviewRoom, width: u32) -> AnyView {
 }
 
 /// The pin at the end of a row whose space is pinned to the sidebar, over the row and as
-/// high as it is. It is only drawn: the row carries the words.
+/// high as it is. It is only drawn: the row carries the words. Filled, as a pin that holds
+/// something: the outline read as a button to pin it.
 pub(super) fn pin_mark(t: &Theme) -> AnyView {
     end_mark(
-        MdIcon::outlined("push_pin", outlined::ICON_PUSH_PIN),
+        MdIcon::outlined_filled("push_pin", outlined::filled::ICON_PUSH_PIN),
         t.text_muted,
     )
 }

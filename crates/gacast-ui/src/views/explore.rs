@@ -389,6 +389,16 @@ fn public_row(ui: &Ui, id: &RoomId) -> AnyView {
             .gap(space::xs())
             .align(Align::Stretch)
             .child(name_row);
+        // A room with no name and no alias: its id is all that says which room it is, so it
+        // shows under the name before the user joins something they cannot tell apart.
+        if shown != name {
+            details = details.child(
+                Text::new(name.clone())
+                    .size(text::caption())
+                    .wrap(WrapMode::Anywhere)
+                    .reactive_attr(Attribute::Color, move || color),
+            );
+        }
         let kind = ui.t(if room.is_space {
             "explore.space"
         } else {

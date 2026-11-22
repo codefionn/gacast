@@ -1664,6 +1664,10 @@ fn build_room_settings(scenario: Scenario) -> Result<Built, String> {
         }
         Scenario::RoomSettingsSaveError => {
             // Both were typed, so both Save buttons had something to save.
+            built.ui.edit_room_settings(|d| {
+                d.name = Some("Rust help".into());
+                d.topic = Some("Rust questions".into());
+            });
             built.ui.mark_room_draft(|changed| *changed = (true, true));
             built
                 .ui
@@ -1719,14 +1723,14 @@ fn check_room_settings(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<
     match scenario {
         Scenario::RoomSettingsMember => {
             need_text(tree, rs::NO_RIGHTS)?;
-            // The choices are words to read, and the picture has no buttons to press.
-            need_text(tree, rs::SPACE_MEMBERS)?;
+            // The choices are words to read, and the picture has no buttons to press. Who can
+            // join names the space, so the space needs no line of its own.
+            need_text(tree, "Members of Rust Lang")?;
             need_text(tree, rs::SHARED)?;
             // The space is a word to read too.
             if has(tree, "combo_box", rs::SPACE) {
                 return Err("the space is a dropdown the member cannot use".to_owned());
             }
-            need_text(tree, "Rust Lang")?;
             // Where the room is listed is words to read, not a switch that does not move.
             need_text(tree, "Not listed in Explore.")
                 .or_else(|_| need_text(tree, "Listed in Explore for anyone on the server."))?;
@@ -1770,7 +1774,9 @@ fn check_room_settings(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<
             }
             match scenario {
                 Scenario::RoomSettingsSaveError => {
-                    need_text(tree, "The server does not allow you to do this.")?;
+                    // The refusal names its cause, and the typed topic can be taken back.
+                    need_text(tree, "Your role in this room does not allow this change.")?;
+                    need(tree, "button", "Undo my change")?;
                     // The name still saves; the topic is free for another try.
                     need_text(tree, rs::SAVING)?;
                     assert_enabled(tree, "button", Some(rs::SAVE_TOPIC))?;
@@ -2064,7 +2070,7 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
                 &built.ui,
                 &mut built.app,
                 Role::Button,
-                &names::login::continue_with("account.synapse.test"),
+                names::login::CONTINUE_BROWSER,
             )?;
             built.ui.apply_event(Event::LoginBrowserUrl {
                 flow: 1,
@@ -4557,6 +4563,15 @@ fn check_space_children(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result
         return need_text(tree, "async-wg will be removed from Rust Lang");
     }
     need_text(tree, names::space_children::ADD_EXISTING)?;
+    if scenario == Scenario::SpaceAddRoomsEmpty {
+        // With nothing to add the dialog says so and offers Close, not an empty picker.
+        need_text(tree, names::space_children::NO_ROOMS)?;
+        need(tree, "button", "Close")?;
+        if has_text(tree, names::space_children::FILTER) {
+            return Err("the empty picker still offers its search field".to_owned());
+        }
+        return Ok(());
+    }
     need(tree, "text_input", names::space_children::FILTER)?;
     need(tree, "button", names::space_children::ADD)?;
     // With nothing ticked the footer says what Add waits for.
@@ -6867,11 +6882,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             }
         }
         Scenario::LoginMethodsOauth => {
-            need(
-                &tree,
-                "button",
-                &names::login::continue_with("account.synapse.test"),
-            )?;
+            need(&tree, "button", names::login::CONTINUE_BROWSER)?;
             for name in [
                 names::login::CREATE_ACCOUNT,
                 names::login::DEVICE_GRANT,
@@ -8029,7 +8040,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "button", "general")
         }
         Scenario::SpaceHierarchyEmpty => {
-            need_text(&tree, "This space has no rooms you can join.")?;
+            need_text(&tree, "No rooms to join yet")?;
             if has_button(&tree, names::hierarchy::MORE) {
                 return Err("an empty list has no more".to_owned());
             }
@@ -8038,7 +8049,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         Scenario::SpaceHierarchyError => {
             need_text(&tree, "Could not connect: connection refused")?;
             need(&tree, "button", names::hierarchy::RETRY)?;
-            if has_text(&tree, "This space has no rooms you can join.") {
+            if has_text(&tree, "No rooms to join yet") {
                 return Err("a failure is not an empty space".to_owned());
             }
             if has_text(&tree, "0 rooms and spaces") {

@@ -131,16 +131,12 @@ pub(super) fn hierarchy(ui: &Ui, t: &Theme, key: &HierarchyKey) -> AnyView {
             ),
         )
         .child(Divider::new());
-    // A failed first page has only its error: no count of rooms it never read.
-    let status = if !h.loaded {
-        Some(ui.t("hierarchy.loading"))
-    } else if h.failed() {
-        None
-    } else if h.rooms.is_empty() && h.next.is_none() && key.error.is_none() {
-        Some(ui.t("hierarchy.none"))
-    } else {
-        Some(ui.n("hierarchy.count", h.rooms.len() as u64, &[]))
-    };
+    // A failed first page has only its error: no count of rooms it never read. Loading, a
+    // failed first page and an empty space are states of the whole list and stand in its
+    // middle (`state_block`); the count is a caption over the rows.
+    let empty = h.loaded && h.rooms.is_empty() && h.next.is_none() && key.error.is_none();
+    let status = (h.loaded && !h.failed() && !empty)
+        .then(|| ui.n("hierarchy.count", h.rooms.len() as u64, &[]));
     let mut rows = Column::new().gap(space::none()).align(Align::Stretch);
     for room in &h.rooms {
         rows = rows.child(row(ui, t, key, room));
@@ -188,60 +184,58 @@ pub(super) fn hierarchy(ui: &Ui, t: &Theme, key: &HierarchyKey) -> AnyView {
         )
         .child(Column::new().height(space::none()));
     if let Some(status) = status {
-        page = page.child(if h.loaded {
-            muted(t, status)
-        } else {
-            super::common::loading_line(t, status)
-        });
+        page = page.child(muted(t, status));
     }
-    // Retry stands at the end of the error's own line, as the quick link of every status
-    // line does.
-    let retry_link = || {
+    if !h.loaded {
+        page = page.child(state_air(super::common::loading_line(
+            t,
+            ui.t("hierarchy.loading"),
+        )));
+    } else if h.failed() {
+        // What failed, why, and Retry as a button under it: a red line with a small link at
+        // its end was the whole page.
         let retry = ui.clone();
-        crate::views::common::button(ui.t("hierarchy.retry"))
-            .appearance(ButtonAppearance::Link)
-            .on_click(move || retry.dispatch(Command::HierarchyRetry))
-    };
-    if let Some(error) = &key.error {
-        let line = error_line(t, &ui.why(error));
-        page = page.child(if h.failed() {
-            boxed(
-                Row::new()
-                    .gap(space::s())
-                    .align(schnellui::widgets::Align::Center)
-                    .child(
-                        Flex::new()
-                            .shrink(SHRINK)
-                            .min_width(space::none())
-                            .child(line),
-                    )
-                    .child(retry_link()),
-            )
-        } else {
-            line
-        });
-    }
-    // An empty space the user may change offers the two ways to fill it.
-    let empty = h.loaded && h.rooms.is_empty() && h.next.is_none() && key.error.is_none();
-    if let Some(space) = h.space().filter(|s| empty && ui.can_edit_space(s)) {
-        let (add_ui, new_ui, space) = (ui.clone(), ui.clone(), space.clone());
-        // Air between the line and its buttons, as the other empty states have.
-        page = page.child(Column::new().height(space::xs())).child(
-            Row::new()
-                .gap(space::s())
-                .child(
-                    crate::views::common::button(ui.t("create.room.title"))
-                        .on_click(move || new_ui.open_new_room()),
-                )
-                .child(
-                    crate::views::common::button(ui.t("space_children.add_title"))
-                        .appearance(ButtonAppearance::Outline)
-                        .on_click(move || add_ui.open_add_to_space(&space)),
-                ),
-        );
-    }
-    if h.failed() && key.error.is_none() {
-        page = page.child(Row::new().child(retry_link()));
+        page = page.child(state_block(
+            t,
+            MdIcon::outlined("cloud_off", outlined::ICON_CLOUD_OFF),
+            ui.t("hierarchy.failed"),
+            key.error.as_ref().map(|e| ui.why(e)),
+            vec![boxed(
+                crate::views::common::button(ui.t("hierarchy.retry"))
+                    .appearance(ButtonAppearance::Outline)
+                    .on_click(move || retry.dispatch(Command::HierarchyRetry)),
+            )],
+        ));
+    } else if let Some(error) = &key.error {
+        // A later page failed: the rows read so far stay, the error stands over them.
+        page = page.child(error_line(t, &ui.why(error)));
+    } else if empty {
+        // An empty space the user may change offers the two ways to fill it.
+        let mut buttons = Vec::new();
+        let editor = h.space().filter(|s| ui.can_edit_space(s)).cloned();
+        if let Some(space) = &editor {
+            let (add_ui, new_ui, space) = (ui.clone(), ui.clone(), space.clone());
+            buttons.push(boxed(
+                crate::views::common::button(ui.t("create.room.title"))
+                    .on_click(move || new_ui.open_new_room()),
+            ));
+            buttons.push(boxed(
+                crate::views::common::button(ui.t("space_children.add_title"))
+                    .appearance(ButtonAppearance::Outline)
+                    .on_click(move || add_ui.open_add_to_space(&space)),
+            ));
+        }
+        page = page.child(state_block(
+            t,
+            MdIcon::outlined("meeting_room", outlined::ICON_MEETING_ROOM),
+            ui.t("hierarchy.none"),
+            Some(ui.t(if editor.is_some() {
+                "hierarchy.none_editor"
+            } else {
+                "hierarchy.none_about"
+            })),
+            buttons,
+        ));
     }
     page = page.child(
         Flex::new()
@@ -274,6 +268,62 @@ pub(super) fn hierarchy(ui: &Ui, t: &Theme, key: &HierarchyKey) -> AnyView {
                 .child(page),
         ),
     )
+}
+
+/// `view` in the middle of the pane's width, with air over it: a state of the whole list
+/// stands where the list would, not at the top left as a caption.
+fn state_air(view: impl schnellui::widgets::View) -> AnyView {
+    boxed(
+        Pad::insets(EdgeInsets {
+            top: space::xl(),
+            right: size::GUTTER,
+            ..EdgeInsets::default()
+        })
+        .child(Row::new().justify(Justify::Center).child(view)),
+    )
+}
+
+/// A state of the whole list: a large mark, a bold line that says what is the case, a muted
+/// line that says why or what to do, and the buttons that act on it, centered under each
+/// other.
+fn state_block(
+    t: &Theme,
+    mark: MdIcon,
+    head: String,
+    about: Option<String>,
+    buttons: Vec<AnyView>,
+) -> AnyView {
+    let muted = t.text_muted;
+    let mut column = Column::new()
+        .width(crate::theme::form_body())
+        .gap(space::s())
+        .align(Align::Center)
+        .child(mark.size(crate::theme::state_mark()).color(muted))
+        .child(
+            Text::new(head)
+                .size(text::body())
+                .bold()
+                .wrap(WrapMode::Word)
+                .align(schnellui::widgets::TextAlign::Center),
+        );
+    if let Some(about) = about {
+        column = column.child(
+            Text::new(about)
+                .size(text::body())
+                .wrap(WrapMode::Word)
+                .align(schnellui::widgets::TextAlign::Center)
+                .reactive_attr(Attribute::Color, move || muted),
+        );
+    }
+    if !buttons.is_empty() {
+        let mut row = Row::new().gap(space::s()).justify(Justify::Center);
+        for button in buttons {
+            row = row.child(button);
+        }
+        // Air between the words and what to do about them.
+        column = column.child(Column::new().height(space::xs())).child(row);
+    }
+    state_air(column)
 }
 
 /// A small filled label beside a row's name: a thin tint of the accent with the words
@@ -373,10 +423,12 @@ fn row(ui: &Ui, t: &Theme, key: &HierarchyKey, room: &SpaceChild) -> AnyView {
             Stack::new()
                 .size(width, size::field())
                 .child(
+                    // Against the right edge, where the buttons of the other rows end, so the
+                    // column of actions keeps one edge.
                     Row::new()
                         .gap(space::s())
                         .align(Align::Center)
-                        .justify(Justify::Center)
+                        .justify(Justify::End)
                         .child(schnellui::widgets::LoadingSpinner::new().size(size::glyph_small()))
                         .child(
                             Text::new(ui.t("hierarchy.joining"))

@@ -266,6 +266,37 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &SpaceChildrenKey) -> AnyView {
         SpaceChildrenKey::Add { space, state } => {
             let input_ui = ui.clone();
             let rows_key = ui.space_rows_key();
+            // Every room the user is in is in the space already: nothing to find, tick or
+            // add. The dialog says so and closes. A search field, an empty list and an
+            // Add that waited for a tick all asked for something that cannot be done.
+            if rows_key.none_at_all && *state == DialogState::Editing {
+                let close_ui = ui.clone();
+                let body = Column::new()
+                    .align(Align::Stretch)
+                    .gap(space::m())
+                    .width(dialog_body())
+                    .child(body_wrapped(ui.t("space_children.no_rooms")))
+                    .child(muted_wrapped(t, ui.t("space_children.no_rooms_about")))
+                    .child(super::common::dialog_footer(
+                        dialog_body(),
+                        None,
+                        vec![boxed(
+                            button(ui.t("dialog.close"))
+                                .on_click(move || close_ui.close_space_children()),
+                        )],
+                    ));
+                return boxed(
+                    Dialog::new(ui.t("space_children.add_title"))
+                        .undecorated()
+                        .backdrop(crate::theme::scrim(t))
+                        .modal()
+                        .non_fixed()
+                        .width(size::dialog())
+                        .padding(space::l())
+                        .child(titled(ui.t("space_children.add_title"), body))
+                        .on_dismiss(move || dismiss_ui.close_space_children()),
+                );
+            }
             let rows = ui.inner.regions.space_rows.begin(rows_key.clone());
             let body = Column::new()
                 .align(Align::Stretch)
@@ -391,6 +422,18 @@ pub(super) fn rows_view(ui: &Ui, t: &Theme, key: &SpaceRowsKey) -> AnyView {
             }
         };
         let mut row = Stack::new().size(width, size::field());
+        // A ticked room keeps a thin tint of the accent across its row, so the chosen rooms
+        // stand out from the list and not only by their small boxes.
+        if *ticked {
+            row = row.child(
+                Panel::new()
+                    .padding(space::none())
+                    .no_outline()
+                    .radius(size::ROW_RADIUS)
+                    .surface(crate::theme::mark_tint(t, t.accent, t.surface).0)
+                    .child(Column::new().width(width).height(size::field())),
+            );
+        }
         if let Some(wash) = wash {
             // A stack stretches what lies in it. The column lets the fill keep its own
             // size, which is nothing while the pointer is elsewhere.

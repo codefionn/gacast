@@ -57,10 +57,17 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &InviteKey) -> AnyView {
             step = step.child(super::common::loading_line(t, ui.t("invite.sending")));
         }
         if let Some(why) = &key.error {
+            // "Not allowed" names no cause; here it is known: the user's role in the room
+            // does not let them invite.
+            let cause = if super::room_settings::forbidden(why) {
+                ui.t("invite.forbidden")
+            } else {
+                ui.why(why)
+            };
             step = step.child(super::common::error_with_cause(
                 t,
                 &ui.t("invite.failed"),
-                &ui.why(why),
+                &cause,
             ));
         }
         body = body.child(step);

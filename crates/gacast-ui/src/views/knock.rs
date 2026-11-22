@@ -250,28 +250,6 @@ pub(super) fn requests(ui: &Ui, t: &Theme, key: &RequestsKey, width: u32) -> Any
         .align(Align::Stretch)
         .child(super::common::label_line(ui.t("knock.requests")));
     let can_answer = key.list.can_invite || key.list.can_kick;
-    // One reason goes with any denial, so its field stands above the requests it serves.
-    if key.list.can_kick {
-        let input_ui = ui.clone();
-        let busy = key.answering;
-        // A caption over it, so it does not read as a filter of the list, apart from the
-        // section's heading above so the two do not read as one heading.
-        column = column
-            .child(Column::new().height(space::xs()))
-            .child(super::common::captioned(
-                ui.t("knock.deny_reason"),
-                super::common::with_label(
-                    TextInput::new(ui.inner.knock_form.borrow().deny_reason.clone())
-                        .hint(ui.t("knock.deny_hint"))
-                        .text_size(text::body())
-                        .height(size::field())
-                        .width(width as f32)
-                        .on_input(move |typed| input_ui.set_deny_reason(typed))
-                        .reactive_attr(Attribute::Disabled, move || busy),
-                    ui.t("knock.deny_reason"),
-                ),
-            ));
-    }
     for (index, request) in key.list.requests.iter().enumerate() {
         // A rule between two requests, so the buttons above it plainly belong to the person
         // above them.
@@ -346,6 +324,29 @@ pub(super) fn requests(ui: &Ui, t: &Theme, key: &RequestsKey, width: u32) -> Any
         if can_answer {
             column = column.child(actions);
         }
+    }
+    // One reason goes with any denial. Its field comes after the requests, apart from them
+    // under a rule, with a line that says it serves them all: above the first request it
+    // read as part of that one, or as a filter of the list.
+    if key.list.can_kick {
+        let input_ui = ui.clone();
+        let busy = key.answering;
+        column = column
+            .child(schnellui::widgets::Divider::new())
+            .child(super::common::captioned(
+                ui.t("knock.deny_reason"),
+                super::common::with_label(
+                    TextInput::new(ui.inner.knock_form.borrow().deny_reason.clone())
+                        .hint(ui.t("knock.deny_hint"))
+                        .text_size(text::body())
+                        .height(size::field())
+                        .width(width as f32)
+                        .on_input(move |typed| input_ui.set_deny_reason(typed))
+                        .reactive_attr(Attribute::Disabled, move || busy),
+                    ui.t("knock.deny_reason"),
+                ),
+            ))
+            .child(muted_wrapped(t, ui.t("knock.deny_reason_about")));
     }
     if !can_answer {
         column = column.child(muted_wrapped(t, ui.t("knock.no_power")));

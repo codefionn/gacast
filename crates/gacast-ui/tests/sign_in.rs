@@ -261,7 +261,7 @@ fn oauth_server_shows_only_oauth_methods() {
     discover(&ui, &mut sim, oauth());
     let buttons = button_names(&sim);
     for name in [
-        "Continue with account.synapse.test",
+        "Continue in browser",
         "Create account",
         "Sign in with another device",
         "Change server",
@@ -305,12 +305,7 @@ fn the_method_buttons_send_their_commands() {
     discover(&ui, &mut sim, oauth());
     sink.clear();
 
-    click(
-        &ui,
-        &mut sim,
-        Role::Button,
-        "Continue with account.synapse.test",
-    );
+    click(&ui, &mut sim, Role::Button, "Continue in browser");
     assert_eq!(
         sink.commands(),
         vec![Command::LoginOAuth {
@@ -370,12 +365,7 @@ fn cancel_on_the_waiting_screen_returns_to_the_methods() {
     let _guard = serial();
     let (ui, mut sim, sink) = start(Core::new());
     discover(&ui, &mut sim, oauth());
-    click(
-        &ui,
-        &mut sim,
-        Role::Button,
-        "Continue with account.synapse.test",
-    );
+    click(&ui, &mut sim, Role::Button, "Continue in browser");
     ui.apply_event(Event::LoginBrowserUrl {
         flow: 1,
         server: SERVER.to_owned(),
@@ -395,7 +385,7 @@ fn cancel_on_the_waiting_screen_returns_to_the_methods() {
     assert!(
         button_names(&sim)
             .iter()
-            .any(|b| b == "Continue with account.synapse.test")
+            .any(|b| b == "Continue in browser")
     );
 }
 
@@ -407,12 +397,7 @@ fn open_again_hands_the_link_to_the_browser() {
     let log = opened.clone();
     ui.set_url_opener(move |url| log.borrow_mut().push(url.to_owned()));
     discover(&ui, &mut sim, oauth());
-    click(
-        &ui,
-        &mut sim,
-        Role::Button,
-        "Continue with account.synapse.test",
-    );
+    click(&ui, &mut sim, Role::Button, "Continue in browser");
     ui.apply_event(Event::LoginBrowserUrl {
         flow: 1,
         server: SERVER.to_owned(),
@@ -464,12 +449,7 @@ fn a_failed_flow_shows_the_reason_on_the_methods() {
     let _guard = serial();
     let (ui, mut sim, _sink) = start(Core::new());
     discover(&ui, &mut sim, oauth());
-    click(
-        &ui,
-        &mut sim,
-        Role::Button,
-        "Continue with account.synapse.test",
-    );
+    click(&ui, &mut sim, Role::Button, "Continue in browser");
     ui.apply_event(Event::AuthFailed(common::raw("The sign-in was refused.")));
     settle(&ui, &mut sim);
     assert!(mentions(&sim, "The sign-in was refused."));
@@ -551,12 +531,7 @@ fn the_device_code_has_a_name_and_the_link_stays_the_link() {
 
     // The browser-wait link is plain words, not a field: nothing can change it.
     click(&ui, &mut sim, Role::Button, "Cancel");
-    click(
-        &ui,
-        &mut sim,
-        Role::Button,
-        "Continue with account.synapse.test",
-    );
+    click(&ui, &mut sim, Role::Button, "Continue in browser");
     ui.apply_event(Event::LoginBrowserUrl {
         flow: 2,
         server: SERVER.to_owned(),

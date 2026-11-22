@@ -83,7 +83,7 @@ pub mod names {
     }
 }
 
-/// The page: the Notifications section, then Accounts. With nothing new Accounts comes first.
+/// The page: the Notifications section, then Accounts.
 pub(super) fn home(ui: &Ui, t: &Theme, key: &HomeKey) -> AnyView {
     let mut cards = Column::new().gap(space::m()).align(Align::Stretch);
     // A changed identity is the one warning among them: it comes first, the rest keep the
@@ -104,18 +104,13 @@ pub(super) fn home(ui: &Ui, t: &Theme, key: &HomeKey) -> AnyView {
     let track = ui.clone();
     let notifications = section(ui.t("home.notifications"), notifications);
     let accounts = section(ui.t("home.accounts"), accounts(ui, t, &key.accounts));
-    // Something to act on heads the page. With nothing new the accounts do, and the quiet
-    // line comes after them.
-    let (first, second) = if key.notices.is_empty() {
-        (accounts, notifications)
-    } else {
-        (notifications, accounts)
-    };
+    // Notifications head the page in every state, so the sections never swap places when the
+    // last notice goes. With nothing new it is one quiet line over the accounts.
     let body = Column::new()
         .gap(space::xl())
         .align(Align::Stretch)
-        .child(first)
-        .child(second);
+        .child(notifications)
+        .child(accounts);
     // Air under the head's rule, and room under the last card, so it does not end at the
     // window's edge.
     let page = Pad::insets(EdgeInsets {

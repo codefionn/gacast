@@ -62,6 +62,13 @@ fn view(ui: &Ui, t: &Theme, url: &str, preview: &LinkPreview) -> AnyView {
                 .size(width, height),
         );
     }
+    // The site the page is on, over its title, as a browser's address bar would show it: a
+    // title alone did not say where the click goes.
+    let site = crate::format::host(url)
+        .split('/')
+        .next()
+        .unwrap_or_default();
+    column = column.child(super::common::muted(t, site.to_owned()));
     let (open_ui, link) = (ui.clone(), url.to_owned());
     column = column.child(
         inline_button(title)

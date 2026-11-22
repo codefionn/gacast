@@ -60,7 +60,10 @@ pub mod names {
     pub const SIGNUP_BROWSER_TITLE: &str = "Finish in your browser";
     pub const CREATING: &str = "Creating your account…";
 
-    /// The OAuth button: "Continue with <issuer host>".
+    /// The OAuth button. The line under it names the server whose page opens.
+    pub const CONTINUE_BROWSER: &str = "Continue in browser";
+
+    /// An SSO provider's button: "Continue with <provider>".
     pub fn continue_with(who: &str) -> String {
         format!("Continue with {who}")
     }
@@ -589,19 +592,28 @@ pub(super) fn methods(
             } => {
                 any = true;
                 let (ui_a, srv) = (ui.clone(), server.to_owned());
+                // The button says what happens, the line under it where: the issuer's host
+                // on the button made a long, technical label of the one main action.
                 form = form.child(
-                    crate::views::common::button(
-                        ui.f("login.continue_with", &[("who", &host(issuer))]),
-                    )
-                    .width(form_body())
-                    .on_click(move || {
-                        ui_a.dispatch(Command::LoginOAuth {
-                            flow: 0,
-                            server: srv.clone(),
-                            register: false,
-                        });
-                    })
-                    .reactive_attr(Attribute::Disabled, move || pending.get()),
+                    Column::new()
+                        .gap(space::xs())
+                        .align(Align::Stretch)
+                        .child(
+                            crate::views::common::button(ui.t("login.continue_browser"))
+                                .width(form_body())
+                                .on_click(move || {
+                                    ui_a.dispatch(Command::LoginOAuth {
+                                        flow: 0,
+                                        server: srv.clone(),
+                                        register: false,
+                                    });
+                                })
+                                .reactive_attr(Attribute::Disabled, move || pending.get()),
+                        )
+                        .child(muted_wrapped(
+                            t,
+                            ui.f("login.browser_at", &[("host", &host(issuer))]),
+                        )),
                 );
                 if *can_register {
                     let (ui_b, srv) = (ui.clone(), server.to_owned());
@@ -809,6 +821,15 @@ fn password_fields(
         form.child(captioned(ui.t("login.password"), password))
             .child(error_line(t, message))
     };
+    // A refused password: what to do when it is forgotten. gacast has no reset flow of its
+    // own, and a homeserver's admins can set a new one.
+    let refused = ui.t("err.bad_credentials");
+    if !message.is_empty() && message.trim_end_matches('.') == refused.trim_end_matches('.') {
+        form = form.child(muted_wrapped(
+            t,
+            ui.f("login.forgot", &[("host", &host(server))]),
+        ));
+    }
     // What is under way stands under the fields and over Sign in, where the eye is after
     // the click, as the server step has its check over Continue.
     if busy {

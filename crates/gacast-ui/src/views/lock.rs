@@ -168,7 +168,8 @@ pub(super) fn screen(ui: &Ui, t: &schnellui::widgets::Theme, key: &RootKey) -> A
             ));
         }
     }
-    if method.is_none() && *has_passphrase {
+    // With no platform check the line under the field says how the app unlocks.
+    if method.is_none() && *has_passphrase && !*passphrase {
         body = body.child(muted_wrapped(t, ui.t("lock.passphrase_only")));
     }
     if *passphrase {
@@ -190,12 +191,20 @@ pub(super) fn screen(ui: &Ui, t: &schnellui::widgets::Theme, key: &RootKey) -> A
                 ),
             ),
         ));
-        // The line for what the check says is there before it says anything, so the button
-        // under it does not move down when a passphrase is refused.
+        // The line for what the check says holds a hint until the check says something, as
+        // the platform check's line does, so the button under it does not move down when a
+        // passphrase is refused, and no empty gap stands between the field and the button.
         body = if *checking || error.is_some() {
             said(body)
         } else {
-            body.child(Column::new().height(size::status_line()))
+            body.child(muted_wrapped(
+                t,
+                ui.t(if method.is_some() {
+                    "lock.passphrase_about"
+                } else {
+                    "lock.passphrase_only"
+                }),
+            ))
         };
         body = body.child(
             crate::views::common::button(ui.t("lock.unlock_passphrase"))
