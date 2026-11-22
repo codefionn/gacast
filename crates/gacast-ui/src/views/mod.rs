@@ -413,14 +413,12 @@ fn sign_in_page(ui: &Ui, key: RootKey, place: login::Place) -> AnyView {
     }
 }
 
-fn shell(ui: &Ui, t: &schnellui::widgets::Theme) -> AnyView {
-    let head = ui.head_key();
-    let tail = ui.tail_key();
+fn shell(ui: &Ui, _t: &schnellui::widgets::Theme) -> AnyView {
     let list = ui.list_slot();
     let main = ui.main_slot();
     let regions = &ui.inner.regions;
-    let head_ref = regions.head.begin(head.clone());
-    let tail_ref = regions.tail.begin(tail.clone());
+    let rail_hidden = ui.rail_hidden();
+    let rail_ref = regions.rail.begin(rail_hidden);
     let list_ref = regions.list.begin(list.clone());
     let main_ref = regions.main.begin(main.clone());
     let dock = ui.dock_key();
@@ -429,19 +427,33 @@ fn shell(ui: &Ui, t: &schnellui::widgets::Theme) -> AnyView {
         Row::new()
             .fill()
             .align(Align::Stretch)
-            // A pane that fills its parent asks for the whole window width, so
-            // the fixed columns must not give way to it.
-            .child(Flex::new().shrink(space::none()).child(sidebar::sidebar(
-                ui,
-                t,
-                (head_ref, head),
-                (tail_ref, tail),
-            )))
+            .child(crate::ui::AnyViewRef::new(rail_ref, rail(ui, rail_hidden)))
             .child(crate::ui::AnyViewRef::new(list_ref, list_column(ui, &list)))
             // The pane's flex settings sit in its view (see `main_pane`), so a panel that
             // opens in a narrow window can take the whole width.
             .child(crate::ui::AnyViewRef::new(main_ref, main_pane(ui, &main)))
             .child(crate::ui::AnyViewRef::new(dock_ref, dock_view(ui, &dock))),
+    )
+}
+
+/// The rail at the window's left edge, or nothing while it is `hidden`: one tile of a call
+/// that fills the window has the rail's width too. A region of its own, so hiding it builds
+/// nothing else again.
+pub(crate) fn rail(ui: &Ui, hidden: bool) -> AnyView {
+    if hidden {
+        return common::nothing();
+    }
+    let ui = ui.clone();
+    boxed(
+        // A pane that fills its parent asks for the whole window width, so
+        // the fixed columns must not give way to it.
+        Flex::new().shrink(space::none()).child(themed(move |t| {
+            let (head, tail) = (ui.head_key(), ui.tail_key());
+            let regions = &ui.inner.regions;
+            let head_ref = regions.head.begin(head.clone());
+            let tail_ref = regions.tail.begin(tail.clone());
+            sidebar::sidebar(&ui, t, (head_ref, head), (tail_ref, tail))
+        })),
     )
 }
 
@@ -581,7 +593,17 @@ pub(crate) fn main_pane(ui: &Ui, slot: &MainSlot) -> AnyView {
                 Flex::new()
                     .grow(GROW)
                     .basis(space::none())
-                    .child(Pad::all(space::l()).child(pane)),
+                    // One tile of a call filling the window has it edge to edge.
+                    .child(
+                        Pad::all(
+                            if matches!(key, MainKey::Room(_, crate::ui::RoomLayout::Full)) {
+                                space::none()
+                            } else {
+                                space::l()
+                            },
+                        )
+                        .child(pane),
+                    ),
             ),
         )
     }));
@@ -626,91 +648,87 @@ fn welcome(
     }
     boxed(
         page.child(
-                Flex::new().grow(GROW).basis(space::none()).child(
-                    Column::new()
-                        .fill()
-                        .align(Align::Center)
-                        .justify(Justify::Center)
-                        .child(
-                            Column::new()
-                                .width(crate::theme::content_body())
-                                // Never wider than the pane gives it: in a narrow window the
-                                // column shrinks and its text reflows instead of spilling left
-                                // over the list.
-                                .fit_parent()
-                                .align(Align::Center)
-                                .gap(space::l())
-                                .child(
-                                    Column::new()
-                                        .align(Align::Center)
-                                        .gap(space::s())
-                                        .child(common::heading(ui.t("welcome.title")))
-                                        .child(common::muted_dynamic_wrapped(
-                                            t,
-                                            TextAlign::Center,
-                                            move || {
-                                                // A filter that matches nothing hides the
-                                                // rooms: they are still there to pick.
-                                                let none = rooms.get() == 0
-                                                    && rooms_ui.room_filter().is_empty();
-                                                rooms_ui.t(if none {
-                                                    "welcome.empty"
-                                                } else if dms {
-                                                    "welcome.pick_dm"
-                                                } else {
-                                                    "welcome.pick"
-                                                })
-                                            },
-                                        )),
-                                )
-                                // The ways to get a room, in words: the rail's icons say the
-                                // same with none. One of them is the filled button, and the
-                                // other two are outline buttons under it, all three one gap
-                                // apart.
-                                .child({
-                                    let shape = |label: &str, main: bool| {
-                                        let b = common::button(ui.t(label))
-                                            .width(crate::theme::welcome_action());
-                                        if main {
-                                            b
-                                        } else {
-                                            b.appearance(
-                                                schnellui::widgets::ButtonAppearance::Outline,
-                                            )
-                                        }
-                                    };
-                                    let explore =
-                                        shape("welcome.explore", !dms).on_click(move || {
-                                            explore_ui.dispatch(Command::OpenExplore)
-                                        });
-                                    let add = shape("welcome.add", false)
-                                        .on_click(move || add_ui.open_add());
-                                    let dm = shape("welcome.dm", dms)
-                                        .on_click(move || dm_ui.open_new_dm());
-                                    let column = Column::new().align(Align::Center).gap(space::s());
-                                    if dms {
-                                        column.child(dm).child(explore).child(add)
+            Flex::new().grow(GROW).basis(space::none()).child(
+                Column::new()
+                    .fill()
+                    .align(Align::Center)
+                    .justify(Justify::Center)
+                    .child(
+                        Column::new()
+                            .width(crate::theme::content_body())
+                            // Never wider than the pane gives it: in a narrow window the
+                            // column shrinks and its text reflows instead of spilling left
+                            // over the list.
+                            .fit_parent()
+                            .align(Align::Center)
+                            .gap(space::l())
+                            .child(
+                                Column::new()
+                                    .align(Align::Center)
+                                    .gap(space::s())
+                                    .child(common::heading(ui.t("welcome.title")))
+                                    .child(common::muted_dynamic_wrapped(
+                                        t,
+                                        TextAlign::Center,
+                                        move || {
+                                            // A filter that matches nothing hides the
+                                            // rooms: they are still there to pick.
+                                            let none = rooms.get() == 0
+                                                && rooms_ui.room_filter().is_empty();
+                                            rooms_ui.t(if none {
+                                                "welcome.empty"
+                                            } else if dms {
+                                                "welcome.pick_dm"
+                                            } else {
+                                                "welcome.pick"
+                                            })
+                                        },
+                                    )),
+                            )
+                            // The ways to get a room, in words: the rail's icons say the
+                            // same with none. One of them is the filled button, and the
+                            // other two are outline buttons under it, all three one gap
+                            // apart.
+                            .child({
+                                let shape = |label: &str, main: bool| {
+                                    let b = common::button(ui.t(label))
+                                        .width(crate::theme::welcome_action());
+                                    if main {
+                                        b
                                     } else {
-                                        column.child(explore).child(add).child(dm)
+                                        b.appearance(schnellui::widgets::ButtonAppearance::Outline)
                                     }
-                                }),
-                        ),
-                ),
-            )
-            .child(
-                schnellui::widgets::Text::dynamic(move || {
-                    let state = sync.get();
-                    if state == healthy {
-                        return String::new();
-                    }
-                    sync_ui.f("welcome.sync", &[("state", &state)])
-                })
-                .size(crate::theme::text::caption())
-                .wrap(schnellui::widgets::WrapMode::Word)
-                .align(TextAlign::Center)
-                .role(schnellui::a11y::Role::Status)
-                .reactive_attr(schnellui::widgets::Attribute::Color, move || muted),
+                                };
+                                let explore = shape("welcome.explore", !dms)
+                                    .on_click(move || explore_ui.dispatch(Command::OpenExplore));
+                                let add =
+                                    shape("welcome.add", false).on_click(move || add_ui.open_add());
+                                let dm =
+                                    shape("welcome.dm", dms).on_click(move || dm_ui.open_new_dm());
+                                let column = Column::new().align(Align::Center).gap(space::s());
+                                if dms {
+                                    column.child(dm).child(explore).child(add)
+                                } else {
+                                    column.child(explore).child(add).child(dm)
+                                }
+                            }),
+                    ),
             ),
+        )
+        .child(
+            schnellui::widgets::Text::dynamic(move || {
+                let state = sync.get();
+                if state == healthy {
+                    return String::new();
+                }
+                sync_ui.f("welcome.sync", &[("state", &state)])
+            })
+            .size(crate::theme::text::caption())
+            .wrap(schnellui::widgets::WrapMode::Word)
+            .align(TextAlign::Center)
+            .role(schnellui::a11y::Role::Status)
+            .reactive_attr(schnellui::widgets::Attribute::Color, move || muted),
+        ),
     )
 }
 

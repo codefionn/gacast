@@ -133,6 +133,69 @@ pub(crate) fn live_image(
     .size(width, height)
 }
 
+/// [`live_image`] with its four corners cut round at `radius` logical pixels, for a tile of
+/// a call. Only the pixels of the corners are touched, in the copy the frame needs anyway.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn live_image_rounded(
+    ui: &Ui,
+    spot: PictureSpot,
+    mirrored: bool,
+    alt: String,
+    width: f32,
+    height: f32,
+    letterbox: bool,
+    radius: f32,
+) -> Image {
+    let (rev_ui, rev_spot) = (ui.clone(), spot.clone());
+    let frame_ui = ui.clone();
+    Image::dynamic_rgba_versioned(
+        move || rev_ui.picture_revision(&rev_spot),
+        move || {
+            frame_ui.picture(&spot).map(|picture| {
+                let mut frame = to_frame(&picture, mirrored, letterbox.then_some(width / height));
+                // The radius in the pixels of the frame, which may be more than it is shown at.
+                let cut = radius * frame.width as f32 / width.max(1.0);
+                let (w, h) = (frame.width as usize, frame.height as usize);
+                if let Some(pixels) = Rc::get_mut(&mut frame.pixels) {
+                    cut_corners(pixels, (w, h), cut);
+                }
+                frame
+            })
+        },
+    )
+    .alt(alt)
+    .size(width, height)
+}
+
+/// Thins the alpha of the straight-alpha `rgba` pixels of a picture `w` by `h` at its four
+/// corners, so they are round at `radius` pixels of the picture.
+fn cut_corners(rgba: &mut [u8], (w, h): (usize, usize), radius: f32) {
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return;
+    }
+    let radius = radius.min(w as f32 / 2.0).min(h as f32 / 2.0);
+    let reach = radius.ceil() as usize;
+    for y in 0..reach.min(h) {
+        for x in 0..reach.min(w) {
+            // How far the middle of this pixel is from the middle of the corner's circle.
+            let (dx, dy) = (radius - x as f32 - 0.5, radius - y as f32 - 0.5);
+            let cover = (radius - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0);
+            if cover >= 1.0 {
+                continue;
+            }
+            for (px, py) in [
+                (x, y),
+                (w - 1 - x, y),
+                (x, h - 1 - y),
+                (w - 1 - x, h - 1 - y),
+            ] {
+                let at = (py * w + px) * 4 + 3;
+                rgba[at] = (f32::from(rgba[at]) * cover) as u8;
+            }
+        }
+    }
+}
+
 /// The straight-alpha `rgba` pixels of a picture `width` by `height`, ready to be drawn
 /// `shown_w` by `shown_h` with its four corners cut round at `radius`. A picture with fewer
 /// pixels than it is shown at is first scaled up, so the cut is as smooth on a thumbnail as

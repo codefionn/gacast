@@ -25,6 +25,10 @@ pub(crate) struct InviteRowsKey {
 impl Ui {
     /// Asks whether to leave the joined room `room`.
     pub fn ask_leave_room(&self, room: &RoomId) {
+        // The keyboard starts on Cancel: Enter on a question about leaving must not leave.
+        self.inner
+            .room_focus
+            .set(Some(crate::ui::DIALOG_FOCUS_LEAVE_CANCEL));
         self.dispatch(Command::AskLeaveRoom { room: room.clone() });
     }
 

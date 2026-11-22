@@ -118,16 +118,21 @@ impl Ui {
         });
     }
 
-    /// What the Send button is built from: whether there is something to send, and whether
-    /// a send saves an edit.
-    pub(crate) fn send_key(&self) -> (bool, bool, bool) {
+    /// What the action at the field's end is built from: whether there is something to send,
+    /// whether a send saves an edit, whether the last recording found no microphone, and
+    /// whether the room takes no messages.
+    pub(crate) fn send_key(&self) -> (bool, bool, bool, bool) {
         let inner = &self.inner;
-        let ready = inner.sig.composer_block.get().is_empty()
-            && !inner.forms.borrow().composer.trim().is_empty();
+        let blocked = !inner.sig.composer_block.get().is_empty();
+        let ready = !blocked && !inner.forms.borrow().composer.trim().is_empty();
+        let mic_off = self
+            .open_recording()
+            .is_some_and(|r| matches!(r.phase, gacast_core::RecordPhase::Failed(_)));
         (
             ready,
             inner.composing_edit.borrow().is_some(),
-            self.composer_tools_key().0,
+            mic_off,
+            blocked,
         )
     }
 

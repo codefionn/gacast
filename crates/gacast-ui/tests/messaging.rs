@@ -119,6 +119,8 @@ fn send_button_sends_too() {
     sim.focus(Role::MultilineTextInput, Some("Message"))
         .expect("composer");
     sim.type_text("via button");
+    // The first letter puts Send where the microphone was, with the window's next update.
+    settle(&ui, &mut sim);
     click(&ui, &mut sim, Role::Button, "Send");
     assert!(matches!(
         common::sent(&sink).last(),

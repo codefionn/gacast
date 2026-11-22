@@ -165,8 +165,39 @@ impl Ui {
         self.inner.pins_expanded.set(!shown);
     }
 
-    /// The line the pinned bar shows for `pin`: who said what.
-    pub(crate) fn pin_line(&self, pin: &PinnedMessage) -> String {
+    /// Takes the pin off the message `event` of the open room.
+    pub fn unpin(&self, event: &EventId) {
+        if let Some(room) = self.inner.timeline_room.borrow().clone() {
+            self.dispatch(Command::UnpinMessage {
+                room,
+                event: event.clone(),
+            });
+        }
+    }
+
+    /// What the pinned bar shows for `pin`.
+    pub(crate) fn pin_row(&self, pin: &PinnedMessage) -> super::PinRow {
+        let said = self.pin_said(pin);
+        let line = match &pin.sender {
+            Some(sender) => self.f("rooms.preview.line", &[("sender", sender), ("text", &said)]),
+            None => said.clone(),
+        };
+        super::PinRow {
+            target: pin.jump_target().clone(),
+            event: pin.event.clone(),
+            line,
+            sender: pin.sender.clone(),
+            seed: pin.sender_id.as_ref().map_or_else(
+                || pin.sender.clone().unwrap_or_default(),
+                |id| id.as_str().to_owned(),
+            ),
+            said,
+            time: pin.timestamp_ms.map(|at| self.preview_time(at)),
+        }
+    }
+
+    /// What the pinned message `pin` says, on one line.
+    fn pin_said(&self, pin: &PinnedMessage) -> String {
         let Some(body) = &pin.body else {
             return self.t("pins.not_loaded");
         };
@@ -185,17 +216,29 @@ impl Ui {
             }
             TimelineBody::Notice(kind) | TimelineBody::Other(kind) => self.m(kind),
         };
-        let said = excerpt(&said);
-        match &pin.sender {
-            Some(sender) => self.f("rooms.preview.line", &[("sender", sender), ("text", &said)]),
-            None => said,
-        }
+        excerpt(&said)
+    }
+
+    /// How wide the chat column of the open room is, in whole pixels: the column at the
+    /// right of a call in a wide window, else what the pane's gutter and padding leave.
+    pub(crate) fn chat_column_width(&self) -> u32 {
+        use crate::theme::{size, space};
+        let column = match self.room_layout() {
+            super::RoomLayout::Beside => size::chat_side(),
+            super::RoomLayout::Stacked => self.main_pane_width() - size::GUTTER - 2.0 * space::l(),
+            // The room list is gone: the pane has all the window right of the rail.
+            super::RoomLayout::Theater { .. } | super::RoomLayout::Full => {
+                self.main_pane_width() + size::room_list() - size::GUTTER - 2.0 * space::l()
+            }
+        };
+        column.max(space::none()).floor() as u32
     }
 
     /// The pinned bar of the open room.
     pub(crate) fn pins_key(&self) -> PinsKey {
         let room = self.inner.timeline_room.borrow().clone();
-        let (pins, loading, error, jump_failed) = self.with_state(|s| {
+        let can_pin = self.can_pin();
+        let (pins, loading, error, jump_failed, retry) = self.with_state(|s| {
             let pins = s.pins.as_ref().filter(|p| Some(&p.room) == room.as_ref());
             let list = pins.map(|p| p.list.clone()).unwrap_or_default();
             // The jump shows here when it goes to one of the pins.
@@ -210,6 +253,7 @@ impl Ui {
                     .clone()
                     .or_else(|| jump.and_then(|j| j.error.clone())),
                 pin_error.is_none() && jump.is_some_and(|j| j.error.is_some()),
+                jump.filter(|j| j.error.is_some()).map(|j| j.event.clone()),
             )
         });
         // A dismissed failure stays hidden while it lasts; the next one shows again.
@@ -221,10 +265,10 @@ impl Ui {
             error.filter(|e| dismissed.as_ref() != Some(e))
         };
         PinsKey {
-            pins: pins
-                .iter()
-                .map(|p| (p.jump_target().clone(), self.pin_line(p)))
-                .collect(),
+            pins: pins.iter().map(|p| self.pin_row(p)).collect(),
+            can_pin,
+            width: self.chat_column_width(),
+            retry: retry.filter(|_| jump_failed),
             expanded: self.inner.pins_expanded.get(),
             loading,
             error,

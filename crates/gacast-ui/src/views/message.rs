@@ -467,9 +467,9 @@ pub(super) fn toolbar(ui: &Ui, t: &Theme, item: &TimelineItem, hovered: bool) ->
     }
     if can_delete {
         let (delete_ui, delete_id) = (ui.clone(), item.id.clone());
-        // Apart from Copy and Edit behind a thin rule, so a slip lands on the gap, not on
-        // Delete, and the rule says the action is of another kind.
-        row = row.child(action_rule(t)).child(small_icon_button(
+        // Apart from Copy and Edit behind a rule with a button's worth of air around it, so a
+        // slip lands on the gap, not on Delete, and the rule says the action is of another kind.
+        row = row.child(action_fence(t)).child(small_icon_button(
             ui.t("message.delete"),
             MdIcon::outlined("delete", outlined::ICON_DELETE),
             // In the attention color, as every action that takes something away is.
@@ -482,7 +482,9 @@ pub(super) fn toolbar(ui: &Ui, t: &Theme, item: &TimelineItem, hovered: bool) ->
     // without it had Delete slide into More's place when More closed the bar, right under
     // the pointer.
     // Delete is fenced on this side too, so a reach for More does not land on it.
-    if can_delete || can_report {
+    if can_delete {
+        row = row.child(action_fence(t));
+    } else if can_report {
         row = row.child(action_rule(t));
     }
     row = row.child(more_button(ui, t, item, true));
@@ -504,6 +506,18 @@ pub(super) fn action_rule(t: &Theme) -> AnyView {
                     .radius(space::none())
                     .surface(rule),
             )
+            .child(Column::new().width(space::xs())),
+    )
+}
+
+/// `action_rule` with a wider gap on each side, around the one action of the bar that takes
+/// something away.
+fn action_fence(t: &Theme) -> AnyView {
+    boxed(
+        Row::new()
+            .align(Align::Center)
+            .child(Column::new().width(space::xs()))
+            .child(action_rule(t))
             .child(Column::new().width(space::xs())),
     )
 }

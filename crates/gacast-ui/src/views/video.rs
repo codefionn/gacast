@@ -16,7 +16,7 @@ use super::calls::{avatar_disc, names as call_names, who};
 use super::common::{
     Choice, boxed, error_line, muted, muted_wrapped, radio_list_keyed, titled, with_label,
 };
-use crate::pictures::{PictureKind, PictureSpot, live_image};
+use crate::pictures::{PictureKind, PictureSpot, live_image, live_image_rounded};
 use crate::theme::{SHRINK, dialog_body, ring_inner, ringed, size, space, text};
 use crate::ui::{PanelCall, RoomLayout, ScanKey, TileId, Ui, is_own_device};
 
@@ -70,6 +70,12 @@ pub mod names {
         format!("Choose {source}")
     }
 
+    /// What the picker says once `source` is chosen.
+    #[must_use]
+    pub fn picker_chosen(source: &str) -> String {
+        format!("Share will show {source} to the call.")
+    }
+
     /// The button that picks `device` as the camera.
     #[must_use]
     pub fn camera(device: &str) -> String {
@@ -95,11 +101,12 @@ fn label(
     p: Option<&CallParticipant>,
     heard: Option<gacast_core::Volume>,
     width: f32,
+    room: Room,
 ) -> AnyView {
     // As tall as the tallest marker, so a row with the muted badge sits where the others do.
     let mut row = Row::new()
-        .width(width)
-        .height(size::glyph_nav() + space::xs())
+        .width((width - room.reserve).max(space::none()))
+        .height(label_line())
         .gap(space::s())
         .align(Align::Center)
         .child(
@@ -124,12 +131,37 @@ fn label(
     if let Some(mark) = heard.and_then(|v| super::call_volume::marker(ui, t, v)) {
         row = row.child(mark);
     }
+    let mut under = None;
     if let Some(p) = p {
         // The card's title says the call is encrypted. A tile speaks up only when its device
         // is not.
         if !p.encrypted {
             let words = ui.t("call.not_encrypted");
-            if width > size::thumb_w() + size::thumb_h() {
+            if label_under(Some(p), width, room) > space::none() {
+                // A narrow tile of a stacked card says it on a line of its own under the
+                // name: the triangle alone left the user to guess what it warns of.
+                let color = crate::theme::caution(t);
+                under = Some(
+                    Row::new()
+                        .width(width)
+                        .height(label_line())
+                        .gap(space::xs())
+                        .align(Align::Center)
+                        .child(
+                            MdIcon::outlined("warning", outlined::ICON_WARNING)
+                                .size(size::glyph_small())
+                                .color(color),
+                        )
+                        .child(
+                            Flex::new().shrink(SHRINK).child(
+                                schnellui::widgets::Text::new(words)
+                                    .size(text::caption())
+                                    .ellipsis()
+                                    .reactive_attr(Attribute::Color, move || color),
+                            ),
+                        ),
+                );
+            } else if width > size::thumb_w() + size::thumb_h() {
                 // A tile with room says it in words beside the triangle. The words are the
                 // name, so the icon has none. Amber: a caution, nothing is lost.
                 let color = crate::theme::caution(t);
@@ -154,7 +186,47 @@ fn label(
             }
         }
     }
-    boxed(row)
+    match under {
+        Some(under) => boxed(
+            Column::new()
+                .gap(space::none())
+                .align(Align::Start)
+                .child(row)
+                .child(under),
+        ),
+        None => boxed(row),
+    }
+}
+
+/// What the line under a tile leaves room for.
+#[derive(Clone, Copy)]
+struct Room {
+    /// Width at the line's end the tile's volume button takes.
+    reserve: f32,
+    /// The call is stacked over the chat, so a tile may grow by a line.
+    stacked: bool,
+}
+
+/// Height of the line under a tile.
+fn label_line() -> f32 {
+    size::glyph_nav() + space::xs()
+}
+
+/// Edge of the volume button at the end of the line under a tile.
+fn more_edge() -> f32 {
+    label_line()
+}
+
+/// Height of the second line under a tile `width` wide, which says that `p` does not
+/// encrypt: none where the first line has room for the words, and none where the tiles are
+/// sized for a box, which has no line to spare.
+fn label_under(p: Option<&CallParticipant>, width: f32, room: Room) -> f32 {
+    let narrow = width <= size::thumb_w() + size::thumb_h();
+    if room.stacked && narrow && p.is_some_and(|p| !p.encrypted) {
+        label_line()
+    } else {
+        space::none()
+    }
 }
 
 /// A caption marker: the icon alone, with the words as its accessible name. Words next to
@@ -253,12 +325,12 @@ fn ring_in(
         Stack::new()
             .size(outer_w, outer_h)
             .child(
-                // Square like the tile inside it, so the speaking ring follows the corner.
+                // Square like the scanner's picture inside it.
                 Panel::new()
                     .width(outer_w)
                     .height(outer_h)
                     .no_outline()
-                    .radius(size::TILE_RADIUS)
+                    .radius(space::none())
                     .surface(ring),
             )
             .child(Pad::all(size::RING_WIDTH).child(inner)),
@@ -266,6 +338,7 @@ fn ring_in(
 }
 
 /// The tile of someone whose camera is off: their avatar on a quiet ground.
+#[allow(clippy::too_many_arguments)]
 fn avatar_tile(
     ui: &Ui,
     t: &Theme,
@@ -274,6 +347,7 @@ fn avatar_tile(
     p: &CallParticipant,
     heard: Option<gacast_core::Volume>,
     (width, height): (f32, f32),
+    room: Room,
 ) -> AnyView {
     // The quiet ground is hardly a step off the card, in light and in dark (1.2:1): a
     // hairline gives the tile its edge, as a speaking tile has its ring.
@@ -317,7 +391,7 @@ fn avatar_tile(
                         .child(face.size(w, h)),
                 )
             }))
-            .child(under_tile(label(ui, t, shown, Some(p), heard, width))),
+            .child(under_tile(label(ui, t, shown, Some(p), heard, width, room))),
     )
 }
 
@@ -344,7 +418,16 @@ fn picture_tile(
             .gap(space::xs())
             .align(Align::Start)
             .child(ring_around(t, speaking, width, height, |w, h| {
-                boxed(live_image(ui, spot, mirrored, alt, w, h, letterbox))
+                boxed(live_image_rounded(
+                    ui,
+                    spot,
+                    mirrored,
+                    alt,
+                    w,
+                    h,
+                    letterbox,
+                    size::TILE_RADIUS,
+                ))
             }))
             .child(under_tile(caption)),
     )
@@ -436,7 +519,12 @@ pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
         .iter()
         .filter_map(|id| tile_view(ui, t, call, id, tile))
         .collect();
-    let mut people = Column::new().gap(space::m()).align(Align::Start);
+    // In theater mode the tiles are one block in the middle of the card, and a row that is
+    // not full stands in the middle of its block: at the left it left a blank column.
+    let mut people =
+        Column::new()
+            .gap(space::m())
+            .align(if theater { Align::Center } else { Align::Start });
     let mut tiles = tiles.into_iter().peekable();
     while tiles.peek().is_some() {
         let mut row = Row::new().gap(space::s()).align(Align::Start);
@@ -445,17 +533,27 @@ pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
         }
         people = people.child(row);
     }
-    if beside {
-        return Some(boxed(
+    let block: AnyView = if beside {
+        boxed(
             Row::new()
                 .gap(space::l())
                 .align(Align::Start)
                 .justify(Justify::Start)
                 .child(column)
                 .child(people),
+        )
+    } else {
+        boxed(column.child(people))
+    };
+    if theater {
+        return Some(boxed(
+            Row::new()
+                .justify(Justify::Center)
+                .align(Align::Start)
+                .child(block),
         ));
     }
-    Some(boxed(column.child(people)))
+    Some(block)
 }
 
 /// What a tile of the call shows: its picture with the picture's name, or `None` while it
@@ -553,6 +651,29 @@ fn tile_view(
     let mine =
         |p: &CallParticipant| is_own_device(call.me.as_deref(), call.me_device.as_deref(), p);
     let own = call.participants.iter().find(|p| mine(p));
+    // Someone else's tile has a volume button at the end of its line, and the name gives it
+    // room.
+    // A tile narrower than a thumbnail keeps its line for the name: its menu still opens
+    // with a right click or the menu key.
+    let volume =
+        super::call_volume::menu(ui, call, id).filter(|_| size.0 > size::thumb_h() + space::xl());
+    let room = Room {
+        reserve: if volume.is_some() {
+            more_edge() + space::xs()
+        } else {
+            space::none()
+        },
+        stacked: call.stage.is_none(),
+    };
+    let person = match id {
+        TileId::Own => own,
+        TileId::Person { user, device } => call
+            .participants
+            .iter()
+            .find(|p| p.user.as_str() == user && p.device == *device),
+        TileId::Screen { .. } => None,
+    };
+    let under = label_under(person, size.0, room);
     let face = match (id, picture_of(ui, call, id)) {
         (TileId::Screen { user, device }, Some(picture)) => {
             let name = picture.alt.clone();
@@ -567,7 +688,7 @@ fn tile_view(
                 picture.spot,
                 picture.mirrored,
                 picture.alt,
-                label(ui, t, &name, None, heard, size.0),
+                label(ui, t, &name, None, heard, size.0, room),
                 false,
                 size,
                 picture.letterbox,
@@ -588,6 +709,7 @@ fn tile_view(
                 own,
                 None,
                 size.0,
+                room,
             ),
             own.is_some_and(|p| p.speaking),
             size,
@@ -596,7 +718,7 @@ fn tile_view(
         (TileId::Own, None) => {
             let p = own?;
             let name = who(p);
-            avatar_tile(ui, t, &name, &own_name(ui, &name), p, None, size)
+            avatar_tile(ui, t, &name, &own_name(ui, &name), p, None, size, room)
         }
         (TileId::Person { user, device }, picture) => {
             let p = call
@@ -616,12 +738,12 @@ fn tile_view(
                     picture.spot,
                     picture.mirrored,
                     picture.alt,
-                    label(ui, t, &name, Some(p), heard, size.0),
+                    label(ui, t, &name, Some(p), heard, size.0, room),
                     p.speaking,
                     size,
                     picture.letterbox,
                 ),
-                None => avatar_tile(ui, t, &name, &name, p, heard, size),
+                None => avatar_tile(ui, t, &name, &name, p, heard, size, room),
             }
         }
         (TileId::Screen { .. }, None) => return None,
@@ -636,22 +758,45 @@ fn tile_view(
     // The picture and the line under it, as the tile has them.
     let (width, height) = (
         ringed(size.0),
-        ringed(size.1) + space::xs() + size::glyph_nav() + space::xs(),
+        ringed(size.1) + space::xs() + label_line() + under,
     );
     let (click_ui, clicked) = (ui.clone(), id.clone());
-    let button = crate::views::common::button(words)
+    // The tooltip says what a click does, with the whole name: under a narrow tile a long
+    // name ends in an ellipsis.
+    let button = crate::views::common::button(words.clone())
         .icon_only()
+        .tooltip(words)
         .appearance(ButtonAppearance::Ghost)
         .width(width)
         .height(height)
         .on_click(move || click_ui.focus_tile(clicked.clone()));
-    let tile = Stack::new()
+    // The button has the tile's corners, so the wash under the pointer and the keyboard's
+    // ring follow them.
+    let mut tile = Stack::new()
         .size(width, height)
         .child(face)
         .child(crate::ui::AnyViewRef::new(
             ui.kept_ref(&id.kept_key()),
             boxed(button),
         ));
+    if let Some((title, menu)) = volume {
+        // Over the tile's own button, at the end of the name's line: a container is
+        // transparent to the pointer, so the rest of the tile still takes its click.
+        tile = tile.child(
+            Column::new()
+                .size(width, height)
+                .align(Align::End)
+                .justify(Justify::End)
+                .child(
+                    Pad::insets(schnellui::layout::EdgeInsets {
+                        right: size::RING_WIDTH,
+                        bottom: under,
+                        ..schnellui::layout::EdgeInsets::default()
+                    })
+                    .child(volume_button(ui, t, id, title, menu)),
+                ),
+        );
+    }
     // Someone else's tile has a volume menu: a right click anywhere on it opens it, and the
     // menu key or Shift+F10 on its button, which sits inside. Its kept reference lets the
     // open menu follow the tile when a slider's move rebuilds the call.
@@ -664,6 +809,46 @@ fn tile_view(
         )),
         None => boxed(tile),
     })
+}
+
+/// The button at the end of the line under someone else's tile that opens the volume
+/// `menu`: the pointer and the keyboard both find it, where the right click alone was found by
+/// nobody who did not know of it.
+fn volume_button(
+    ui: &Ui,
+    t: &Theme,
+    id: &TileId,
+    title: String,
+    menu: schnellui::widgets::ContextMenu,
+) -> AnyView {
+    let edge = more_edge();
+    boxed(
+        Stack::new()
+            .size(edge, edge)
+            .child(
+                Row::new()
+                    .size(edge, edge)
+                    .justify(Justify::Center)
+                    .align(Align::Center)
+                    .child(
+                        MdIcon::outlined("volume_up", outlined::ICON_VOLUME_UP)
+                            .size(size::glyph_small())
+                            .color(t.text),
+                    ),
+            )
+            .child(crate::ui::AnyViewRef::new(
+                ui.kept_ref(&format!("{}/volume-button", id.kept_key())),
+                // In the card's own theme: the menu it opens takes the button's, and a round
+                // one made a round menu.
+                crate::views::common::button(title.clone())
+                    .icon_only()
+                    .tooltip(title)
+                    .appearance(ButtonAppearance::Ghost)
+                    .width(edge)
+                    .height(edge)
+                    .menu(menu),
+            )),
+    )
 }
 
 /// The focused tile's picture filling the box the call has, with its way back above it.
@@ -1037,11 +1222,34 @@ pub(super) fn screen_picker(ui: &Ui, t: &Theme, sources: &[ScreenSource]) -> Any
                 ),
         );
     }
+    // What Share will send, in words, once a card is chosen: the border alone left the user
+    // to work out what the others are about to see. The capture backend gives a name and
+    // nothing else, no size and no picture, so the name is all the line can say.
+    let chosen: Vec<(gacast_core::ScreenSourceId, String)> = sources
+        .iter()
+        .map(|source| {
+            let name = ui.m(&source.name);
+            (
+                source.id.clone(),
+                ui.f("video.picker_chosen", &[("name", &name)]),
+            )
+        })
+        .collect();
+    let nothing = ui.t("video.picker_none");
+    let says =
+        super::common::muted_dynamic_wrapped(t, schnellui::widgets::TextAlign::Start, move || {
+            let picked = choice.get();
+            chosen
+                .iter()
+                .find(|(id, _)| picked.as_ref() == Some(id))
+                .map_or_else(|| nothing.clone(), |(_, words)| words.clone())
+        });
     let body = Column::new()
         .gap(space::m())
         .width(dialog_body())
         .child(super::common::body_wrapped(ui.t("video.picker_hint")))
         .child(list)
+        .child(says)
         // A second gap over the buttons, so the tiles' names do not read as the footer's.
         .child(Column::new().height(space::none()))
         .child(crate::views::common::dialog_footer(

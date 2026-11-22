@@ -3,8 +3,8 @@
 
 use gacast_core::{Command, IDLE_CHOICES, Message};
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Form, PasswordInput, Row, Switch,
-    Text, View as _,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Flex, Form, Pad, Panel,
+    PasswordInput, Row, Stack, Switch, Text, View as _,
 };
 
 use super::calls;
@@ -13,7 +13,7 @@ use super::common::{
     settings_card, with_label,
 };
 use super::login;
-use crate::theme::{form_body, size, space, text};
+use crate::theme::{GROW, form_body, size, space, text};
 use crate::ui::{AnyViewRef, LockKey, RootKey, Ui};
 
 /// Names the tests click and read.
@@ -120,7 +120,7 @@ pub(super) fn screen(ui: &Ui, t: &schnellui::widgets::Theme, key: &RootKey) -> A
         .gap(space::m())
         .width(form_body())
         .align(Align::Stretch)
-        .child(Row::new().child(login::app_mark(t)))
+        .child(Row::new().child(lock_mark(t)))
         .child(Text::new(ui.t("lock.title")).size(text::title()).bold());
     // The platform's check. With the passphrase field open it moves under the form as a quiet
     // line, so the form's button is the one filled action.
@@ -218,7 +218,45 @@ pub(super) fn screen(ui: &Ui, t: &schnellui::widgets::Theme, key: &RootKey) -> A
     let call = ui.lock_call_key();
     let call_ref = ui.inner.regions.lock_call.begin(call);
     body = body.child(AnyViewRef::new(call_ref, call_controls(ui, call)));
-    login::screen(t, body)
+    // In the middle of the window, across and down: the lock screen is one card and nothing
+    // else, and it has no steps whose titles would have to stay put, as the sign-in has.
+    let room = || Flex::new().grow(GROW).basis(space::none());
+    boxed(
+        Column::new()
+            .fill()
+            .align(Align::Center)
+            .child(room())
+            .child(super::common::card(t, size::form(), body))
+            .child(room()),
+    )
+}
+
+/// The mark over the lock screen's title: a closed lock on the app mark's rounded square, so
+/// the screen says "locked" before its words are read. Only drawn: the title names the state.
+fn lock_mark(t: &schnellui::widgets::Theme) -> AnyView {
+    let (fill, ink) = crate::theme::strong_fill(t.accent);
+    boxed(
+        Stack::new()
+            .size(size::ACTION, size::ACTION)
+            .child(
+                Panel::new()
+                    .width(size::ACTION)
+                    .height(size::ACTION)
+                    .radius(size::CARD_RADIUS)
+                    .no_outline()
+                    .surface(fill),
+            )
+            .child(
+                Pad::all(size::action_inset()).child(
+                    schnellui_icons_md::MdIcon::outlined(
+                        "lock",
+                        schnellui_icons_md::outlined::ICON_LOCK,
+                    )
+                    .size(size::glyph())
+                    .color(ink),
+                ),
+            ),
+    )
 }
 
 /// The In a call controls, or nothing outside a call. Mute keeps the keyboard when the row is

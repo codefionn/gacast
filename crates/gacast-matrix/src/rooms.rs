@@ -100,8 +100,17 @@ async fn summarize(
         can_notify_room,
         can_pin,
         can_redact,
+        is_call: item
+            .room_type()
+            .is_some_and(|kind| is_call_type(kind.as_str())),
         preview: preview_of(item, ignored).await.map(Box::new),
     })
+}
+
+/// Whether a room of the type `kind` (the `type` of its `m.room.create`) is a place for a
+/// call and not for chat: a call room of MSC3417, or one of Element's video rooms.
+fn is_call_type(kind: &str) -> bool {
+    matches!(kind, "org.matrix.msc3417.call" | "io.element.video")
 }
 
 /// The picture of the person of the direct message `item`, which has no picture of its own:
@@ -630,6 +639,7 @@ mod tests {
             can_notify_room: false,
             can_pin: false,
             can_redact: false,
+            is_call: false,
             preview: None,
             avatar: None,
         }

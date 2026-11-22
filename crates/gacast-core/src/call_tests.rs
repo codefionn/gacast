@@ -31,6 +31,7 @@ fn room(id: &str) -> RoomSummary {
         can_notify_room: false,
         can_pin: false,
         can_redact: false,
+        is_call: false,
         preview: None,
         avatar: None,
     }
@@ -821,4 +822,34 @@ fn stored_volumes_replace_the_held_ones_and_defaults_are_dropped() {
             muted: true
         }
     );
+}
+
+#[test]
+fn the_people_of_a_call_are_each_once_with_friends_first_and_without_the_user() {
+    let mut c = core();
+    // A direct message with Dora makes her somebody the user knows.
+    c.apply(Event::RoomsChanged(ListDiff::Reset(vec![
+        room("!one:x"),
+        RoomSummary {
+            is_dm: true,
+            dm_peer: Some(uid("@dora:x")),
+            ..room("!dm:x")
+        },
+    ])));
+    c.apply(Event::RoomCallsChanged {
+        room: rid("!one:x"),
+        members: vec![
+            member("@a:x", "MINE"),
+            member("@bob:x", "B1"),
+            member("@bob:x", "B2"),
+            member("@carol:x", "C"),
+            member("@dora:x", "D"),
+        ],
+    });
+    let people: Vec<&str> = crate::call_people(c.state(), &rid("!one:x"))
+        .iter()
+        .map(|m| m.user.as_str())
+        .collect();
+    assert_eq!(people, ["@dora:x", "@bob:x", "@carol:x"]);
+    assert!(crate::call_people(c.state(), &rid("!two:x")).is_empty());
 }

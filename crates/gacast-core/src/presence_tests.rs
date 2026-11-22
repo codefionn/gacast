@@ -277,6 +277,7 @@ fn dm(id: &str, peer: &str, membership: crate::Membership) -> crate::RoomSummary
         can_notify_room: false,
         can_pin: false,
         can_redact: false,
+        is_call: false,
         preview: None,
         avatar: None,
     }

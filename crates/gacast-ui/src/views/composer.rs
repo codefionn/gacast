@@ -1,5 +1,5 @@
-//! The composer under the timeline: one rounded field with Attach, the text, Emoji, a
-//! microphone while it is empty, and Send,
+//! The composer under the timeline: one rounded field with Attach, the text, Emoji, and one
+//! action at its end, the microphone while it is empty and Send once it has words,
 //! the bar that says what a send will do in reply and edit mode, and the emoji picker.
 
 use schnellui::widgets::{
@@ -76,8 +76,12 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
         let mut column = Column::new()
             .align(Align::Stretch)
             .gap(space::xs())
-            .child(mentions)
-            .child(typing);
+            // The typing line first: it lies over the rule above the composer and takes no
+            // room, so it starts from the column's own top.
+            .child(typing)
+            // Air for the lower half of the typing line, between the rule and the field.
+            .child(Column::new())
+            .child(mentions);
         // A replaced room takes no messages: the composer's place says so, and nothing in
         // it looks like it could be typed into.
         if key.block == ui.t("tombstone.composer") {
@@ -120,13 +124,7 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
                 let gacast_core::RecordPhase::Failed(why) = &rec.phase else {
                     unreachable!()
                 };
-                let words = ui.f(
-                    "message.reasoned",
-                    &[
-                        ("what", &ui.t("composer.recording_failed")),
-                        ("why", &ui.why(why)),
-                    ],
-                );
+                let words = crate::views::recording::failed_words(&ui, why);
                 let dismiss_ui = ui.clone();
                 boxed(
                     Column::new()
@@ -272,91 +270,163 @@ pub(crate) fn mention_list(ui: &Ui, field: MentionField) -> AnyView {
     }))
 }
 
-/// The line above the field that says who else is typing. Empty when nobody is.
+/// Who else is typing, on the rule above the composer, as a date stands on its rule in the
+/// timeline. It lies over the rule and takes no room, so the field and the messages stay where
+/// they are when somebody starts or stops. Empty when nobody types.
 pub(crate) fn typing_line(ui: &Ui) -> AnyView {
     let words = ui.typing_key();
     boxed(themed(move |t| {
+        // The layer stays while nobody types, empty: the column is laid out the same with
+        // and without the words, to the pixel.
+        let layer = |child: AnyView| {
+            boxed(crate::views::message::Layer {
+                up: size::typing_lift(),
+                height: Some(size::typing_line()),
+                bottom: true,
+                level: None,
+                child,
+            })
+        };
         if words.is_empty() {
-            boxed(Column::new())
-        } else {
-            status_line(t, &words)
+            return layer(boxed(Column::new()));
         }
+        let (ink, dots) = (t.text_muted, t.accent);
+        // The page's color under the words breaks the rule where they stand.
+        let line = Panel::new()
+            .insets(schnellui::layout::EdgeInsets {
+                right: space::s(),
+                ..schnellui::layout::EdgeInsets::default()
+            })
+            .radius(space::none())
+            .no_outline()
+            .surface(t.page)
+            .child(
+                Row::new()
+                    .gap(space::xs())
+                    .align(Align::Center)
+                    .height(size::typing_line())
+                    // Three dots, as every chat marks somebody writing.
+                    .child(
+                        MdIcon::outlined("more_horiz", outlined::ICON_MORE_HORIZ)
+                            .size(size::glyph_small())
+                            .color(dots),
+                    )
+                    .child(
+                        Text::new(words)
+                            .size(text::caption())
+                            .role(schnellui::a11y::Role::Status)
+                            .reactive_attr(Attribute::Color, move || ink),
+                    ),
+            );
+        // The layer holds its child at its right end: a row as wide as the layer keeps the
+        // words at the left, over the start of the rule.
+        layer(boxed(
+            Flex::new()
+                .grow(GROW)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(Row::new().align(Align::Center).child(line)),
+        ))
     }))
 }
 
-/// The Send button, Save while a message is edited. It is one filled button with one width
-/// in both states. With nothing to send it is disabled like any filled button, and with
-/// text it takes the accent: the one accent fill of the room says a click will do
-/// something.
+/// The one action at the field's end, always in the same square: the microphone while the
+/// draft is empty, Send once it has words, Save while a message is edited. Nothing greyed
+/// stands beside it, and the emoji button before it never moves.
 pub(crate) fn send_button(ui: &Ui) -> AnyView {
-    // In a narrow pane the microphone waits in the "+" menu, so the text keeps its width.
-    let (ready, editing, tight) = ui.send_key();
+    let (ready, editing, mic_off, blocked) = ui.send_key();
     let ui = ui.clone();
     boxed(themed(move |t| {
-        let sig = ui.inner.sig;
-        let (block, empty) = (sig.composer_block, sig.composer_empty);
-        let label = ui.t(if editing {
-            "composer.save"
-        } else {
-            "timeline.send"
-        });
-        let send_ui = ui.clone();
-        let button = crate::views::common::button(label)
-            .height(size::ACTION)
-            .on_click(move || send_ui.send_composer());
-        // Nothing to send: no room yet, or no text.
-        let waits = move || !block.get().is_empty() || empty.get();
-        // Switched off it looks like every other filled button that is off: the toolkit's
-        // disabled fill with its paled label, in every layout.
-        let send = button.reactive_attr(Attribute::Disabled, waits);
-        // With nothing typed, the microphone records a voice message instead.
-        if editing || tight || !block.get().is_empty() {
-            return boxed(send);
+        // An empty draft has nothing to send: the microphone records a voice message instead.
+        // A room that takes no messages takes no recording either, and an edit is words only.
+        if !ready && !editing && !blocked {
+            return microphone(&ui, t, mic_off);
         }
-        let record_ui = ui.clone();
-        // With words typed the microphone stays in its place, switched off, so the emoji
-        // button and Send do not move under the pointer as the first letter goes in.
-        let mic = if ready {
-            boxed(
-                Stack::new()
-                    .size(size::ACTION, size::ACTION)
-                    .child(
-                        schnellui::widgets::Pad::all(size::action_inset()).child(
-                            MdIcon::outlined("mic", outlined::ICON_MIC)
-                                .size(size::glyph())
-                                .color(crate::theme::off_ink(t)),
-                        ),
-                    )
-                    .child(
-                        crate::views::common::button(ui.t("composer.record"))
-                            .icon_only()
-                            .appearance(schnellui::widgets::ButtonAppearance::Ghost)
-                            .width(size::ACTION)
-                            .height(size::ACTION)
-                            // Off says why, under the pointer and to a screen reader.
-                            .tooltip(ui.t("composer.record_off"))
-                            .disabled(true),
-                    ),
+        let (name, glyph) = if editing {
+            (
+                ui.t("composer.save"),
+                MdIcon::outlined("check", outlined::ICON_CHECK),
             )
         } else {
-            crate::views::common::icon_button_clear(
-                t,
-                ui.t("composer.record"),
-                MdIcon::outlined("mic", outlined::ICON_MIC),
-                space::m(),
-                move || record_ui.start_recording(),
+            (
+                ui.t("timeline.send"),
+                MdIcon::outlined("send", outlined::ICON_SEND),
             )
         };
-        // A wider gap before Send, as before the emoji button's neighbour, so the
-        // microphone's focus ring does not touch Send.
+        let send_ui = ui.clone();
+        // Off it has the fill of every filled button that is off, and its glyph the muted
+        // text's color: it reads as off on purpose and still reads.
+        let (fill, ink) = if ready {
+            (t.accent, t.on_accent)
+        } else {
+            (t.disabled, t.text_muted)
+        };
         boxed(
-            Row::new()
-                .gap(space::s())
-                .align(Align::End)
-                .child(mic)
-                .child(send),
+            Stack::new()
+                .size(size::ACTION, size::ACTION)
+                .child(
+                    Panel::new()
+                        .width(size::ACTION)
+                        .height(size::ACTION)
+                        .no_outline()
+                        .radius(size::ROW_RADIUS)
+                        .surface(fill),
+                )
+                .child(
+                    schnellui::widgets::Pad::all(size::action_inset())
+                        .child(glyph.size(size::glyph()).color(ink)),
+                )
+                .child(ThemeProvider::new(
+                    crate::theme::on_fill(*t),
+                    crate::views::common::button(name.clone())
+                        .icon_only()
+                        .tooltip(name)
+                        // Past the frame's line above the button.
+                        .tooltip_gap(space::m())
+                        .appearance(ButtonAppearance::Ghost)
+                        .width(size::ACTION)
+                        .height(size::ACTION)
+                        .disabled(!ready)
+                        .on_click(move || send_ui.send_composer()),
+                )),
         )
     }))
+}
+
+/// The microphone in Send's place. `off` after a recording found no microphone: the button is
+/// off and says why under the pointer, until the notice above the field is dismissed.
+fn microphone(ui: &Ui, t: &Theme, off: bool) -> AnyView {
+    if !off {
+        let record_ui = ui.clone();
+        return crate::views::common::icon_button_clear(
+            t,
+            ui.t("composer.record"),
+            MdIcon::outlined("mic", outlined::ICON_MIC),
+            space::m(),
+            move || record_ui.start_recording(),
+        );
+    }
+    boxed(
+        Stack::new()
+            .size(size::ACTION, size::ACTION)
+            .child(
+                schnellui::widgets::Pad::all(size::action_inset()).child(
+                    MdIcon::outlined("mic_off", outlined::ICON_MIC_OFF)
+                        .size(size::glyph())
+                        .color(crate::theme::pale_ink(t)),
+                ),
+            )
+            .child(
+                crate::views::common::button(ui.t("composer.record"))
+                    .icon_only()
+                    .appearance(ButtonAppearance::Ghost)
+                    .width(size::ACTION)
+                    .height(size::ACTION)
+                    .tooltip(ui.t("composer.no_microphone_tip"))
+                    .tooltip_gap(space::m())
+                    .disabled(true),
+            ),
+    )
 }
 
 /// What a send will do, above the field: an icon, the words, the first words of the answered
@@ -470,24 +540,15 @@ fn closed_bar(t: &Theme, words: &str) -> AnyView {
     )
 }
 
-/// The glyph of a composer button that is off, in the paled ink of a control that is off, in
-/// the button's place, so the text does not move when an edit starts or ends.
-fn off_glyph(t: &Theme, icon: MdIcon) -> AnyView {
-    boxed(
-        Stack::new().size(size::ACTION, size::ACTION).child(
-            schnellui::widgets::Pad::all(size::action_inset())
-                .child(icon.size(size::glyph()).color(crate::theme::pale_ink(t))),
-        ),
-    )
-}
-
-/// Attach, Location and Poll, each a button; in a narrow pane one "+" menu that holds them and
-/// the voice message.
-/// While a message is `editing` they are off.
+/// Attach, Location and Poll, each a button; in a narrow pane one "+" menu that holds them.
+/// While a message is `editing` none of them shows: an edit changes the words and takes no
+/// file, place or poll.
 pub(super) fn tools(ui: &Ui, t: &Theme, (tight, editing, narrow): (bool, bool, bool)) -> AnyView {
+    if editing {
+        return crate::views::common::nothing();
+    }
     let (attach_ui, poll_ui, location_ui) = (ui.clone(), ui.clone(), ui.clone());
-    if tight && !editing {
-        let record_ui = ui.clone();
+    if tight {
         // A narrow pane keeps the text wide: the three tools wait in one menu.
         let menu = schnellui::widgets::ContextMenu::new()
             .name(ui.t("composer.tools"))
@@ -502,11 +563,6 @@ pub(super) fn tools(ui: &Ui, t: &Theme, (tight, editing, narrow): (bool, bool, b
             .item(
                 schnellui::widgets::ContextMenuItem::new(ui.t("composer.poll"))
                     .on_select(move || poll_ui.open_poll_dialog()),
-            )
-            // The microphone beside Send moves here too, so the text keeps its width.
-            .item(
-                schnellui::widgets::ContextMenuItem::new(ui.t("composer.record"))
-                    .on_select(move || record_ui.start_recording()),
             );
         // In the narrowest pane the emoji button joins them.
         let menu = if narrow {
@@ -524,46 +580,28 @@ pub(super) fn tools(ui: &Ui, t: &Theme, (tight, editing, narrow): (bool, bool, b
             Row::new()
                 .gap(space::xs())
                 .align(Align::End)
-                .child(lifted(if editing {
-                    off_glyph(
-                        t,
-                        MdIcon::outlined("attach_file", outlined::ICON_ATTACH_FILE),
-                    )
-                } else {
-                    crate::views::common::icon_button_clear(
-                        t,
-                        ui.t("composer.attach"),
-                        MdIcon::outlined("attach_file", outlined::ICON_ATTACH_FILE),
-                        // Past the frame's line above the button.
-                        space::m(),
-                        move || attach_ui.attach_file(),
-                    )
-                }))
-                .child(lifted(if editing {
-                    off_glyph(
-                        t,
-                        MdIcon::outlined("add_location", outlined::ICON_ADD_LOCATION),
-                    )
-                } else {
-                    crate::views::common::icon_button_clear(
-                        t,
-                        ui.t("composer.location"),
-                        MdIcon::outlined("add_location", outlined::ICON_ADD_LOCATION),
-                        space::m(),
-                        move || location_ui.open_location(),
-                    )
-                }))
-                .child(lifted(if editing {
-                    off_glyph(t, MdIcon::outlined("ballot", outlined::ICON_BALLOT))
-                } else {
-                    crate::views::common::icon_button_clear(
-                        t,
-                        ui.t("composer.poll"),
-                        MdIcon::outlined("ballot", outlined::ICON_BALLOT),
-                        space::m(),
-                        move || poll_ui.open_poll_dialog(),
-                    )
-                })),
+                .child(lifted(crate::views::common::icon_button_clear(
+                    t,
+                    ui.t("composer.attach"),
+                    MdIcon::outlined("attach_file", outlined::ICON_ATTACH_FILE),
+                    // Past the frame's line above the button.
+                    space::m(),
+                    move || attach_ui.attach_file(),
+                )))
+                .child(lifted(crate::views::common::icon_button_clear(
+                    t,
+                    ui.t("composer.location"),
+                    MdIcon::outlined("add_location", outlined::ICON_ADD_LOCATION),
+                    space::m(),
+                    move || location_ui.open_location(),
+                )))
+                .child(lifted(crate::views::common::icon_button_clear(
+                    t,
+                    ui.t("composer.poll"),
+                    MdIcon::outlined("ballot", outlined::ICON_BALLOT),
+                    space::m(),
+                    move || poll_ui.open_poll_dialog(),
+                ))),
         )
     }
 }
@@ -598,7 +636,7 @@ fn tools_menu(t: &Theme, name: String, menu: schnellui::widgets::ContextMenu) ->
 }
 
 /// The field: Attach, Location, Poll, the text, Emoji and Send inside one outlined, rounded
-/// box. While a message is `editing`, Attach, Location and Poll are off: an edit changes the
+/// box. While a message is edited, Attach, Location and Poll are gone: an edit changes the
 /// words and takes no file, place or poll.
 fn field_row(ui: &Ui, t: &Theme, draft: String, send: AnyViewRef) -> AnyView {
     let (input_ui, emoji_ui) = (ui.clone(), ui.clone());
@@ -924,9 +962,14 @@ pub(crate) fn emoji_grid(ui: &Ui) -> AnyView {
                 let mut row = Row::new();
                 for one in recent {
                     let pick_ui = ui.clone();
-                    row = row.child(cell(t, one.glyph.to_owned(), one.glyph, false, None, {
-                        move || pick_ui.pick_emoji(one.glyph)
-                    }));
+                    row = row.child(cell(
+                        t,
+                        one.glyph.to_owned(),
+                        one.glyph,
+                        false,
+                        emoji_tip(&one),
+                        move || pick_ui.pick_emoji(one.glyph),
+                    ));
                 }
                 column =
                     column
@@ -965,6 +1008,15 @@ pub(crate) fn emoji_grid(ui: &Ui) -> AnyView {
     }))
 }
 
+/// What a cell says under the pointer: the first of the words the search finds the emoji by,
+/// which is its name.
+fn emoji_tip(emoji: &Emoji) -> Option<String> {
+    let word = emoji.words.split_whitespace().next()?;
+    let mut letters = word.chars();
+    let first = letters.next()?;
+    Some(first.to_uppercase().chain(letters).collect())
+}
+
 /// Rows of emoji cells. `cursor` is the place of the cell the arrow keys are on.
 fn cells(ui: &Ui, t: &Theme, emoji: &[Emoji], cursor: Option<usize>) -> AnyView {
     let mut column = Column::new().align(Align::Start);
@@ -979,7 +1031,7 @@ fn cells(ui: &Ui, t: &Theme, emoji: &[Emoji], cursor: Option<usize>) -> AnyView 
                 glyph.to_owned(),
                 glyph,
                 cursor == Some(place),
-                None,
+                emoji_tip(one),
                 move || pick_ui.pick_emoji(glyph),
             ));
         }

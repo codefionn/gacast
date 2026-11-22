@@ -76,6 +76,32 @@ pub(crate) fn icon_button(
     icon_button_clear(t, name, glyph, space::none(), on_click)
 }
 
+/// `icon_button` whose button carries `kept`, so the keyboard stays on it when a click
+/// builds its region again.
+pub(crate) fn icon_button_kept(
+    t: &Theme,
+    name: String,
+    glyph: schnellui_icons_md::MdIcon,
+    kept: schnellui::scene::ComponentRef,
+    on_click: impl FnMut() + 'static,
+) -> AnyView {
+    boxed(
+        Stack::new()
+            .size(size::ACTION, size::ACTION)
+            .child(Pad::all(size::action_inset()).child(glyph.size(size::glyph()).color(t.text)))
+            .child(crate::ui::AnyViewRef::new(
+                kept,
+                button(name.clone())
+                    .icon_only()
+                    .tooltip(name)
+                    .appearance(schnellui::widgets::ButtonAppearance::Ghost)
+                    .width(size::ACTION)
+                    .height(size::ACTION)
+                    .on_click(on_click),
+            )),
+    )
+}
+
 /// `icon_button` for a header with a rule under it: the tooltip stands below the rule, not
 /// across it.
 pub(crate) fn header_icon_button(

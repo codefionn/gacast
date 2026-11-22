@@ -131,6 +131,10 @@ fn click_theme(app: &Theme, rail: &Theme, outline: Outline) -> Theme {
     let mut theme = Theme {
         text: app.text,
         surface: app.surface,
+        // The entry's menu opens on the window's card too: its captions and rules take the
+        // window's colors. The rail's pale muted ink was 3.5:1 on the light card.
+        text_muted: app.text_muted,
+        separator: app.separator,
         ..shaped
     };
     // The focus ring is the rail's ink, light on the dark rail, so the keyboard's ring and the
@@ -227,7 +231,8 @@ fn rail_button_kept(
             } else {
                 edged(
                     t,
-                    selected,
+                    // A person's disc has its own color, which stands off the strip.
+                    selected || person,
                     Panel::new()
                         .width(size::icon())
                         .height(size::icon())
@@ -316,29 +321,39 @@ fn rail_button_kept(
         }
         Face::Symbol(symbol) => symbol_face(app, t, icon, *symbol, selected, keep, on_click),
     };
+    // The open entry has a pill in the strip at its left, a little shorter than the entry
+    // and round at both ends. A space with unread messages has a small dot there instead,
+    // so the two marks differ in shape and not only in length.
     boxed(
         Row::new()
             .gap(space::xs())
             .align(Align::Center)
             .child(
-                Panel::new()
-                    .width(space::xs())
-                    .height(size::icon())
-                    .no_outline()
-                    .surface(indicator),
+                Column::new()
+                    .size(space::xs(), size::icon())
+                    .justify(Justify::Center)
+                    .child(
+                        Panel::new()
+                            .width(space::xs())
+                            .height(crate::theme::rail_bar())
+                            .padding(space::none())
+                            .radius(space::xs())
+                            .no_outline()
+                            .surface(indicator),
+                    ),
             )
             .child(button),
     )
 }
 
-/// A rail plate with a hairline in the rail's outline color where its fill is hardly a step
-/// off the strip, as on high contrast's black. Elsewhere the fill alone sets it apart, and a
-/// ring is what the keyboard focus draws.
+/// A rail plate that is not the open one, with a hairline in the rail's outline color: the
+/// plate's fill is a small step off the strip, and the hairline gives its edge 3:1. The
+/// keyboard's ring is wider, lighter and stands off the entry, so the two are not alike.
 fn edged(t: &Theme, selected: bool, plate: Panel) -> Panel {
-    if !selected && crate::theme::current(|l| l.id == crate::theme::LayoutId::HighContrast) {
-        plate.outline(t.outline)
-    } else {
+    if selected {
         plate.no_outline()
+    } else {
+        plate.outline(t.outline)
     }
 }
 
@@ -559,12 +574,16 @@ pub(crate) fn sidebar_head(ui: &Ui, key: &HeadKey) -> AnyView {
         let home_ui = ui.clone();
         let dm_ui = ui.clone();
         let rooms_ui = ui.clone();
-        // The homeserver is the first server: its rooms are the ones no space holds. It looks
-        // like a space with no picture, by the first letters of the host.
-        let rooms = ServerIcon {
-            name: ui.f("rail.rooms_on", &[("host", &key.host)]),
-            tooltip: key.host.clone(),
-            face: Face::Initials(space_initials(&key.host)),
+        // The homeserver is the first server: its rooms are the ones no space holds. With a
+        // main space it has that space's name and picture. Without one it looks like a space
+        // with no picture, by the first letters of the host.
+        let rooms = match &key.main {
+            Some(main) => ServerIcon::from_space(main),
+            None => ServerIcon {
+                name: ui.f("rail.rooms_on", &[("host", &key.host)]),
+                tooltip: key.host.clone(),
+                face: Face::Initials(space_initials(&key.host)),
+            },
         };
         // The other accounts follow the home entry, by the first letters of the user, as the
         // Accounts card on Home shows them. The tooltip has the host and the user in full.
@@ -849,9 +868,9 @@ fn server_row(ui: &Ui) -> impl FnMut(&gacast_core::RoomId) -> AnyView + 'static 
                         }
                     };
                     let menu = server_menu(&ui, &space, &icon.name);
-                    // A space whose rooms have unread messages has a short pill in the strip
-                    // where the selected entry has its bar: a badge on the entry's rim lay
-                    // under a space's picture. The selected space has its bar instead; its
+                    // A space whose rooms have unread messages has a small dot in the strip
+                    // where the open entry has its pill: a badge on the entry's rim lay
+                    // under a space's picture. The open space has its pill instead; its
                     // rooms show their counts in the list beside it.
                     let (unread, space_id) = (ui.inner.sig.space_unread, space.id.clone());
                     let has_news = move || {
@@ -859,18 +878,18 @@ fn server_row(ui: &Ui) -> impl FnMut(&gacast_core::RoomId) -> AnyView + 'static 
                     };
                     let news = t.text;
                     let pill = Column::new()
-                        .size(space::xs(), size::icon())
+                        .size(crate::theme::rail_dot(), size::icon())
                         .justify(Justify::Center)
                         .child(
                             Panel::new()
-                                .width(space::xs())
+                                .width(crate::theme::rail_dot())
                                 .padding(space::none())
                                 .no_outline()
-                                .radius(space::xs())
+                                .radius(size::ROUND)
                                 .surface(news)
                                 .reactive_attr(Attribute::MinHeight, move || {
                                     if has_news() {
-                                        size::unread_pill()
+                                        crate::theme::rail_dot()
                                     } else {
                                         space::none()
                                     }

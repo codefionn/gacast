@@ -75,6 +75,24 @@ pub const KEYS_EVENT: &str = "io.element.call.encryption_keys";
 pub const DEFAULT_EXPIRES_MS: u64 = 14_400_000;
 /// A media key is this many bytes.
 const KEY_LEN: usize = 16;
+/// The event that tells a room a call started (MSC4075), under the name clients listen for.
+pub const NOTIFICATION_EVENT: &str = "org.matrix.msc4075.rtc.notification";
+
+/// How long a client that got the notification keeps ringing.
+const RING_MS: u64 = 30_000;
+
+/// The content of the notification that a call started: a ring in a direct message, a plain
+/// notification anywhere else, for everybody in the room.
+fn notification_content(member_event: &str, ring: bool, now_ms: u64) -> Value {
+    json!({
+        "sender_ts": now_ms,
+        "lifetime": RING_MS,
+        "m.mentions": { "user_ids": [], "room": true },
+        "m.relates_to": { "rel_type": "m.reference", "event_id": member_event },
+        "notification_type": if ring { "ring" } else { "notification" },
+    })
+}
+
 /// The power level that lets any member join a call: sent as the level of [`MEMBER_EVENT`].
 pub(crate) const MEMBER_POWER_LEVEL: u8 = 0;
 
@@ -834,11 +852,21 @@ impl Rtc {
     /// place a homeserver names an SFU by its `url`. The SDK then asks the endpoint's
     /// unstable name and `.well-known`.
     pub async fn discover(&self) -> Discovery {
-        match self.advertised().await {
+        // A stable endpoint that could not be asked says nothing. Without its answer the
+        // other places can still name a call server, but they cannot rule one out: the
+        // homeserver may name its SFU on the stable endpoint only.
+        let unasked = match self.advertised().await {
             Ok(Some(focus)) => return Discovery::Advertised(focus),
-            Ok(None) => {}
-            Err(e) => tracing::info!("the homeserver's transports could not be read: {e}"),
-        }
+            Ok(None) => None,
+            Err(e) => {
+                tracing::info!("the homeserver's transports could not be read: {e}");
+                Some(e)
+            }
+        };
+        let none = |unasked: Option<Error>| match unasked {
+            Some(e) => Discovery::Unknown(e),
+            None => Discovery::NotAdvertised,
+        };
         match self.client.discover_rtc_transports().await {
             Ok(list) => {
                 match list.unwrap_or_default().into_iter().find_map(|t| match t {
@@ -846,12 +874,12 @@ impl Rtc {
                     _ => None,
                 }) {
                     Some(url) => Discovery::Advertised(Focus::service(&url)),
-                    None => Discovery::NotAdvertised,
+                    None => none(unasked),
                 }
             }
             Err(e) if means_not_found(&e) => {
                 tracing::info!("no call server advertised: {e}");
-                Discovery::NotAdvertised
+                none(unasked)
             }
             Err(e) => {
                 tracing::warn!("could not ask for the call server: {e}");
@@ -880,35 +908,49 @@ impl Rtc {
 
     /// A request to `/_matrix/client/<path>` of the homeserver with the session's access
     /// token. `Ok(None)` when the server has no such endpoint.
+    ///
+    /// The SDK renews an access token only for its own requests. Right after a start the
+    /// stored token of an OAuth session has run out, so a 401 here renews it and the request
+    /// goes out once more.
     async fn authed(
         &self,
         method: reqwest::Method,
         path: &str,
         body: Option<&Value>,
     ) -> Result<Option<Value>> {
-        let token = self
-            .client
-            .access_token()
-            .ok_or_else(|| Error::other("err.not_signed_in"))?;
         let base = self.client.homeserver();
         let url = format!(
             "{}/_matrix/client/{path}",
             base.as_str().trim_end_matches('/')
         );
-        let mut request = self
-            .client
-            .http_client()
-            .request(method, url)
-            .bearer_auth(token)
-            .timeout(Duration::from_secs(20));
-        if let Some(body) = body {
-            request = request
-                .header("content-type", "application/json")
-                .body(body.to_string());
-        }
-        let response = request.send().await.map_err(Error::external)?;
-        let status = response.status();
-        let text = response.text().await.map_err(Error::external)?;
+        let mut renewed = false;
+        let (status, text) = loop {
+            let token = self
+                .client
+                .access_token()
+                .ok_or_else(|| Error::other("err.not_signed_in"))?;
+            let mut request = self
+                .client
+                .http_client()
+                .request(method.clone(), &url)
+                .bearer_auth(token)
+                .timeout(Duration::from_secs(20));
+            if let Some(body) = body {
+                request = request
+                    .header("content-type", "application/json")
+                    .body(body.to_string());
+            }
+            let response = request.send().await.map_err(Error::external)?;
+            let status = response.status();
+            if status.as_u16() == 401 && !renewed {
+                renewed = true;
+                match self.client.refresh_access_token().await {
+                    Ok(()) => continue,
+                    Err(e) => tracing::info!("the access token could not be renewed: {e}"),
+                }
+            }
+            break (status, response.text().await.map_err(Error::external)?);
+        };
         if status.as_u16() == 404 {
             return Ok(None);
         }
@@ -1035,7 +1077,15 @@ impl Rtc {
             options: options.clone(),
             delay_id: Mutex::new(None),
         });
-        ctx.arm().await?;
+        // Nobody was in the call: we start it, so the others are told.
+        let starts = lock(&self.members)
+            .get(room.as_str())
+            .is_none_or(|members| members.iter().all(|m| *m == (user.clone(), device.clone())));
+        let member_event = ctx.arm().await?;
+        if starts {
+            let ctx = ctx.clone();
+            tokio::spawn(async move { ctx.notify_started(&member_event).await });
+        }
 
         let (key_tx, key_rx) = mpsc::unbounded_channel();
         let identity = format!("{user}:{device}");
@@ -1293,12 +1343,25 @@ struct Membership {
 
 impl Membership {
     /// Schedules the delayed leave if the server supports it, then sends the membership.
-    async fn arm(&self) -> Result<()> {
+    /// Returns the id of the membership event.
+    async fn arm(&self) -> Result<matrix_sdk::ruma::OwnedEventId> {
         self.schedule_delayed_leave().await;
-        self.room
+        let sent = self
+            .room
             .send_state_event_raw(MEMBER_EVENT, &self.state_key, self.first_json())
             .await?;
-        Ok(())
+        Ok(sent.event_id)
+    }
+
+    /// Tells the room that a call started (MSC4075), so the others' clients ring in a direct
+    /// message and notify in any other room. `member` is our membership event, which the
+    /// notification refers to. Element Call sends the same when it starts a call.
+    async fn notify_started(&self, member: &matrix_sdk::ruma::EventId) {
+        let ring = self.room.is_direct().await.unwrap_or(false);
+        let content = notification_content(member.as_str(), ring, now_ms());
+        if let Err(e) = self.room.send_raw(NOTIFICATION_EVENT, content).await {
+            tracing::warn!("telling the room about the call failed: {e}");
+        }
     }
 
     fn first_json(&self) -> Value {
@@ -1593,6 +1656,23 @@ mod tests {
         let stray =
             json!({"type": "livekit", "livekit_service_url": "https://jwt.x", "server_name": "y"});
         assert_eq!(Focus::parse(&stray).and_then(|f| f.server_name), None);
+    }
+
+    #[test]
+    fn starting_a_call_rings_in_a_direct_message_and_notifies_a_room() {
+        let ring = notification_content("$member", true, 1_000);
+        assert_eq!(
+            ring,
+            json!({
+                "sender_ts": 1_000,
+                "lifetime": 30_000,
+                "m.mentions": { "user_ids": [], "room": true },
+                "m.relates_to": { "rel_type": "m.reference", "event_id": "$member" },
+                "notification_type": "ring",
+            })
+        );
+        let notify = notification_content("$member", false, 1_000);
+        assert_eq!(notify["notification_type"], "notification");
     }
 
     #[test]

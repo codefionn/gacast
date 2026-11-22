@@ -114,6 +114,13 @@ pub fn space(local: &str, name: &str, avatar: Option<Thumbnail>) -> Space {
         .filter(|m| m.thumbnail.is_some()),
         can_add_children: true,
         can_invite: true,
+        // The first space says what it is about; the others have no topic.
+        topic: (local == "rust").then(|| "Everything about Rust".to_owned()),
+        members: match local {
+            "rust" => 412,
+            "books" => 12,
+            _ => 0,
+        },
     }
 }
 
@@ -160,6 +167,7 @@ pub fn room(local: &str, name: &str, is_dm: bool, unread: u32, parents: &[&str])
         can_notify_room: !is_dm,
         can_pin: true,
         can_redact: true,
+        is_call: false,
         preview: None,
     }
 }
@@ -1530,6 +1538,9 @@ pub fn reaction_messages() -> Vec<TimelineItem> {
 /// Three pinned messages of `help`, newest pin first: Bob's message of the action fixture, a
 /// message that is not loaded, and an older one of Carol's.
 pub fn pins() -> Vec<gacast_core::PinnedMessage> {
+    // Bob's message of the action fixture, and one from nine days before.
+    const PIN_NEWEST_MS: u64 = 1_779_926_400_000 + 9 * 3_600_000 + 62 * 60_000;
+    const PIN_OLDEST_MS: u64 = 1_779_926_400_000 - 9 * DAY_MS + 15 * 3_600_000;
     let theirs = action_messages()
         .pop()
         .and_then(|i| i.event_id)
@@ -1538,18 +1549,24 @@ pub fn pins() -> Vec<gacast_core::PinnedMessage> {
         gacast_core::PinnedMessage {
             event: theirs,
             sender: Some("Bob".into()),
+            sender_id: Some(user_id("bob")),
+            timestamp_ms: Some(PIN_NEWEST_MS),
             body: Some(TimelineBody::Text("Thanks. I will tag it tonight.".into())),
             thread_root: None,
         },
         gacast_core::PinnedMessage {
             event: gacast_core::EventId::new("$pin-missing:example.org").expect("event id"),
             sender: None,
+            sender_id: None,
+            timestamp_ms: None,
             body: None,
             thread_root: None,
         },
         gacast_core::PinnedMessage {
             event: gacast_core::EventId::new("$pin-old:example.org").expect("event id"),
             sender: Some("Carol".into()),
+            sender_id: Some(user_id("carol")),
+            timestamp_ms: Some(PIN_OLDEST_MS),
             body: Some(TimelineBody::Text(
                 "Release checklist is in the wiki.".into(),
             )),

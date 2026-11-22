@@ -88,12 +88,19 @@ pub fn theater_box(window: (f32, f32), dock: f32, chat: bool) -> (u32, u32) {
     (step(width, STEP_WIDE), step(height, STEP))
 }
 
-/// The size of one picture that fills the window right of the rail, less `dock` for a panel
-/// docked beside it: the pane's padding, and the bar over the picture with its way back.
+/// Height of the bar over a picture that fills the window: the call's controls and the air
+/// over and under them.
+#[must_use]
+pub fn full_bar() -> f32 {
+    size::call_button() + 2.0 * space::s()
+}
+
+/// The size of one picture that fills the window, less `dock` for a panel docked beside it
+/// and the bar over the picture with its way back. The rail and the pane's padding are gone.
 #[must_use]
 pub fn full_box(window: (f32, f32), dock: f32) -> (u32, u32) {
-    let width = window.0 - size::sidebar() - dock - 2.0 * space::l();
-    let height = window.1 - 2.0 * space::l() - size::call_button() - space::m();
+    let width = window.0 - dock;
+    let height = window.1 - full_bar();
     let step = |v: f32, by: f32| ((v.max(0.0) / by).floor() * by) as u32;
     (step(width, STEP_WIDE), step(height, STEP_WIDE))
 }
@@ -102,6 +109,13 @@ pub fn full_box(window: (f32, f32), dock: f32) -> (u32, u32) {
 /// title and caption, the composer, and at least a few messages. A window
 /// taller than this and the fixed screen gives the screen the rest.
 const STACKED_AROUND: f32 = 480.0;
+
+/// The share of the window's height a stacked call with a shared screen takes in a narrow
+/// window, where the people stand under the screen.
+const NARROW_SHARE: f32 = 0.5;
+/// Height of what such a card has around its screen: the room's bar, the card's padding and
+/// title, the screen's caption and the row of people under it.
+const NARROW_AROUND: f32 = 233.0;
 
 /// Width of the call card's content while the call is stacked over the chat in a window of
 /// `window`, with a side panel open or not. Under `size::NARROW` a side panel takes the
@@ -137,7 +151,10 @@ pub fn stacked_screen(window: (f32, f32), docked: bool) -> (u32, u32) {
     // takes the card's width, however small.
     if !stacked_beside(room) {
         let width = room as f32 - RING;
-        let width = width.min((window.1 - STACKED_AROUND).max(size::thumb_h()) * ASPECT);
+        // The card keeps to about half of a low window, so the chat under it has a few
+        // messages and the composer.
+        let high = (window.1 - STACKED_AROUND).min(window.1 * NARROW_SHARE - NARROW_AROUND);
+        let width = width.min(high.max(size::thumb_h()) * ASPECT);
         let width = (width / STEP_WIDE).floor() * STEP_WIDE;
         return (
             width.max(0.0) as u32,
@@ -296,7 +313,9 @@ pub fn theater(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
         let rows = tiles.div_ceil(per_row) as f32;
         let by_width = (left - (per_row as f32 - 1.0) * space::s()) / per_row as f32 - RING;
         let by_height = ((height - (rows - 1.0) * space::m()) / rows - RING - CAPTION) * ASPECT;
-        let tile_w = by_width.min(by_height).min(size::tile_w());
+        // As large as the room beside the large tile allows, so no column stays empty
+        // there. Never larger than the large tile itself.
+        let tile_w = by_width.min(by_height).min(TILE_MAX).min(screen_w);
         if tile_w > best.0 {
             best = (tile_w, per_row);
         }

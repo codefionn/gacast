@@ -84,7 +84,8 @@ pub struct Typer {
 }
 
 /// The line above the composer for `typers`, leaving out `me`: `composer.typing_one`,
-/// `composer.typing_two` or `composer.typing_many`. `None` when nobody else types.
+/// `composer.typing_two`, or `composer.typing_more` with the first two names and the count of
+/// the rest. `None` when nobody else types.
 #[must_use]
 pub fn typing_message(typers: &[Typer], me: Option<&UserId>) -> Option<Message> {
     let others: Vec<&Typer> = typers.iter().filter(|t| Some(&t.user) != me).collect();
@@ -96,7 +97,12 @@ pub fn typing_message(typers: &[Typer], me: Option<&UserId>) -> Option<Message> 
                 .with("first", a.name.clone())
                 .with("second", b.name.clone()),
         ),
-        _ => Some(Message::new("composer.typing_many")),
+        [a, b, rest @ ..] => Some(
+            Message::new("composer.typing_more")
+                .with("first", a.name.clone())
+                .with("second", b.name.clone())
+                .with("count", rest.len()),
+        ),
     }
 }
 

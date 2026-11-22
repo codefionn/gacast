@@ -279,6 +279,7 @@ fn the_member_list_closes_when_its_room_leaves_the_list() {
         can_notify_room: false,
         can_pin: false,
         can_redact: false,
+        is_call: false,
         preview: None,
         avatar: None,
     };

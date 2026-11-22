@@ -138,16 +138,14 @@ pub(super) fn home(ui: &Ui, t: &Theme, key: &HomeKey) -> AnyView {
             .child(
                 Row::new()
                     .align(Align::Start)
-                    .child(
-                        Flex::new().grow(GROW).basis(space::none()).child(centered(
-                            Column::new()
-                                .align(Align::Stretch)
-                                .child(super::common::page_header(
-                                    super::settings::nav_buttons(ui, t, key.back, key.forward),
-                                    ui.t("home.page"),
-                                )),
+                    .child(Flex::new().grow(GROW).basis(space::none()).child(
+                        centered(Column::new().align(Align::Stretch).child(
+                            super::common::page_header(
+                                super::settings::nav_buttons(ui, t, key.back, key.forward),
+                                ui.t("home.page"),
+                            ),
                         )),
-                    )
+                    ))
                     // As wide as the strip the scroll under it keeps free for its bar, so the
                     // head and the cards have the same middle.
                     .child(Column::new().width(size::GUTTER)),

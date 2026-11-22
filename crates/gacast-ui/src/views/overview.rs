@@ -5,12 +5,14 @@
 use gacast_core::Command;
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
-    Align, AnyView, Column, Divider, Flex, ListRow, Pad, Row, Scroll, Text, Theme, ThemeProvider,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Flex, Image, Justify, ListRow,
+    Pad, Panel, Row, Scroll, Stack, Text, Theme, ThemeProvider, View as _, WrapMode,
 };
+use schnellui_icons_md::{MdIcon, outlined};
 
-use super::common::{boxed, row_gap};
+use super::common::{boxed, button, row_gap};
 use crate::format::badge;
-use crate::theme::{GROW, size, space, text};
+use crate::theme::{GROW, SHRINK, size, space, text};
 use crate::ui::{AnyViewRef, HomeSpace, OverviewKey, OverviewRoom, Ui};
 
 /// The page: the spaces of the server, then the rooms of the open list.
@@ -26,14 +28,24 @@ pub(super) fn overview(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
         for space in &key.spaces {
             rows = rows.child(space_row(ui, t, space, key.width));
         }
-        body = body.child(section(ui.t("spaces.heading"), boxed(rows)));
+        body = body.child(section(
+            t,
+            ui.t("spaces.heading"),
+            ui.n("overview.spaces", key.spaces.len() as u64, &[]),
+            boxed(rows),
+        ));
     }
     if !key.rooms.is_empty() {
         let mut rows = Column::new().align(Align::Stretch);
         for room in &key.rooms {
             rows = rows.child(room_row(ui, t, room, key.width));
         }
-        body = body.child(section(ui.t("spaces.rooms_heading"), boxed(rows)));
+        body = body.child(section(
+            t,
+            ui.t("spaces.rooms_heading"),
+            ui.n("overview.rooms", key.rooms.len() as u64, &[]),
+            boxed(rows),
+        ));
     } else if key.spaces.is_empty() {
         body = body.child(super::common::muted(t, ui.t("rooms.none_in_space")));
     }
@@ -65,31 +77,7 @@ pub(super) fn overview(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
                                 Column::new()
                                     .gap(space::m())
                                     .align(Align::Stretch)
-                                    .child(
-                                        Row::new()
-                                            .height(size::ACTION)
-                                            .gap(space::m())
-                                            .align(Align::Center)
-                                            .child(super::settings::nav_buttons(
-                                                ui,
-                                                t,
-                                                key.back,
-                                                key.forward,
-                                            ))
-                                            .child(
-                                                Flex::new()
-                                                    .grow(GROW)
-                                                    .shrink(crate::theme::SHRINK)
-                                                    .basis(space::none())
-                                                    .min_width(space::none())
-                                                    .child(
-                                                        Text::new(title.clone())
-                                                            .size(text::title())
-                                                            .bold(),
-                                                    ),
-                                            )
-                                            .child(pin_button(ui, key)),
-                                    )
+                                    .child(head(ui, t, key, &title))
                                     .child(Divider::new()),
                             )),
                     )
@@ -114,32 +102,249 @@ pub(super) fn overview(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
     )
 }
 
-/// Pins the open space to the sidebar or takes it off, in words at the end of the head. A
+/// The head of the page: the picture of what is open, its name, what it is about and how
+/// much is in it, then what the user may do with it.
+fn head(ui: &Ui, t: &Theme, key: &OverviewKey, title: &str) -> AnyView {
+    let about = &key.head;
+    let muted = t.text_muted;
+    let mut words = Column::new().gap(space::xs()).align(Align::Stretch).child(
+        Row::new()
+            .gap(space::s())
+            .align(Align::Center)
+            .min_height(size::ACTION)
+            .child(
+                Flex::new()
+                    .grow(GROW)
+                    .shrink(SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(
+                        Text::new(title.to_owned())
+                            .size(text::title())
+                            .bold()
+                            .ellipsis(),
+                    ),
+            )
+            .child(pin_button(ui, t, key)),
+    );
+    if let Some(topic) = about.topic.clone().filter(|s| !s.trim().is_empty()) {
+        words = words.child(Text::new(topic).size(text::body()).wrap(WrapMode::Word));
+    }
+    words = words.child(
+        Text::new(facts(ui, key))
+            .size(text::caption())
+            .wrap(WrapMode::Word)
+            .reactive_attr(Attribute::Color, move || muted),
+    );
+    boxed(
+        Column::new()
+            .gap(space::m())
+            .align(Align::Stretch)
+            .child(
+                Row::new()
+                    .height(size::ACTION)
+                    .align(Align::Center)
+                    .child(super::settings::nav_buttons(ui, t, key.back, key.forward)),
+            )
+            .child(
+                Row::new()
+                    .gap(space::l())
+                    .align(Align::Start)
+                    .child(face(t, key, title))
+                    .child(
+                        Flex::new()
+                            .grow(GROW)
+                            .shrink(SHRINK)
+                            .basis(space::none())
+                            .min_width(space::none())
+                            .child(words),
+                    ),
+            )
+            .child(actions(ui, key, title)),
+    )
+}
+
+/// The picture of the open space in the rail's shape, a rounded square, or its initials on
+/// its color. The homeserver has its host's initials.
+fn face(t: &Theme, key: &OverviewKey, title: &str) -> AnyView {
+    let edge = crate::theme::overview_face();
+    let radius = (edge * crate::server::SPACE_CORNER).round();
+    if let Some(thumb) = &key.head.avatar {
+        // Cut at the rail's largest size, as the space's entry there is, so the corners
+        // stay smooth when the picture is drawn smaller.
+        let cut = crate::server::RAIL_PICTURE;
+        let (rgba, width, height) = crate::pictures::rounded(
+            &thumb.rgba,
+            (thumb.width, thumb.height),
+            (cut, cut),
+            cut * crate::server::SPACE_CORNER,
+        );
+        return boxed(Image::from_rgba(width, height, rgba).size(edge, edge));
+    }
+    let ink = crate::theme::avatar_ink(t, &key.id);
+    boxed(
+        Stack::new()
+            .size(edge, edge)
+            .child(
+                Panel::new()
+                    .width(edge)
+                    .height(edge)
+                    .no_outline()
+                    .radius(radius)
+                    .surface(crate::theme::avatar_tint(t, &key.id)),
+            )
+            .child(
+                Column::new()
+                    .size(edge, edge)
+                    .align(Align::Center)
+                    .justify(Justify::Center)
+                    .child(
+                        Text::new(gacast_core::space_initials(title))
+                            .size(text::lead())
+                            .bold()
+                            .reactive_attr(Attribute::Color, move || ink),
+                    ),
+            ),
+    )
+}
+
+/// The line under the name: what is open, how many people are in it and how much it holds.
+fn facts(ui: &Ui, key: &OverviewKey) -> String {
+    let mut parts = vec![ui.t(if key.head.space.is_some() {
+        "overview.space_value"
+    } else {
+        "overview.homeserver"
+    })];
+    if key.head.members > 0 {
+        parts.push(ui.n("explore.members", key.head.members, &[]));
+    }
+    if !key.spaces.is_empty() {
+        parts.push(ui.n("overview.spaces", key.spaces.len() as u64, &[]));
+    }
+    if !key.rooms.is_empty() {
+        parts.push(ui.n("overview.rooms", key.rooms.len() as u64, &[]));
+    }
+    let mut line = parts.remove(0);
+    for part in parts {
+        line = ui.f("overview.facts", &[("first", &line), ("rest", &part)]);
+    }
+    line
+}
+
+/// What the user may do with what is open, in words, in a row that wraps where the pane is
+/// narrow. In a space: Invite and Add existing rooms where the space lets them, Browse
+/// rooms, New room and the settings. On the homeserver: New room, the public rooms and the
+/// way to another space.
+fn actions(ui: &Ui, key: &OverviewKey, title: &str) -> AnyView {
+    let mut row = Row::new().wrap().gap(space::s()).align(Align::Center);
+    let outline = |words: &str| button(ui.t(words)).appearance(ButtonAppearance::Outline);
+    let Some(space) = key.head.space.clone() else {
+        let (new_ui, explore_ui, add_ui) = (ui.clone(), ui.clone(), ui.clone());
+        return boxed(
+            row.child(button(ui.t("create.room.title")).on_click(move || new_ui.open_new_room()))
+                .child(
+                    outline("welcome.explore")
+                        .on_click(move || explore_ui.dispatch(Command::OpenExplore)),
+                )
+                .child(outline("welcome.add").on_click(move || add_ui.open_add())),
+        );
+    };
+    // The one filled button is the first thing the user may do here.
+    let mut first = true;
+    let mut add = |row: Row, words: &str, act: Box<dyn FnMut()>| {
+        let made = button(ui.t(words)).on_click(act);
+        let made = if first {
+            made
+        } else {
+            made.appearance(ButtonAppearance::Outline)
+        };
+        first = false;
+        row.child(made)
+    };
+    if key.head.can_invite {
+        let (go, id) = (ui.clone(), space.clone());
+        row = add(
+            row,
+            "invite.button",
+            Box::new(move || go.open_space_invite(&id)),
+        );
+    }
+    let (go, id, name) = (ui.clone(), space.clone(), title.to_owned());
+    row = add(
+        row,
+        "hierarchy.browse",
+        Box::new(move || {
+            go.dispatch(Command::BrowseSpace {
+                space: id.clone(),
+                name: name.clone(),
+            });
+        }),
+    );
+    if key.head.can_add {
+        let (go, id) = (ui.clone(), space.clone());
+        row = add(
+            row,
+            "space_children.add_title",
+            Box::new(move || go.open_add_to_space(&id)),
+        );
+    }
+    let go = ui.clone();
+    row = add(
+        row,
+        "create.room.title",
+        Box::new(move || go.open_new_room()),
+    );
+    let (go, id) = (ui.clone(), space.clone());
+    row = add(
+        row,
+        "spaces.settings",
+        Box::new(move || go.open_space_settings(&id)),
+    );
+    boxed(row)
+}
+
+/// Pins the open space to the sidebar or takes it off: the pin at the end of the name's
+/// line, lit while the space is pinned, with what a click does as its name and tooltip. A
 /// space of another server is always there and has no button.
-fn pin_button(ui: &Ui, key: &OverviewKey) -> AnyView {
+fn pin_button(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
     let Some((space, pinned)) = key.pin.clone() else {
         return boxed(Column::new());
     };
     let click_ui = ui.clone();
-    boxed(
-        super::common::button(ui.t(super::rooms::pin_words(pinned)))
-            .appearance(schnellui::widgets::ButtonAppearance::Outline)
-            .on_click(move || {
-                click_ui.dispatch(Command::SetSpacePinned {
-                    space: space.clone(),
-                    pinned: !pinned,
-                    all: Vec::new(),
-                });
-            }),
+    super::common::icon_button_clear_on(
+        t,
+        ui.t(super::rooms::pin_words(pinned)),
+        MdIcon::outlined("push_pin", outlined::ICON_PUSH_PIN),
+        space::none(),
+        pinned,
+        move || {
+            click_ui.dispatch(Command::SetSpacePinned {
+                space: space.clone(),
+                pinned: !pinned,
+                all: Vec::new(),
+            });
+        },
     )
 }
 
-fn section(title: String, body: AnyView) -> AnyView {
+/// A part of the page: its caption with how many rows it has, then the rows.
+fn section(t: &Theme, title: String, count: String, body: AnyView) -> AnyView {
+    let muted = t.text_muted;
     boxed(
         Column::new()
             .gap(space::s())
             .align(Align::Stretch)
-            .child(Text::new(title).size(text::caption()).bold())
+            .child(
+                Row::new()
+                    .gap(space::s())
+                    .align(Align::Center)
+                    .child(Text::new(title).size(text::caption()).bold())
+                    .child(
+                        Text::new(count)
+                            .size(text::caption())
+                            .reactive_attr(Attribute::Color, move || muted),
+                    ),
+            )
             .child(body),
     )
 }
@@ -173,7 +378,7 @@ fn row(t: &Theme, name: &str, seed: &str, unread: u32, width: u32) -> ListRow {
 fn finish(ui: &Ui, t: &Theme, kept: &str, row: ListRow) -> AnyView {
     boxed(row_gap(space::xs()).child(AnyViewRef::new(
         ui.kept_ref(kept),
-        boxed(ThemeProvider::new(crate::theme::rows(*t), row)),
+        boxed(ThemeProvider::new(crate::theme::list_rows(*t), row)),
     )))
 }
 
@@ -187,8 +392,6 @@ fn space_row(ui: &Ui, t: &Theme, space: &HomeSpace, width: u32) -> AnyView {
     let (click_ui, target) = (ui.clone(), space.id.clone());
     let mut row = row(t, &name, space.id.as_str(), space.unread, width)
         .value(ui.t("overview.space_value"))
-        .subtitle(ui.t("overview.space_value"))
-        .height(crate::theme::row_title())
         .on_click(move || click_ui.dispatch(Command::SelectSpace(target.clone())))
         .context_menu(
             schnellui::widgets::ContextMenu::new()
@@ -209,10 +412,38 @@ fn space_row(ui: &Ui, t: &Theme, space: &HomeSpace, width: u32) -> AnyView {
         let (rgba, width, height) = crate::ui::avatars::round_face(thumb, size::row_mark());
         row = row.leading_mark_picture(width, height, rgba);
     }
-    if space.pinned {
-        row = row.meta(ui.t("spaces.pinned_value"));
+    // How many people are in it, where the server said so.
+    let members = (space.members > 0).then(|| ui.n("explore.members", space.members, &[]));
+    if let Some(members) = &members {
+        row = row.meta(members.clone()).value(ui.f(
+            "overview.facts",
+            &[("first", &ui.t("overview.space_value")), ("rest", members)],
+        ));
     }
-    finish(ui, t, &kept, row)
+    if !space.pinned {
+        return finish(ui, t, &kept, row);
+    }
+    // A pin at the row's end says it has an entry in the sidebar too. The row says it in
+    // words to a screen reader and under the pointer.
+    let pinned = ui.t("spaces.pinned_value");
+    let said = match &members {
+        Some(members) => ui.f("overview.facts", &[("first", members), ("rest", &pinned)]),
+        None => pinned.clone(),
+    };
+    let row = row
+        .value(ui.f(
+            "overview.facts",
+            &[("first", &ui.t("overview.space_value")), ("rest", &said)],
+        ))
+        .tooltip(pinned)
+        .end_room(size::glyph_small() + space::s());
+    // A stack has no size of its own: the row's, with the gap under it.
+    boxed(
+        Stack::new()
+            .size(width as f32, size::row() + space::xs())
+            .child(finish(ui, t, &kept, row))
+            .child(pin_mark(t)),
+    )
 }
 
 fn room_row(ui: &Ui, t: &Theme, room: &OverviewRoom, width: u32) -> AnyView {
@@ -242,4 +473,24 @@ fn room_row(ui: &Ui, t: &Theme, room: &OverviewRoom, width: u32) -> AnyView {
         row = row.meta(time.clone());
     }
     finish(ui, t, &kept, row)
+}
+
+/// The pin at the end of a row whose space is pinned to the sidebar, over the row and as
+/// high as it is. It is only drawn: the row carries the words.
+pub(super) fn pin_mark(t: &Theme) -> AnyView {
+    boxed(
+        Row::new().align(Align::Center).justify(Justify::End).child(
+            Pad::insets(EdgeInsets {
+                right: space::s(),
+                // The row keeps a gap under it.
+                bottom: space::xs(),
+                ..EdgeInsets::default()
+            })
+            .child(
+                MdIcon::outlined("push_pin", outlined::ICON_PUSH_PIN)
+                    .size(size::glyph_small())
+                    .color(t.text_muted),
+            ),
+        ),
+    )
 }

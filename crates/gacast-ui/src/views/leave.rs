@@ -5,7 +5,7 @@ use gacast_core::LeaveDialog;
 use schnellui::widgets::{AnyView, ButtonAppearance, Column, Dialog, Row, Spacer, Theme};
 
 use super::common::{
-    body_wrapped, boxed, button, danger, error_line, muted_wrapped, titled, warning_wrapped,
+    body_wrapped, boxed, button, error_line, muted_wrapped, titled, warning_panel,
 };
 use crate::theme::{dialog_body, size, space};
 use crate::ui::Ui;
@@ -52,13 +52,15 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
         }
         Some(rights) => {
             if rights.last_admin {
-                body = body.child(warning_wrapped(
+                // A card in the body color, not a thin amber line: it has to be read before
+                // the red button under it.
+                body = body.child(warning_panel(
                     t,
                     words("leave.last_admin", "leave.last_admin_space"),
                 ));
             }
             if !rights.public {
-                body = body.child(warning_wrapped(
+                body = body.child(warning_panel(
                     t,
                     words("leave.private", "leave.private_space"),
                 ));
@@ -81,12 +83,18 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
             .width(dialog_body())
             .gap(space::s())
             .child(Spacer::new())
-            .child(
-                button(ui.t("dialog.cancel"))
-                    .appearance(ButtonAppearance::Outline)
-                    .on_click(move || cancel_ui.close_leave_room()),
-            )
-            .child(danger(
+            // The keyboard starts on Cancel and stays there when the check comes back.
+            .child(crate::ui::AnyViewRef::new(
+                ui.kept_ref(crate::ui::DIALOG_FOCUS_LEAVE_CANCEL),
+                boxed(
+                    button(ui.t("dialog.cancel"))
+                        .appearance(ButtonAppearance::Outline)
+                        .on_click(move || cancel_ui.close_leave_room()),
+                ),
+            ))
+            // The last step of a question about taking something away: the one filled red
+            // button, so it does not weigh the same as Cancel beside it.
+            .child(confirm_red(
                 t,
                 button(ui.t("leave.confirm"))
                     .disabled(leaving)
@@ -104,4 +112,17 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
             .child(titled(title, body))
             .on_dismiss(move || dismiss_ui.close_leave_room()),
     )
+}
+
+/// `button` as the filled red button that ends a question about taking something away.
+pub(super) fn confirm_red(t: &Theme, button: schnellui::widgets::Button) -> AnyView {
+    let (fill, ink) = crate::theme::danger_fill(t);
+    boxed(schnellui::widgets::ThemeProvider::new(
+        Theme {
+            accent: fill,
+            on_accent: ink,
+            ..*t
+        },
+        button,
+    ))
 }

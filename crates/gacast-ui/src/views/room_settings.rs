@@ -35,7 +35,7 @@ pub mod names {
     pub const SPACE_MEMBERS: &str = "Space members";
     pub const KNOCK: &str = "Ask to join";
     pub const PUBLIC: &str = "Public";
-    pub const SPACE: &str = "Space";
+    pub const SPACE: &str = "Space whose members can join";
     pub const HISTORY: &str = "Who can read the history";
     pub const SHARED: &str = "Members (full history)";
     pub const INVITED: &str = "Members (since invited)";
@@ -283,32 +283,72 @@ fn text_row(
         return boxed(with_label(super::common::body_wrapped(shown), label));
     }
     let save_ui = ui.clone();
+    // Save shows once the field differs from what is saved: a Save that was always there
+    // and mostly off looked broken. Until then the field has the whole line.
+    let changed = std::rc::Rc::new(changed);
+    let (dirty_field, dirty_gap, dirty_width, dirty_height, dirty_off) = (
+        changed.clone(),
+        changed.clone(),
+        changed.clone(),
+        changed.clone(),
+        changed.clone(),
+    );
     let field = with_label(
         TextInput::new(value)
             .width(crate::theme::dialog_form_field_with_button())
             .text_size(text::body())
             .height(size::field())
             .on_input(input)
-            .reactive_attr(Attribute::Disabled, move || !on),
+            .reactive_attr(Attribute::Disabled, move || !on)
+            .reactive_attr(Attribute::Width, move || {
+                if on && dirty_field() {
+                    crate::theme::dialog_form_field_with_button()
+                } else {
+                    crate::theme::dialog_form()
+                }
+            }),
         label,
     );
     boxed(
         Row::new()
-            .gap(space::s())
             .align(Align::Center)
             .child(AnyViewRef::new(ui.kept_ref(kept), field))
-            // Save waits for a change: an unchanged name has nothing to save.
+            // The one thing to do next in the row, so it is the filled button.
             .child(boxed(
                 button(save_label)
-                    .appearance(ButtonAppearance::Outline)
                     .width(crate::theme::dialog_form_save())
+                    // Its bold label fits the width every Save of the form has.
+                    .side_pad(space::s())
                     .on_click(move || {
                         if on {
                             save(&save_ui);
                         }
                     })
-                    .reactive_attr(Attribute::Disabled, move || !on || !changed()),
-            )),
+                    .reactive_attr(Attribute::Disabled, move || !on || !dirty_off())
+                    // With no size it paints nothing: a width of nothing alone left a
+                    // sliver of its fill at the line's end.
+                    .reactive_attr(Attribute::Width, move || {
+                        if on && dirty_width() {
+                            crate::theme::dialog_form_save()
+                        } else {
+                            space::none()
+                        }
+                    })
+                    .reactive_attr(Attribute::Height, move || {
+                        if on && dirty_height() {
+                            size::field()
+                        } else {
+                            space::none()
+                        }
+                    }),
+            ))
+            .reactive_attr(Attribute::Gap, move || {
+                if on && dirty_gap() {
+                    space::s()
+                } else {
+                    space::none()
+                }
+            }),
     )
 }
 
@@ -587,7 +627,11 @@ fn join_section(ui: &Ui, t: &Theme, key: &RoomSettingsKey, s: &RoomSettings) -> 
                 .map_or_else(|| ui.t("room_settings.unset"), |(_, name)| name.clone());
             super::common::body_wrapped(current)
         };
-        column = column.child(super::common::captioned(ui.t("room_settings.space"), space));
+        // What the dropdown picks, in its caption, and when it counts, under it: "Space"
+        // alone did not say what the choice was for.
+        column = column
+            .child(super::common::captioned(ui.t("room_settings.space"), space))
+            .child(muted_wrapped(t, ui.t("room_settings.space_about")));
     }
     if s.join_rule == JoinRule::Other {
         column = column.child(muted_wrapped(t, ui.t("room_settings.join_other")));

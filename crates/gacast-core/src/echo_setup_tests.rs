@@ -33,6 +33,7 @@ fn core() -> Core {
         can_notify_room: false,
         can_pin: false,
         can_redact: false,
+        is_call: false,
         preview: None,
         avatar: None,
     }])));

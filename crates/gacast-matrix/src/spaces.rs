@@ -48,6 +48,8 @@ fn to_space(r: &SpaceRoom, thumbs: &HashMap<String, Thumbnail>, perms: &Perms) -
         avatar,
         can_add_children: perms.get(r.room_id.as_str()).is_some_and(|p| p.0),
         can_invite: perms.get(r.room_id.as_str()).is_some_and(|p| p.1),
+        topic: r.topic.clone().filter(|t| !t.trim().is_empty()),
+        members: r.num_joined_members,
     })
 }
 

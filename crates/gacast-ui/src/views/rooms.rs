@@ -59,6 +59,10 @@ pub(super) fn room_list(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
         ListKey::Hidden { in_call: true } => return call_only(ui, t),
         ListKey::SettingsCall => return settings_with_call(ui, t),
         ListKey::Dms => ui.t("rail.direct_messages"),
+        // The main space is the homeserver's name.
+        ListKey::Homeserver {
+            main: Some(main), ..
+        } if !main.name.trim().is_empty() => main.name.clone(),
         ListKey::Homeserver { host, .. } => host.clone(),
         ListKey::Space { name, .. } if name.trim().is_empty() => ui.t("rooms.unnamed_space"),
         ListKey::Space { name, .. } => name.clone(),
@@ -547,19 +551,35 @@ fn space_rows(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
             let (rgba, width, height) = crate::ui::avatars::round_face(thumb, size::row_mark());
             row = row.leading_mark_picture(width, height, rgba);
         }
-        if home.pinned {
-            // The row says it has an entry in the sidebar too.
-            let pinned = ui.t("spaces.pinned_value");
-            row = row.meta(pinned.clone()).value(pinned);
-        }
         if home.unread > 0 {
             let (color, ink) = crate::theme::strong_fill(t.accent);
             row = row
                 .trailing(badge(home.unread))
                 .trailing_pill_ink(color, ink);
         }
-        rows = rows
-            .child(row_gap(space::xs()).child(ThemeProvider::new(crate::theme::rows(ground), row)));
+        if home.pinned {
+            // A pin at the row's end says it has an entry in the sidebar too. The row says
+            // it in words to a screen reader and under the pointer.
+            let pinned = ui.t("spaces.pinned_value");
+            row = row
+                .value(pinned.clone())
+                .tooltip(pinned)
+                .end_room(size::glyph_small() + space::s());
+        }
+        let pinned = home.pinned;
+        let row =
+            row_gap(space::xs()).child(ThemeProvider::new(crate::theme::list_rows(ground), row));
+        rows = if pinned {
+            // A stack has no size of its own: the row's, with the gap under it.
+            rows.child(
+                Stack::new()
+                    .size(crate::theme::room_row(), size::row() + space::xs())
+                    .child(row)
+                    .child(super::overview::pin_mark(t)),
+            )
+        } else {
+            rows.child(row)
+        };
     }
     // The rooms under the spaces have a caption of their own, so they do not read as spaces.
     boxed(rows.child(caption(ui.t("spaces.rooms_heading"))))
@@ -669,16 +689,32 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
                 .is_some_and(|r| r.id == room.id);
             return invite_row(&ui, t, &room, inviter, answer, first);
         }
-        // Under a group of invites, the first joined room carries a caption of its own, so the
-        // rooms below do not read as more invites.
-        let after_invites = {
+        // The first room of a group carries the group's caption. The rooms for calls come
+        // last under theirs, and with them in the list the rooms for chat have one too. Under
+        // a group of invites, the first joined room has a caption so the rooms below do not
+        // read as more invites.
+        let caption = {
             let rooms = ui.inner.rooms.values();
             let invited = |r: &RoomSummary| matches!(r.membership, Membership::Invited { .. });
-            rooms.iter().any(&invited)
-                && rooms
+            let first = |call: bool| {
+                rooms
                     .iter()
-                    .find(|r| !invited(r))
+                    .find(|r| !invited(r) && r.is_call == call)
                     .is_some_and(|r| r.id == room.id)
+            };
+            if first(true) {
+                Some("rooms.voice")
+            } else if !first(false) {
+                None
+            } else if rooms.iter().any(|r| !invited(r) && r.is_call) {
+                Some("rooms.text")
+            } else if !rooms.iter().any(&invited) {
+                None
+            } else if matches!(ui.list_key(), crate::ui::ListKey::Dms) {
+                Some("rooms.joined_chats")
+            } else {
+                Some("rooms.joined")
+            }
         };
         let selected = ui.selected_room().as_ref() == Some(&room.id);
         // The open room is being read: its row shows no unread count and no bold name.
@@ -863,7 +899,12 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
             (None, true) => {}
         }
         if members > 0 {
-            let marker = super::calls::row_marker(&ui, members);
+            // A room for calls names who is in it, so friends show at a glance. Any other
+            // room says how many are.
+            let marker = Some(&room)
+                .filter(|room| room.is_call)
+                .and_then(|room| super::calls::row_people(&ui, &room.id))
+                .unwrap_or_else(|| super::calls::row_marker(&ui, members));
             // The subtitle is only drawn, so the accessible value carries the marker too.
             let value = if unread > 0 {
                 let inline = super::calls::row_marker_inline(&ui, members);
@@ -944,7 +985,7 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
         } else if let Some(fill) = crate::theme::selected_row_fill(t) {
             row = row.selected_background(fill);
         }
-        let row = ThemeProvider::new(crate::theme::rows(ground), row);
+        let row = ThemeProvider::new(crate::theme::list_rows(ground), row);
         let row: AnyView = match edge {
             // The plate is as large as the row it holds; its edge lies under the row's
             // outer pixels, which the row leaves clear.
@@ -960,7 +1001,7 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
             None => boxed(row),
         };
         let row = row_gap(space::xs()).child(row);
-        if after_invites {
+        if let Some(caption) = caption {
             let muted = t.text_muted;
             boxed(
                 Column::new()
@@ -968,14 +1009,10 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
                     .align(Align::Stretch)
                     .child(
                         Pad::all(space::s()).child(
-                            Text::new(ui.t(if matches!(ui.list_key(), crate::ui::ListKey::Dms) {
-                                "rooms.joined_chats"
-                            } else {
-                                "rooms.joined"
-                            }))
-                            .size(text::caption())
-                            .bold()
-                            .reactive_attr(Attribute::Color, move || muted),
+                            Text::new(ui.t(caption))
+                                .size(text::caption())
+                                .bold()
+                                .reactive_attr(Attribute::Color, move || muted),
                         ),
                     )
                     .child(row),

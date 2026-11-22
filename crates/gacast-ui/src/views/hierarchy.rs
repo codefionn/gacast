@@ -10,7 +10,7 @@ use gacast_core::{AppState, Command, HierarchyState, Message, RoomId, SpaceChild
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
     Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Flex, Justify, Pad, Panel, Row,
-    Scroll, Text, Theme, View as _, WrapMode,
+    Scroll, Stack, Text, Theme, View as _, WrapMode,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -154,18 +154,19 @@ pub(super) fn hierarchy(ui: &Ui, t: &Theme, key: &HierarchyKey) -> AnyView {
         });
         let pending = key.pending;
         rows = rows.child(
-            // The next page is a link at the list's left edge, as in search and the thread
-            // list.
+            // The next page is the list's last row: an outlined button in its middle, with
+            // the air of a row around it, so it reads as part of the list and not as a
+            // stray link under it.
             Pad::insets(EdgeInsets {
-                top: space::s(),
+                top: space::m(),
                 bottom: space::m(),
                 ..EdgeInsets::default()
             })
             .child(
-                Row::new().child(
+                Row::new().justify(Justify::Center).child(
                     crate::views::common::button(ui.t("hierarchy.more"))
                         .display(label)
-                        .appearance(ButtonAppearance::Link)
+                        .appearance(ButtonAppearance::Outline)
                         .on_click(move || more.dispatch(Command::HierarchyMore))
                         .reactive_attr(Attribute::Disabled, move || pending),
                 ),
@@ -275,14 +276,16 @@ pub(super) fn hierarchy(ui: &Ui, t: &Theme, key: &HierarchyKey) -> AnyView {
     )
 }
 
-/// A small filled label beside a row's name.
+/// A small filled label beside a row's name: a thin tint of the accent with the words
+/// stepped toward the text color until they read on it, as a member's badge has. The accent
+/// on the selection's fill was 3.8:1.
 fn pill(t: &Theme, words: String) -> AnyView {
-    let ink = crate::theme::on_selection(t);
+    let (fill, ink) = crate::theme::mark_tint(t, t.accent, t.page);
     boxed(
         Panel::new()
             .no_outline()
             .radius(size::ROUND)
-            .surface(t.selection)
+            .surface(fill)
             .child(
                 Pad::insets(EdgeInsets {
                     left: space::s(),
@@ -362,13 +365,34 @@ fn row(ui: &Ui, t: &Theme, key: &HierarchyKey, room: &SpaceChild) -> AnyView {
         );
     }
     if h.joining.contains(&room.id) {
-        // The held button says it: a spinner beside it said the same thing twice.
+        // A spinner and the word in the muted text color, where the button was: a disabled
+        // button's pale label was hard to read. The button under them paints nothing and
+        // keeps the row's name for a screen reader.
+        let width = crate::theme::joining_mark();
         actions = actions.child(
-            crate::views::common::button(ui.f("hierarchy.joining_named", &[("room", &name)]))
-                .display(ui.t("hierarchy.joining"))
-                .width(crate::theme::button_min())
-                .appearance(ButtonAppearance::Outline)
-                .reactive_attr(Attribute::Disabled, || true),
+            Stack::new()
+                .size(width, size::field())
+                .child(
+                    Row::new()
+                        .gap(space::s())
+                        .align(Align::Center)
+                        .justify(Justify::Center)
+                        .child(schnellui::widgets::LoadingSpinner::new().size(size::glyph_small()))
+                        .child(
+                            Text::new(ui.t("hierarchy.joining"))
+                                .size(text::control())
+                                .reactive_attr(Attribute::Color, move || color),
+                        ),
+                )
+                .child(
+                    crate::views::common::button(
+                        ui.f("hierarchy.joining_named", &[("room", &name)]),
+                    )
+                    .icon_only()
+                    .width(width)
+                    .appearance(ButtonAppearance::Ghost)
+                    .reactive_attr(Attribute::Disabled, || true),
+                ),
         );
     } else if !key.joined(room) {
         let (go, id, via) = (ui.clone(), room.id.clone(), room.via.clone());
@@ -395,31 +419,87 @@ fn row(ui: &Ui, t: &Theme, key: &HierarchyKey, room: &SpaceChild) -> AnyView {
                 .on_click(move || go.dispatch(Command::SelectRoom(id.clone()))),
         );
     }
+    // A space has the rail's shape, a rounded square, so a sub-space is told from a room
+    // before its label is read.
+    let face = if room.is_space {
+        space_face(t, room.id.as_str(), &shown)
+    } else {
+        super::common::avatar(t, room.id.as_str(), &shown, size::message_avatar())
+    };
     boxed(
         Column::new()
             .gap(space::m())
             .align(Align::Stretch)
             .child(Column::new().height(space::none()))
             .child(
-                Row::new()
-                    .gap(space::m())
-                    .align(Align::Center)
-                    .child(super::common::avatar(
-                        t,
-                        room.id.as_str(),
-                        &shown,
-                        size::message_avatar(),
-                    ))
-                    .child(
-                        Flex::new()
-                            .grow(GROW)
-                            .shrink(SHRINK)
-                            .basis(space::none())
-                            .min_width(space::none())
-                            .child(details),
-                    )
-                    .child(actions),
+                // In by a list row's padding, so the marks stand where the overview's do.
+                Pad::insets(EdgeInsets {
+                    left: space::s(),
+                    right: space::s(),
+                    ..EdgeInsets::default()
+                })
+                .child(
+                    Row::new()
+                        .gap(space::m())
+                        .align(Align::Start)
+                        .child(face)
+                        .child(
+                            Flex::new()
+                                .grow(GROW)
+                                .shrink(SHRINK)
+                                .basis(space::none())
+                                .min_width(space::none())
+                                .child(
+                                    // Where the pane is narrow the buttons go under the
+                                    // words: beside them they squeezed the topic into a
+                                    // thin column.
+                                    Row::new()
+                                        .wrap()
+                                        .gap(space::m())
+                                        .align(Align::Center)
+                                        .child(
+                                            Flex::new()
+                                                .grow(GROW)
+                                                .shrink(SHRINK)
+                                                .basis(crate::theme::browse_words())
+                                                .min_width(space::none())
+                                                .child(details),
+                                        )
+                                        .child(actions),
+                                ),
+                        ),
+                ),
             )
             .child(Divider::new()),
+    )
+}
+
+/// The initials of a sub-space on its color, in the rail's rounded square.
+fn space_face(t: &Theme, seed: &str, name: &str) -> AnyView {
+    let edge = size::message_avatar();
+    let ink = crate::theme::avatar_ink(t, seed);
+    boxed(
+        Stack::new()
+            .size(edge, edge)
+            .child(
+                Panel::new()
+                    .width(edge)
+                    .height(edge)
+                    .no_outline()
+                    .radius((edge * crate::server::SPACE_CORNER).round())
+                    .surface(crate::theme::avatar_tint(t, seed)),
+            )
+            .child(
+                Column::new()
+                    .size(edge, edge)
+                    .align(Align::Center)
+                    .justify(Justify::Center)
+                    .child(
+                        Text::new(gacast_core::space_initials(name))
+                            .size(text::body())
+                            .bold()
+                            .reactive_attr(Attribute::Color, move || ink),
+                    ),
+            ),
     )
 }

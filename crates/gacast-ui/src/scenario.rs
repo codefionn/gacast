@@ -144,6 +144,10 @@ pub enum Scenario {
     RoomPinnedLoading,
     /// The pinned bar after a pin or an unpin failed.
     RoomPinnedFailed,
+    /// The pinned bar after the jump to a pin failed: Try again beside Dismiss.
+    RoomPinnedJumpFailed,
+    /// The pinned bar with one pin: no count to open, and Unpin at the end of the line.
+    RoomPinnedOne,
     /// A sticker, size-capped and named by its body, and two shared locations with their
     /// coordinates and an Open in browser link.
     RoomStickerLocation,
@@ -463,6 +467,14 @@ pub enum Scenario {
     CallFull,
     /// Share screen on a platform that lists screens: gacast's own picker.
     ScreenPicker,
+    /// The volume button at the end of Bob's line clicked: his volume menu under it.
+    CallVolumeMenu,
+    /// The call without pictures in a narrow window: a tile whose device does not encrypt
+    /// says so in words under its name.
+    CallNarrow,
+    /// The video call in a narrow window: the people stand under the shared screen, and the
+    /// card keeps to about half of the window, so the chat has its messages.
+    CallVideoNarrow,
     /// Settings, Audio and calls: the camera picker with its preview on.
     VideoSettings,
     /// Verification: our QR code, large.
@@ -600,6 +612,8 @@ pub enum Scenario {
     SpaceLeave,
     /// The settings of a space, opened from its menu: no history, encryption or notifications.
     SpaceSettings,
+    /// The same settings with another name typed: Save name shows beside the field.
+    SpaceSettingsEdited,
     /// The Invite dialog with nothing typed.
     RoomInvite,
     /// The Invite dialog with the people the user directory found.
@@ -663,6 +677,7 @@ impl Scenario {
             | Scenario::CallFull
             | Scenario::LayoutEditor => (WIDE_WIDTH, WIDE_HEIGHT),
             Scenario::LayoutEditorNarrow => (NARROW_WIDTH, HEIGHT),
+            Scenario::CallNarrow | Scenario::CallVideoNarrow => (CALL_NARROW_WIDTH, HEIGHT),
             _ => (WIDTH, HEIGHT),
         }
     }
@@ -725,6 +740,8 @@ impl Scenario {
             Scenario::RoomLocationFailed => "room-location-failed",
             Scenario::RoomPinnedLoading => "room-pinned-loading",
             Scenario::RoomPinnedFailed => "room-pinned-failed",
+            Scenario::RoomPinnedJumpFailed => "room-pinned-jump-failed",
+            Scenario::RoomPinnedOne => "room-pinned-one",
             Scenario::RoomReply => "room-reply",
             Scenario::RoomAttachments => "room-attachments",
             Scenario::RoomAudioIdle => "room-audio-idle",
@@ -860,6 +877,9 @@ impl Scenario {
             Scenario::CallFocus => "call-focus",
             Scenario::CallFull => "call-full",
             Scenario::ScreenPicker => "screen-picker",
+            Scenario::CallVolumeMenu => "call-volume-menu",
+            Scenario::CallNarrow => "call-narrow",
+            Scenario::CallVideoNarrow => "call-video-narrow",
             Scenario::VideoSettings => "video-settings",
             Scenario::VerifyQrShow => "verify-qr-show",
             Scenario::VerifyQrScan => "verify-qr-scan",
@@ -919,6 +939,7 @@ impl Scenario {
             Scenario::SpaceMenu => "space-menu",
             Scenario::SpaceLeave => "space-leave",
             Scenario::SpaceSettings => "space-settings",
+            Scenario::SpaceSettingsEdited => "space-settings-edited",
             Scenario::RoomInvite => "room-invite",
             Scenario::RoomInviteResults => "room-invite-results",
             Scenario::RoomInvitePreview => "room-invite-preview",
@@ -984,6 +1005,15 @@ pub struct Built {
     pub app: Box<App>,
     pub sink: RecordingSink,
 }
+
+/// Window width of `call-narrow` and `call-video-narrow`: the room list still shows, and the
+/// call card is a little over 340 px wide.
+pub const CALL_NARROW_WIDTH: u32 = 760;
+
+/// How long the call of the call scenarios has run: 12 minutes and 34 seconds.
+const CALL_RAN_MS: u64 = 754_000;
+/// The same as the call's clock shows it.
+const CALL_RAN: &str = "12:34";
 
 /// A guest in `call-video` whose name is wider than a tile.
 const LONG_NAME: &str = "Bartholomew Montgomery-Featherstonehaugh the Third of Westmoreland";
@@ -1054,6 +1084,8 @@ fn fresh_with(mut core: Core, pictures: fixtures::StillPictures) -> (Ui, Box<App
     ui.set_pictures(pictures);
     // The room list tells the time of a room's last message against this clock.
     ui.set_clock(|| fixtures::NOW_MS);
+    // A call the fixture is in has run a while, so its clock shows more than zeros.
+    ui.set_call_since(fixtures::NOW_MS - CALL_RAN_MS);
     // Scenarios never touch the desktop clipboard.
     ui.set_clipboard(crate::MemoryClipboard::new());
     // A layout asked for by `build_with` is in place before the scenario drives anything, so
@@ -1779,6 +1811,15 @@ fn check_pinned(tree: &a11y::A11yTreeDump, all: bool) -> Result<(), String> {
     if all {
         need(tree, "button", names::pins::SHOW_LESS)?;
         need(tree, "button", &oldest)?;
+        // Each row of the opened list takes its pin off, and the one that is not loaded
+        // says what a click does.
+        need(
+            tree,
+            "button",
+            &names::pins::unpin("Carol: Release checklist is in the wiki."),
+        )?;
+        need(tree, "button", &names::pins::jump(names::pins::NOT_LOADED))?;
+        need_text(tree, names::pins::LOAD)?;
     } else {
         need(tree, "button", names::pins::SHOW_ALL)?;
         if has_button(tree, &oldest) {
@@ -2287,6 +2328,32 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
             built.ui.apply_event(Event::PinFailed {
                 room: fixtures::room_id("help"),
                 error: gacast_core::Message::new("err.rate_limited"),
+            });
+            settle(&built.ui, &mut built.app);
+            Ok(built)
+        }
+        Scenario::RoomPinnedJumpFailed => {
+            let mut built = build_pinned(true)?;
+            let old = fixtures::pins().pop().expect("the fixture has pins").event;
+            click(
+                &built.ui,
+                &mut built.app,
+                Role::Button,
+                &names::pins::jump("Carol: Release checklist is in the wiki."),
+            )?;
+            built.ui.apply_event(Event::JumpLoaded {
+                room: fixtures::room_id("help"),
+                event: old,
+                result: Err(gacast_core::Message::new("err.message_not_found")),
+            });
+            settle(&built.ui, &mut built.app);
+            Ok(built)
+        }
+        Scenario::RoomPinnedOne => {
+            let mut built = open_help(after_history(fixtures::action_messages()))?;
+            built.ui.apply_event(Event::PinsChanged {
+                room: fixtures::room_id("help"),
+                pins: fixtures::pins().into_iter().take(1).collect(),
             });
             settle(&built.ui, &mut built.app);
             Ok(built)
@@ -2846,6 +2913,35 @@ fn build_rest(scenario: Scenario) -> Result<Built, String> {
                 &video::focus(&video::camera_tile("Carol")),
             )?;
             settle(&ui, &mut app);
+            Ok(Built { ui, app, sink })
+        }
+        Scenario::CallVolumeMenu => {
+            let (ui, mut app, sink) = fresh(fixtures::signed_in_in_call());
+            click(&ui, &mut app, Role::Button, "Bob")?;
+            bob_chat(&ui, &mut app);
+            click(
+                &ui,
+                &mut app,
+                Role::Button,
+                &names::call_volume::menu("Bob"),
+            )?;
+            Ok(Built { ui, app, sink })
+        }
+        Scenario::CallNarrow | Scenario::CallVideoNarrow => {
+            let (w, h) = scenario.size();
+            let (ui, mut app, sink) = if scenario == Scenario::CallNarrow {
+                fresh(fixtures::signed_in_in_call())
+            } else {
+                fresh_with(
+                    fixtures::signed_in_in_video_call(),
+                    fixtures::StillPictures::call(),
+                )
+            };
+            ui.set_window_size(w as f32, h as f32);
+            app.resize(w as f32, h as f32);
+            settle(&ui, &mut app);
+            click(&ui, &mut app, Role::Button, "Bob")?;
+            bob_chat(&ui, &mut app);
             Ok(Built { ui, app, sink })
         }
         Scenario::ScreenPicker => {
@@ -4448,6 +4544,12 @@ fn check_space_children(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result
     need_text(tree, names::space_children::ADD_EXISTING)?;
     need(tree, "text_input", names::space_children::FILTER)?;
     need(tree, "button", names::space_children::ADD)?;
+    // With nothing ticked the footer says what Add waits for.
+    if has_text(tree, names::space_children::PICK_FIRST)
+        == (scenario == Scenario::SpaceAddRoomsSelected)
+    {
+        return Err("the footer's hint does not follow the ticks".to_owned());
+    }
     let want = match scenario {
         Scenario::SpaceAddRoomsEmpty => {
             need_text(tree, names::space_children::NO_ROOMS)?;
@@ -5475,6 +5577,7 @@ fn build_read_state(scenario: Scenario) -> Result<Built, String> {
                     can_notify_room: false,
                     can_pin: false,
                     can_redact: false,
+                    is_call: false,
                     ..r
                 })
                 .collect();
@@ -7100,7 +7203,12 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             for name in ["Rust Lang", "Book Club", "Matrix HQ", "Gardeners", "Lobby"] {
                 need(&tree, "button", name)?;
             }
-            need_text(&tree, "Pinned")?;
+            // The row says so in words; what shows is a pin at its end.
+            need_text(&tree, "Pinned to sidebar")?;
+            // The head says what is open and how much it holds.
+            need_text(&tree, "Your homeserver · 4 spaces · 2 rooms")?;
+            need_text(&tree, "412 members")?;
+            need(&tree, "button", "Browse public rooms")?;
             no_dialog(&tree)
         }
         Scenario::HomeserverRooms => {
@@ -7138,6 +7246,19 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need_text(&tree, "Mon")?;
             need_text(&tree, "Bob: Encrypted message")?;
             need_text(&tree, "19 May")?;
+            // The head of the page: what the space is about, how much is in it and what
+            // the user may do with it.
+            need_text(&tree, "Everything about Rust")?;
+            need_text(&tree, "Space · 412 members · 3 rooms")?;
+            for name in [
+                names::invite::BUTTON,
+                names::hierarchy::BROWSE,
+                names::space_children::ADD_EXISTING,
+                names::room_settings::SPACE_OPEN,
+                "Unpin from sidebar",
+            ] {
+                need(&tree, "button", name)?;
+            }
             need(&tree, "text_input", names::rooms::FILTER)?;
             if has_button(&tree, names::rooms::CLEAR_FILTER) {
                 return Err("nothing to clear in an empty filter".to_owned());
@@ -7173,6 +7294,10 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need_text(&tree, "Bob")?;
             need(&tree, "button", names::composer::ATTACH)?;
             need(&tree, "button", names::composer::EMOJI)?;
+            // A draft with words has Send where the microphone was, and no microphone.
+            if has_button(&tree, names::recording::RECORD) {
+                return Err("the microphone shows beside Send".to_owned());
+            }
             Ok(())
         }
         Scenario::ComposerReply => {
@@ -7195,6 +7320,12 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need_text(&tree, names::composer::EDITING)?;
             need(&tree, "button", names::composer::CANCEL_EDIT)?;
             need(&tree, "button", names::composer::SAVE)?;
+            // An edit takes no file, place, poll or voice message: none is offered.
+            for gone in [names::composer::ATTACH, names::recording::RECORD] {
+                if has_button(&tree, gone) {
+                    return Err(format!("{gone} shows while a message is edited"));
+                }
+            }
             if find_by_role_name(&tree, "button", Some(names::composer::SEND)).is_some() {
                 return Err("Send shows beside Save".to_owned());
             }
@@ -7398,7 +7529,29 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::RoomPinnedFailed => {
             need_text(&tree, &names::pins::count(3))?;
-            need_text(&tree, "Too many attempts. Try again in a moment")
+            need_text(&tree, "Too many attempts. Try again in a moment")?;
+            // A failed pin or unpin is tried again at the message, not here.
+            if has_button(&tree, names::pins::RETRY) {
+                return Err("only a failed jump offers Try again".into());
+            }
+            Ok(())
+        }
+        Scenario::RoomPinnedJumpFailed => {
+            need_text(&tree, "The pinned message could not be shown")?;
+            need(&tree, "button", names::pins::RETRY)?;
+            if has_text(&tree, names::pins::LOADING) {
+                return Err("the wait line ends with the failure".into());
+            }
+            Ok(())
+        }
+        Scenario::RoomPinnedOne => {
+            let line = "Bob: Thanks. I will tag it tonight.";
+            need(&tree, "button", &names::pins::jump(line))?;
+            need(&tree, "button", &names::pins::unpin(line))?;
+            if has_button(&tree, names::pins::SHOW_ALL) {
+                return Err("one pin has nothing to open".into());
+            }
+            Ok(())
         }
         Scenario::RoomReply => check_reply(&tree),
         Scenario::RoomAttachments => check_attachments(&tree),
@@ -7467,7 +7620,10 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::RoomVoiceIdle => {
             need(&tree, "button", names::recording::RECORD)?;
-            need(&tree, "button", "Send")?;
+            // The microphone stands in Send's place while the draft is empty.
+            if has_button(&tree, names::composer::SEND) {
+                return Err("Send shows beside the microphone on an empty draft".to_owned());
+            }
             if has_button(&tree, names::recording::CANCEL) {
                 return Err("a recording shows".to_owned());
             }
@@ -7488,10 +7644,12 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             // The reason stands above the field, which stays to type into.
             need(&tree, "button", "Dismiss")?;
             need(&tree, "multiline_text_input", names::composer::INPUT)?;
-            need_text(
-                &tree,
-                "Could not record. The microphone could not be opened: no input device",
-            )?;
+            need_text(&tree, "No microphone found. Connect one, then try again.")?;
+            if has_text(&tree, "no input device") {
+                return Err("the system's reason shows in the composer".to_owned());
+            }
+            // The microphone is off until the notice is dismissed.
+            need_disabled_as(&tree, "button", names::recording::RECORD)?;
             if has_button(&tree, names::recording::SEND) {
                 return Err("a failed recording offers Send".to_owned());
             }
@@ -8156,6 +8314,13 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
                 return Err("Mute shows although Alice is muted".to_owned());
             }
             need_text(&tree, "In call")?;
+            // The dock says how long the call has run.
+            need_text(&tree, CALL_RAN)?;
+            // Someone else's tile has a volume button; our own has none.
+            need(&tree, "button", &names::call_volume::menu("Bob"))?;
+            if has_button(&tree, &names::call_volume::menu("Alice")) {
+                return Err("our own tile has a volume button".to_owned());
+            }
             // The bar sits at the bottom of the list column, not in the rail.
             let row_rect = rect_of(&built.app, Role::Button, Some("Bob"))?;
             for name in [calls::LEAVE, calls::UNMUTE] {
@@ -8519,6 +8684,25 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "button", calls::MUTE)?;
             need(&tree, "button", calls::LEAVE)?;
             need(&tree, "button", calls::LEAVE_THEATER)?;
+            // The controls are one group in the middle of the card, Leave at its end.
+            let mute = rect_of(&built.app, Role::Button, Some(calls::MUTE))?;
+            let leave = rect_of(&built.app, Role::Button, Some(calls::LEAVE))?;
+            let pane = (WIDE_WIDTH as f32 + size::sidebar()) / 2.0;
+            let middle = (mute.x + leave.x + leave.width) / 2.0;
+            if leave.x < mute.x
+                || leave.x - mute.x > 8.0 * size::call_button()
+                || (middle - pane).abs() > size::call_button()
+            {
+                return Err(format!(
+                    "the controls from {mute:?} to {leave:?} are not one group in the middle"
+                ));
+            }
+            // The tiles take the card's width: no blank column beside the people.
+            let carol = rect_of(&built.app, Role::Image, Some(&video::camera_tile("Carol")))?;
+            if carol.width <= size::tile_w() {
+                return Err(format!("Carol's tile {carol:?} did not grow with the card"));
+            }
+            need_text(&tree, CALL_RAN)?;
             let composer = has_role_named(&tree, "multiline_text_input", names::composer::INPUT);
             if scenario == Scenario::CallTheater {
                 need(&tree, "button", calls::HIDE_CHAT)?;
@@ -8569,8 +8753,12 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::CallFull => {
             let screen = rect_of(&built.app, Role::Image, Some(&video::screen_tile("Bob")))?;
-            if screen.width < WIDE_WIDTH as f32 - size::sidebar() - 4.0 * size::RULE - 64.0 {
+            // Edge to edge: the rail and the pane's padding are gone.
+            if screen.x > size::RULE || screen.width < WIDE_WIDTH as f32 - 8.0 {
                 return Err(format!("the screen {screen:?} does not fill the window"));
+            }
+            if has_role_named(&tree, "button", names::sidebar::EXPLORE) {
+                return Err("the rail shows beside the whole-window picture".to_owned());
             }
             for name in [video::camera_tile("Bob"), video::camera_tile("Carol")] {
                 if rect_of(&built.app, Role::Image, Some(&name)).is_ok() {
@@ -8586,12 +8774,66 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             }
             Ok(())
         }
+        Scenario::CallVolumeMenu => {
+            let name = names::call_volume::menu("Bob");
+            need(&tree, "menu", &name)?;
+            need(&tree, "slider", &names::call_volume::slider("Bob"))?;
+            need(&tree, "menu_item", names::call_volume::MUTE)?;
+            // The menu opens under its button, inside the window.
+            let button = rect_of(&built.app, Role::Button, Some(&name))?;
+            let menu = rect_of(&built.app, Role::Menu, Some(&name))?;
+            if menu.y < button.y || menu.x + menu.width > WIDTH as f32 {
+                return Err(format!(
+                    "the menu {menu:?} is not under its button {button:?}"
+                ));
+            }
+            Ok(())
+        }
+        Scenario::CallNarrow => {
+            // The words, not the triangle alone, and inside Carol's tile.
+            let words = rect_of(&built.app, Role::Label, Some(calls::NOT_ENCRYPTED))?;
+            let tile = rect_of(&built.app, Role::Button, Some(&video::focus("Carol")))?;
+            if words.x < tile.x || words.x + words.width > tile.x + tile.width + 1.0 {
+                return Err(format!(
+                    "\"Not encrypted\" {words:?} is not inside Carol's tile {tile:?}"
+                ));
+            }
+            Ok(())
+        }
+        Scenario::CallVideoNarrow => {
+            let screen = rect_of(&built.app, Role::Image, Some(&video::screen_tile("Bob")))?;
+            let bob = rect_of(&built.app, Role::Image, Some(&video::camera_tile("Bob")))?;
+            if bob.y < screen.y + screen.height {
+                return Err(format!("Bob {bob:?} is not under the screen {screen:?}"));
+            }
+            // The card keeps to about half of the window, and the chat has 200 px or more.
+            let composer = rect_of(
+                &built.app,
+                Role::MultilineTextInput,
+                Some(names::composer::INPUT),
+            )?;
+            let people_end = bob.y + bob.height + 2.0 * crate::theme::space::xl();
+            let tiles = bob.y + bob.height - screen.y;
+            if tiles > HEIGHT as f32 * 0.4 {
+                return Err(format!(
+                    "the tiles are {tiles} high, over two fifths of the window"
+                ));
+            }
+            if composer.y + composer.height - people_end < 200.0 {
+                return Err(format!(
+                    "the chat from {people_end} to {composer:?} has under 200 px"
+                ));
+            }
+            Ok(())
+        }
         Scenario::ScreenPicker => {
             need(&tree, "dialog", video::PICKER_TITLE)?;
             need(&tree, "button", &video::share_source("Screen 1"))?;
             need(&tree, "button", &video::share_source("Terminal window"))?;
             need(&tree, "button", video::PICKER_CANCEL)?;
             need(&tree, "button", video::PICKER_SHARE)?;
+            // The dialog says in words what Share will send.
+            need_text(&tree, &video::picker_chosen("Screen 1"))?;
             if built.sink.commands().last() != Some(&Command::StartScreenShare(None)) {
                 return Err(format!(
                     "Share screen sent {:?}, not StartScreenShare(None)",
@@ -8678,6 +8920,17 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         Scenario::LockInCall => {
             only_the_lock_screen(built, &tree)?;
             need_text(&tree, names::lock::IN_CALL)?;
+            // The card stands in the middle of the window, down as well as across.
+            let title = rect_of(&built.app, Role::Label, Some(names::lock::TITLE))?;
+            let last = rect_of(&built.app, Role::Button, Some(names::lock::HANG_UP))?;
+            let (m, l) = (crate::theme::space::m(), crate::theme::space::l());
+            let top = title.y - size::ACTION - m - l;
+            let bottom = last.y + last.height + l;
+            if ((top + bottom) / 2.0 - HEIGHT as f32 / 2.0).abs() > crate::theme::space::xl() {
+                return Err(format!(
+                    "the lock card from {top} to {bottom} is not in the middle of the window"
+                ));
+            }
             // The fixture's call has us muted.
             need(&tree, "button", names::lock::UNMUTE)?;
             need(&tree, "button", names::lock::HANG_UP)?;
@@ -8887,6 +9140,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         | Scenario::SpaceMenu
         | Scenario::SpaceLeave
         | Scenario::SpaceSettings
+        | Scenario::SpaceSettingsEdited
         | Scenario::RoomInvite
         | Scenario::RoomInviteResults
         | Scenario::RoomInvitePreview
@@ -9633,7 +9887,11 @@ fn check_typing(scenario: Scenario, tree: &a11y::A11yTreeDump, ui: &Ui) -> Resul
             "composer.typing_two",
             &[("first", &"Bob"), ("second", &"Dave")],
         ),
-        _ => ui.t("composer.typing_many"),
+        _ => ui.n(
+            "composer.typing_more",
+            1,
+            &[("first", &"Bob"), ("second", &"Dave")],
+        ),
     };
     need_text(tree, &words)?;
     let own = flat(tree).iter().any(|n| {
@@ -9826,6 +10084,18 @@ fn build_leave_invite(scenario: Scenario) -> Option<Result<Built, String>> {
         Scenario::SpaceMenu => space(None),
         Scenario::SpaceLeave => space(Some(names::leave::SPACE_MENU)),
         Scenario::SpaceSettings => space(Some(names::room_settings::SPACE_OPEN)),
+        Scenario::SpaceSettingsEdited => {
+            space(Some(names::room_settings::SPACE_OPEN)).and_then(|mut built| {
+                type_into(
+                    &built.ui,
+                    &mut built.app,
+                    names::room_settings::SPACE_NAME,
+                    "Rust Language",
+                )?;
+                settle(&built.ui, &mut built.app);
+                Ok(built)
+            })
+        }
         Scenario::RoomInvite => invite(0),
         Scenario::RoomInviteResults => invite(1),
         Scenario::RoomInvitePreview => invite(2),
@@ -9872,7 +10142,14 @@ fn check_leave_invite(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Option<R
             .and_then(|()| need_text(tree, names::leave::ABOUT_SPACE))
             .and_then(|()| need_text(tree, names::leave::LAST_ADMIN_SPACE))
             .and_then(|()| need_text(tree, names::leave::PRIVATE_SPACE)),
+        // Save shows once the name differs from the saved one, and only that field's.
+        Scenario::SpaceSettingsEdited => need(tree, "dialog", names::room_settings::SPACE_OPEN)
+            .and_then(|()| need(tree, "button", names::room_settings::SAVE_NAME))
+            .and_then(|()| assert_enabled(tree, "button", Some(names::room_settings::SAVE_NAME)))
+            .and_then(|()| need_disabled(tree, names::room_settings::SAVE_TOPIC)),
         Scenario::SpaceSettings => need(tree, "dialog", names::room_settings::SPACE_OPEN)
+            .and_then(|()| need_disabled(tree, names::room_settings::SAVE_NAME))
+            .and_then(|()| need_text(tree, "Used while Space members is chosen."))
             .and_then(|()| need(tree, "text_input", names::room_settings::SPACE_NAME))
             .and_then(|()| need(tree, "radio", names::room_settings::PUBLIC))
             .and_then(|()| {

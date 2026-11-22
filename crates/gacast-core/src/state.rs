@@ -7541,6 +7541,8 @@ mod tests {
             avatar: None,
             can_add_children: true,
             can_invite: true,
+            topic: None,
+            members: 0,
         }
     }
     fn room(id: &str, dm: bool, unread: u32) -> RoomSummary {
@@ -7560,6 +7562,7 @@ mod tests {
             can_notify_room: false,
             can_pin: false,
             can_redact: false,
+            is_call: false,
             preview: None,
             avatar: None,
         }

@@ -3,14 +3,13 @@
 //! room list follows on sync.
 
 use gacast_core::{Command, DialogState, RoomId, SpaceChildrenDialog, space_candidates};
+use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Checkbox, Column, Dialog, Row, Scroll, Spacer,
-    Text, TextInput, Theme, View as _,
+    Align, AnyView, Attribute, ButtonAppearance, Checkbox, Column, Dialog, Flex, HoverWithin, Pad,
+    Panel, Row, Scroll, Spacer, Stack, Text, TextInput, Theme, ThemeProvider, View as _,
 };
 
-use super::common::{
-    body_wrapped, boxed, button, error_line, muted_dynamic, muted_wrapped, titled,
-};
+use super::common::{body_wrapped, boxed, button, error_line, muted_wrapped, titled};
 use crate::theme::{dialog_body, size, space, text};
 use crate::ui::{AnyViewRef, Ui};
 
@@ -22,6 +21,8 @@ pub mod names {
     pub const ADD: &str = "Add to space";
     pub const NO_ROOMS: &str = "Every room you are in is already in this space.";
     pub const NO_MATCH: &str = "No room matches";
+    /// What the footer says while no room is ticked and Add waits.
+    pub const PICK_FIRST: &str = "Choose at least one room";
     pub const ADD_FAILED: &str = "The rooms could not be added";
     /// The room row's menu entry and the confirm's button.
     pub const REMOVE: &str = "Remove from space";
@@ -182,6 +183,14 @@ impl Ui {
         })
     }
 
+    /// How many rooms the open picker offers with no filter.
+    fn add_to_space_offered(&self) -> usize {
+        self.with_state(|s| match s.space_children.as_ref() {
+            Some(SpaceChildrenDialog::Add(d)) => space_candidates(&s.rooms, &d.space, "").len(),
+            _ => 0,
+        })
+    }
+
     fn add_to_space_filter(&self) -> String {
         self.with_state(|s| match s.space_children.as_ref() {
             Some(SpaceChildrenDialog::Add(d)) => d.filter.clone(),
@@ -206,8 +215,8 @@ fn state_lines(ui: &Ui, t: &Theme, state: &DialogState, sending: &str, failed: &
 }
 
 /// Cancel and the confirm button. A removal takes the room out of the space, so its button is
-/// the outlined attention button, as every action that takes something away is. Add waits
-/// for a ticked room.
+/// the filled red one that ends a question about taking something away. Add waits for a
+/// ticked room, and the footer says so while none is.
 fn buttons(ui: &Ui, t: &Theme, confirm: String, sending: bool, removes: bool) -> Row {
     let (cancel_ui, confirm_ui) = (ui.clone(), ui.clone());
     let chosen = ui.inner.sig.space_chosen;
@@ -218,7 +227,7 @@ fn buttons(ui: &Ui, t: &Theme, confirm: String, sending: bool, removes: bool) ->
         }
     });
     let confirm: AnyView = if removes {
-        boxed(super::common::danger(t, confirm.disabled(sending)))
+        super::leave::confirm_red(t, confirm.disabled(sending))
     } else {
         boxed(confirm.reactive_attr(Attribute::Disabled, move || sending || chosen.get() == 0))
     };
@@ -227,20 +236,28 @@ fn buttons(ui: &Ui, t: &Theme, confirm: String, sending: bool, removes: bool) ->
         .align(Align::Center)
         .width(dialog_body());
     // How many are ticked, also those the filter hides, at the footer's left as the
-    // extensions' room picker has it.
-    if !removes {
-        row = row.child(muted_dynamic(t, move || match chosen.get() {
-            0 => String::new(),
-            n => count_ui.n("ext.picker_chosen", n, &[]),
-        }));
-    }
-    row.child(Spacer::new())
-        .child(
-            button(ui.t("dialog.cancel"))
-                .appearance(ButtonAppearance::Outline)
-                .on_click(move || cancel_ui.close_space_children()),
-        )
-        .child(confirm)
+    // extensions' room picker has it. With none ticked it says what Add waits for: the
+    // disabled button alone looked broken.
+    // The words take the room the buttons leave and wrap in it, so a long language or a
+    // large text size never pushes Add out of the dialog.
+    row = if removes {
+        row.child(Spacer::new())
+    } else {
+        row.child(Flex::new().child(super::common::muted_dynamic_wrapped(
+            t,
+            schnellui::widgets::TextAlign::Start,
+            move || match chosen.get() {
+                0 => count_ui.t("space_children.pick_first"),
+                n => count_ui.n("ext.picker_chosen", n, &[]),
+            },
+        )))
+    };
+    row.child(
+        button(ui.t("dialog.cancel"))
+            .appearance(ButtonAppearance::Outline)
+            .on_click(move || cancel_ui.close_space_children()),
+    )
+    .child(confirm)
 }
 
 pub(super) fn dialog(ui: &Ui, t: &Theme, key: &SpaceChildrenKey) -> AnyView {
@@ -269,9 +286,11 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &SpaceChildrenKey) -> AnyView {
                     Scroll::new()
                         .label(ui.t("space_children.rooms"))
                         .scrollbar(true)
+                        // As tall as its rooms, up to the most a picker shows: three rooms
+                        // in a box for six left a hole over the footer.
                         .size(
                             dialog_body(),
-                            (size::dialog_list() / size::field()).floor() * size::field(),
+                            crate::theme::picker_list(ui.add_to_space_offered()),
                         )
                         .child(AnyViewRef::new(rows, rows_view(ui, t, &rows_key))),
                 ))
@@ -354,32 +373,87 @@ pub(super) fn rows_view(ui: &Ui, t: &Theme, key: &SpaceRowsKey) -> AnyView {
                 )),
         );
     }
-    for (room, name, ticked) in &key.rooms {
+    let hover = ui.inner.sig.space_row_hover;
+    // The wash of a list row under the pointer, short of the strip the scrollbar takes.
+    let wash = crate::theme::list_rows(*t).interactions.hover.background;
+    let width = crate::theme::dialog_body() - size::SCROLLBAR;
+    for (index, (room, name, ticked)) in key.rooms.iter().enumerate() {
         let (tick_ui, room_seed, room) = (ui.clone(), room.clone(), room.clone());
         let busy = key.busy;
-        list = list.child(
-            Row::new()
-                .gap(space::s())
-                .height(size::field())
-                .align(Align::Center)
-                .child(
-                    Checkbox::new(*ticked)
-                        .name(name.clone())
-                        .on_toggle(move |_| {
-                            if !busy {
-                                tick_ui.toggle_add_to_space(&room);
-                            }
-                        }),
-                )
-                // The room's mark, as its row in the room list has it.
-                .child(super::common::avatar(
-                    t,
-                    room_seed.as_str(),
-                    name,
-                    size::SMALL,
-                ))
-                .child(Text::new(name.clone()).size(text::body())),
+        let at = index as u64 + 1;
+        let lit = move |full: f32| {
+            move || {
+                if hover.get() == at {
+                    full
+                } else {
+                    space::none()
+                }
+            }
+        };
+        let mut row = Stack::new().size(width, size::field());
+        if let Some(wash) = wash {
+            // A stack stretches what lies in it. The column lets the fill keep its own
+            // size, which is nothing while the pointer is elsewhere.
+            row = row.child(
+                Column::new().align(Align::Start).child(
+                    Panel::new()
+                        .padding(space::none())
+                        .no_outline()
+                        .radius(size::ROW_RADIUS)
+                        .surface(wash)
+                        .child(
+                            Column::new()
+                                .reactive_attr(Attribute::MinWidth, lit(width))
+                                .reactive_attr(Attribute::MinHeight, lit(size::field())),
+                        ),
+                ),
+            );
+        }
+        let row = row.child(
+            Pad::insets(EdgeInsets {
+                left: space::s(),
+                right: space::s(),
+                ..EdgeInsets::default()
+            })
+            .child(
+                Row::new()
+                    .gap(space::s())
+                    .height(size::field())
+                    .align(Align::Center)
+                    .child(ThemeProvider::new(
+                        crate::theme::tick_edge(t),
+                        Checkbox::new(*ticked)
+                            .name(name.clone())
+                            .on_toggle(move |_| {
+                                if !busy {
+                                    tick_ui.toggle_add_to_space(&room);
+                                }
+                            }),
+                    ))
+                    // The room's mark, as its row in the room list has it.
+                    .child(super::common::avatar(
+                        t,
+                        room_seed.as_str(),
+                        name,
+                        size::SMALL,
+                    ))
+                    .child(
+                        Flex::new()
+                            .grow(crate::theme::GROW)
+                            .shrink(crate::theme::SHRINK)
+                            .basis(space::none())
+                            .min_width(space::none())
+                            .child(Text::new(name.clone()).size(text::body()).ellipsis()),
+                    ),
+            ),
         );
+        list = list.child(HoverWithin::new(row).on_change(move |inside| {
+            if inside {
+                hover.set(at);
+            } else if hover.peek(|now| *now == at) {
+                hover.set(0);
+            }
+        }));
     }
     boxed(list)
 }

@@ -1283,7 +1283,9 @@ impl AppHandle {
         let device = self
             .ui
             .with_state(|s| matches!(s.auth, AuthState::DeviceGrant { .. }));
-        self.ticking.store(device, Ordering::Relaxed);
+        // A call counts its seconds, so it needs the same frame a second.
+        self.ticking
+            .store(device || self.ui.shows_call_clock(), Ordering::Relaxed);
         self.video_ticking
             .store(self.ui.shows_video(), Ordering::Relaxed);
         self.level_ticking.store(

@@ -60,6 +60,7 @@ fn summary(id: &str, membership: Membership, can_pin: bool) -> RoomSummary {
         can_notify_room: false,
         can_pin,
         can_redact: false,
+        is_call: false,
         preview: None,
         avatar: None,
     }
@@ -192,6 +193,8 @@ fn pinned(id: &str) -> PinnedMessage {
     PinnedMessage {
         event: eid(id),
         sender: Some("Bob".into()),
+        sender_id: None,
+        timestamp_ms: None,
         body: Some(TimelineBody::Text(id.into())),
         thread_root: None,
     }

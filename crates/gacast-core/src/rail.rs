@@ -3,6 +3,8 @@
 //! A space of the account's own server is listed under the homeserver entry. It gets an entry
 //! of its own in the sidebar only when the user pinned it. A space of another server has no
 //! server entry to be listed under, so it always has one.
+//!
+//! A server with one space of its own has a main space: see [`main_space`].
 
 use crate::id::RoomId;
 use crate::model::Space;
@@ -58,6 +60,24 @@ pub fn is_pinned_space(s: &AppState, space: &RoomId) -> bool {
     s.pinned_spaces.contains(space)
 }
 
+/// The main space of the homeserver: the only joined top-level space of the account's own
+/// server, unless the user pinned it. It stands for the server. The homeserver's entry in the
+/// sidebar has its name and picture, and its rooms are listed with the rooms in no space. With
+/// a second space on the server, or with a pin, no space is the main one.
+pub fn main_space(s: &AppState) -> Option<&Space> {
+    let mut own = s
+        .spaces
+        .iter()
+        .filter(|space| !is_foreign_space(s, &space.id));
+    let only = own.next()?;
+    (own.next().is_none() && !is_pinned_space(s, &only.id)).then_some(only)
+}
+
+/// Whether `space` is the [`main_space`].
+pub fn is_main_space(s: &AppState, space: &RoomId) -> bool {
+    main_space(s).is_some_and(|main| main.id == *space)
+}
+
 /// Whether `space` has an entry of its own in the sidebar.
 pub fn on_rail(s: &AppState, space: &RoomId) -> bool {
     is_pinned_space(s, space) || is_foreign_space(s, space)
@@ -73,11 +93,12 @@ pub fn rail_spaces(s: &AppState) -> Vec<Space> {
 }
 
 /// The spaces listed under the homeserver entry: those of the account's own server, pinned
-/// or not.
+/// or not. The [`main_space`] is not listed: the entry itself stands for it.
 pub fn home_spaces(s: &AppState) -> Vec<Space> {
+    let main = main_space(s).map(|space| &space.id);
     s.spaces
         .iter()
-        .filter(|space| !is_foreign_space(s, &space.id))
+        .filter(|space| !is_foreign_space(s, &space.id) && Some(&space.id) != main)
         .cloned()
         .collect()
 }

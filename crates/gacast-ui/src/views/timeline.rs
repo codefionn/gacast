@@ -626,7 +626,15 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
             && !uploading
             && let Some(line) = send_line(&ui, t, &item)
         {
-            column = column.child(line);
+            // Air under the line and none above: "Sending" belongs to the words over it, not
+            // to the next message of the group.
+            column = column.child(
+                schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                    bottom: space::s(),
+                    ..schnellui::layout::EdgeInsets::default()
+                })
+                .child(line),
+            );
         }
         if let Some(line) = super::message::op_line(&ui, t, &item) {
             column = column.child(line);
@@ -767,7 +775,7 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
                 // No name line to lie on: their bottom edge is a few pixels into the row at
                 // most, so they never lie on its words. The rest is on the end of the row
                 // before, which is the same person's.
-                (size::MESSAGE_ACTION - above - size::ACTIONS_INTO_ROW).max(space::none())
+                (crate::theme::message_action() - above - size::ACTIONS_INTO_ROW).max(space::none())
             } else {
                 // The first row of a group has them inside its fill, on the far end of the
                 // name line, so they plainly belong to this row and stay under a date or a

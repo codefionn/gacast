@@ -214,6 +214,7 @@ fn summary(id: &str) -> RoomSummary {
         can_notify_room: false,
         can_pin: false,
         can_redact: false,
+        is_call: false,
         preview: None,
         avatar: None,
     }

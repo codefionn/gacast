@@ -140,6 +140,8 @@ pub(crate) const ROOM_FOCUS_FOUNDER: &str = "new-room-founder";
 pub(crate) const DIALOG_FOCUS_ROOM_NAME: &str = "dialog-room-name";
 pub(crate) const DIALOG_FOCUS_DM_USER: &str = "dialog-dm-user";
 pub(crate) const DIALOG_FOCUS_ADD_ADDRESS: &str = "dialog-add-address";
+/// Cancel in the Leave question: the keyboard starts on the way out, not on Leave.
+pub(crate) const DIALOG_FOCUS_LEAVE_CANCEL: &str = "dialog-leave-cancel";
 /// The call card's theater mode button.
 pub(crate) const CALL_THEATER_FOCUS: &str = "call-theater";
 /// Theater mode's button that shows or hides the chat.
@@ -328,6 +330,8 @@ pub(crate) struct Sig {
     pub mic_level: Signal<u8>,
     /// The user's own voice is over the speaking threshold.
     pub mic_speaking: Signal<bool>,
+    /// Seconds the call has been connected, `None` outside a connected call.
+    pub call_clock: Signal<Option<u32>>,
     /// How many steps of [`crate::theme::MIC_FILL_STEPS`] the voice recording's meter lights.
     pub record_level: Signal<u8>,
     /// The microphone meter of Settings, Audio and calls, each level in percent: what the
@@ -408,6 +412,9 @@ pub(crate) struct Sig {
     pub search_typed: Signal<bool>,
     /// How many rooms the "Add existing rooms" picker has ticked: Add has work above none.
     pub space_chosen: Signal<u64>,
+    /// The row of the "Add existing rooms" picker under the pointer, counted from 1. 0 for
+    /// none.
+    pub space_row_hover: Signal<u64>,
     /// Whether the add-email address and its password hold text, so their buttons have work.
     pub email_filled: Signal<(bool, bool)>,
     /// Whether the display name field holds something other than the saved name.
@@ -479,6 +486,9 @@ pub(crate) enum ListKey {
     /// homeserver's host.
     Homeserver {
         host: String,
+        /// The main space of the homeserver, if it has one. The list has its name, and its
+        /// rooms are among the rooms. See `gacast_core::main_space`.
+        main: Option<HomeSpace>,
         /// The spaces listed over the rooms.
         spaces: Vec<HomeSpace>,
     },
@@ -509,8 +519,25 @@ pub(crate) struct OverviewKey {
     pub pin: Option<(RoomId, bool)>,
     /// How wide a row is: the page column, or what a narrow pane leaves.
     pub width: u32,
+    /// What the head says about the open server or space.
+    pub head: OverviewHead,
     pub back: bool,
     pub forward: bool,
+}
+
+/// The head of the overview: what the open space is and what the user may do with it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct OverviewHead {
+    /// The open space. `None` on the homeserver.
+    pub space: Option<RoomId>,
+    pub avatar: Option<gacast_core::Thumbnail>,
+    pub topic: Option<String>,
+    /// How many people are in the space. 0 when not known.
+    pub members: u64,
+    /// The user may add rooms to the space.
+    pub can_add: bool,
+    /// The user may invite people to the space.
+    pub can_invite: bool,
 }
 
 /// A room as the overview shows it.
@@ -543,6 +570,8 @@ pub(crate) struct HomeSpace {
     pub mode: gacast_core::SpaceMode,
     /// Unread messages in its rooms.
     pub unread: u32,
+    /// How many people are in it. 0 when not known.
+    pub members: u64,
 }
 
 /// Where an open side panel sits in the shell.
@@ -1181,6 +1210,8 @@ pub(crate) struct ConfirmKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HeadKey {
     pub host: String,
+    /// The main space of the homeserver, whose name and picture its entry has.
+    pub main: Option<gacast_core::Space>,
     pub user: String,
     pub dms_selected: bool,
     /// The list of the rooms in no space is the open one.
@@ -1338,11 +1369,36 @@ pub(crate) struct ForwardRowsKey {
     pub picked: Option<RoomId>,
 }
 
+/// One pin of the pinned bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PinRow {
+    /// The message a click scrolls to: the pin, or its thread root.
+    pub target: gacast_core::EventId,
+    /// The pinned message itself, which Unpin takes off.
+    pub event: gacast_core::EventId,
+    /// Who said what in one line, as the row's accessible name has it.
+    pub line: String,
+    /// Who sent it. `None` while it is not loaded.
+    pub sender: Option<String>,
+    /// What picks the colour of the sender's name and badge: the user id, as in the timeline.
+    pub seed: String,
+    /// What it says, on one line.
+    pub said: String,
+    /// When it was sent, as short as a room row has it.
+    pub time: Option<String>,
+}
+
 /// The pinned bar of the open room.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PinsKey {
-    /// Newest pin first: the event and the line the bar shows for it.
-    pub pins: Vec<(gacast_core::EventId, String)>,
+    /// Newest pin first.
+    pub pins: Vec<PinRow>,
+    /// The user may unpin: each row offers it.
+    pub can_pin: bool,
+    /// How wide the bar is: the chat column's width. A row's button takes it.
+    pub width: u32,
+    /// The pin a failed jump went to, for Try again.
+    pub retry: Option<gacast_core::EventId>,
     /// Every pin shows, not only the newest.
     pub expanded: bool,
     /// Older messages load to reach a pinned one.
@@ -1762,6 +1818,9 @@ pub(crate) struct Regions {
     pub root: Region<RootKey>,
     pub head: Region<HeadKey>,
     pub tail: Region<TailKey>,
+    /// The rail itself, keyed by whether it is hidden: one tile of a call that fills the
+    /// window has the rail's width too.
+    pub rail: Region<bool>,
     pub list: Region<ListSlot>,
     pub main: Region<MainSlot>,
     /// The open room's header, keyed by name and encryption state.
@@ -1772,7 +1831,7 @@ pub(crate) struct Regions {
     pub emoji_grid: Region<EmojiGridKey>,
     /// The composer's Send button: it alone is built again when the draft goes from empty to
     /// not, so the field keeps its caret.
-    pub send: Region<(bool, bool, bool)>,
+    pub send: Region<(bool, bool, bool, bool)>,
     /// Attach, Location and Poll in the composer, or the one menu that holds them.
     pub composer_tools: Region<(bool, bool, bool)>,
     /// The line above the composer that says who else is typing, keyed by its words.
@@ -2084,6 +2143,8 @@ pub(crate) struct Inner {
     pub call_focus: RefCell<Option<TileId>>,
     /// The focused tile fills the window right of the rail.
     pub call_full: Cell<bool>,
+    /// When the clock first saw the call connected, in its milliseconds.
+    pub call_since: Cell<Option<u64>>,
     /// The kept control that gets the keyboard after the pane is built again for a new
     /// layout of the call.
     pub call_view_focus: RefCell<Option<String>>,
@@ -2166,6 +2227,7 @@ impl Ui {
             device_left: create_signal(String::new()),
             join_pending: create_signal(false),
             mic_level: create_signal(0),
+            call_clock: create_signal(None),
             record_level: create_signal(0),
             mic_speaking: create_signal(false),
             meter_input: create_signal(0),
@@ -2213,6 +2275,7 @@ impl Ui {
             forward_pick: create_signal(None),
             search_typed: create_signal(false),
             space_chosen: create_signal(0),
+            space_row_hover: create_signal(0),
             email_filled: create_signal((false, false)),
             profile_changed: create_signal(false),
             copy_note: create_signal(None),
@@ -2349,6 +2412,7 @@ impl Ui {
             theater_chat: Cell::new(true),
             call_focus: RefCell::new(None),
             call_full: Cell::new(false),
+            call_since: Cell::new(None),
             call_view_focus: RefCell::new(None),
             lock_serial: Cell::new(0),
             storage_serial: Cell::new(0),
@@ -2389,6 +2453,7 @@ impl Ui {
                 root: Region::new(),
                 head: Region::new(),
                 tail: Region::new(),
+                rail: Region::new(),
                 list: Region::new(),
                 main: Region::new(),
                 header: Region::new(),
@@ -4129,7 +4194,10 @@ impl Ui {
             if overlay_key.wants_focus() {
                 // A trust dialog takes keyboard focus the moment it appears.
                 replacement = replacement.with_focus_after(reference);
-            } else if (overlay_key.room.is_some() || overlay_key.add_open || overlay_key.dm_open)
+            } else if (overlay_key.room.is_some()
+                || overlay_key.add_open
+                || overlay_key.dm_open
+                || overlay_key.leave.is_some())
                 && let Some(focus) = inner.room_focus.take()
             {
                 replacement = replacement.with_focus_after(self.kept_ref(focus));
@@ -4412,10 +4480,24 @@ impl Ui {
             .or_default()
     }
 
+    /// Whether the rail is gone: one tile of a call fills the window.
+    pub(crate) fn rail_hidden(&self) -> bool {
+        self.room_layout() == RoomLayout::Full
+    }
+
     fn shell_updates(&self, out: &mut Vec<SubtreeReplacement>) {
         let inner = &self.inner;
+        // A rail that comes back begins its head and its tail afresh, and a hidden one has
+        // neither to update.
+        let rail_hidden = self.rail_hidden();
+        let rail_built = inner.regions.rail.update(&rail_hidden);
+        if let Some(reference) = rail_built {
+            let view = views::rail(self, rail_hidden);
+            out.push(SubtreeReplacement::new(reference, view, "gacast rail"));
+        }
+        let rail_as_built = !rail_hidden && rail_built.is_none();
         let head = self.head_key();
-        if let Some(reference) = inner.regions.head.update(&head) {
+        if rail_as_built && let Some(reference) = inner.regions.head.update(&head) {
             let view = views::sidebar_head(self, &head);
             // The home entry and Direct messages carry kept references, so the keyboard stays
             // on whichever held it when a background event renames the entry.
@@ -4423,7 +4505,7 @@ impl Ui {
             out.push(replacement);
         }
         let tail = self.tail_key();
-        if let Some(reference) = inner.regions.tail.update(&tail) {
+        if rail_as_built && let Some(reference) = inner.regions.tail.update(&tail) {
             let view = views::sidebar_tail(self, &tail);
             out.push(SubtreeReplacement::new(
                 reference,
@@ -4567,14 +4649,16 @@ impl Ui {
             .nav_used
             .take()
             .and_then(|used| self.nav_focus_key(used));
-        let has_nav_buttons = |key: &MainKey| match key {
-            MainKey::Room(_, RoomLayout::Full) => false,
-            MainKey::Welcome {
-                back: false,
-                forward: false,
-                ..
-            } => false,
-            _ => true,
+        let has_nav_buttons = |key: &MainKey| {
+            !matches!(
+                key,
+                MainKey::Room(_, RoomLayout::Full)
+                    | MainKey::Welcome {
+                        back: false,
+                        forward: false,
+                        ..
+                    }
+            )
         };
         if let Some(reference) = inner.regions.main.update(&slot) {
             let view = views::main_pane(self, &slot);
@@ -4879,8 +4963,44 @@ impl Ui {
         }
     }
 
+    /// Updates how long the call has run, for the call dock and the call card. The time
+    /// counts from the first look that finds the call connected and runs on through a
+    /// reconnect. The host asks for a frame a second while [`Self::shows_call_clock`].
+    pub(crate) fn refresh_call_clock(&self) {
+        let running = self.with_state(|s| {
+            s.active_call.as_ref().map(|c| match c.state {
+                CallPhase::Connected => Some(true),
+                CallPhase::Reconnecting => Some(false),
+                CallPhase::Connecting | CallPhase::Failed(..) => None,
+            })
+        });
+        let now = (self.inner.clock.borrow())();
+        let since = match running.flatten() {
+            Some(true) => Some(self.inner.call_since.get().unwrap_or(now)),
+            Some(false) => self.inner.call_since.get(),
+            None => None,
+        };
+        self.inner.call_since.set(since);
+        let seconds = since.map(|since| (now.saturating_sub(since) / 1000) as u32);
+        set_if(self.inner.sig.call_clock, seconds);
+    }
+
+    /// Whether the user is in a call, so its clock needs a frame a second.
+    #[must_use]
+    pub fn shows_call_clock(&self) -> bool {
+        self.with_state(|s| s.active_call.is_some())
+    }
+
+    /// Says the call connected at `at`, in the clock's milliseconds: for a still of a call
+    /// that has run a while.
+    pub fn set_call_since(&self, at: u64) {
+        self.inner.call_since.set(Some(at));
+        self.refresh_call_clock();
+    }
+
     /// Updates the "expires in" line of the device code screen.
     pub(crate) fn refresh_countdown(&self) {
+        self.refresh_call_clock();
         let expires = self.with_state(|s| match &s.auth {
             AuthState::DeviceGrant { expires_at, .. } => Some(*expires_at),
             _ => None,
@@ -4915,6 +5035,7 @@ impl Ui {
             host: active_account(s)
                 .map(|a| host(&a.homeserver).to_owned())
                 .unwrap_or_default(),
+            main: gacast_core::main_space(s).cloned(),
             user: active_account(s)
                 .map(|a| a.id.as_str().to_owned())
                 .unwrap_or_default(),
@@ -5000,25 +5121,28 @@ impl Ui {
             ListCtx::Dms => ListKey::Dms,
             ListCtx::Homeserver => {
                 let unread = space_unread(s);
+                let listed = |space: gacast_core::Space| HomeSpace {
+                    pinned: gacast_core::is_pinned_space(s, &space.id),
+                    can_add: space.can_add_children,
+                    can_invite: space.can_invite,
+                    mode: gacast_core::space_mode(s, &space.id),
+                    unread: unread
+                        .iter()
+                        .find(|(id, _)| *id == space.id)
+                        .map_or(0, |(_, count)| *count),
+                    avatar: space.avatar.and_then(|a| a.thumbnail),
+                    members: space.members,
+                    name: space.name,
+                    id: space.id,
+                };
                 ListKey::Homeserver {
                     host: active_account(s)
                         .map(|a| host(&a.homeserver).to_owned())
                         .unwrap_or_default(),
+                    main: gacast_core::main_space(s).cloned().map(&listed),
                     spaces: gacast_core::home_spaces(s)
                         .into_iter()
-                        .map(|space| HomeSpace {
-                            pinned: gacast_core::is_pinned_space(s, &space.id),
-                            can_add: space.can_add_children,
-                            can_invite: space.can_invite,
-                            mode: gacast_core::space_mode(s, &space.id),
-                            unread: unread
-                                .iter()
-                                .find(|(id, _)| *id == space.id)
-                                .map_or(0, |(_, count)| *count),
-                            avatar: space.avatar.and_then(|a| a.thumbnail),
-                            name: space.name,
-                            id: space.id,
-                        })
+                        .map(&listed)
                         .collect(),
                 }
             }
@@ -5026,8 +5150,11 @@ impl Ui {
                 let space = s.spaces.iter().find(|sp| sp.id == id);
                 let name = space.map(|sp| sp.name.clone()).unwrap_or_default();
                 let can_add = space.is_some_and(|sp| sp.can_add_children);
-                let pinned = (space.is_some() && !gacast_core::is_foreign_space(s, &id))
-                    .then(|| gacast_core::is_pinned_space(s, &id));
+                // The main space has no entry to pin: the homeserver's stands for it.
+                let pinned = (space.is_some()
+                    && !gacast_core::is_foreign_space(s, &id)
+                    && !gacast_core::is_main_space(s, &id))
+                .then(|| gacast_core::is_pinned_space(s, &id));
                 ListKey::Space {
                     id,
                     name,
@@ -5256,7 +5383,16 @@ impl Ui {
     /// The overview of the open server or space, when it has something to list.
     fn overview_key(&self) -> Option<OverviewKey> {
         let (id, title, spaces, pin) = match self.list_key() {
-            ListKey::Homeserver { host, spaces } => (host.clone(), host, spaces, None),
+            // The main space gives the homeserver its name. Its pin takes it out of the
+            // homeserver's entry and gives it one of its own.
+            ListKey::Homeserver { host, main, spaces } => {
+                let pin = main.as_ref().map(|main| (main.id.clone(), false));
+                let title = main
+                    .map(|main| main.name)
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or_else(|| host.clone());
+                (host, title, spaces, pin)
+            }
             ListKey::Space {
                 id, name, pinned, ..
             } => (
@@ -5313,6 +5449,24 @@ impl Ui {
                     .map(|preview| self.preview_time(preview.timestamp_ms)),
             })
             .collect();
+        // The head is the open space's, or on the homeserver its main space's.
+        let head = self.with_state(|s| {
+            let open = match list_context(s) {
+                ListCtx::Space(id) => Some(id),
+                ListCtx::Homeserver => gacast_core::main_space(s).map(|main| main.id.clone()),
+                _ => None,
+            };
+            open.and_then(|open| s.spaces.iter().find(|sp| sp.id == open))
+                .map(|sp| OverviewHead {
+                    space: Some(sp.id.clone()),
+                    avatar: sp.avatar.as_ref().and_then(|a| a.thumbnail.clone()),
+                    topic: sp.topic.clone(),
+                    members: sp.members,
+                    can_add: sp.can_add_children,
+                    can_invite: sp.can_invite,
+                })
+                .unwrap_or_default()
+        });
         let (back, forward) = (self.can_back(), self.can_forward());
         Some(OverviewKey {
             id,
@@ -5321,6 +5475,7 @@ impl Ui {
             rooms,
             pin,
             width,
+            head,
             back,
             forward,
         })
@@ -6837,8 +6992,11 @@ pub(crate) fn list_context(s: &AppState) -> ListCtx {
     match &s.selection {
         Selection::Dms => ListCtx::Dms,
         Selection::Homeserver => ListCtx::Homeserver,
+        // The main space has no list of its own: its rooms are on the homeserver's.
+        Selection::Space(id) if gacast_core::is_main_space(s, id) => ListCtx::Homeserver,
         Selection::Space(id) | Selection::Browse(id) => ListCtx::Space(id.clone()),
         Selection::Room(room) => match &s.space_context {
+            Some(id) if gacast_core::is_main_space(s, id) => ListCtx::Homeserver,
             Some(id) => ListCtx::Space(id.clone()),
             // An open room keeps the list it was opened from. A direct message opened while
             // the homeserver's list was up belongs to the direct messages all the same.
@@ -6852,14 +7010,15 @@ pub(crate) fn list_context(s: &AppState) -> ListCtx {
 }
 
 /// Whether `room` belongs on the homeserver's list: not a direct message, and in none of the
-/// joined spaces. A room whose only parents are spaces the user has not joined counts too,
-/// since no rail entry would list it.
+/// joined spaces but the main one, which the homeserver's entry stands for. A room whose only
+/// parents are spaces the user has not joined counts too, since no rail entry would list it.
 pub(crate) fn in_no_space(s: &AppState, room: &RoomSummary) -> bool {
+    let main = gacast_core::main_space(s).map(|space| &space.id);
     !room.is_dm
         && !room
             .parent_spaces
             .iter()
-            .any(|p| s.spaces.iter().any(|space| space.id == *p))
+            .any(|p| Some(p) != main && s.spaces.iter().any(|space| space.id == *p))
 }
 
 pub(crate) fn visible_rooms(s: &AppState) -> Vec<RoomSummary> {
@@ -6868,7 +7027,11 @@ pub(crate) fn visible_rooms(s: &AppState) -> Vec<RoomSummary> {
     let (mut invites, rest): (Vec<RoomSummary>, Vec<RoomSummary>) = listed_rooms(s)
         .into_iter()
         .partition(|r| matches!(r.membership, gacast_core::Membership::Invited { .. }));
-    invites.extend(rest);
+    // Then the rooms for chat, then the rooms for calls, each group in the list's order.
+    let (calls, chats): (Vec<RoomSummary>, Vec<RoomSummary>) =
+        rest.into_iter().partition(|r| r.is_call);
+    invites.extend(chats);
+    invites.extend(calls);
     invites
 }
 

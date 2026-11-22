@@ -94,9 +94,20 @@ fn the_line_names_one_two_or_several_and_never_the_user() {
                 .with("second", "Bob".to_owned())
         )
     );
+    // Past two, the first two by name and the rest counted.
+    let more = |count: usize| {
+        Message::new("composer.typing_more")
+            .with("first", "Alice".to_owned())
+            .with("second", "Bob".to_owned())
+            .with("count", count)
+    };
     assert_eq!(
-        typing_message(&[a, b, c], Some(&me)),
-        Some(Message::new("composer.typing_many"))
+        typing_message(&[a.clone(), b.clone(), c.clone()], Some(&me)),
+        Some(more(1))
+    );
+    assert_eq!(
+        typing_message(&[a, b, c.clone(), c, mine], Some(&me)),
+        Some(more(2))
     );
 }
 

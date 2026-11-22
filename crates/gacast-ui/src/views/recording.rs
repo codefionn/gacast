@@ -21,6 +21,22 @@ pub mod names {
     pub const RECORDING: &str = "Recording";
 }
 
+/// Why a recording did not start, as one line. No microphone is said in plain words with what
+/// to do about it: the system's own reason ("no input device") helps nobody and stays in the
+/// log. Any other failure keeps its reason.
+pub(crate) fn failed_words(ui: &Ui, why: &gacast_core::Message) -> String {
+    if why.id() == "err.no_microphone" {
+        return ui.t("composer.no_microphone");
+    }
+    ui.f(
+        "message.reasoned",
+        &[
+            ("what", &ui.t("composer.recording_failed")),
+            ("why", &ui.why(why)),
+        ],
+    )
+}
+
 /// The bar of `rec`, in the composer's frame.
 pub(crate) fn recording_bar(ui: &Ui, t: &Theme, rec: &VoiceRecording) -> AnyView {
     let cancel_ui = ui.clone();
@@ -38,13 +54,7 @@ pub(crate) fn recording_bar(ui: &Ui, t: &Theme, rec: &VoiceRecording) -> AnyView
         // Air between the X and the red microphone, so the two do not read as one mark.
         .child(Column::new().width(space::xs()));
     if let RecordPhase::Failed(why) = &rec.phase {
-        let words = ui.f(
-            "message.reasoned",
-            &[
-                ("what", &ui.t("composer.recording_failed")),
-                ("why", &ui.why(why)),
-            ],
-        );
+        let words = failed_words(ui, why);
         row = row.child(
             Flex::new()
                 .grow(GROW)

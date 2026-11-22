@@ -1022,12 +1022,18 @@ fn pin_and_unpin_follow_the_pinned_list() {
         pins: vec![gacast_core::PinnedMessage {
             event: event.clone(),
             sender: Some("Alice".into()),
+            sender_id: None,
+            timestamp_ms: None,
             body: Some(gacast_core::TimelineBody::Text("pinned words".into())),
             thread_root: None,
         }],
     });
     settle(&ui, &mut sim);
-    assert!(mentions(&sim, &gacast_ui::names::pins::count(1)));
+    // One pin needs no count: the bar is its row, with its own Unpin at the end.
+    assert!(mentions(
+        &sim,
+        &gacast_ui::names::pins::unpin("Alice: pinned words")
+    ));
     click(&ui, &mut sim, Role::Button, names::ACTIONS);
     click(&ui, &mut sim, Role::Button, names::UNPIN);
     assert_eq!(

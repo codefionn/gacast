@@ -82,6 +82,8 @@ fn newest_first(
             None => Some(PinnedMessage {
                 event: EventId::new(id.as_str()).ok()?,
                 sender: None,
+                sender_id: None,
+                timestamp_ms: None,
                 body: None,
                 thread_root: None,
             }),
@@ -96,6 +98,8 @@ async fn load(room: &Room, id: &OwnedEventId) -> Option<PinnedMessage> {
     let mut out = PinnedMessage {
         event,
         sender: None,
+        sender_id: None,
+        timestamp_ms: None,
         body: None,
         thread_root: None,
     };
@@ -111,6 +115,8 @@ async fn load(room: &Room, id: &OwnedEventId) -> Option<PinnedMessage> {
                 _ => None,
             };
             out.sender = Some(name.unwrap_or_else(|| msg.sender.to_string()));
+            out.sender_id = gacast_core::UserId::new(msg.sender.to_string()).ok();
+            out.timestamp_ms = Some(u64::from(msg.origin_server_ts.get()));
             out.body = Some(timeline::message_body(&msg.content.msgtype));
             out.thread_root = crate::search::thread_root(msg.content.relates_to.as_ref());
         }

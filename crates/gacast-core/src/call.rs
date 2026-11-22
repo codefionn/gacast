@@ -20,6 +20,33 @@ pub struct RoomCall {
     pub members: Vec<CallMember>,
 }
 
+/// How many people a room for calls names under its name. The rest are a "…".
+pub const CALL_ROW_PEOPLE: usize = 4;
+
+/// The other people in the call of `room`, each once however many devices they joined with.
+/// Those the user has a direct message with come first, so a row that names only a few of them
+/// names the ones the user knows. Within each group the order is the call's.
+pub fn call_people<'a>(s: &'a crate::AppState, room: &RoomId) -> Vec<&'a CallMember> {
+    let Some(call) = s.calls.iter().find(|c| c.room == *room) else {
+        return Vec::new();
+    };
+    let me = s.active_account.as_ref().map(|a| a.as_str());
+    let mut people: Vec<&CallMember> = Vec::new();
+    for member in &call.members {
+        if Some(member.user.as_str()) != me && !people.iter().any(|p| p.user == member.user) {
+            people.push(member);
+        }
+    }
+    let known = |member: &CallMember| {
+        s.rooms
+            .iter()
+            .any(|r| r.is_dm && r.dm_peer.as_ref() == Some(&member.user))
+    };
+    // Stable, so each group keeps the call's order.
+    people.sort_by_key(|member| !known(member));
+    people
+}
+
 /// Where the user's own call stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallPhase {

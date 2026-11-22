@@ -304,6 +304,14 @@ pub(crate) fn body_of(content: &TimelineItemContent, sender: &str) -> TimelineBo
         TimelineItemContent::OtherState(state) => {
             TimelineBody::Notice(crate::notice::room(state, sender))
         }
+        // A call started in the room (MatrixRTC). The room's header has the button to join.
+        TimelineItemContent::RtcNotification { .. } => TimelineBody::Notice(
+            Message::new("timeline.notice.call_started").with("sender", sender),
+        ),
+        // A call of the kind before MatrixRTC, which gacast does not take.
+        TimelineItemContent::CallInvite => {
+            TimelineBody::Notice(Message::new("timeline.notice.call_legacy").with("sender", sender))
+        }
         _ => TimelineBody::Other("timeline.kind.unsupported_event".into()),
     }
 }

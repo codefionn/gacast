@@ -78,6 +78,12 @@ fn help() -> gacast_core::RoomId {
     fixtures::room_id("help")
 }
 
+/// Where the button `name` is.
+fn rect(sim: &Simulator, name: &str) -> schnellui::scene::Rect {
+    let id = sim.find(Role::Button, Some(name)).expect(name);
+    sim.app().scene().layout(id).expect("layout").rect
+}
+
 #[test]
 fn enter_sends_and_clears() {
     let _guard = serial();
@@ -115,15 +121,25 @@ fn shift_enter_does_not_send() {
     );
 }
 
+/// The name of the microphone button, as the recording bar's tests know it.
+const RECORD: &str = gacast_ui::names::recording::RECORD;
+
 #[test]
-fn send_is_disabled_while_the_field_is_empty() {
+fn the_microphone_stands_in_sends_place_while_the_field_is_empty() {
     let _guard = serial();
     let (ui, mut sim, sink) = open_help();
-    assert!(sim.has_state(Role::Button, Some(names::SEND), "disabled"));
+    // Nothing to send: the microphone, and no Send switched off beside it.
+    assert!(has_button(&sim, RECORD));
+    assert!(!has_button(&sim, names::SEND));
+    let slot = rect(&sim, RECORD);
     write(&ui, &mut sim, "   ");
-    assert!(sim.has_state(Role::Button, Some(names::SEND), "disabled"));
+    assert!(has_button(&sim, RECORD));
+    assert!(!has_button(&sim, names::SEND));
+    // Words: Send in the same square, and no microphone switched off beside it.
     write(&ui, &mut sim, "hello");
+    assert!(!has_button(&sim, RECORD));
     assert!(!sim.has_state(Role::Button, Some(names::SEND), "disabled"));
+    assert_eq!(rect(&sim, names::SEND), slot);
     click(&ui, &mut sim, Role::Button, names::SEND);
     assert_eq!(
         sink.commands().last(),
@@ -133,7 +149,90 @@ fn send_is_disabled_while_the_field_is_empty() {
         })
     );
     // Sent and empty again.
-    assert!(sim.has_state(Role::Button, Some(names::SEND), "disabled"));
+    assert!(has_button(&sim, RECORD));
+    assert!(!has_button(&sim, names::SEND));
+}
+
+#[test]
+fn an_edit_offers_save_in_the_same_square_and_no_tools() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = open_help();
+    let slot = rect(&sim, RECORD);
+    ui.begin_edit(&TimelineId::new(OWN));
+    settle(&ui, &mut sim);
+    assert_eq!(rect(&sim, names::SAVE), slot);
+    // An edit takes no file and no voice message: neither is offered, greyed or not.
+    assert!(!has_button(&sim, names::ATTACH));
+    assert!(!has_button(&sim, RECORD));
+    // With the words gone there is nothing to save.
+    write(&ui, &mut sim, "");
+    assert!(sim.has_state(Role::Button, Some(names::SAVE), "disabled"));
+    assert!(!has_button(&sim, RECORD));
+    press(&ui, &mut sim, UiKey::Escape);
+    assert!(has_button(&sim, names::ATTACH));
+    assert!(has_button(&sim, RECORD));
+}
+
+#[test]
+fn a_recording_without_a_microphone_says_so_and_switches_the_button_off() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = open_help();
+    click(&ui, &mut sim, Role::Button, RECORD);
+    ui.apply_event(Event::RecordingFailed {
+        error: gacast_core::Message::with_error("err.no_microphone", "no input device"),
+    });
+    settle(&ui, &mut sim);
+    assert!(mentions(
+        &sim,
+        "No microphone found. Connect one, then try again."
+    ));
+    assert!(!mentions(&sim, "no input device"));
+    assert!(sim.has_state(Role::Button, Some(RECORD), "disabled"));
+    // Dismiss drops the notice, and the microphone can be tried again.
+    click(&ui, &mut sim, Role::Button, "Dismiss");
+    assert!(!mentions(&sim, "No microphone found"));
+    assert!(!sim.has_state(Role::Button, Some(RECORD), "disabled"));
+}
+
+#[test]
+fn the_typing_line_names_two_people_and_moves_nothing() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = open_help();
+    let field = |sim: &Simulator| {
+        let id = sim
+            .find(Role::MultilineTextInput, Some(names::INPUT))
+            .expect("composer");
+        sim.app().scene().layout(id).expect("layout").rect
+    };
+    let before = field(&sim);
+    let typer = |local: &str, name: &str| gacast_core::Typer {
+        user: fixtures::user_id(local),
+        name: name.to_owned(),
+    };
+    ui.apply_event(Event::TypingChanged {
+        room: help(),
+        typers: vec![
+            typer("bob", "Bob"),
+            typer("carol", "Carol"),
+            typer("dave", "Dave"),
+            typer("erin", "Erin"),
+        ],
+    });
+    settle(&ui, &mut sim);
+    assert!(mentions(&sim, "Bob, Carol and 2 others are typing…"));
+    // The line lies over the rule above the composer: the field stays where it was.
+    assert_eq!(field(&sim), before);
+    ui.apply_event(Event::TypingChanged {
+        room: help(),
+        typers: vec![
+            typer("bob", "Bob"),
+            typer("carol", "Carol"),
+            typer("dave", "Dave"),
+        ],
+    });
+    settle(&ui, &mut sim);
+    assert!(mentions(&sim, "Bob, Carol and 1 other are typing…"));
+    assert_eq!(field(&sim), before);
 }
 
 #[test]
@@ -224,7 +323,8 @@ fn an_edit_loads_the_text_and_save_dispatches_it() {
         })
     );
     assert!(ui.composing_edit().is_none());
-    assert!(has_button(&sim, names::SEND));
+    // The draft is empty again: the microphone is back in Save's place.
+    assert!(has_button(&sim, RECORD));
     assert_eq!(value(&sim).as_deref(), Some(""));
 }
 

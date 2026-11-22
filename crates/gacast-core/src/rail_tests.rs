@@ -16,6 +16,8 @@ fn space(id: &str) -> Space {
         avatar: None,
         can_add_children: false,
         can_invite: false,
+        topic: None,
+        members: 0,
     }
 }
 
@@ -153,4 +155,31 @@ fn a_space_link_goes_through_a_server_that_knows_the_space() {
         space_link(&c.state, &rid("!AbC_d-12")),
         "https://matrix.to/#/!AbC_d-12?via=x"
     );
+}
+
+#[test]
+fn the_only_space_of_the_own_server_is_its_main_space_until_pinned_or_joined_by_another() {
+    let mut c = signed_in(&["!main:x", "!far:y"]);
+    assert_eq!(
+        crate::main_space(c.state()).map(|s| s.id.as_str()),
+        Some("!main:x")
+    );
+    // The homeserver's entry stands for it: it is no row under it and no entry beside it.
+    assert!(home_spaces(c.state()).is_empty());
+    assert_eq!(ids(&rail_spaces(c.state())), ["!far:y"]);
+
+    // Pinned, it is a server of its own again.
+    c.dispatch(Command::SetSpacePinned {
+        space: rid("!main:x"),
+        pinned: true,
+        all: vec![],
+    });
+    assert!(crate::main_space(c.state()).is_none());
+    assert_eq!(ids(&home_spaces(c.state())), ["!main:x"]);
+    assert_eq!(ids(&rail_spaces(c.state())), ["!main:x", "!far:y"]);
+
+    // Two spaces on the server: neither is the main one.
+    let c = signed_in(&["!one:x", "!two:x"]);
+    assert!(crate::main_space(c.state()).is_none());
+    assert!(!crate::is_main_space(c.state(), &rid("!one:x")));
 }

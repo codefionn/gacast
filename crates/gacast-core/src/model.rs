@@ -55,6 +55,10 @@ pub struct Space {
     pub can_add_children: bool,
     /// The power levels let the user invite people to the space.
     pub can_invite: bool,
+    /// What the space says it is about. `None` when it has no topic.
+    pub topic: Option<String>,
+    /// How many people are in the space. 0 when not known.
+    pub members: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +93,9 @@ pub struct RoomSummary {
     /// The power levels let the user redact other people's events, so they may end polls
     /// they did not start.
     pub can_redact: bool,
+    /// The room is a place for a call, not for chat: its `m.room.create` says so. The room
+    /// list shows such rooms in a group of their own.
+    pub is_call: bool,
 }
 
 /// The latest message of a room as the room list shows it.
@@ -421,6 +428,11 @@ pub struct PinnedMessage {
     pub event: EventId,
     /// Who sent it, a display name or the user id. `None` while it is not loaded.
     pub sender: Option<String>,
+    /// The sender's user id, which picks the colour of their name and badge as in the
+    /// timeline. `None` while the message is not loaded.
+    pub sender_id: Option<UserId>,
+    /// When it was sent. `None` while it is not loaded.
+    pub timestamp_ms: Option<u64>,
     /// What it says. `None` while it is not loaded, or when the server would not give it.
     pub body: Option<TimelineBody>,
     /// The thread root when the pin is a thread reply. The main timeline hides thread

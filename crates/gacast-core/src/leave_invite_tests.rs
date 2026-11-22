@@ -31,6 +31,7 @@ fn summary(id: &str, membership: Membership) -> RoomSummary {
         can_notify_room: false,
         can_pin: false,
         can_redact: false,
+        is_call: false,
         preview: None,
         avatar: None,
     }
@@ -159,6 +160,8 @@ fn space(id: &str) -> crate::Space {
         avatar: None,
         can_add_children: false,
         can_invite: false,
+        topic: None,
+        members: 0,
     }
 }
 

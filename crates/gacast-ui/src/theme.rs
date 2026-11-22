@@ -30,6 +30,9 @@ pub const ACCENT_LIGHT: Color = Color::rgb(0x1B, 0x3B, 0xCB);
 /// 5.7 to 1. Made from a dark layout's light attention color, the fill came out maroon and
 /// looked disabled.
 pub const HANG_UP: Color = Color::rgb(0xC6, 0x28, 0x28);
+/// The ground behind a picture that fills the window: the black of the bars a picture of
+/// another shape gets, so the bars and the ground are one.
+pub const STAGE: Color = Color::rgb(0x00, 0x00, 0x00);
 /// Dark modules of a QR code. Both palettes use the pair below: a scanner
 /// reads dark modules on a light ground, so the code does not follow the
 /// window into dark mode. The ink is the light palette's text color.
@@ -601,6 +604,12 @@ pub fn invite_picker() -> f32 {
     size::field() + space::m() + invite_list()
 }
 
+/// What a card `outer` wide with `pad` inside its edge leaves for its content.
+#[must_use]
+pub fn card_inner(outer: f32, pad: f32) -> f32 {
+    outer - 2.0 * (pad + size::HAIRLINE)
+}
+
 /// The ground of the pinned strip over the timeline: the muted ground a file card has, so
 /// the pins read as a block of their own and not as the first messages under them.
 #[must_use]
@@ -773,10 +782,9 @@ macro_rules! tokens {
             /// The edge of a drawn check box: the toolkit checkbox's own, so a list of rooms
             /// to grant and the sign-up page's box are one size.
             pub const CHECK_EDGE: f32 = 18.0;
-            /// The corners of a call tile: square. A camera picture is drawn edge to edge
-            /// and cannot be rounded, so a tile with no picture is square as well, and the
-            /// strip has one shape.
-            pub const TILE_RADIUS: f32 = 0.0;
+            /// The corners of a call tile: a card's. A live picture has its corners cut to
+            /// it, so a tile with a picture and one with an avatar have one shape.
+            pub const TILE_RADIUS: f32 = CARD_RADIUS;
             /// How far a slider's track starts in from its box: half its thumb. A meter in a
             /// slider's column stands in by as much, so the two tracks share their ends.
             pub const SLIDER_TRACK_INSET: f32 = 8.0;
@@ -858,6 +866,9 @@ macro_rules! tokens {
             /// Short enough that the bar on a group's first row ends above the first line
             /// of its words.
             pub const MESSAGE_ACTION: f32 = 28.0;
+            /// Edge of one button of the floating message actions: a target a pointer hits
+            /// without aiming, a step over the reaction pills beside it.
+            pub const TOOLBAR_ACTION: f32 = 32.0;
             /// Height of a small button inside a row or a line: Retry, Dismiss, the answers
             /// to an invite.
             pub const SMALL: f32 = 28.0;
@@ -949,7 +960,7 @@ macro_rules! tokens {
             pub const ACTIONS_INTO_ROW: f32 = 4.0;
             /// How far over the top of its fill the floating actions of the first row of a
             /// group start, so they and their shadow end above the row's first line of words.
-            pub const ACTIONS_OVER_FILL: f32 = 2.0;
+            pub const ACTIONS_OVER_FILL: f32 = 6.0;
             /// Room between the top of a message row's hover fill and the sender's name.
             pub const ROW_TOP: f32 = 6.0;
             /// Room between a message row's hover fill and its words below them, and above
@@ -1015,6 +1026,11 @@ macro_rules! tokens {
             #[must_use] pub fn header_fold() -> f32 { 420.0 }
             /// The tallest the composer's text gets before it scrolls.
             #[must_use] pub fn composer_max() -> f32 { COMPOSER_MAX_ROWS * super::text::body() * LINE }
+            /// Height of the typing line that lies over the rule above the composer.
+            #[must_use] pub fn typing_line() -> f32 { (super::text::caption() * LINE).ceil() }
+            /// How far the typing line starts above the composer, so its middle is on the
+            /// rule: the gap under the rule and half its own height.
+            #[must_use] pub fn typing_lift() -> f32 { (super::space::s() + (typing_line() + HAIRLINE) / 2.0).round() }
             /// How far the composer's buttons stand off the bottom of the field, so they sit
             /// on the middle of the first line of text: the text area is taller than they are.
             #[must_use] pub fn composer_lift() -> f32 {
@@ -1479,7 +1495,8 @@ impl Rail {
     pub const INK: Rail = Rail {
         text: Color::rgb(0xE7, 0xE9, 0xF3),
         text_muted: Color::rgb(0x9A, 0xA1, 0xBC),
-        // No lighter: the unread badge's accent needs 3:1 on it.
+        // A hairline in the outline color gives the entry's edge 3:1 on the strip. No
+        // lighter: the unread badge's accent needs 3:1 on it.
         disc: Color::rgb(0x22, 0x28, 0x41),
         strip: Color::rgb(0x08, 0x0B, 0x19),
         separator: Color::rgb(0x2E, 0x35, 0x54),
@@ -2029,7 +2046,7 @@ pub fn message_action() -> f32 {
     if compact_bar() {
         COMPACT_ACTION
     } else {
-        size::MESSAGE_ACTION
+        size::TOOLBAR_ACTION
     }
 }
 
@@ -2103,6 +2120,30 @@ pub const fn bare_field(base: Theme) -> Theme {
             // for the accent and darkens it until it shows, which drew a dark box.
             focus: InteractionStyle::border(CLEAR),
             ..base.interactions
+        },
+        ..base
+    }
+}
+
+/// `base` for a clear button that lies over an accent fill, as the composer's Send does over
+/// its square: under the pointer and while pressed it takes the wash of a filled button, since
+/// an accent tint on an accent fill shows nothing, and its focus ring takes the text's color.
+/// An accent ring around an accent fill read as a thicker edge of the button, not as the
+/// keyboard's mark.
+pub const fn on_fill(base: Theme) -> Theme {
+    let ring = InteractionStyle::border(base.text);
+    let states = filled_button_interactions(base.accent, base.text);
+    Theme {
+        interactions: InteractionStates {
+            focus: ring,
+            ..base.interactions
+        },
+        component_interactions: ComponentInteractions {
+            button: Some(InteractionStates {
+                focus: ring,
+                ..states
+            }),
+            ..base.component_interactions
         },
         ..base
     }
@@ -2424,6 +2465,15 @@ pub fn room_form_height(window_h: f32) -> f32 {
 pub fn call_bar() -> f32 {
     room_row()
 }
+/// How much further off a tooltip of the call dock's controls stands: the height of the
+/// dock's state line and the gap under it, so the tooltip lies over the line's top edge and
+/// not across "In call".
+#[must_use]
+pub fn dock_tip_clear() -> f32 {
+    size::header()
+}
+/// Milliseconds in a second, for a clock that counts in seconds.
+pub const MS_PER_SECOND: u64 = 1000;
 /// The outer edge of a ring of `RING_WIDTH` around something `inner` wide or high.
 #[must_use]
 pub fn ringed(inner: f32) -> f32 {
@@ -2450,6 +2500,96 @@ pub fn framed_inner(outer: f32, inset: f32) -> f32 {
 #[must_use]
 pub fn ring_inner(outer: f32) -> f32 {
     outer - 2.0 * size::RING_WIDTH
+}
+/// How much of the text color lies over a room or space row under the pointer, of 255. A
+/// neutral grey, 1.3:1 from the list: plain to see, and a different hue from the blue of the
+/// open room's row, which also has its bar, so the two are never read as one state.
+const LIST_HOVER: u8 = 0x22;
+/// `base` for the rows of the room list, the overview and a picker: [`rows`] with the
+/// neutral wash of [`LIST_HOVER`] under the pointer.
+#[must_use]
+pub const fn list_rows(base: Theme) -> Theme {
+    let rows = rows(base);
+    Theme {
+        interactions: InteractionStates {
+            hover: InteractionStyle {
+                background: Some(Color::rgba(
+                    base.text.r,
+                    base.text.g,
+                    base.text.b,
+                    LIST_HOVER,
+                )),
+                ..rows.interactions.hover
+            },
+            ..rows.interactions
+        },
+        ..rows
+    }
+}
+/// Fill and ink of the filled button that ends a question about taking something away, such
+/// as Leave: the attention color where white reads on it, else the hang-up red, which is a
+/// saturated red in a dark window too. Deepening the pale attention red of a dark layout
+/// until white read on it gave a dull brown that did not look like a warning.
+#[must_use]
+pub fn danger_fill(t: &Theme) -> (Color, Color) {
+    let white = Color::rgb(0xFF, 0xFF, 0xFF);
+    if schnellui::widgets::contrast_ratio(white, t.attention) >= 4.5 {
+        (t.attention, white)
+    } else {
+        (HANG_UP, white)
+    }
+}
+/// Width of the spinner and the word that stand where a row's Join button was while the
+/// room is being joined.
+#[must_use]
+pub fn joining_mark() -> f32 {
+    button_min() + size::glyph_small() + space::s()
+}
+/// The least width the words of a row of Browse rooms keep beside its buttons. Where the
+/// pane leaves less, the buttons go under the words.
+#[must_use]
+pub fn browse_words() -> f32 {
+    size::room_list()
+}
+/// Edge of the picture in the head of a space's overview: a step over the rail's entry.
+#[must_use]
+pub fn overview_face() -> f32 {
+    size::icon() + space::m()
+}
+/// Width of the overview's column under which the head stacks its actions under the words
+/// and the browse page stacks a row's buttons under its text.
+#[must_use]
+pub fn stack_under() -> f32 {
+    size::dialog()
+}
+/// Height of the bar in the rail's strip beside the open entry: a pill a little shorter than
+/// the entry.
+#[must_use]
+pub fn rail_bar() -> f32 {
+    size::icon() - 2.0 * space::xs()
+}
+/// Edge of the dot in the rail's strip beside a space with unread messages: small and round,
+/// so it is never read as a short piece of the open entry's bar.
+#[must_use]
+pub fn rail_dot() -> f32 {
+    space::s() - space::xs() / 2.0
+}
+/// The edge of a box to tick in a picker: the muted text color, 3:1 or more on a card in
+/// every layout, where the outline's grey came out under that on a thin line.
+#[must_use]
+pub fn tick_edge(t: &Theme) -> Theme {
+    Theme {
+        outline: t.text_muted,
+        ..*t
+    }
+}
+/// Height of a picker's list of `rows` rows: as tall as they are, between two rows, so the
+/// empty line has room, and `size::dialog_list()`. More rows scroll.
+#[must_use]
+pub fn picker_list(rows: usize) -> f32 {
+    let row = size::field() + space::xs();
+    let most = (size::dialog_list() / row).floor();
+    (rows as f32).clamp(2.0, most) * row
 }
 #[cfg(test)]
 mod level_tests {
