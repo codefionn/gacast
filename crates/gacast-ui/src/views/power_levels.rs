@@ -2,11 +2,11 @@
 //! core before one `m.room.power_levels` change goes out.
 
 use gacast_core::{PowerDialogState, PowerField, PowerWarning, REQUIREMENTS, Role};
-use schnellui::widgets::{AnyView, Attribute, Column, Dialog, Scroll, Theme, View as _};
+use schnellui::widgets::{AnyView, Attribute, Column, Scroll, Theme, View as _};
 
 use super::common::{
     Choice, body_wrapped, boxed, button, cancel_button, captioned, dialog_footer, error_line,
-    field_input, label_line, muted_wrapped, radio_list_keyed, titled, with_label,
+    field_input, label_line, muted_wrapped, radio_list_keyed, with_label,
 };
 use crate::theme::{dialog_body, dialog_form, size, space};
 use crate::ui::{PowerKey, Ui};
@@ -111,13 +111,16 @@ fn number(ui: &Ui, t: &Theme, field: PowerField, enabled: bool, why_off: bool) -
             "power.read_value",
             &[("who", &who(ui, &value)), ("level", &value.trim())],
         );
+        // The same words as an editable row, and a row as tall as one with its field, so
+        // both dialogs have one grid.
         let words = Column::new()
             .gap(space::none())
             .align(schnellui::widgets::Align::Stretch)
             .child(body_wrapped(label.clone()))
-            .child(muted_wrapped(t, who(ui, &value)));
+            .child(super::common::muted(t, who(ui, &value)));
         let row = schnellui::widgets::Row::new()
             .gap(space::s())
+            .min_height(size::field())
             .align(schnellui::widgets::Align::Center)
             .child(
                 schnellui::widgets::Flex::new()
@@ -320,7 +323,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PowerKey) -> AnyView {
             // line under the form takes its own height: then the form keeps the shorter list
             // height.
             let most = if matches!(d.state, PowerDialogState::Editing { .. }) {
-                crate::theme::room_form_height(ui.inner.window.get().1)
+                crate::theme::room_form_height(crate::theme::dialog_window(ui.inner.window.get().1))
                     .max(size::dialog_list_tall())
             } else {
                 size::dialog_list_tall()
@@ -330,12 +333,17 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PowerKey) -> AnyView {
                     .width(dialog_body())
                     .align(schnellui::widgets::Align::Stretch)
                     .child(
+                        // What scrolls out fades into the dialog at both edges, over the rule
+                        // above the buttons, so a row is not cut off bare.
                         schnellui::widgets::Flex::new().max_height(most).child(
-                            Scroll::new()
-                                .label(ui.t("power.title"))
-                                .scrollbar(true)
-                                .fit_width()
-                                .child(super::common::top_air(form(ui, t, key))),
+                            super::common::scroll_edges(
+                                t.surface,
+                                Scroll::new()
+                                    .label(ui.t("power.title"))
+                                    .scrollbar(true)
+                                    .fit_width()
+                                    .child(super::common::scroll_pad(form(ui, t, key))),
+                            ),
                         ),
                     ),
             ));
@@ -390,8 +398,9 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PowerKey) -> AnyView {
             boxed(
                 cancel_button(ui.t("power.back")).on_click(move || back_ui.dismiss_power_warning()),
             ),
-            // Saving past the warning is the risky way: the outlined attention button.
-            boxed(super::common::danger(
+            // Saving past the warning is the last step of a risky change: the filled red
+            // button every such step has. Go back comes first, so the keyboard meets it first.
+            boxed(super::common::danger_confirm(
                 t,
                 button(ui.t("power.confirm")).on_click(move || confirm_ui.save_power_levels(true)),
             )),
@@ -418,15 +427,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PowerKey) -> AnyView {
         ]
     };
     body = body.child(dialog_footer(dialog_body(), None, buttons));
-    boxed(
-        Dialog::new(ui.t("power.title"))
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
-            .width(size::dialog())
-            .padding(space::l())
-            .child(titled(ui.t("power.title"), body))
-            .on_dismiss(move || dismiss_ui.close_power_levels()),
-    )
+    super::common::dialog_frame(ui, t, ui.t("power.title"), body, move || {
+        dismiss_ui.close_power_levels()
+    })
 }

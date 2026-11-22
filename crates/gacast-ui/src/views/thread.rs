@@ -412,11 +412,18 @@ pub(super) fn thread_list(ui: &Ui, t: &Theme, d: &ThreadsDock) -> AnyView {
 /// ends, so the next page waits for the button.
 /// `first` says no page came in yet, so a failure is not about the "next" threads.
 fn more_threads(ui: &Ui, t: &Theme, paging: ThreadsPaging, first: bool) -> AnyView {
+    // The next page is a link at the list's end. Try again after a failure is a button: it
+    // is the one way on, as on every failed list.
     let more = |label: &'static str| {
         let ui2 = ui.clone();
+        let appearance = if paging == ThreadsPaging::Failed {
+            ButtonAppearance::Outline
+        } else {
+            ButtonAppearance::Link
+        };
         boxed(
             super::common::button(ui.t(label))
-                .appearance(ButtonAppearance::Link)
+                .appearance(appearance)
                 .on_click(move || ui2.load_more_threads()),
         )
     };

@@ -18,7 +18,7 @@ use super::common::{
 };
 use super::{calls, changelog, extensions, licenses, profile};
 use crate::i18n::{self, Language};
-use crate::theme::{GROW, Layout, LayoutId, dark, size, space, tab_inset, text};
+use crate::theme::{GROW, Layout, LayoutId, SHRINK, dark, size, space, tab_inset, text};
 use crate::ui::{
     AnyViewRef, LayoutAsk, LayoutChoice, LayoutNote, LogNote, NAV_BACK, NAV_FORWARD, NavKey,
     SettingsTab, Ui,
@@ -121,9 +121,17 @@ fn entry(
     };
     let narrow = ResponsiveQuery::viewport().max_width(size::NARROW_MAX);
     let label = ui.tab_label(tab);
-    // The narrow strip has room for one short word. A tab whose label is longer has a short
-    // form in the catalog.
+    // The narrow strip shows the tab's own label, wrapped over two lines where it has two
+    // words: a shorter word there ("Alerts" for Notifications) named the page otherwise than
+    // the bar over it. Only a word too long for the strip, as German compounds are, falls
+    // back on the short form in the catalog.
+    let fits = |words: &str| {
+        words
+            .split_whitespace()
+            .all(|word| word.chars().count() <= crate::theme::NAV_WORD)
+    };
     let short = match tab {
+        _ if fits(&label) => label.clone(),
         SettingsTab::Audio => ui.t("settings.tab_short.audio"),
         SettingsTab::Notifications => ui.t("settings.tab_short.notifications"),
         SettingsTab::Extensions => ui.t("settings.tab_short.extensions"),
@@ -152,7 +160,7 @@ fn entry(
             } else {
                 Row::new()
                     .child(width_of(size::settings_tabs(), wide))
-                    .child(width_of(size::settings_tabs_narrow(), narrow))
+                    .child(width_of(crate::theme::settings_tabs_words(), narrow))
             })
             .child({
                 // The selected entry has the fill of a selected room row, so the two lists
@@ -186,43 +194,44 @@ fn entry(
                     ),
                 );
                 // The narrow strip, under `size::NARROW`: the icon over its label in small
-                // letters. A label too long for the strip ends in an ellipsis.
+                // letters, wrapped at its spaces. A label that wraps makes the entry taller.
                 let marks = if in_list {
                     marks
                 } else {
                     marks.child(
                         Responsive::new(narrow).child(
                             Column::new()
-                                .width(size::settings_tabs_narrow())
-                                .height(size::tab())
+                                .width(crate::theme::settings_tabs_words())
+                                .min_height(size::tab())
                                 .align(Align::Center)
                                 .justify(Justify::Center)
+                                // A little air over the icon and under the words, so a
+                                // label on two lines does not touch the pill's edges.
+                                .child(Column::new().height(crate::theme::settings_tab_air()))
                                 .child(tab.icon().size(size::glyph_nav()).color(ink))
                                 .child(
-                                    // A label that fits is as wide as its words,
-                                    // so the column centres it under the icon. A
-                                    // text that ends in an ellipsis takes the
-                                    // whole width, so only a label too long for
-                                    // the strip is one.
+                                    // Each line is centred under the icon.
                                     // The words keep clear of the pill's edges
                                     // and of the selected tab's bar at its left:
                                     // a little room on each side, and the bar's
                                     // width once more, so no letter touches it.
                                     Column::new()
                                         .width(
-                                            size::settings_tabs_narrow()
+                                            crate::theme::settings_tabs_words()
                                                 - space::xs()
                                                 - space::xs()
                                                 - space::xs(),
                                         )
                                         .align(Align::Center)
-                                        .child({
-                                            let fits = short.chars().count() <= size::NAV_LABEL;
-                                            let label = Text::new(short).size(text::caption());
-                                            if fits { label } else { label.ellipsis() }
-                                                .reactive_attr(Attribute::Color, move || ink)
-                                        }),
-                                ),
+                                        .child(
+                                            Text::new(short)
+                                                .size(text::caption())
+                                                .wrap(WrapMode::Word)
+                                                .align(schnellui::widgets::TextAlign::Center)
+                                                .reactive_attr(Attribute::Color, move || ink),
+                                        ),
+                                )
+                                .child(Column::new().height(crate::theme::settings_tab_air())),
                         ),
                     )
                 };
@@ -863,14 +872,21 @@ fn appearance_card(ui: &Ui, t: &Theme) -> AnyView {
         LayoutNote::Imported(_) | LayoutNote::Refused(_) | LayoutNote::Failed(_)
     );
     if beside && let Some(note) = layout_note(ui, t) {
+        // It may shrink under its longest word, so a long refusal wraps inside the card
+        // beside the buttons instead of running out past the card's edge.
         actions = actions.child(
-            Flex::new().grow(GROW).basis(space::none()).child(
-                Pad::insets(EdgeInsets {
-                    left: space::s(),
-                    ..EdgeInsets::default()
-                })
-                .child(note),
-            ),
+            Flex::new()
+                .grow(GROW)
+                .shrink(SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(
+                    Pad::insets(EdgeInsets {
+                        left: space::s(),
+                        ..EdgeInsets::default()
+                    })
+                    .child(note),
+                ),
         );
     }
     body = body.child(actions);
@@ -1133,10 +1149,12 @@ pub(crate) fn page(ui: &Ui, tab: SettingsTab) -> AnyView {
                 .basis(space::none())
                 // The page takes the viewport's width, so its cards line up and rows that
                 // wrap have a width to wrap at. It ends before the scrollbar.
-                // A card that scrolls out fades at the edge and is not cut through.
-                .child(super::common::scroll_edges(
-                    t.page,
+                // A card that scrolls out fades at the edge and is not cut through. The fade is
+                // a step taller than a list's, so a card title under the bar thins out over
+                // more than the height of its letters instead of reading as cut off.
+                .child(boxed(
                     Scroll::new()
+                        .edge_fade(t.page, crate::theme::settings_fade())
                         .label(ui.t("settings.page"))
                         .scrollbar(true)
                         // The strip for the bar is always there, so the cards keep their right edge
@@ -1146,15 +1164,16 @@ pub(crate) fn page(ui: &Ui, tab: SettingsTab) -> AnyView {
                         .initial_offset(start)
                         .on_scroll(move |y| track.inner.page_scroll.set(y))
                         .child(
-                            // Air over the first card and under the last, so neither
-                            // lies in the fade when the page is at an end.
-                            super::common::scroll_pad(
-                                Pad::insets(EdgeInsets {
-                                    right: size::SCROLLBAR,
-                                    ..EdgeInsets::default()
-                                })
-                                .child(body),
-                            ),
+                            // Air over the first card and under the last. More under it, so
+                            // the last row of buttons clears the window's edge and the fade
+                            // when the page is scrolled to its end.
+                            Pad::insets(EdgeInsets {
+                                top: space::m(),
+                                right: size::SCROLLBAR,
+                                bottom: crate::theme::settings_page_end(),
+                                ..EdgeInsets::default()
+                            })
+                            .child(body),
                         ),
                 )),
         );

@@ -269,31 +269,34 @@ fn accounts(ui: &Ui, t: &Theme, list: &[HomeAccount]) -> AnyView {
         } else {
             boxed(button)
         };
-        // The buttons of a row stand as close as the buttons under the list do. The row's
-        // own action (Go to chats, Switch) stands at the right edge on every row, so the
-        // rows line up; Sign out stands before it.
-        let mut actions = Row::new().gap(space::s()).align(Align::Center);
-        // Sign out stands in the row of the account it signs out of, outlined in the
-        // attention color as every action that takes something away is. Under all the
-        // accounts it read as if it signed out of every one.
-        if account.active {
-            let out_ui = ui.clone();
-            actions = actions.child(crate::views::common::danger(
-                t,
-                crate::views::common::button(ui.t("home.sign_out"))
-                    .on_click(move || out_ui.dispatch(Command::SignOut)),
-            ));
-        }
-        let actions = actions.child(button);
+        // The row's own action (Go to chats, Switch) stands at the right edge on every row,
+        // so the rows line up.
         let row = Row::new()
             .gap(space::m())
             .align(Align::Center)
             .child(mark)
             .child(Flex::new().grow(GROW).child(words))
-            .child(actions);
+            .child(button);
         column = column.child(row);
     }
-    let (add_ui, settings_ui) = (ui.clone(), ui.clone());
+    let (add_ui, settings_ui, out_ui) = (ui.clone(), ui.clone(), ui.clone());
+    // Sign out is outlined in the attention color, as every action that takes something
+    // away is, at the far end of the row under the accounts, apart from the rest. It stood
+    // a gap away from Go to chats, where a slip off the one landed on the other. Its tooltip
+    // names the account it signs out of, which is the active one.
+    let active = list
+        .iter()
+        .find(|account| account.active)
+        .map(|account| account.id.as_str().to_owned());
+    let sign_out: AnyView = match active {
+        Some(user) => boxed(crate::views::common::danger(
+            t,
+            crate::views::common::button(ui.t("home.sign_out"))
+                .tooltip(ui.f("home.sign_out_of", &[("user", &user)]))
+                .on_click(move || out_ui.dispatch(Command::SignOut)),
+        )),
+        None => super::common::nothing(),
+    };
     column = column.child(Divider::new()).child(
         Row::new()
             .gap(space::s())
@@ -307,7 +310,9 @@ fn accounts(ui: &Ui, t: &Theme, list: &[HomeAccount]) -> AnyView {
                 crate::views::common::button(ui.t("home.settings"))
                     .appearance(ButtonAppearance::Outline)
                     .on_click(move || settings_ui.open_settings(SettingsTab::Account)),
-            ),
+            )
+            .child(Flex::new().grow(GROW).child(Column::new()))
+            .child(sign_out),
     );
     boxed(card_grow(t, column))
 }

@@ -74,7 +74,8 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &StorageKey) -> 
         .on_submit(move || enter_ui.submit_storage_passphrase())
         // The state is a status line with its mark, not a bold line that reads as the label
         // of a field under it. With no passphrase the warning's box says it, titled with the
-        // state, across the card like the text above it.
+        // state, across the card like the text above it. Red, not the amber of advice: anyone
+        // who can read the computer's files can read the messages.
         .child(if has {
             status(
                 MdIcon::outlined("lock", outlined::ICON_LOCK),
@@ -82,7 +83,7 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &StorageKey) -> 
                 t.positive,
             )
         } else {
-            crate::views::trust::alert_note(
+            crate::views::trust::alert_warning(
                 t,
                 ui.t("storage.unprotected"),
                 ui.t("storage.unprotected_about"),

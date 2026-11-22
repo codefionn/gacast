@@ -35,9 +35,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A voice message that finds no microphone says "No microphone found" and switches the microphone button off until the notice is dismissed.
 - Emoji in the picker show their name under the pointer.
 - Call tiles have rounded corners, grow with the window in theater mode, and the call's controls sit in one group in the middle with Leave at its end.
-- Call controls share one look: on is tinted in the accent color, off is a plain disc with a crossed-out red icon.
+- Call controls share one look: on is a plain outlined disc, off is tinted red with a crossed-out icon, and the tooltip says the action and the state. Leave sits apart from the other controls so it is harder to hit by mistake.
 - The call dock and the call card show how long the call has run.
 - Each person's tile in a call has a volume button, so the volume menu no longer needs a right click.
+- Hovering a row, tab or message gives a light neutral grey. Blue now only marks what is selected, the message you answer or edit, and your own reactions.
+- Card edges in the light layout are easier to see, and disabled buttons have more readable labels.
+- Sign-in, setup and lock cards sit in the middle of the window and no longer jump when their content changes. Dialogs keep their top edge in place too.
+- Every confirmation that removes or punishes something (kick, ban, ignore, leave) uses the same filled red button.
+- The message hover bar keeps React, Reply, Thread, Edit and Copy, and moves Forward, Pin, Report and Delete behind More. Your own reactions have an accent border, and adding a reaction is a visible button.
+- Messages that mention you have a clearer highlight, mention pills have more room, and a room on your own server shows as #name without the server.
+- The room list puts favourites and low priority rooms under their own captions, and muted rooms are dimmed with a bell-off icon.
+- Unread spaces in the left rail get a dot at the corner of their icon, and every selected entry gets the same accent ring.
+- The room header moves Search and Threads into the room menu in narrow windows, so the room name stays readable.
+- The member list groups joined and banned members, and custom power levels read as "Custom (20)".
+- The space overview has a labelled "Pin to sidebar" button, and Explore shows Join as the main button.
+- The settings tabs keep their full names in narrow windows, and the changelog has larger headings.
+- Unencrypted rooms and messages show a crossed-out lock.
+- Audio messages have a round play button. Videos show one play button and "--:--" while their length is unknown.
 - Settings opened during a call has one sidebar: the settings tabs sit above the call controls instead of in a second column beside them.
 - A picture that fills the window hides the sidebar and the margins. Escape or the button at its top left goes back.
 - The screen share picker says in words what Share will show to the call.
@@ -46,6 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Filtering the room list no longer makes a space's overview claim it has no rooms or report the wrong room count.
+- The hint under the Share location paste field wraps instead of running past the dialog, and the parsed coordinates show in the latitude and longitude fields.
 - Allow MatrixRTC calls to connect through an `HTTPS_PROXY` by enabling native TLS roots alongside webpki roots.
 - A started call shows in the timeline as a line saying who started it, no longer as an unsupported message type.
 - Joining a call works again after a restart with an OAuth account: the call server is asked with a renewed access token, and a failed question no longer counts as "no call server".

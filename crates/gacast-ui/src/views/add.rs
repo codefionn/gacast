@@ -2,10 +2,10 @@
 
 use gacast_core::Command;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Dialog, Divider, Row, Theme, View as _,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Row, Theme, View as _,
 };
 
-use super::common::{body_wrapped, boxed, label_line, titled};
+use super::common::{body_wrapped, boxed, label_line};
 use crate::theme::{dialog_body, size, space, text};
 use crate::ui::Ui;
 
@@ -109,15 +109,7 @@ pub(super) fn add_dialog(ui: &Ui, t: &Theme) -> AnyView {
             )],
         ));
     drop(forms);
-    boxed(
-        Dialog::new(ui.t("add.title"))
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
-            .width(size::dialog())
-            .padding(space::l())
-            .child(titled(ui.t("add.title"), body))
-            .on_dismiss(move || dismiss_ui.close_add()),
-    )
+    super::common::dialog_frame(ui, t, ui.t("add.title"), body, move || {
+        dismiss_ui.close_add()
+    })
 }

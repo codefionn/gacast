@@ -182,8 +182,7 @@ pub(super) fn poll(ui: &Ui, t: &Theme, item: &TimelineItem, poll: &Poll) -> AnyV
         // The bar spans the answer's button, so button, bar and note share the card's right
         // edge, and the note stands under the bar's end.
         if poll.shows_counts() {
-            let strong = winner || (answer.own && !poll.ended);
-            block = block.child(share_bar(t, poll.percent(answer), strong));
+            block = block.child(share_bar(t, poll.percent(answer)));
         }
         if !notes.is_empty() {
             let words = caption_line(t, notes.join(&ui.t("poll.note_joiner")));
@@ -246,16 +245,13 @@ fn caption_line(t: &Theme, words: String) -> AnyView {
     )
 }
 
-/// A thin bar as long as `percent` of its track: the accent for the winner or the user's own
-/// pick, the muted text color for the rest.
-fn share_bar(t: &Theme, percent: u32, strong: bool) -> AnyView {
+/// A thin bar as long as `percent` of its track, in the accent for every answer: the bars
+/// compare by length alone. The user's pick has its check and the winner its trophy, so a
+/// second colour said nothing they do not.
+fn share_bar(t: &Theme, percent: u32) -> AnyView {
     let height = size::METER_HEIGHT;
     let (filled, rest) = crate::theme::share_split(percent);
-    let fill_color = if strong {
-        t.accent
-    } else {
-        crate::theme::share_rest(t)
-    };
+    let fill_color = t.accent;
     let mut fill = Row::new().align(Align::Stretch);
     if filled > space::none() {
         fill = fill.child(
@@ -459,7 +455,12 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PollKey) -> AnyView {
         }
     };
     let results = ui.t("poll.results");
-    form = form
+    // The results choice stands under the scrolling question and answers, not in them: a
+    // refused form grows by its error lines, and the choice was then cut at the rule.
+    let choice = Column::new()
+        .gap(space::m())
+        .width(dialog_form())
+        .align(Align::Stretch)
         .child(label_line(results.clone()))
         .child(radio_list_keyed(
             ui,
@@ -477,26 +478,31 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PollKey) -> AnyView {
         .gap(space::m())
         .width(dialog_body())
         .child(super::common::scroll_under_title(
-            // As tall as the form, up to the height that shows the question, three
-            // answers and the results choice at once: no empty band under a short form.
+            // As tall as the form, up to the height that shows the question and three
+            // answers at once: no empty band under a short form. The results choice
+            // follows at a fixed place.
             Column::new()
                 .width(dialog_body())
+                .gap(space::m())
                 .align(Align::Stretch)
                 .child(
-                    Flex::new().max_height(size::dialog_list_tall()).child(
-                        Scroll::new()
-                            .label(ui.t("poll.title"))
-                            .scrollbar(true)
-                            .fit_width()
-                            // Air under the last choice too, so it does not sit on the rule.
-                            .child(
-                                schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
-                                    bottom: space::m(),
-                                    ..schnellui::layout::EdgeInsets::default()
-                                })
+                    Flex::new()
+                        .max_height(crate::theme::poll_answers_tall())
+                        .child(
+                            Scroll::new()
+                                .label(ui.t("poll.title"))
+                                .scrollbar(true)
+                                .fit_width()
                                 .child(super::common::top_air(form)),
-                            ),
-                    ),
+                        ),
+                )
+                // Air under the last choice too, so it does not sit on the rule.
+                .child(
+                    schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                        bottom: space::m(),
+                        ..schnellui::layout::EdgeInsets::default()
+                    })
+                    .child(choice),
                 ),
         ));
     match &key.state {

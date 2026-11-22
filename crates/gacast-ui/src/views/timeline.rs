@@ -107,32 +107,14 @@ pub(super) fn timeline(ui: &Ui, t: &Theme, layout: RoomLayout) -> AnyView {
     let banner_ref = ui.inner.regions.room_banner.begin(banner_key.clone());
     let tombstone_key = ui.tombstone_key();
     let tombstone_ref = ui.inner.regions.tombstone_bar.begin(tombstone_key.clone());
-    let tombstone = AnyViewRef::new(
-        tombstone_ref,
-        themed({
-            let ui = ui.clone();
-            move |t| super::tombstone::bar(&ui, t, &tombstone_key)
-        }),
-    );
+    let tombstone = AnyViewRef::new(tombstone_ref, super::tombstone_bar(ui, &tombstone_key));
     let pins_key = ui.pins_key();
     let pins_ref = ui.inner.regions.pinned_bar.begin(pins_key.clone());
-    let pins = AnyViewRef::new(
-        pins_ref,
-        themed({
-            let ui = ui.clone();
-            move |t| super::pins::bar(&ui, t, &pins_key)
-        }),
-    );
+    let pins = AnyViewRef::new(pins_ref, super::pinned_bar(ui, &pins_key));
     let composer_ref = ui.inner.regions.composer.begin(ui.composer_key());
     let head = AnyViewRef::new(header_ref, header(ui, &header_key));
-    let call = AnyViewRef::new(panel_ref, super::calls::call_panel(ui, &panel_key));
-    let banner = AnyViewRef::new(
-        banner_ref,
-        themed({
-            let ui = ui.clone();
-            move |t| super::trust::room_banner(&ui, t, &banner_key)
-        }),
-    );
+    let call = AnyViewRef::new(panel_ref, super::call_panel(ui, &panel_key));
+    let banner = AnyViewRef::new(banner_ref, super::room_banner(ui, &banner_key));
     // The messages take what is left and give it all up first: in a short window under a
     // call card the composer stays whole and the list scrolls in what remains.
     let messages = Flex::new()
@@ -168,7 +150,7 @@ pub(super) fn timeline(ui: &Ui, t: &Theme, layout: RoomLayout) -> AnyView {
                     // An edge with more messages beyond it fades into the page, so a row that
                     // scrolls out is not cut through. A list at its start or its end has a
                     // clear edge there.
-                    .edge_fade(t.page, crate::theme::fade_height()),
+                    .edge_fade(t.page, crate::theme::timeline_fade()),
                 )
                 .child({
                     // A container is transparent to the pointer, so the
@@ -194,7 +176,20 @@ pub(super) fn timeline(ui: &Ui, t: &Theme, layout: RoomLayout) -> AnyView {
     let (banner, write) = (edged(boxed(banner)), edged(boxed(write)));
     let pins = edged(boxed(pins));
     let tombstone = edged(boxed(tombstone));
-    let rule = || edged(boxed(Divider::new()));
+    // Who is typing stands in a strip of its own right above the rule, so it never lies on
+    // the last message, and the strip is there while nobody types, so nothing jumps.
+    let typing = AnyViewRef::new(
+        ui.inner.regions.typing.begin(ui.typing_key()),
+        super::composer::typing_line(ui),
+    );
+    let rule = move || {
+        edged(boxed(
+            Column::new()
+                .align(Align::Stretch)
+                .child(typing)
+                .child(Divider::new()),
+        ))
+    };
     if beside {
         // A wide window gives the call the middle and the chat a column at the right. The
         // room's bar runs over both, so the chat needs no title of its own. The call has the
@@ -256,10 +251,7 @@ pub(super) fn timeline(ui: &Ui, t: &Theme, layout: RoomLayout) -> AnyView {
                                         .align(Align::Stretch)
                                         .gap(space::s())
                                         .child(Column::new().height(space::none()))
-                                        .child(banner)
-                                        .child(tombstone)
-                                        .child(pins)
-                                        .child(messages)
+                                        .child(above_messages(vec![banner, tombstone, pins], messages))
                                         .child(rule())
                                         .child(write),
                                 ),
@@ -274,13 +266,46 @@ pub(super) fn timeline(ui: &Ui, t: &Theme, layout: RoomLayout) -> AnyView {
             .align(Align::Stretch)
             .gap(space::s())
             .child(head)
-            .child(edged(boxed(call)))
-            .child(banner)
-            .child(tombstone)
-            .child(pins)
-            .child(messages)
+            .child(above_messages(
+                vec![edged(boxed(call)), banner, tombstone, pins],
+                messages,
+            ))
             .child(rule())
             .child(write),
+    )
+}
+
+/// The messages with the bars that may stand over them: the call, the banners, the
+/// tombstone and the pins. A bar that shows brings the gap under it itself
+/// ([`gapped`]): a gap of the column would stand there for every bar that shows nothing, and
+/// four empty ones put 32 pixels of nothing between the room's bar and the first message.
+fn above_messages(bars: Vec<AnyView>, messages: Flex) -> AnyView {
+    let mut column = Column::new().fill().align(Align::Stretch);
+    for bar in bars {
+        column = column.child(bar);
+    }
+    boxed(
+        Flex::new()
+            .grow(GROW)
+            .shrink(SHRINK)
+            .basis(space::none())
+            .min_height(space::none())
+            .child(column.child(messages)),
+    )
+}
+
+/// A bar over the messages with the column's gap under it while it `shows`, and nothing at
+/// all while it does not. See [`above_messages`].
+pub(crate) fn gapped(bar: AnyView, shows: bool) -> AnyView {
+    if !shows {
+        return bar;
+    }
+    boxed(
+        Pad::insets(EdgeInsets {
+            bottom: space::s(),
+            ..EdgeInsets::default()
+        })
+        .child(bar),
     )
 }
 
@@ -349,7 +374,8 @@ fn header_view(ui: &Ui, t: &Theme, key: &HeaderKey) -> AnyView {
             )
         } else {
             (
-                MdIcon::outlined("lock_open", outlined::ICON_LOCK_OPEN),
+                // Struck, as under a message: a small open lock reads as a closed one.
+                MdIcon::outlined("no_encryption", outlined::ICON_NO_ENCRYPTION),
                 ui.t("timeline.not_encrypted"),
             )
         };
@@ -1099,8 +1125,10 @@ fn sender_line(
 pub(super) fn trust_marker(ui: &Ui, t: &Theme, trust: &MessageTrust) -> Option<AnyView> {
     let (glyph, word, reason, color) = match trust {
         MessageTrust::Encrypted => return None,
+        // The struck lock: at the marker's size the open shackle of `lock_open` read as a
+        // closed padlock.
         MessageTrust::NotEncrypted => (
-            MdIcon::outlined("lock_open", outlined::ICON_LOCK_OPEN),
+            MdIcon::outlined("no_encryption", outlined::ICON_NO_ENCRYPTION),
             ui.t("timeline.not_encrypted"),
             String::new(),
             t.text_muted,
@@ -1257,11 +1285,7 @@ pub(super) fn body(ui: &Ui, t: &Theme, item: &TimelineItem) -> AnyView {
 /// red of an error, over the whole row with avatar, name and time, and an amber rule at its
 /// left edge, so it does not read as a quote or a code block inside the message.
 pub(super) fn mention_ground(t: &Theme) -> (schnellui::scene::Color, schnellui::scene::Color) {
-    let cautioned = crate::theme::cautioned(t);
-    (
-        crate::theme::attention_surface(&cautioned),
-        crate::theme::caution(t),
-    )
+    (crate::theme::mention_wash(t), crate::theme::caution(t))
 }
 
 pub(super) fn plain_body(ui: &Ui, t: &Theme, item: &TimelineItem) -> AnyView {

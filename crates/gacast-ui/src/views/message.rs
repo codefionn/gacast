@@ -367,7 +367,7 @@ pub(super) fn toolbar(ui: &Ui, t: &Theme, item: &TimelineItem, hovered: bool) ->
             | TimelineBody::Video(_)
     );
     let can_forward = has_words && !matches!(item.body, TimelineBody::Location(_));
-    let can_delete = item.own && remote;
+    let can_delete = item.own && remote && ui.message_actions_open(&item.id);
     // A change to the room takes no reaction and no answer.
     if matches!(item.body, TimelineBody::Notice(_)) || (!remote && !has_words) {
         // Nothing to do with it yet.
@@ -384,6 +384,11 @@ pub(super) fn toolbar(ui: &Ui, t: &Theme, item: &TimelineItem, hovered: bool) ->
     if !open && !hovered {
         return more_button(ui, t, item, false);
     }
+    // Under the pointer the bar holds the everyday actions only. More holds it open with all
+    // of them: Forward, Pin, Report and Delete wait there, so a bar of ten icons does not lie
+    // over the row's name and time in a narrow pane, and a reach for Copy does not land on
+    // Report. The keyboard opens the whole bar at once.
+    let full = open;
     let mut row = Row::new().align(Align::Center);
     if remote {
         let (react_ui, react_id) = (ui.clone(), item.id.clone());
@@ -408,7 +413,7 @@ pub(super) fn toolbar(ui: &Ui, t: &Theme, item: &TimelineItem, hovered: bool) ->
                 t.text,
                 move || thread_ui.reply_in_thread(&thread_id),
             ));
-        if can_forward {
+        if can_forward && full {
             let (forward_ui, forward_id) = (ui.clone(), item.id.clone());
             row = row.child(small_icon_button(
                 ui.t("message.forward"),
@@ -417,7 +422,7 @@ pub(super) fn toolbar(ui: &Ui, t: &Theme, item: &TimelineItem, hovered: bool) ->
                 move || forward_ui.open_forward(&forward_id),
             ));
         }
-        if let Some(event) = item.event_id.as_ref().filter(|_| ui.can_pin()) {
+        if let Some(event) = item.event_id.as_ref().filter(|_| full && ui.can_pin()) {
             let (pin_ui, pin_id) = (ui.clone(), item.id.clone());
             let (name, glyph) = if ui.is_pinned(event) {
                 (
@@ -455,7 +460,7 @@ pub(super) fn toolbar(ui: &Ui, t: &Theme, item: &TimelineItem, hovered: bool) ->
     }
     // Report is not an everyday action: it stands behind the rule, where Delete does on an
     // own message, so a reach for Copy does not land on it.
-    let can_report = remote && !item.own && item.event_id.is_some();
+    let can_report = full && remote && !item.own && item.event_id.is_some();
     if can_report {
         let (report_ui, report_id) = (ui.clone(), item.id.clone());
         row = row.child(action_rule(t)).child(small_icon_button(
@@ -719,7 +724,9 @@ fn pill(ui: &Ui, t: &Theme, id: &TimelineId, reaction: &Reaction) -> AnyView {
     // one the composer answers) they do not outshine it.
     let (chip, count_ink) = if reaction.own {
         (
-            chip.outline(t.accent).surface(t.selection),
+            chip.outline(t.accent)
+                .frame(crate::theme::OWN_REACTION_EDGE)
+                .surface(t.selection),
             crate::theme::open_ink(t),
         )
     } else {
@@ -771,14 +778,52 @@ pub(super) fn reactions(ui: &Ui, t: &Theme, item: &TimelineItem) -> Option<AnyVi
     }
     if item.is_remote() {
         let (more_ui, more_id) = (ui.clone(), item.id.clone());
-        row = row.child(small_icon_button(
-            ui.t("message.react"),
-            MdIcon::outlined("add_reaction", outlined::ICON_ADD_REACTION),
-            t.text_muted,
-            move || more_ui.toggle_reaction_picker(&more_id),
-        ));
+        row = row.child(add_reaction(ui, t, move || {
+            more_ui.toggle_reaction_picker(&more_id);
+        }));
     }
     Some(boxed(row))
+}
+
+/// The button after the reactions that opens the quick reactions: a chip as tall as the
+/// reactions and edged like them, so it reads as a target of their size and not as a stray
+/// icon at the end of the line.
+fn add_reaction(ui: &Ui, t: &Theme, on_click: impl FnMut() + 'static) -> AnyView {
+    let name = ui.t("message.react");
+    let edge = size::MESSAGE_ACTION;
+    boxed(
+        Stack::new()
+            .size(edge, edge)
+            .child(
+                Panel::new()
+                    .padding(space::none())
+                    .width(edge)
+                    .height(edge)
+                    .radius(size::ROW_RADIUS)
+                    .outline(t.outline)
+                    .surface(t.surface)
+                    .child(
+                        Row::new()
+                            .fill()
+                            .align(Align::Center)
+                            .justify(Justify::Center)
+                            .child(
+                                MdIcon::outlined("add_reaction", outlined::ICON_ADD_REACTION)
+                                    .size(size::glyph_small())
+                                    .color(t.text_muted),
+                            ),
+                    ),
+            )
+            .child(
+                button(name.clone())
+                    .icon_only()
+                    .tooltip(name)
+                    .appearance(ButtonAppearance::Ghost)
+                    .width(edge)
+                    .height(edge)
+                    .on_click(on_click),
+            ),
+    )
 }
 
 /// Small avatars at the end of a message for the other members whose read receipt is on it:
@@ -1413,8 +1458,8 @@ pub(super) fn rich(
                 color: pill.map(|(_, ink)| ink).or(color),
                 background: pill.map(|(fill, _)| fill),
             };
-            let words = if pill.is_some() {
-                pill_words(&span.text)
+            let words = if let Some(target) = span.mention.as_ref() {
+                pill_words(pill_label(&span.text, target, me.as_ref()))
             } else {
                 span.text.clone()
             };
@@ -1525,13 +1570,32 @@ fn mention_is_mine(
     }
 }
 
-/// The fill and the ink of a chip: the caution's amber for the user's own, else the
-/// selection. Red stays for what failed: a mention is news, not an error.
+/// The fill and the ink of a chip: one pill style everywhere, the selection's pale accent,
+/// and for the user's own the accent itself, filled. A dark amber pill for the user beside
+/// pale blue ones read as two kinds of thing; the row's amber wash already says "you".
 fn chip_colors(t: &Theme, mine: bool) -> (Color, Color) {
     if mine {
-        crate::theme::strong_fill(crate::theme::caution(t))
+        crate::theme::strong_fill(t.accent)
     } else {
         (t.selection, t.text)
+    }
+}
+
+/// What a pill shows: a room on the user's own server by its alias alone ("#general"), the
+/// way the room list names it. The server only tells rooms apart across servers.
+fn pill_label<'a>(
+    label: &'a str,
+    target: &gacast_core::MentionTarget,
+    me: Option<&gacast_core::UserId>,
+) -> &'a str {
+    let home = me.and_then(|me| me.as_str().split_once(':')).map(|(_, server)| server);
+    match (target, home) {
+        (gacast_core::MentionTarget::Room(_), Some(home)) if label.starts_with('#') => label
+            .trim()
+            .strip_suffix(home)
+            .and_then(|alias| alias.strip_suffix(':'))
+            .unwrap_or(label),
+        _ => label,
     }
 }
 
@@ -1568,7 +1632,7 @@ pub(super) fn mention_text(ui: &Ui, t: &Theme, content: &str, item: &TimelineIte
             }
             let (fill, ink) = chip_colors(t, mention_is_mine(&pill.target, me.as_ref(), item));
             spans.push(Span::new(
-                pill_words(label),
+                pill_words(pill_label(label, &pill.target, me.as_ref())),
                 SpanStyle {
                     bold: true,
                     color: Some(ink),
@@ -1649,10 +1713,10 @@ pub(super) fn linked_text(ui: &Ui, content: &str) -> AnyView {
     )
 }
 
-/// A pill's name with a narrow no-break space at each end, so its fill stands clear of the letters and
-/// of the words beside it.
+/// A pill's name with a no-break space at each end, so its fill stands a few pixels clear of
+/// the letters: with the narrow one the fill all but touched the words beside it.
 fn pill_words(name: &str) -> String {
-    format!("\u{202F}{}\u{202F}", name.trim())
+    format!("\u{00A0}{}\u{00A0}", name.trim())
 }
 
 /// `words` as a sentence: a reason from the server often lacks the full stop that the line

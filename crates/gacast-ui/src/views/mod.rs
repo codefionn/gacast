@@ -222,8 +222,9 @@ pub(crate) fn invite_rows(ui: &Ui, key: &crate::ui::InviteRowsKey) -> AnyView {
 
 /// The pinned bar of the open room, as a replacement view.
 pub(crate) fn pinned_bar(ui: &Ui, key: &crate::ui::PinsKey) -> AnyView {
+    let shows = !(key.pins.is_empty() && key.error.is_none() && !key.loading);
     let (ui, key) = (ui.clone(), key.clone());
-    boxed(themed(move |t| pins::bar(&ui, t, &key)))
+    timeline::gapped(boxed(themed(move |t| pins::bar(&ui, t, &key))), shows)
 }
 
 /// The composer's Attach, Location and Poll, or their menu, as a replacement view.
@@ -246,14 +247,16 @@ pub(crate) fn timeline_empty(ui: &Ui, key: timeline::EmptyKey) -> AnyView {
 
 /// The replaced-room banner and the link to the older room, as a replacement view.
 pub(crate) fn tombstone_bar(ui: &Ui, key: &tombstone::TombstoneKey) -> AnyView {
+    let shows = key.successor.is_some() || key.predecessor.is_some();
     let (ui, key) = (ui.clone(), key.clone());
-    boxed(themed(move |t| tombstone::bar(&ui, t, &key)))
+    timeline::gapped(boxed(themed(move |t| tombstone::bar(&ui, t, &key))), shows)
 }
 
 /// The banners under the room header, as a replacement view.
 pub(crate) fn room_banner(ui: &Ui, key: &RoomBannerKey) -> AnyView {
+    let shows = key.unverified || !key.warnings.is_empty();
     let (ui, key) = (ui.clone(), key.clone());
-    boxed(themed(move |t| trust::room_banner(&ui, t, &key)))
+    timeline::gapped(boxed(themed(move |t| trust::room_banner(&ui, t, &key))), shows)
 }
 
 pub(crate) fn profile_card(ui: &Ui, key: &crate::ui::CardKey) -> AnyView {
@@ -342,7 +345,9 @@ pub(crate) fn call_bar(ui: &Ui, key: &crate::ui::CallBarKey) -> AnyView {
 
 /// The participant list above the open room's timeline.
 pub(crate) fn call_panel(ui: &Ui, key: &crate::ui::CallPanelKey) -> AnyView {
-    calls::call_panel(ui, key)
+    // Only the card stacked over the chat has the chat's bars and messages under it.
+    let stacked = key.call.as_ref().is_some_and(|call| call.stage.is_none());
+    timeline::gapped(calls::call_panel(ui, key), stacked)
 }
 
 pub(crate) fn profile_extensions(ui: &Ui, key: &crate::ui::ExtensionsKey) -> AnyView {

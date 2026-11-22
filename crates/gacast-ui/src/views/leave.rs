@@ -2,12 +2,10 @@
 //! and when coming back needs an invite. Leave leaves the room, then forgets it.
 
 use gacast_core::LeaveDialog;
-use schnellui::widgets::{AnyView, ButtonAppearance, Column, Dialog, Row, Spacer, Theme};
+use schnellui::widgets::{AnyView, ButtonAppearance, Column, Row, Spacer, Theme};
 
-use super::common::{
-    body_wrapped, boxed, button, error_line, muted_wrapped, titled, warning_panel,
-};
-use crate::theme::{dialog_body, size, space};
+use super::common::{body_wrapped, boxed, button, error_with_cause, warning_panel};
+use crate::theme::{dialog_body, space};
 use crate::ui::Ui;
 
 /// Names the tests look for.
@@ -71,9 +69,11 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
         body = body.child(super::common::loading_line(t, ui.t("leave.leaving")));
     }
     if let Some(why) = &d.error {
-        body = body
-            .child(error_line(t, &words("leave.failed", "leave.failed_space")))
-            .child(muted_wrapped(t, ui.why(why)));
+        body = body.child(error_with_cause(
+            t,
+            &words("leave.failed", "leave.failed_space"),
+            &ui.why(why),
+        ));
     }
     // Leave waits for the check: a warning that the user is the last admin, or that coming
     // back needs an invite, has to be read before the click.
@@ -101,28 +101,11 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
                     .on_click(move || leave_ui.confirm_leave_room()),
             )),
     );
-    boxed(
-        Dialog::new(title.clone())
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
-            .width(size::dialog())
-            .padding(space::l())
-            .child(titled(title, body))
-            .on_dismiss(move || dismiss_ui.close_leave_room()),
-    )
+    super::common::dialog_frame(ui, t, title, body, move || dismiss_ui.close_leave_room())
 }
 
-/// `button` as the filled red button that ends a question about taking something away.
+/// `button` as the filled red button that ends a question about taking something away, the
+/// one every such dialog has.
 pub(super) fn confirm_red(t: &Theme, button: schnellui::widgets::Button) -> AnyView {
-    let (fill, ink) = crate::theme::danger_fill(t);
-    boxed(schnellui::widgets::ThemeProvider::new(
-        Theme {
-            accent: fill,
-            on_accent: ink,
-            ..*t
-        },
-        button,
-    ))
+    boxed(super::common::danger_confirm(t, button))
 }

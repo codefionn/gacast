@@ -35,6 +35,17 @@ pub(super) fn overview(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
             boxed(rows),
         ));
     }
+    // The rooms follow the filter of the list beside the page, as its rows do. The caption
+    // says how many of them the filter leaves, and a filter that leaves none says so: "No
+    // rooms in this space yet" was not true then.
+    let count = if key.filter.is_empty() {
+        ui.n("overview.rooms", key.rooms.len() as u64, &[])
+    } else {
+        ui.f(
+            "overview.rooms_filtered",
+            &[("shown", &key.rooms.len()), ("all", &key.all_rooms)],
+        )
+    };
     if !key.rooms.is_empty() {
         let mut rows = Column::new().align(Align::Stretch);
         for room in &key.rooms {
@@ -43,9 +54,15 @@ pub(super) fn overview(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
         body = body.child(section(
             t,
             ui.t("spaces.rooms_heading"),
-            ui.n("overview.rooms", key.rooms.len() as u64, &[]),
+            count,
             boxed(rows),
         ));
+    } else if !key.filter.is_empty() && key.all_rooms > 0 {
+        let line = super::common::muted(
+            t,
+            ui.f("overview.no_match", &[("filter", &key.filter)]),
+        );
+        body = body.child(section(t, ui.t("spaces.rooms_heading"), count, line));
     } else if key.spaces.is_empty() {
         body = body.child(super::common::muted(t, ui.t("rooms.none_in_space")));
     }
@@ -221,8 +238,9 @@ fn facts(ui: &Ui, key: &OverviewKey) -> String {
     if !key.spaces.is_empty() {
         parts.push(ui.n("overview.spaces", key.spaces.len() as u64, &[]));
     }
-    if !key.rooms.is_empty() {
-        parts.push(ui.n("overview.rooms", key.rooms.len() as u64, &[]));
+    // All the rooms, whatever the list's filter leaves.
+    if key.all_rooms > 0 {
+        parts.push(ui.n("overview.rooms", key.all_rooms as u64, &[]));
     }
     let mut line = parts.remove(0);
     for part in parts {
@@ -303,28 +321,33 @@ fn actions(ui: &Ui, key: &OverviewKey, title: &str) -> AnyView {
     boxed(row)
 }
 
-/// Pins the open space to the sidebar or takes it off: the pin at the end of the name's
-/// line, lit while the space is pinned, with what a click does as its name and tooltip. A
-/// space of another server is always there and has no button.
+/// Pins the open space to the sidebar or takes it off: a button at the end of the name's
+/// line that says in words what a click does. Unpinned it is outlined, as the actions under
+/// the name are. Pinned it has the selection fill and accent words, as a header button whose
+/// panel is open: a lit pin with no words read as a lavender square. A space of another server is always there and has no button.
 fn pin_button(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
     let Some((space, pinned)) = key.pin.clone() else {
         return boxed(Column::new());
     };
     let click_ui = ui.clone();
-    super::common::icon_button_clear_on(
-        t,
-        ui.t(super::rooms::pin_words(pinned)),
-        MdIcon::outlined("push_pin", outlined::ICON_PUSH_PIN),
-        space::none(),
-        pinned,
-        move || {
-            click_ui.dispatch(Command::SetSpacePinned {
-                space: space.clone(),
-                pinned: !pinned,
-                all: Vec::new(),
-            });
+    let button = button(ui.t(super::rooms::pin_words(pinned))).on_click(move || {
+        click_ui.dispatch(Command::SetSpacePinned {
+            space: space.clone(),
+            pinned: !pinned,
+            all: Vec::new(),
+        });
+    });
+    if !pinned {
+        return boxed(button.appearance(ButtonAppearance::Outline));
+    }
+    boxed(ThemeProvider::new(
+        Theme {
+            accent: t.selection,
+            on_accent: crate::theme::open_ink(t),
+            ..*t
         },
-    )
+        button,
+    ))
 }
 
 /// A part of the page: its caption with how many rows it has, then the rows.
@@ -405,7 +428,7 @@ fn space_row(ui: &Ui, t: &Theme, space: &HomeSpace, width: u32) -> AnyView {
         pinned: Some(space.pinned),
         mode: space.mode,
     };
-    for item in super::rooms::space_items(ui, &space.id, &name, about) {
+    for item in super::rooms::space_items(ui, &space.id, &name, about, Vec::new()) {
         row = row.context_menu_item(item);
     }
     if let Some(thumb) = &space.avatar {
@@ -478,6 +501,15 @@ fn room_row(ui: &Ui, t: &Theme, room: &OverviewRoom, width: u32) -> AnyView {
 /// The pin at the end of a row whose space is pinned to the sidebar, over the row and as
 /// high as it is. It is only drawn: the row carries the words.
 pub(super) fn pin_mark(t: &Theme) -> AnyView {
+    end_mark(
+        MdIcon::outlined("push_pin", outlined::ICON_PUSH_PIN),
+        t.text_muted,
+    )
+}
+
+/// A small `glyph` in `color` at the end of a row, over the row and as high as it is, in the
+/// room the row keeps there with `end_room`. It is only drawn: the row carries the words.
+pub(super) fn end_mark(glyph: MdIcon, color: schnellui::scene::Color) -> AnyView {
     boxed(
         Row::new().align(Align::Center).justify(Justify::End).child(
             Pad::insets(EdgeInsets {
@@ -486,11 +518,7 @@ pub(super) fn pin_mark(t: &Theme) -> AnyView {
                 bottom: space::xs(),
                 ..EdgeInsets::default()
             })
-            .child(
-                MdIcon::outlined("push_pin", outlined::ICON_PUSH_PIN)
-                    .size(size::glyph_small())
-                    .color(t.text_muted),
-            ),
+            .child(glyph.size(size::glyph_small()).color(color)),
         ),
     )
 }

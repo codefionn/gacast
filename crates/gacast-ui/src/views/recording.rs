@@ -68,7 +68,7 @@ pub(crate) fn recording_bar(ui: &Ui, t: &Theme, rec: &VoiceRecording) -> AnyView
         );
         return frame(t, row);
     }
-    let (dot, muted) = (t.attention, t.text_muted);
+    let dot = t.attention;
     let status = ui.t(match rec.phase {
         RecordPhase::Full => "composer.recording_full",
         _ => "composer.recording",
@@ -81,11 +81,14 @@ pub(crate) fn recording_bar(ui: &Ui, t: &Theme, rec: &VoiceRecording) -> AnyView
                 .color(dot),
         )
         .child(Text::new(time).size(text::body()))
+        // "Recording" in the microphone's red, bold: grey words beside a small mark did not
+        // say that the microphone is live.
         .child(
             Text::new(status)
                 .size(text::caption())
+                .bold()
                 .wrap(WrapMode::Word)
-                .reactive_attr(Attribute::Color, move || muted),
+                .reactive_attr(Attribute::Color, move || dot),
         )
         // The meter keeps its width at the bar's end, before Send: the room goes before it.
         .child(
@@ -96,6 +99,8 @@ pub(crate) fn recording_bar(ui: &Ui, t: &Theme, rec: &VoiceRecording) -> AnyView
         )
         .child(meter(ui, t));
     let send_ui = ui.clone();
+    // Air before Send, twice the bar's gap, so the meter's last bar does not run into it.
+    row = row.child(Column::new().width(space::s()));
     // Nothing to send until the microphone is open.
     row = row.child(
         crate::views::common::button(ui.t("composer.send_voice"))

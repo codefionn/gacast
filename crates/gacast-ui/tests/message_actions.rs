@@ -385,15 +385,11 @@ fn the_row_under_the_pointer_shows_its_actions() {
     let own = middle_of(&sim, "The build is green again, merging now.");
     point_at(&ui, &mut sim, own);
     assert!(sim.find(Role::Group, Some(names::ACTIONS)).is_ok());
-    for name in [
-        names::REACT,
-        names::REPLY,
-        names::EDIT,
-        names::COPY,
-        names::DELETE,
-    ] {
+    for name in [names::REACT, names::REPLY, names::EDIT, names::COPY] {
         assert_eq!(count(&sim, name), 1, "{name}");
     }
+    // Delete waits in the bar that More holds open: the hover bar keeps the frequent ones.
+    assert_eq!(count(&sim, names::DELETE), 0);
     // The actions float at the row's top right: right of the words, and no lower than them.
     let group = sim.find(Role::Group, Some(names::ACTIONS)).unwrap();
     let bar = sim.app().scene().composited_rect(group);

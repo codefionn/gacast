@@ -3,13 +3,11 @@
 
 use gacast_core::{Command, KnockRequests, KnockState, Message, PublicRoom, space_initials};
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Dialog, ListRow, Row, Spacer, TextInput,
-    Theme, ThemeProvider, View as _,
+    Align, AnyView, Attribute, ButtonAppearance, Column, ListRow, Row, Spacer, TextInput, Theme,
+    ThemeProvider, View as _,
 };
 
-use super::common::{
-    body_wrapped, boxed, button, danger, error_line, muted_wrapped, status_line, titled,
-};
+use super::common::{body_wrapped, boxed, button, danger, error_line, muted_wrapped, status_line};
 use crate::theme::{dialog_body, size, space, text};
 use crate::ui::Ui;
 
@@ -241,17 +239,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KnockKey) -> AnyView {
             );
     }
     let body = body.child(actions);
-    boxed(
-        Dialog::new(title.clone())
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
-            .width(size::dialog())
-            .padding(space::l())
-            .child(titled(title, body))
-            .on_dismiss(move || dismiss_ui.close_knock()),
-    )
+    super::common::dialog_frame(ui, t, title, body, move || dismiss_ui.close_knock())
 }
 
 /// The Requests to join section above the member list: each person who knocked, what they

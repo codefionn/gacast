@@ -5,14 +5,14 @@
 
 use gacast_core::{Command, KeyDirection, KeyStep, KeyTransfer, Message, Strength};
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Dialog, Form, PasswordInput, Row, Spacer,
-    Theme, View as _,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Form, PasswordInput, Row, Spacer, Theme,
+    View as _,
 };
 use zeroize::Zeroizing;
 
 use super::common::{
     body_wrapped, boxed, button, error_dynamic, error_line, label_line, muted_wrapped,
-    named_caption, nothing, settings_card, success_line, titled,
+    named_caption, nothing, settings_card, success_line,
 };
 use crate::theme::{dialog_body, size, space, text};
 use crate::ui::Ui;
@@ -92,6 +92,7 @@ impl Ui {
 
     /// Keeps what the user typed into `field`. A refusal of the last try goes away.
     pub fn set_key_field(&self, field: KeyField, typed: &str) {
+        let differ;
         {
             let mut form = self.inner.key_form.borrow_mut();
             let slot = match field {
@@ -101,10 +102,18 @@ impl Ui {
             zeroize::Zeroize::zeroize(&mut **slot);
             slot.push_str(typed);
             let export = self.with_state(|s| s.keys.dialog) == Some(KeyDirection::Export);
-            let filled = !form.passphrase.is_empty() && (!export || !form.confirm.is_empty());
+            // Export waits for the two passphrases to match: a button that only answers
+            // "they do not match" is one click too many.
+            let filled =
+                !form.passphrase.is_empty() && (!export || *form.confirm == *form.passphrase);
             if self.inner.sig.key_filled.peek(|was| *was != filled) {
                 self.inner.sig.key_filled.set(filled);
             }
+            // Said while typing, once the second one can no longer become the first: the
+            // button is off, so the line says why.
+            differ = export
+                && !form.confirm.is_empty()
+                && !form.passphrase.starts_with(form.confirm.as_str());
         }
         if field == KeyField::Passphrase {
             self.inner
@@ -116,8 +125,9 @@ impl Ui {
                 ));
         }
         let local = self.inner.sig.dialog_local;
-        if local.peek(Option::is_some) {
-            local.set(None);
+        let said = differ.then(|| Message::new("passphrase.differ"));
+        if local.peek(|now| *now != said) {
+            local.set(said);
         }
     }
 
@@ -336,17 +346,9 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
                 .child(Spacer::new())
                 .child(button(ui.t("keys.done")).on_click(move || close_ui.close_key_dialog())),
         );
-        return boxed(
-            Dialog::new(title.clone())
-                .undecorated()
-                .backdrop(crate::theme::scrim(t))
-                .modal()
-                .non_fixed()
-                .width(size::dialog())
-                .padding(space::l())
-                .child(titled(title, body))
-                .on_dismiss(move || dismiss_ui.close_key_dialog()),
-        );
+        return super::common::dialog_frame(ui, t, title, body, move || {
+            dismiss_ui.close_key_dialog()
+        });
     }
     let file = key
         .transfer
@@ -356,26 +358,38 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
     // A file that is no key export is a fault of the file: the line stands under the file's
     // button, not under the passphrase. Path and button keep their places.
     let bad_file = key.error.as_ref().filter(|why| why.id() == "keys.bad_file");
-    let mut file_column = Column::new()
+    // The refusal stands beside the button that fixes it, on the button's line, so the
+    // passphrase under it does not move when the line comes or goes.
+    let mut choose = Row::new().gap(space::s()).align(Align::Center).child(
+        button(ui.t("keys.choose"))
+            .appearance(ButtonAppearance::Outline)
+            .disabled(running)
+            .on_click(move || choose_ui.pick_key_file()),
+    );
+    if let Some(why) = bad_file {
+        choose = choose.child(
+            schnellui::widgets::Flex::new()
+                .grow(crate::theme::GROW)
+                .shrink(crate::theme::SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(error_line(t, &ui.why(why))),
+        );
+    }
+    let file_column = Column::new()
         .gap(space::xs())
-        .align(Align::Start)
+        .align(Align::Stretch)
         .child(label_line(ui.t("keys.file")))
         .child(muted_wrapped(t, file))
-        .child(
-            button(ui.t("keys.choose"))
-                .appearance(ButtonAppearance::Outline)
-                .disabled(running)
-                .on_click(move || choose_ui.pick_key_file()),
-        );
-    if let Some(why) = bad_file {
-        file_column = file_column.child(error_line(t, &ui.why(why)));
-    }
+        .child(choose);
     body = body.child(file_column);
+    // A file that is no key export has no passphrase to try: the field waits for another
+    // file, as Import does.
     body = body.child(field(
         ui,
         KeyField::Passphrase,
         ui.t("keys.passphrase"),
-        running,
+        running || bad_file.is_some(),
     ));
     if export {
         let (strength, hint_ui) = (ui.inner.sig.key_strength, ui.clone());
@@ -417,16 +431,15 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
         KeyStep::Exported { .. } | KeyStep::Imported { .. } | KeyStep::Idle => {}
     }
     if let Some(why) = key.error.as_ref().filter(|_| bad_file.is_none()) {
-        body = body
-            .child(error_line(
-                t,
-                &ui.t(if export {
-                    "keys.export_failed_title"
-                } else {
-                    "keys.import_failed_title"
-                }),
-            ))
-            .child(muted_wrapped(t, ui.why(why)));
+        body = body.child(super::common::error_with_cause(
+            t,
+            &ui.t(if export {
+                "keys.export_failed_title"
+            } else {
+                "keys.import_failed_title"
+            }),
+            &ui.why(why),
+        ));
     }
     // The primary waits for a file and the passphrase, as every form's does. Enter in a
     // field still says what is missing.
@@ -457,15 +470,5 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
                 }),
             ),
     );
-    boxed(
-        Dialog::new(title.clone())
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
-            .width(size::dialog())
-            .padding(space::l())
-            .child(titled(title, body))
-            .on_dismiss(move || dismiss_ui.close_key_dialog()),
-    )
+    super::common::dialog_frame(ui, t, title, body, move || dismiss_ui.close_key_dialog())
 }

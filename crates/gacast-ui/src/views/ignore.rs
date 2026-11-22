@@ -128,7 +128,7 @@ pub(super) fn ignore_dialog(ui: &Ui, t: &Theme, key: &IgnoreKey) -> AnyView {
             move || cancel_ui.close_ignore(),
             move || confirm_ui.confirm_ignore(),
         ));
-    frame(t, title, body, move || dismiss_ui.close_ignore())
+    frame(ui, t, title, body, move || dismiss_ui.close_ignore())
 }
 
 /// The Ignored users card, rebuilt in its own region when the list changes.

@@ -6970,8 +6970,13 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::LoginPending => {
             need_disabled(&tree, names::login::SIGN_IN)?;
-            need_disabled(&tree, names::login::CREATE_ACCOUNT)?;
-            need_disabled(&tree, names::login::CHANGE_SERVER)?;
+            // A password sign-in cannot be stopped, so the buttons that would leave it are
+            // not shown greyed out while it runs: they come back with the answer.
+            for gone in [names::login::CREATE_ACCOUNT, names::login::CHANGE_SERVER] {
+                if has(&tree, "button", gone) {
+                    return Err(format!("{gone} shows while the sign-in runs"));
+                }
+            }
             need_text(&tree, names::login::CONTACTING)?;
             match built.sink.commands().as_slice() {
                 [
@@ -7057,7 +7062,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "button", names::passphrase::SET)?;
             need(&tree, "button", names::passphrase::CANCEL)?;
             need(&tree, "button", names::passphrase::SKIP)?;
-            let warning = "Without a passphrase, anyone who can read this computer's files can read your messages.";
+            let warning = "Anyone who can read this computer's files can read your messages.";
             need_text(&tree, warning)?;
             // The warning wraps inside the dialog's column: on one line it ran out of the
             // dialog and lost its end.
@@ -7083,7 +7088,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "dialog", names::passphrase::UNLOCK_TITLE)?;
             need(&tree, "password_input", names::passphrase::PASSPHRASE)?;
             need(&tree, "button", names::passphrase::UNLOCK)?;
-            need(&tree, "button", names::passphrase::CANCEL)?;
+            need(&tree, "button", names::passphrase::NOT_NOW)?;
             if has_button(&tree, names::passphrase::SKIP)
                 || find_by_role_name(&tree, "password_input", Some(names::passphrase::CONFIRM))
                     .is_some()
@@ -7096,7 +7101,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "dialog", names::passphrase::UNLOCK_TITLE)?;
             need(&tree, "password_input", names::passphrase::PASSPHRASE)?;
             need(&tree, "button", names::passphrase::UNLOCK)?;
-            need(&tree, "button", names::passphrase::CANCEL)?;
+            need(&tree, "button", names::passphrase::NOT_NOW)?;
             need(&tree, "button", names::passphrase::START_OVER)?;
             if has_button(&tree, names::passphrase::SKIP) {
                 return Err("Skip belongs to the create dialog".to_owned());
@@ -7376,7 +7381,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         Scenario::RoomFormattedMention => {
             let names = flatten_names(&tree);
             // The pills stand in the flow of the words, each name in the text.
-            for pill in ["Alice", "Carol", "#general:synapse.test"] {
+            for pill in ["Alice", "Carol", "#general"] {
                 need_text(&tree, pill)?;
             }
             need_text(&tree, "Heads up")?;
@@ -7413,7 +7418,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             for pill in [
                 "Carol",
                 "Alice",
-                "#general:synapse.test",
+                "#general",
                 gacast_core::EVERYONE,
             ] {
                 need_text(&tree, pill)?;
@@ -8139,7 +8144,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
                 .find_widget(Role::TabList, Some(names::settings::TABS))
                 .and_then(|id| built.app.scene().layout(id))
                 .ok_or("no tab list laid out")?;
-            if list.rect.width > crate::theme::size::settings_tabs_narrow() + 1.0 {
+            if list.rect.width > crate::theme::settings_tabs_words() + 1.0 {
                 return Err(format!("the tab list is {} wide", list.rect.width));
             }
             if (width as f32) >= crate::theme::size::NARROW {
@@ -10147,9 +10152,17 @@ fn check_leave_invite(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Option<R
             .and_then(|()| need(tree, "button", names::room_settings::SAVE_NAME))
             .and_then(|()| assert_enabled(tree, "button", Some(names::room_settings::SAVE_NAME)))
             .and_then(|()| need_disabled(tree, names::room_settings::SAVE_TOPIC)),
+        // Public is chosen: the space whose members may join asks nothing then, so its
+        // dropdown and the line under it wait for Space members.
         Scenario::SpaceSettings => need(tree, "dialog", names::room_settings::SPACE_OPEN)
             .and_then(|()| need_disabled(tree, names::room_settings::SAVE_NAME))
-            .and_then(|()| need_text(tree, "Used while Space members is chosen."))
+            .and_then(|()| {
+                if has_text(tree, "Used while Space members is chosen.") {
+                    Err("the space dropdown shows while Public is chosen".to_owned())
+                } else {
+                    Ok(())
+                }
+            })
             .and_then(|()| need(tree, "text_input", names::room_settings::SPACE_NAME))
             .and_then(|()| need(tree, "radio", names::room_settings::PUBLIC))
             .and_then(|()| {

@@ -51,10 +51,12 @@ pub(crate) fn danger(t: &Theme, button: Button) -> impl View + use<> {
 }
 
 /// The one filled attention button: the last step of a dialog that asks whether to take
-/// something away. Everywhere else a destructive action is `danger`, outlined, so a page never
-/// has a red fill that one click acts on.
+/// something away (Leave, Kick, Ban, Ignore, Save anyway). Everywhere else a destructive action
+/// is `danger`, outlined, so a page never has a red fill that one click acts on. Every such
+/// dialog has the same red, `theme::danger_fill`: a deepened pale red of a dark layout read
+/// as brown beside the Leave button.
 pub(crate) fn danger_confirm(t: &Theme, button: impl View) -> schnellui::widgets::ThemeProvider {
-    let (fill, ink) = crate::theme::strong_fill(t.attention);
+    let (fill, ink) = crate::theme::danger_fill(t);
     schnellui::widgets::ThemeProvider::new(
         Theme {
             accent: fill,
@@ -923,6 +925,72 @@ pub(crate) fn action_lines(
         column = column.child(error_line(t, &ui.why(error)));
     }
     column
+}
+
+/// A modal dialog as every dialog of the app is built, without its content: undecorated (see
+/// [`titled`]), over the scrim, scoped to the overlay, `size::dialog()` wide. It stands a
+/// share of the window's height under the window's top and grows downward
+/// (`theme::dialog_top`): a centered dialog moved its buttons under the pointer whenever a
+/// line appeared or went.
+pub(crate) fn dialog_shell(
+    ui: &crate::ui::Ui,
+    t: &Theme,
+    title: impl Into<std::borrow::Cow<'static, str>>,
+) -> schnellui::widgets::Dialog {
+    schnellui::widgets::Dialog::new(title)
+        .undecorated()
+        .backdrop(crate::theme::scrim(t))
+        .modal()
+        .non_fixed()
+        .position(schnellui::widgets::DialogPosition::Top)
+        .viewport_inset(crate::theme::dialog_top(ui.inner.window.get().1))
+        .width(size::dialog())
+        .padding(space::l())
+}
+
+/// A whole dialog: [`dialog_shell`] with `title` over its rule and `body` under it. Escape
+/// and a click on the scrim call `on_dismiss`.
+pub(crate) fn dialog_frame(
+    ui: &crate::ui::Ui,
+    t: &Theme,
+    title: impl Into<std::borrow::Cow<'static, str>>,
+    body: impl View,
+    on_dismiss: impl FnMut() + 'static,
+) -> AnyView {
+    let title: std::borrow::Cow<'static, str> = title.into();
+    boxed(
+        dialog_shell(ui, t, title.clone())
+            .child(titled(title, body))
+            .on_dismiss(on_dismiss),
+    )
+}
+
+/// What failed and why, as one block: the error mark and the headline in the attention
+/// color, and the cause under the headline in the text color, indented to the headline's
+/// words. Two loose lines, a red one and a grey one, read as two messages.
+pub(crate) fn error_with_cause(t: &Theme, headline: &str, cause: &str) -> AnyView {
+    let ink = t.text;
+    let cause = full_stop(cause);
+    let mut block = Column::new()
+        .gap(space::xs())
+        .align(Align::Stretch)
+        .child(error_line(t, headline));
+    if !cause.is_empty() {
+        // Under the headline's words, past the mark and its gap.
+        block = block.child(
+            Pad::insets(EdgeInsets {
+                left: size::glyph_small() + space::xs(),
+                ..EdgeInsets::default()
+            })
+            .child(
+                Text::new(cause)
+                    .size(text::body())
+                    .wrap(WrapMode::Word)
+                    .reactive_attr(Attribute::Color, move || ink),
+            ),
+        );
+    }
+    boxed(block)
 }
 
 /// Puts a dialog's title and a divider above its body. The dialogs are

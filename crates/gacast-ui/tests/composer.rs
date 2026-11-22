@@ -724,10 +724,10 @@ fn received_mentions_show_as_chips_and_the_users_is_lit() {
     let words: Vec<String> = nodes
         .iter()
         .filter_map(|n| n.value.clone())
-        .map(|v| v.replace('\u{202F}', ""))
+        .map(|v| v.replace('\u{00A0}', ""))
         .collect();
     for pill in [
-        "Carol and Alice, the notes are in #general:synapse.test",
+        "Carol and Alice, the notes are in #general",
         "@room",
     ] {
         assert!(words.iter().any(|w| w.contains(pill)), "missing {pill:?}");
@@ -754,12 +754,12 @@ fn a_message_with_a_pill_keeps_its_lines() {
     let words: Vec<String> = flatten(&sim.tree())
         .into_iter()
         .filter_map(|n| n.value.clone())
-        .map(|v| v.replace('\u{202F}', ""))
+        .map(|v| v.replace('\u{00A0}', ""))
         .collect();
     assert!(
         words
             .iter()
-            .any(|w| w.contains("#general:synapse.test\nSee you there")),
+            .any(|w| w.contains("#general\nSee you there")),
         "{words:?}"
     );
 }

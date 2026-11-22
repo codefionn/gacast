@@ -139,6 +139,12 @@ pub(crate) fn alert_note(t: &Theme, title: String, body: String) -> AnyView {
     boxed(alert(t, alert_lines(t, title, body)))
 }
 
+/// A warning with no buttons in the red of `t`, for a page of another module: a real
+/// exposure, such as messages anyone with the computer's files can read, and not advice.
+pub(crate) fn alert_warning(t: &Theme, title: String, body: String) -> AnyView {
+    boxed(alert(t, alert_lines(t, title, body)))
+}
+
 /// `alert_note` at `width`, for a dialog's body.
 pub(crate) fn alert_note_at(t: &Theme, width: f32, title: String, body: String) -> AnyView {
     alert_at(&crate::theme::cautioned(t), width, title, body)
@@ -458,25 +464,43 @@ fn dehydration_row(ui: &Ui, t: &Theme, key: &RecoveryKey) -> AnyView {
                 ),
             ))
             .child({
+                // A server without the feature: the name is muted and of normal weight, as
+                // the faded switch is, so the row does not read as a switch that is merely
+                // off. The line under it says why it cannot be turned on.
+                let title = if unsupported {
+                    let muted = t.text_muted;
+                    boxed(
+                        Text::new(name)
+                            .size(text::body())
+                            .reactive_attr(Attribute::Color, move || muted),
+                    )
+                } else {
+                    boxed(Text::new(name).size(text::body()).bold())
+                };
                 let mut words = Column::new()
                     .gap(space::xs())
                     .align(Align::Start)
-                    .child(Text::new(name).size(text::body()).bold())
-                    .child(muted_wrapped(t, about));
+                    .child(title);
                 // After a restart the SDK can not refresh the device without Secret Storage,
                 // which only the recovery key opens (see gacast-matrix's dehydration.rs).
+                // The warning and its fix stand right under the switch's name, before the
+                // long help: under it they fell below the window's edge.
                 if key.dehydration == Dehydration::On && !key.rotating && !key.asking {
                     let refresh = ui.clone();
                     words = words
-                        .child(muted_wrapped(t, ui.t("trust.dehydration_stale")))
+                        .child(super::common::warning_wrapped(
+                            t,
+                            ui.t("trust.dehydration_stale"),
+                        ))
                         .child(
                             super::common::button(ui.t("trust.dehydration_refresh"))
                                 .appearance(ButtonAppearance::Link)
+                                .side_pad(space::none())
                                 .on_click(move || refresh.set_dehydration(true))
                                 .reactive_attr(Attribute::Disabled, move || fixed),
                         );
                 }
-                words
+                words.child(muted_wrapped(t, about))
             }),
     )
 }
@@ -1028,7 +1052,9 @@ fn emoji_grid(ui: &Ui, t: &Theme, emoji: &[(String, String)]) -> AnyView {
     // A mid tone in dark, so a black emoji still reads and the chips are not the brightest
     // blocks in the window; the muted surface in light. A hairline gives each its edge.
     let chip = crate::theme::emoji_chip(t);
-    let mut grid = Column::new().gap(space::m()).align(Align::Center);
+    // From the left edge, as the question and the words over it: centred, the grid stood on
+    // another line than everything else of the step.
+    let mut grid = Column::new().gap(space::m()).align(Align::Start);
     for chunk in emoji.chunks(size::EMOJI_PER_ROW) {
         let mut row = Row::new().gap(space::s());
         for (symbol, name) in chunk {
@@ -1150,24 +1176,31 @@ pub(super) fn verification_panel(
                             ui,
                             t,
                             &ui.t("login.qr_waiting"),
-                        ));
-                    answers.push(
-                        crate::views::common::button(ui.t("trust.other_ways"))
-                            .appearance(ButtonAppearance::Outline)
-                            .on_click(move || back_ui.show_verification_qr(false)),
-                    );
+                        ))
+                        // The other ways are a link under the code, at the text's edge: an
+                        // outlined button over Cancel made two equal ways out of the step.
+                        .child(
+                            Row::new().child(crate::views::common::link_action(
+                                crate::views::common::button(ui.t("trust.other_ways"))
+                                    .side_pad(space::none())
+                                    .on_click(move || back_ui.show_verification_qr(false)),
+                            )),
+                        );
                 }
                 (_, _, Some(scan)) => {
                     let stop_ui = ui.clone();
-                    body = body.child(video::scan_view_within(ui, t, scan, room));
-                    answers.push(
-                        // It reads as the QR code's way back does: it goes back to the ways
-                        // to verify, which Cancel does not.
-                        crate::views::common::button(ui.t("login.qr_stop_scan"))
-                            .display(ui.t("trust.other_ways"))
-                            .appearance(ButtonAppearance::Outline)
-                            .on_click(move || stop_ui.dispatch(Command::StopQrScan)),
-                    );
+                    body = body
+                        .child(video::scan_view_within(ui, t, scan, room))
+                        // It reads as the QR code's way back does, a link under the step: it
+                        // goes back to the ways to verify, which Cancel does not.
+                        .child(
+                            Row::new().child(crate::views::common::link_action(
+                                crate::views::common::button(ui.t("login.qr_stop_scan"))
+                                    .display(ui.t("trust.other_ways"))
+                                    .side_pad(space::none())
+                                    .on_click(move || stop_ui.dispatch(Command::StopQrScan)),
+                            )),
+                        );
                 }
                 _ => {
                     let (show_ui, scan_ui, sas_ui) = (ui.clone(), ui.clone(), ui.clone());

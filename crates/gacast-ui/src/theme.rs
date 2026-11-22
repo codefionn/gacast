@@ -617,9 +617,10 @@ pub fn pinned_ground(t: &Theme) -> Color {
     t.surface_muted
 }
 
-/// The faint fill behind the message whose actions show: the accent, thin enough that a
-/// quote or a file card on that row still stands apart from it, and plain on the page of a
-/// light window as well as a dark one.
+/// The faint fill behind the message whose actions show: the same neutral wash of the ink as
+/// a list row under the pointer, thin enough that a quote or a file card on that row still
+/// stands apart from it. Not the accent: an accent wash there sat close to the open room's
+/// row and to the user's own reactions, and read as a selection.
 #[must_use]
 pub fn row_tint(t: &Theme) -> Color {
     let alpha = if is_dark(t) {
@@ -627,7 +628,7 @@ pub fn row_tint(t: &Theme) -> Color {
     } else {
         ROW_TINT_ALPHA
     };
-    Color::rgba(t.accent.r, t.accent.g, t.accent.b, alpha)
+    Color::rgba(t.text.r, t.text.g, t.text.b, alpha)
 }
 
 /// The fill behind the message the composer replies to or edits: the row tint one and three
@@ -636,20 +637,25 @@ pub fn row_tint(t: &Theme) -> Color {
 /// the rest.
 #[must_use]
 pub fn target_tint(t: &Theme) -> Color {
-    let tint = row_tint(t);
-    Color::rgba(
-        tint.r,
-        tint.g,
-        tint.b,
-        (u16::from(tint.a) * 7 / 4).min(255) as u8,
-    )
+    let alpha = if is_dark(t) {
+        TARGET_TINT_ALPHA_DARK
+    } else {
+        TARGET_TINT_ALPHA
+    };
+    Color::rgba(t.accent.r, t.accent.g, t.accent.b, alpha)
 }
 
-/// How much of the accent the fill behind a message with its actions has on a light page:
-/// as much as a list row under the pointer, 1.2:1 from the page.
-const ROW_TINT_ALPHA: u8 = HOVER_TINT;
+/// The accent behind the message the composer answers or edits, on a light page: plainly
+/// blue, and still lighter than the open room's row in the list.
+const TARGET_TINT_ALPHA: u8 = 0x31;
 /// The same on a dark page.
-const ROW_TINT_ALPHA_DARK: u8 = 0x26;
+const TARGET_TINT_ALPHA_DARK: u8 = 0x42;
+
+/// How much of the ink the fill behind a message with its actions has on a light page: as
+/// much as a list row under the pointer.
+const ROW_TINT_ALPHA: u8 = LIST_HOVER;
+/// The same on a dark page.
+const ROW_TINT_ALPHA_DARK: u8 = 0x20;
 
 /// A dot nobody sees: it keeps a presence dot's room in a row without presence, so the avatars
 /// of rows with and without a dot start at one x.
@@ -1243,13 +1249,13 @@ pub(crate) const SHAPE: Shape = Shape {
     shadow: 0.0,
 };
 
-/// How much accent a row, tab or radio under the pointer gets on a light ground, of 255. Less
-/// than the selection's fill has, and thin enough that an icon and label laid under a tab
-/// show through. On white it steps 1.2:1 from the ground. At 1.3:1 it sat too close to the
-/// selection, which steps 1.49:1 from the page, and reviewers read the two as one state.
-const HOVER_TINT: u8 = 0x1C;
+/// How much of the ink a row, tab or radio under the pointer gets on a light ground, of 255.
+/// Neutral, not the accent: the accent marks what is selected, and an accent wash under the
+/// pointer read as a second, weaker selection (reviewers took a hovered message for the open
+/// room). On white it steps about 1.15:1 from the ground, well under the selection's 1.49:1.
+const HOVER_TINT: u8 = 0x13;
 /// The same on a dark ground, where a tint that thin does not show.
-const HOVER_TINT_DARK: u8 = 0x22;
+const HOVER_TINT_DARK: u8 = 0x14;
 /// How much accent an outline, ghost or link button gets under the pointer, of 255.
 const TINT_HOVER: u8 = 0x24;
 /// The same on a dark ground, where that tint steps less than 1.25:1 and a Join button on a
@@ -1281,12 +1287,11 @@ pub(crate) const fn interactions(accent: Color, text: Color, wash: Color) -> Int
         HOVER_TINT
     };
     InteractionStates {
-        // A thin accent tint and no border. It is the selection's color at less strength, so
-        // a hovered row stays lighter than a selected one, and a selected row under the
-        // pointer only deepens a little. A border around a hovered row or tab reads as
-        // keyboard focus.
+        // A thin wash of the ink and no border. It is neutral, so it never reads as the
+        // selection's accent, and a selected row under the pointer only deepens a little. A
+        // border around a hovered row or tab reads as keyboard focus.
         hover: InteractionStyle {
-            background: Some(Color::rgba(accent.r, accent.g, accent.b, tint)),
+            background: Some(Color::rgba(text.r, text.g, text.b, tint)),
             foreground: Some(text),
             border: None,
         },
@@ -1362,7 +1367,9 @@ pub const fn light() -> Theme {
         text_muted: Color::rgb(0x4E, 0x55, 0x6E),
         surface: Color::rgb(0xFF, 0xFF, 0xFF),
         surface_muted: Color::rgb(0xEC, 0xEE, 0xF5),
-        separator: Color::rgb(0xDA, 0xDD, 0xE8),
+        // Dark enough that a white card's edge shows on the page (1.3:1), not only its shadow
+        // of spacing.
+        separator: Color::rgb(0xCB, 0xCF, 0xDC),
         // 3:1 or more on the cards, the page and the muted surface, so a field or an outline
         // button on a raised part of a card still shows its edge.
         outline: Color::rgb(0x7E, 0x85, 0x9E),
@@ -1373,7 +1380,7 @@ pub const fn light() -> Theme {
         component_interactions: components(ACCENT_LIGHT, text),
         text_selection: Color::rgb(0xB9, 0xC4, 0xF5),
         // Pale, so the muted label of a disabled filled button still reads on it.
-        disabled: Color::rgb(0xD6, 0xDA, 0xE6),
+        disabled: Color::rgb(0xDF, 0xE2, 0xEB),
         // 5.6:1 on the page: at 4.6:1 the small "Encrypted" under a room's name only just
         // passed.
         positive: Color::rgb(0x15, 0x70, 0x42),
@@ -2502,9 +2509,10 @@ pub fn ring_inner(outer: f32) -> f32 {
     outer - 2.0 * size::RING_WIDTH
 }
 /// How much of the text color lies over a room or space row under the pointer, of 255. A
-/// neutral grey, 1.3:1 from the list: plain to see, and a different hue from the blue of the
-/// open room's row, which also has its bar, so the two are never read as one state.
-const LIST_HOVER: u8 = 0x22;
+/// light neutral grey, about 1.18:1 from the list: plain to see, a different hue from the blue
+/// of the open room's row, and lighter than it. At 1.3:1 the grey looked heavier than the
+/// selection and read as pressed.
+const LIST_HOVER: u8 = 0x17;
 /// `base` for the rows of the room list, the overview and a picker: [`rows`] with the
 /// neutral wash of [`LIST_HOVER`] under the pointer.
 #[must_use]
@@ -2591,6 +2599,89 @@ pub fn picker_list(rows: usize) -> f32 {
     let most = (size::dialog_list() / row).floor();
     (rows as f32).clamp(2.0, most) * row
 }
+// ---- The timeline, its messages and the composer ----
+
+/// The fade at the timeline's edges while more messages lie beyond them: half again the
+/// page's, so the lines of a row cut by the edge are mostly gone at the cut and the row
+/// reads as going on under the room's bar or the call card, not as sliced off.
+#[must_use]
+pub fn timeline_fade() -> f32 {
+    space::xl()
+}
+
+/// Width of the accent edge of the user's own reaction: twice a hairline, so it is told
+/// from the others by its edge as well as by its fill, also where the fill is faint.
+pub const OWN_REACTION_EDGE: f32 = 2.0;
+
+/// How much of the caution's amber a message that mentions the user is washed with, of 255,
+/// on a light page and on a dark one. The card-surface mix it had stood about 1.05 to 1 from
+/// the page, so only the rule at its edge marked the row.
+const MENTION_WASH: u8 = 0x26;
+const MENTION_WASH_DARK: u8 = 0x22;
+
+/// The ground of a message row that mentions the user: the caution's amber laid over the
+/// page, a clear step from it in every layout.
+#[must_use]
+pub fn mention_wash(t: &Theme) -> Color {
+    let amber = caution(t);
+    let alpha = if is_dark(t) {
+        MENTION_WASH_DARK
+    } else {
+        MENTION_WASH
+    };
+    laid_over(Color::rgba(amber.r, amber.g, amber.b, alpha), t.page)
+}
+
+/// How far the typing line stands in from the timeline's left edge: to where the words of
+/// the messages start, past the row's inset, the avatar and the gap after it.
+#[must_use]
+pub fn typing_indent() -> f32 {
+    space::s() + size::message_avatar() + space::m()
+}
+
+/// Edge of the round Play and Pause button of an audio clip and of a video's controls: a
+/// target as large as a toolbar's, with a visible disc, where a bare triangle had none.
+pub const PLAY_ROUND: f32 = 32.0;
+
+/// The least height of a bar of a voice message's waveform. A silent stretch draws short
+/// bars, not the 3 pixel squares that read as a dotted line on the seek bar under them.
+pub const WAVE_BAR_MIN: f32 = 8.0;
+
+/// Height of a waveform bar for `share` of the loudest sample, from [`WAVE_BAR_MIN`] up to
+/// the seek bar's height.
+#[must_use]
+pub fn wave_bar_h(share: f32) -> f32 {
+    WAVE_BAR_MIN + share.clamp(0.0, 1.0) * (size::AUDIO_SEEK_H - WAVE_BAR_MIN)
+}
+
+/// Width of the composer's tools before the text: Attach, Location and Poll with the gaps
+/// between them, or the one "+" of a narrow pane. While a message is edited the tools are
+/// gone and a gap this wide stands in their place, so the text starts where it did.
+#[must_use]
+pub fn composer_tools_w(tight: bool) -> f32 {
+    if tight {
+        size::ACTION
+    } else {
+        3.0 * size::ACTION + 2.0 * space::xs()
+    }
+}
+
+/// How far the emoji picker stands in from the composer's right end: past the Send button,
+/// so the picker's scrollbar and the timeline's do not stand side by side.
+#[must_use]
+pub fn picker_inset() -> f32 {
+    space::xxl()
+}
+
+/// Height up to which the create-poll form's question and answers grow before they scroll:
+/// the dialog's list height less the results choice under them, its label and two radios.
+#[must_use]
+pub fn poll_answers_tall() -> f32 {
+    size::dialog_list_tall() - 2.0 * space::xxl() - space::xl()
+}
+
+// ---- end of the timeline block ----
+
 #[cfg(test)]
 mod level_tests {
     use super::*;
@@ -2861,11 +2952,11 @@ mod layout_tests {
         all
     }
 
-    /// A row, tab or radio under the pointer shows on its ground, has the tint of the
-    /// accent and not a grey, and is lighter than a selected one. A selected row still
+    /// A row, tab or radio under the pointer shows on its ground, is a neutral wash of the
+    /// ink and not the accent's tint, and is lighter than a selected one. A selected row still
     /// reads as selected under the pointer.
     #[test]
-    fn hover_is_a_lighter_tint_of_the_selection_in_every_layout() {
+    fn hover_is_a_neutral_wash_lighter_than_the_selection_in_every_layout() {
         let mut failures = Vec::new();
         for (name, t) in every_theme() {
             let wash = t.interactions.hover.background.expect("a hover wash");
@@ -2873,9 +2964,9 @@ mod layout_tests {
                 let hover = over(wash, ground);
                 let step = contrast_ratio(hover, ground);
                 let selected = contrast_ratio(t.selection, ground);
-                // On a light ground the step is 1.2:1: at 1.3:1 reviewers read it as the
-                // selection. A dark ground shows a smaller step.
-                let floor = if is_dark(&t) { 1.18 } else { 1.2 };
+                // Plain to see, and far enough under the selection's step that the two are
+                // never one state.
+                let floor = 1.12;
                 if step < floor {
                     failures.push(format!("{name} hover on {on} is too faint: {step:.2}:1"));
                 }
@@ -2884,11 +2975,8 @@ mod layout_tests {
                         "{name} hover on {on} ({step:.2}:1) is not lighter than the selection ({selected:.2}:1)"
                     ));
                 }
-                let spread = hover.r.max(hover.g).max(hover.b) - hover.r.min(hover.g).min(hover.b);
-                let ground_spread =
-                    ground.r.max(ground.g).max(ground.b) - ground.r.min(ground.g).min(ground.b);
-                if spread <= ground_spread {
-                    failures.push(format!("{name} hover on {on} is a grey, not a tint"));
+                if (wash.r, wash.g, wash.b) != (t.text.r, t.text.g, t.text.b) {
+                    failures.push(format!("{name} hover on {on} is not a wash of the ink"));
                 }
             }
             // Under the pointer a selected row deepens a little and stays the selection.
@@ -3250,4 +3338,180 @@ mod gate_scale_tests {
 pub fn share_split(percent: u32) -> (f32, f32) {
     let filled = percent.min(100) as f32;
     (filled, 100.0 - filled)
+}
+
+// ---- Sign-in, lock, setup and Settings page sizes ----
+
+/// The height the sign-in card's place in the window is centred on: about the tallest card of
+/// the sign-in flow (the password form with an error, the QR code). Every step's card hangs
+/// from the top of that place, so the logo and title stay put from step to step and only the
+/// bottom grows, while the card as a whole sits in the middle of the window.
+#[must_use]
+pub fn auth_slot() -> f32 {
+    31.0 * space::l()
+}
+
+/// The place of the registration form, which is taller than every sign-in step.
+#[must_use]
+pub fn signup_slot() -> f32 {
+    37.0 * space::l()
+}
+
+/// The place of the lock screen's card: the card with the call controls under it.
+#[must_use]
+pub fn lock_slot() -> f32 {
+    20.0 * space::l()
+}
+
+/// The place of the setup wizard's column: its head, the Appearance step (the tallest) and
+/// the buttons under it.
+#[must_use]
+pub fn setup_slot() -> f32 {
+    40.0 * space::l()
+}
+
+/// The least room over and under a centred sign-in or lock card in a short window.
+#[must_use]
+pub fn auth_edge() -> f32 {
+    space::l()
+}
+
+/// The fade at the top and bottom of a Settings page, a step taller than a list's: a card
+/// title that scrolls under the bar thins out instead of being cut through its letters.
+#[must_use]
+pub fn settings_fade() -> f32 {
+    space::xl()
+}
+
+/// Air under the last card of a Settings page, so its last row of buttons clears the fade and
+/// the window's edge when the page is scrolled to its end.
+#[must_use]
+pub fn settings_page_end() -> f32 {
+    space::xl()
+}
+
+/// Width of the narrow Settings tab strip when it shows the tabs' full labels: room for one
+/// word of up to [`NAV_WORD`] letters in the caption size, so "Notifications" keeps its name.
+#[must_use]
+pub fn settings_tabs_words() -> f32 {
+    size::settings_tabs_narrow() + space::l()
+}
+
+/// The longest word, in letters, a narrow Settings tab shows whole. A label with a longer
+/// word (German compounds) uses the catalog's short form.
+pub const NAV_WORD: usize = 13;
+
+/// The air over the icon and under the words of a narrow Settings tab, so a label on two lines
+/// does not touch the pill's edges.
+#[must_use]
+pub fn settings_tab_air() -> f32 {
+    space::xs() / 2.0
+}
+
+/// The check inside the setup step's chosen-card badge: the badge's glyph less two hairlines of
+/// ring on each side.
+#[must_use]
+pub fn chosen_check() -> f32 {
+    size::glyph() - 4.0 * size::HAIRLINE
+}
+
+// ---- Room list, rail, overview and room header (fix1-B) ----
+
+/// Edge of the unread dot on a server's rail entry: a dot at the entry's top right corner,
+/// ringed in the strip's color as the count pill of Direct messages is. At 6 pixels in the
+/// strip beside the entry it was hard to see and read as a piece of the selection bar.
+#[must_use]
+pub fn rail_news_dot() -> f32 {
+    space::s() + space::xs() / 2.0
+}
+
+/// The unread dot of a server's entry with its ring in the strip's color around it.
+#[must_use]
+pub fn rail_news_ringed() -> f32 {
+    rail_news_dot() + 2.0 * size::BADGE_RING
+}
+
+/// What the Share location dialog keeps above its scrolling fields: three lines of help, the
+/// paste field with its name, and the two lines that say what it read.
+#[must_use]
+pub fn location_head_tall() -> f32 {
+    6.0 * size::status_line() + size::field() + 3.0 * space::m()
+}
+
+/// What the outcome of a send takes beside the Share location buttons: up to two lines and
+/// its gap from the fields.
+#[must_use]
+pub fn location_outcome_tall() -> f32 {
+    2.0 * size::status_line() + space::m()
+}
+
+/// The least width the room's name keeps in the room header. Under it the header folds its
+/// lesser buttons into the room's menu: at 120 pixels a name of about a dozen letters reads.
+pub const HEADER_TITLE_MIN: f32 = 120.0;
+
+/// The least width of the room's pane that keeps [`HEADER_TITLE_MIN`] for the name beside
+/// Back and Forward and `actions` pixels of buttons: the pane's padding at both sides, the
+/// gutter at its right, the two arrows and the bar's gaps.
+#[must_use]
+pub fn header_keeps(actions: f32) -> f32 {
+    2.0 * space::l()
+        + size::GUTTER
+        + 2.0 * size::ACTION
+        + space::xs()
+        + 2.0 * space::m()
+        + HEADER_TITLE_MIN
+        + actions
+}
+
+/// `t` with its text in the muted ink, for a row that steps back: a muted room in the room
+/// list, a banned member in the member list. The muted ink keeps 4.5:1 on the list, so the
+/// row still reads; it is only quieter than its neighbours.
+#[must_use]
+pub fn dimmed(t: &Theme) -> Theme {
+    Theme {
+        text: t.text_muted,
+        ..*t
+    }
+}
+
+
+// ---------------------------------------------------------------------------------------
+// Dialog placement. A dialog stands a fixed share of the window's height under its top edge
+// and grows downward, so a line that appears in it (an error, a status) does not move its
+// title and its buttons under the pointer, as re-centering on every change of height did.
+// ---------------------------------------------------------------------------------------
+
+/// The share of the window's height above a dialog.
+const DIALOG_TOP_SHARE: f32 = 0.1;
+/// The least room between a dialog and the window's edges: what the toolkit left before.
+const DIALOG_EDGE: f32 = 24.0;
+/// The most room above a dialog: in a very tall window it still opens near the top.
+const DIALOG_TOP_MAX: f32 = 72.0;
+/// The tallest dialog whose content does not scroll (Share location with a failure, Roles at
+/// its warning): a window too short to give it [`DIALOG_TOP_MAX`] above and below gives it
+/// less, down to [`DIALOG_EDGE`], so its buttons never fall off the window's bottom.
+const DIALOG_TALL: f32 = 640.0;
+
+/// The room between the window's edges and a dialog in a window `window_h` high. The toolkit
+/// keeps it at every edge, so it is also the air under a dialog as tall as the window allows.
+/// An unknown height (nothing drawn yet) gets the least.
+#[must_use]
+pub fn dialog_top(window_h: f32) -> f32 {
+    if window_h <= 0.0 {
+        return DIALOG_EDGE;
+    }
+    (window_h * DIALOG_TOP_SHARE)
+        .min((window_h - DIALOG_TALL) / 2.0)
+        .clamp(DIALOG_EDGE, DIALOG_TOP_MAX)
+}
+
+/// The window height a dialog whose form grows with the window may plan with: the window less
+/// the extra room [`dialog_top`] keeps above and below the dialog, so the dialog still ends
+/// above the window's bottom edge. Give it to [`room_form_height`].
+#[must_use]
+pub fn dialog_window(window_h: f32) -> f32 {
+    if window_h <= 0.0 {
+        return window_h;
+    }
+    window_h - 2.0 * (dialog_top(window_h) - DIALOG_EDGE)
 }

@@ -251,25 +251,28 @@ fn colors_card(ui: &Ui, t: &Theme) -> AnyView {
     // pair stand on one line even when one has a contrast line and the other not.
     let narrow = layouts_key(ui).1;
     let tokens: Vec<_> = layouts::colors().collect();
-    let half = |token: &&'static layouts::ColorToken| {
+    let half = |token: &&'static layouts::ColorToken, reserve: bool| {
         Flex::new()
             .grow(GROW)
             .shrink(SHRINK)
             .basis(space::none())
             .min_width(space::none())
-            .child(color_row(ui, t, &layout, token, selected))
+            .child(color_row(ui, t, &layout, token, selected, reserve))
     };
-    let mut rows = Column::new().gap(space::s()).align(Align::Stretch);
+    let mut rows = Column::new().gap(space::xs()).align(Align::Stretch);
     if narrow {
         for token in tokens {
-            rows = rows.child(color_row(ui, t, &layout, token, selected));
+            rows = rows.child(color_row(ui, t, &layout, token, selected, false));
         }
     } else {
         // The columns stand a wide gap apart, wider than a name from its field.
         for pair in tokens.chunks(size::COLOR_COLUMNS) {
+            // A pair keeps the room of a contrast line only when one of the two has one, so
+            // the swatches stay on one grid; a pair with none is a row of its own height.
+            let reserve = pair.iter().any(|token| has_contrast(&layout, token.key));
             let mut line = Row::new().gap(space::xl()).align(Align::Start);
             for token in pair {
-                line = line.child(half(token));
+                line = line.child(half(token, reserve));
             }
             // A last color alone keeps its half, so it lines up with the column above.
             if pair.len() < size::COLOR_COLUMNS {
@@ -294,12 +297,21 @@ fn colors_card(ui: &Ui, t: &Theme) -> AnyView {
     )
 }
 
+/// The color `key` is a text color with a contrast line under its row.
+fn has_contrast(layout: &Layout, key: &str) -> bool {
+    layouts::TEXT_COLORS.contains(&key) && layouts::worst_of(layout, key).is_some()
+}
+
+/// One color's row: its swatch, name and hex field, and under them its contrast line if it is
+/// a text color. `reserve` keeps that line's room on a row that has none, so the other color
+/// of its pair, which has one, does not stand off the grid.
 fn color_row(
     ui: &Ui,
     t: &Theme,
     layout: &Layout,
     token: &'static layouts::ColorToken,
     selected: &str,
+    reserve: bool,
 ) -> AnyView {
     let key = token.key;
     let color = (token.get)(layout);
@@ -362,11 +374,13 @@ fn color_row(
         )
         .child(kept(ui, &format!("editor/hex/{key}"), hex))
         .child(Flex::new().grow(GROW).child(Column::new()));
-    let mut column = Column::new().gap(space::xs()).align(Align::Stretch).child(
-        // Air of a small gap round the swatch and the field, so the band's edge does not
+    // The contrast line sits right under its row, with no gap: a gap and the band's air
+    // made each color three lines tall.
+    let mut column = Column::new().align(Align::Stretch).child(
+        // Air of a little gap round the swatch and the field, so the band's edge does not
         // touch the swatch's rule. Every row has it, filled or not, so the rows keep one pitch.
         Panel::new()
-            .padding(space::s())
+            .padding(space::xs())
             .radius(size::ROW_RADIUS)
             .no_outline()
             .surface(ground)
@@ -424,14 +438,14 @@ fn color_row(
         // as a heading of the row under it.
         column = column.child(
             Pad::insets(EdgeInsets {
-                left: space::s() + size::field() + size::HAIRLINE + size::HAIRLINE + space::s(),
+                left: space::xs() + size::field() + size::HAIRLINE + size::HAIRLINE + space::s(),
                 ..EdgeInsets::default()
             })
             .child(note),
         );
-    } else {
-        // A role with no contrast line keeps the line's room, so the rows of both columns
-        // are equally tall and the swatches stay on one grid.
+    } else if reserve {
+        // A role with no contrast line beside one that has one keeps the line's room, so
+        // the two rows are equally tall and the swatches stay on one grid.
         column = column.child(Column::new().height(size::status_line()));
     }
     boxed(

@@ -117,11 +117,17 @@ fn confirm_text(ui: &Ui, key: &ConfirmKey) -> String {
 }
 
 pub(super) fn extensions_section(ui: &Ui, t: &Theme, key: &ExtensionsKey) -> AnyView {
-    let mut installed = Column::new().gap(space::s()).align(Align::Stretch);
+    // The extensions are parts of the one card, a rule between each two, as the parts of
+    // every other settings card are: each on a grey ground of its own was a card in a card
+    // in the page.
+    let mut installed = Column::new().gap(space::l()).align(Align::Stretch);
     if key.extensions.is_empty() {
         installed = installed.child(muted_wrapped(t, ui.t("ext.none")));
     }
-    for info in &key.extensions {
+    for (at, info) in key.extensions.iter().enumerate() {
+        if at > 0 {
+            installed = installed.child(schnellui::widgets::Divider::new());
+        }
         installed = installed.child(extension_card(ui, t, key, info));
     }
     let add = action_lines(
@@ -196,26 +202,17 @@ fn extension_card(ui: &Ui, t: &Theme, key: &ExtensionsKey, info: &ExtensionInfo)
     }
     let mut actions = Row::new().gap(space::s()).align(Align::Center);
     let (remove_ui, id) = (ui.clone(), info.id.clone());
-    // Remove closes the card at its left, as a settings card has its actions: away from the
-    // switch at the right, so a click meant for one does not land on the other. As wide as its
-    // word and in the attention color, as every action that takes something away is.
-    let remove_button = crate::views::common::button(ui.f("ext.remove", &[("name", &name)]))
-        .display(ui.t("ext.remove_word"))
-        .on_click(move || remove_ui.dispatch(Command::RemoveExtension { id: id.clone() }));
-    // On a card that cannot load, Remove is the one thing to do and is a button. On a working
-    // one it is a red link: a stack of red outlines was the loudest part of the page, louder
-    // than what the extensions may do.
-    let remove: AnyView = if invalid {
-        boxed(crate::views::common::danger(t, remove_button))
-    } else {
-        boxed(schnellui::widgets::ThemeProvider::new(
-            Theme {
-                accent: t.attention,
-                ..*t
-            },
-            remove_button.appearance(ButtonAppearance::Link),
-        ))
-    };
+    // Remove closes the extension's part at its left, as a settings card has its actions:
+    // away from the switch at the right, so a click meant for one does not land on the other.
+    // One look on every extension, working or not: the red outline every action that takes
+    // something away has. A red link on a working one beside the blue permission links was
+    // one more link of theirs.
+    let remove = crate::views::common::danger(
+        t,
+        crate::views::common::button(ui.f("ext.remove", &[("name", &name)]))
+            .display(ui.t("ext.remove_word"))
+            .on_click(move || remove_ui.dispatch(Command::RemoveExtension { id: id.clone() })),
+    );
     // An extension that cannot load has no switch.
     if !invalid {
         let toggle_ui = ui.clone();
@@ -261,22 +258,12 @@ fn extension_card(ui: &Ui, t: &Theme, key: &ExtensionsKey, info: &ExtensionInfo)
     for grant in &info.capabilities {
         details = details.child(capability_row(ui, t, key, info, grant));
     }
-    // A rule over Remove, so it does not read as one more permission.
+    // Remove stands a gap further off the permissions than they stand from one another, so
+    // it does not read as one more of their links.
     details = details
-        .child(schnellui::widgets::Divider::new())
+        .child(Column::new().height(space::xs()))
         .child(Row::new().child(remove));
-    // On the card's muted ground. Where that is hardly a step off the card, as in high
-    // contrast, a hairline keeps the extensions apart.
-    let ground = Surface::new()
-        .padding(space::m())
-        .radius(size::ROW_RADIUS)
-        .surface(t.surface_muted);
-    let ground = if crate::theme::inset_needs_edge(t) {
-        ground.outline(t.outline)
-    } else {
-        ground.no_outline()
-    };
-    boxed(ground.child(details))
+    boxed(details)
 }
 
 /// The status in words, with Restart when the host stopped the extension and

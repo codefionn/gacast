@@ -212,27 +212,14 @@ fn rail_button_kept(
                 (_, true) => crate::theme::rail_badge(),
                 _ => (t.surface, t.text),
             };
-            let plate = if person && selected {
-                // A selected person sits in the accent frame of a selected picture, flush
-                // with its edge, with the bar at its left.
-                Panel::new()
-                    .padding(size::RING_WIDTH)
-                    .no_outline()
-                    .radius(outline.radius())
-                    .surface(t.accent)
-                    .child(
-                        Panel::new()
-                            .width(crate::theme::ring_inner(size::icon()))
-                            .height(crate::theme::ring_inner(size::icon()))
-                            .no_outline()
-                            .radius(outline.radius())
-                            .surface(disc),
-                    )
+            let plate = if selected {
+                // The open entry's frame, round its plate: a person keeps their color in it.
+                selected_frame(t, outline, framed_plate(outline, disc))
             } else {
                 edged(
                     t,
                     // A person's disc has its own color, which stands off the strip.
-                    selected || person,
+                    person,
                     Panel::new()
                         .width(size::icon())
                         .height(size::icon())
@@ -271,33 +258,15 @@ fn rail_button_kept(
             height,
             rgba,
         } => {
-            // A picture cannot take the selected fill. A selected one sits in an accent
-            // frame flush with its edge, with the bar at its left as on every entry. The
-            // frame has no gap round it, so it does not read as the keyboard's ring, which
-            // stands outside the entry. The frame stands a hairline in from the entry's edge,
-            // so the keyboard's ring round it has a clear gap, as round a button.
+            // A picture cannot take the selected fill: it sits in the open entry's frame,
+            // with the bar at its left as on every entry.
             let face: AnyView = if selected {
-                let frame = size::RING_WIDTH;
-                let inset = size::HAIRLINE;
-                let inner = crate::theme::framed_inner(size::icon(), inset);
-                boxed(
-                    schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
-                        left: inset,
-                        top: inset,
-                        right: inset,
-                        bottom: inset,
-                    })
-                    .child(
-                        Panel::new()
-                            .padding(frame)
-                            .no_outline()
-                            .radius(outline.radius())
-                            .surface(t.accent)
-                            .child(
-                                Image::from_rgba(*width, *height, rgba.clone()).size(inner, inner),
-                            ),
-                    ),
-                )
+                let inner = crate::theme::framed_inner(size::icon(), size::HAIRLINE);
+                boxed(selected_frame(
+                    t,
+                    outline,
+                    Image::from_rgba(*width, *height, rgba.clone()).size(inner, inner),
+                ))
             } else {
                 boxed(
                     Image::from_rgba(*width, *height, rgba.clone())
@@ -346,6 +315,46 @@ fn rail_button_kept(
     )
 }
 
+/// The open entry's frame: a ring in the rail's accent at the entry's edge, a hairline of the
+/// strip inside it, and `face` inside that, [`crate::theme::framed_inner`] across. Every kind
+/// of entry has it, with the bar at its left: a picture, a person's disc, and letters or a
+/// symbol on the accent plate. A picture once had a frame and the others a fill alone, so the
+/// rail had three looks for one state. The strip's hairline keeps the ring apart from a plate
+/// in the accent's own color. The keyboard's ring is the rail's light ink and stands outside
+/// the entry, so the two never look alike.
+fn selected_frame(t: &Theme, outline: Outline, face: impl schnellui::widgets::View + 'static) -> Panel {
+    Panel::new()
+        .padding(size::RING_WIDTH)
+        .no_outline()
+        .radius(outline.radius())
+        .surface(t.accent)
+        .child(
+            Panel::new()
+                .padding(size::HAIRLINE)
+                .no_outline()
+                .radius(inner_radius(outline, size::RING_WIDTH))
+                .surface(t.surface_muted)
+                .child(face),
+        )
+}
+
+/// The corner radius of what lies `inset` in from an entry's edge, so its corners follow the
+/// entry's: a circle stays a circle.
+fn inner_radius(outline: Outline, inset: f32) -> f32 {
+    (outline.radius() - inset).max(space::none())
+}
+
+/// A plate in `fill` that fits in the open entry's frame.
+fn framed_plate(outline: Outline, fill: schnellui::scene::Color) -> Panel {
+    let inner = crate::theme::framed_inner(size::icon(), size::HAIRLINE);
+    Panel::new()
+        .width(inner)
+        .height(inner)
+        .no_outline()
+        .radius(inner_radius(outline, size::RING_WIDTH + size::HAIRLINE))
+        .surface(fill)
+}
+
 /// A rail plate that is not the open one, with a hairline in the rail's outline color: the
 /// plate's fill is a small step off the strip, and the hairline gives its edge 3:1. The
 /// keyboard's ring is wider, lighter and stands off the entry, so the two are not alike.
@@ -386,18 +395,23 @@ fn symbol_face(
         (t.surface, t.text)
     };
     let button = click_button(app, t, icon, Outline::Circle, selected, None, on_click);
+    let plate = if selected {
+        selected_frame(t, Outline::Circle, framed_plate(Outline::Circle, disc))
+    } else {
+        edged(
+            t,
+            false,
+            Panel::new()
+                .width(size::icon())
+                .height(size::icon())
+                .radius(size::icon_radius())
+                .surface(disc),
+        )
+    };
     boxed(
         Stack::new()
             .size(size::icon(), size::icon())
-            .child(edged(
-                t,
-                selected,
-                Panel::new()
-                    .width(size::icon())
-                    .height(size::icon())
-                    .radius(size::icon_radius())
-                    .surface(disc),
-            ))
+            .child(plate)
             .child(
                 Pad::all(size::glyph_inset()).child(md_icon(symbol).size(size::glyph()).color(ink)),
             )
@@ -483,6 +497,52 @@ fn unread_badge(unread: impl Fn() -> u32 + Clone + 'static, selected: bool) -> A
                     size::BADGE_RING
                 }
             }),
+    )
+}
+
+/// The unread dot of a server's entry while `shown` holds: a dot in the rail's badge fill,
+/// [`crate::theme::rail_news_dot`] across, ringed in the strip's color, at the top right
+/// corner of the entry. It sits on the rim of the entry's plate or picture and ends at the
+/// entry's edge, so the server list, which cuts what reaches past it, shows it whole. Ring
+/// and dot are pictures: a panel's fill is drawn under a space's picture. Hidden they have no
+/// size.
+fn news_dot(shown: impl Fn() -> bool + Clone + 'static) -> AnyView {
+    let (fill, _) = crate::theme::rail_badge();
+    let strip = crate::theme::current(|l| l.rail.strip);
+    let dot = crate::theme::rail_news_dot();
+    let ringed = crate::theme::rail_news_ringed();
+    let picture = |color, edge: f32, shown: Box<dyn Fn() -> bool>| {
+        let (rgba, width, height) = crate::pictures::disc(color, edge);
+        let shown = std::rc::Rc::new(shown);
+        let (wide, high) = (shown.clone(), shown);
+        // Only drawn, as the dot it stands for was: a group with no name, not an image, to a
+        // screen reader.
+        super::common::with_role(
+            Image::from_rgba(width, height, rgba)
+                .size(edge, edge)
+                .reactive_attr(Attribute::Width, move || {
+                    if wide() { edge } else { space::none() }
+                })
+                .reactive_attr(Attribute::Height, move || {
+                    if high() { edge } else { space::none() }
+                }),
+            Role::Group,
+        )
+    };
+    boxed(
+        Row::new()
+            .size(crate::theme::rail_item(), size::icon())
+            .justify(Justify::End)
+            .align(Align::Start)
+            .child(
+                // Centred, each picture keeps its own size, which is nothing while hidden.
+                Stack::new()
+                    .size(ringed, ringed)
+                    .justify(Justify::Center)
+                    .align(Align::Center)
+                    .child(picture(strip, ringed, Box::new(shown.clone())))
+                    .child(picture(fill, dot, Box::new(shown))),
+            ),
     )
 }
 
@@ -868,33 +928,17 @@ fn server_row(ui: &Ui) -> impl FnMut(&gacast_core::RoomId) -> AnyView + 'static 
                         }
                     };
                     let menu = server_menu(&ui, &space, &icon.name);
-                    // A space whose rooms have unread messages has a small dot in the strip
-                    // where the open entry has its pill: a badge on the entry's rim lay
-                    // under a space's picture. The open space has its pill instead; its
-                    // rooms show their counts in the list beside it.
+                    // A space whose rooms have unread messages has a dot at its entry's top
+                    // right corner, ringed in the strip's color as the count of Direct
+                    // messages is, in the same fill: an unread mark, not a piece of the open
+                    // entry's bar. A small light dot in the strip beside the entry was hard to
+                    // see and stood in the bar's column. The open space has its bar instead;
+                    // its rooms show their counts in the list beside it.
                     let (unread, space_id) = (ui.inner.sig.space_unread, space.id.clone());
                     let has_news = move || {
                         !selected && unread.with(|all| all.iter().any(|(id, _)| *id == space_id))
                     };
-                    let news = t.text;
-                    let pill = Column::new()
-                        .size(crate::theme::rail_dot(), size::icon())
-                        .justify(Justify::Center)
-                        .child(
-                            Panel::new()
-                                .width(crate::theme::rail_dot())
-                                .padding(space::none())
-                                .no_outline()
-                                .radius(size::ROUND)
-                                .surface(news)
-                                .reactive_attr(Attribute::MinHeight, move || {
-                                    if has_news() {
-                                        crate::theme::rail_dot()
-                                    } else {
-                                        space::none()
-                                    }
-                                }),
-                        );
+                    let dot = news_dot(has_news);
                     // The same gap the entries above and below the list keep.
                     boxed(
                         row_gap(space::s()).child(
@@ -920,7 +964,7 @@ fn server_row(ui: &Ui) -> impl FnMut(&gacast_core::RoomId) -> AnyView + 'static 
                                         ))
                                         .context_menu(menu),
                                 )
-                                .child(pill),
+                                .child(dot),
                         ),
                     )
                 }
@@ -930,8 +974,9 @@ fn server_row(ui: &Ui) -> impl FnMut(&gacast_core::RoomId) -> AnyView + 'static 
     }
 }
 
-/// The menu of a server's entry: its place among the servers, then what every space's menu
-/// has. Only a space the user pinned can be taken off the sidebar.
+/// The menu of a server's entry: what every space's menu has, with Move up and Move down in
+/// its group about the sidebar, beside the pin. Only a space the user pinned can be taken off
+/// the sidebar.
 fn server_menu(ui: &Ui, space: &gacast_core::Space, name: &str) -> schnellui::widgets::ContextMenu {
     use schnellui::widgets::{ContextMenu, ContextMenuItem};
     // The neighbour is looked up when the entry is picked: the row is not built again when
@@ -957,10 +1002,7 @@ fn server_menu(ui: &Ui, space: &gacast_core::Space, name: &str) -> schnellui::wi
     let mut menu = ContextMenu::new()
         .text_size(text::control())
         .row_height(crate::theme::menu_row())
-        .item(ContextMenuItem::heading(name.to_owned()))
-        .item(step("spaces.move_up", -1))
-        .item(step("spaces.move_down", 1))
-        .item(ContextMenuItem::separator());
+        .item(ContextMenuItem::heading(name.to_owned()));
     let pinned = ui
         .with_state(|s| gacast_core::is_pinned_space(s, &space.id))
         .then_some(true);
@@ -970,7 +1012,8 @@ fn server_menu(ui: &Ui, space: &gacast_core::Space, name: &str) -> schnellui::wi
         pinned,
         mode: ui.with_state(|s| gacast_core::space_mode(s, &space.id)),
     };
-    for item in super::rooms::space_items(ui, &space.id, name, about) {
+    let moves = vec![step("spaces.move_up", -1), step("spaces.move_down", 1)];
+    for item in super::rooms::space_items(ui, &space.id, name, about, moves) {
         menu = menu.item(item);
     }
     menu

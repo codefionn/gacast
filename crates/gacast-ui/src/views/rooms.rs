@@ -422,15 +422,19 @@ pub(super) struct SpaceMenu {
     pub mode: gacast_core::SpaceMode,
 }
 
-/// The entries of a space's menu under its heading, the same wherever the space shows: Mark
-/// as read, Browse rooms, Add existing rooms and Invite where the user may, Copy link, Space
-/// settings and the pin entry. Then the notifications of the space's rooms under a caption,
-/// with the mode they share checked, and Leave space behind a line.
+/// The entries of a space's menu under its heading, the same wherever the space shows, in
+/// groups split by rules: what the user reads (Mark as read, Browse rooms), what they may
+/// change (Add existing rooms and Invite where the user may, Copy link, Space settings), the
+/// space's place in the sidebar (the pin entry and `moves`, the rail's Move up and Move
+/// down), then the notifications of the space's rooms under a caption, with the mode they
+/// share checked, and Leave space last behind a rule of its own. Sixteen entries in one run,
+/// with Move up first and Leave set apart only by its color, were hard to scan.
 pub(super) fn space_items(
     ui: &Ui,
     space: &gacast_core::RoomId,
     name: &str,
     menu: SpaceMenu,
+    moves: Vec<ContextMenuItem>,
 ) -> Vec<ContextMenuItem> {
     use gacast_core::NotificationMode::{AllMessages, MentionsAndKeywords, Mute};
     let item = |words: &str, act: fn(&Ui, &gacast_core::RoomId)| {
@@ -446,6 +450,7 @@ pub(super) fn space_items(
                 name: browse_name.clone(),
             });
         }),
+        ContextMenuItem::separator(),
     ];
     if menu.can_add {
         items.push(item("space_children.add_title", Ui::open_add_to_space));
@@ -455,8 +460,15 @@ pub(super) fn space_items(
     }
     items.push(item("spaces.copy_link", Ui::copy_space_link));
     items.push(item("spaces.settings", Ui::open_space_settings));
-    if let Some(pinned) = menu.pinned {
-        items.push(pin_item(ui, space, pinned));
+    let mut place: Vec<ContextMenuItem> = menu
+        .pinned
+        .map(|pinned| pin_item(ui, space, pinned))
+        .into_iter()
+        .collect();
+    place.extend(moves);
+    if !place.is_empty() {
+        items.push(ContextMenuItem::separator());
+        items.extend(place);
     }
     // A space with none of its rooms joined has no notifications to set.
     if menu.mode != gacast_core::SpaceMode::NoRooms {
@@ -544,7 +556,7 @@ fn space_rows(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
             pinned: Some(home.pinned),
             mode: home.mode,
         };
-        for item in space_items(ui, &home.id, &name, about) {
+        for item in space_items(ui, &home.id, &name, about, Vec::new()) {
             row = row.context_menu_item(item);
         }
         if let Some(thumb) = &home.avatar {
@@ -692,8 +704,13 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
         // The first room of a group carries the group's caption. The rooms for calls come
         // last under theirs, and with them in the list the rooms for chat have one too. Under
         // a group of invites, the first joined room has a caption so the rooms below do not
-        // read as more invites.
+        // read as more invites. Favourites lead the rooms for chat under a caption of their
+        // own and low priority rooms end them under theirs, so the list says why a room sits
+        // where it does: a star squeezed in beside the time said it too quietly. With
+        // favourites above them, the untagged rooms have a caption as well.
+        let tag = ui.with_state(|s| gacast_core::tag_of(s, &room.id));
         let caption = {
+            use gacast_core::RoomTag::{Favourite, LowPriority};
             let rooms = ui.inner.rooms.values();
             let invited = |r: &RoomSummary| matches!(r.membership, Membership::Invited { .. });
             let first = |call: bool| {
@@ -702,15 +719,45 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
                     .find(|r| !invited(r) && r.is_call == call)
                     .is_some_and(|r| r.id == room.id)
             };
+            // The tag of each room for chat, `None` for an invite and a room for calls.
+            let chats: Vec<Option<Option<gacast_core::RoomTag>>> = ui.with_state(|s| {
+                rooms
+                    .iter()
+                    .map(|r| (!invited(r) && !r.is_call).then(|| gacast_core::tag_of(s, &r.id)))
+                    .collect()
+            });
+            let first_tagged = |own: Option<gacast_core::RoomTag>| {
+                chats
+                    .iter()
+                    .position(|t| *t == Some(own))
+                    .is_some_and(|at| rooms[at].id == room.id)
+            };
+            let favourites = chats.contains(&Some(Some(Favourite)));
+            let calls = rooms.iter().any(|r| !invited(r) && r.is_call);
+            let dms = matches!(ui.list_key(), crate::ui::ListKey::Dms);
             if first(true) {
                 Some("rooms.voice")
+            } else if room.is_call {
+                None
+            } else if tag == Some(Favourite) && first_tagged(tag) {
+                Some("rooms.favourites")
+            } else if tag == Some(LowPriority) && first_tagged(tag) {
+                Some("rooms.low_priority_heading")
+            } else if tag.is_none() && favourites && first_tagged(None) {
+                Some(if dms {
+                    "rooms.joined_chats"
+                } else if calls {
+                    "rooms.text"
+                } else {
+                    "spaces.rooms_heading"
+                })
             } else if !first(false) {
                 None
-            } else if rooms.iter().any(|r| !invited(r) && r.is_call) {
+            } else if calls {
                 Some("rooms.text")
             } else if !rooms.iter().any(&invited) {
                 None
-            } else if matches!(ui.list_key(), crate::ui::ListKey::Dms) {
+            } else if dms {
                 Some("rooms.joined_chats")
             } else {
                 Some("rooms.joined")
@@ -770,7 +817,6 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
             )
             .context_menu_item(ContextMenuItem::heading(room.name.clone()))
             .context_menu_item(mark_unread_item(&ui, &room));
-        let tag = ui.with_state(|s| gacast_core::tag_of(s, &room.id));
         for item in tag_items(&ui, &room.id, tag) {
             row = row.context_menu_item(item);
         }
@@ -860,30 +906,25 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
                 .as_deref()
                 .map(|preview| ui.preview_time(preview.timestamp_ms)),
         );
-        row = row.height(if members > 0 || preview.is_some() {
+        let height = if members > 0 || preview.is_some() {
             crate::theme::row_title()
         } else {
             size::row()
-        });
-        // A tagged room carries a small mark beside its time, so a favourite at the top and a
-        // low priority room at the bottom say why they sit there.
+        };
+        row = row.height(height);
+        // A room for chat sits under its tag's caption. The rooms for calls have one caption
+        // for them all, so a tagged one there carries a small mark beside its time.
         let mark = match tag {
-            Some(gacast_core::RoomTag::Favourite) => FAVOURITE_MARK,
-            Some(gacast_core::RoomTag::LowPriority) => LOW_PRIORITY_MARK,
-            None => "",
+            Some(gacast_core::RoomTag::Favourite) if room.is_call => FAVOURITE_MARK,
+            Some(gacast_core::RoomTag::LowPriority) if room.is_call => LOW_PRIORITY_MARK,
+            _ => "",
         };
-        // A muted room says so beside its time, so a quiet row is not mistaken for a read one.
-        let mark = if muted {
-            let word = ui.t("rooms.notify.muted_value");
-            if mark.is_empty() {
-                word
-            } else {
-                format!("{mark} {word}")
-            }
-        } else {
-            mark.to_owned()
-        };
-        let mark = mark.as_str();
+        // A muted room has a bell with a stroke through it at its end, over the room the
+        // row keeps there, so a quiet row is not mistaken for a read one. The word "Muted"
+        // beside the time read as part of the date.
+        if muted {
+            row = row.end_room(size::glyph_small() + space::s());
+        }
         let with_muted = |value: String| {
             if muted {
                 ui.f("rooms.notify.muted_row", &[("value", &value)])
@@ -966,9 +1007,11 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
             });
             row = row.trailing(badge(unread)).trailing_pill_ink(color, ink);
         } else if room.marked_unread {
-            // No count to show: a dot in the pill says the user set the room aside.
-            let (color, ink) = crate::theme::strong_fill(t.accent);
-            row = row.trailing(MARKED_DOT).trailing_pill_ink(color, ink);
+            // No count to show: a plain round dot in the accent where the count would be says
+            // the user set the room aside. It is the pill of a count with nothing written in
+            // it: a white dot inside the pill looked like a broken badge.
+            let (dot, _) = crate::theme::strong_fill(t.accent);
+            row = row.trailing(MARKED_DOT).trailing_pill_ink(dot, dot);
         }
         // The list has no gap of its own, so each row brings the space under it.
         // The open room has the accent bar at its left edge, as the rail's and the settings
@@ -985,7 +1028,13 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
         } else if let Some(fill) = crate::theme::selected_row_fill(t) {
             row = row.selected_background(fill);
         }
-        let row = ThemeProvider::new(crate::theme::list_rows(ground), row);
+        // A muted room steps back: its name in the muted ink.
+        let rows = if muted {
+            crate::theme::dimmed(&ground)
+        } else {
+            ground
+        };
+        let row = ThemeProvider::new(crate::theme::list_rows(rows), row);
         let row: AnyView = match edge {
             // The plate is as large as the row it holds; its edge lies under the row's
             // outer pixels, which the row leaves clear.
@@ -1001,6 +1050,34 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
             None => boxed(row),
         };
         let row = row_gap(space::xs()).child(row);
+        let row: AnyView = if muted {
+            // On the open room's fill the muted ink alone is under 3:1.
+            let ink = if selected {
+                crate::theme::readable_on(t, t.text_muted, t.selection)
+            } else {
+                t.text_muted
+            };
+            // The mark hangs back over the room the row keeps at its end: a column with no
+            // width of its own, as high as the row, ends its mark at its own edge. A stack
+            // would need the row's height, which its second line sets.
+            boxed(
+                Row::new().align(Align::Stretch).child(row).child(
+                    Column::new()
+                        .width(space::none())
+                        .align(Align::End)
+                        .justify(Justify::Center)
+                        .child(super::overview::end_mark(
+                            MdIcon::outlined(
+                                "notifications_off",
+                                outlined::ICON_NOTIFICATIONS_OFF,
+                            ),
+                            ink,
+                        )),
+                ),
+            )
+        } else {
+            boxed(row)
+        };
         if let Some(caption) = caption {
             let muted = t.text_muted;
             boxed(
@@ -1029,8 +1106,10 @@ fn stands_out(unread: u32, marked_unread: bool, muted: bool) -> bool {
     (unread > 0 || marked_unread) && !muted
 }
 
-/// The pill of a room the user marked as unread and has no count.
-const MARKED_DOT: &str = "•";
+/// What the pill of a room the user marked as unread and has no count holds. It is drawn in
+/// the pill's own color, so the pill shows as a plain dot: an en space is about as wide as a
+/// digit, so the dot is as round and as large as the pill of a count.
+const MARKED_DOT: &str = "\u{2002}";
 
 /// Between a row's marks and its time.
 const MARK_GAP: &str = " \u{b7} ";
@@ -1157,9 +1236,9 @@ fn display_name(room: &RoomSummary) -> String {
     }
 }
 
-/// A labelled button of an invite row, as tall as the small buttons in other rows, so two
-/// invites do not push the chats far down: filled for the answer that joins. Its tooltip
-/// says who invited the user in full, since the line above the buttons may be cut short.
+/// A labelled button of an invite row, as tall as every other control, as the answers to the
+/// same invite on Home are: filled for the answer that joins. Its tooltip says who invited
+/// the user in full, since the line above the buttons may be cut short.
 fn answer_button(
     label: String,
     tooltip: String,
@@ -1169,7 +1248,6 @@ fn answer_button(
 ) -> AnyView {
     boxed(
         crate::views::common::button(label)
-            .height(size::SMALL)
             .tooltip(tooltip)
             .appearance(if filled {
                 ButtonAppearance::Solid

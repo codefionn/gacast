@@ -3,11 +3,11 @@
 
 use gacast_core::{UserProfile, UserSearch};
 use schnellui::widgets::{
-    Align, AnyView, ButtonAppearance, Column, Dialog, Image, ListRow, Row, Scroll, Spacer, Text,
-    TextAlign, TextInput, Theme, View, WrapMode,
+    Align, AnyView, ButtonAppearance, Column, Image, ListRow, Row, Scroll, Spacer, Text, TextAlign,
+    TextInput, Theme, View, WrapMode,
 };
 
-use super::common::{body_wrapped, boxed, button, error_line, muted_wrapped, titled, with_label};
+use super::common::{body_wrapped, boxed, button, error_line, muted_wrapped, with_label};
 use crate::theme::{dialog_body, size, space, text};
 use crate::ui::{AnyViewRef, InviteKey, InviteRowsKey, Ui};
 
@@ -57,9 +57,11 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &InviteKey) -> AnyView {
             step = step.child(super::common::loading_line(t, ui.t("invite.sending")));
         }
         if let Some(why) = &key.error {
-            step = step
-                .child(error_line(t, &ui.t("invite.failed")))
-                .child(muted_wrapped(t, ui.why(why)));
+            step = step.child(super::common::error_with_cause(
+                t,
+                &ui.t("invite.failed"),
+                &ui.why(why),
+            ));
         }
         body = body.child(step);
         let sending = key.sending;
@@ -110,17 +112,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &InviteKey) -> AnyView {
         );
     }
     let body = body.child(buttons);
-    boxed(
-        Dialog::new(title.clone())
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
-            .width(size::dialog())
-            .padding(space::l())
-            .child(titled(title, body))
-            .on_dismiss(move || dismiss_ui.close_invite()),
-    )
+    super::common::dialog_frame(ui, t, title, body, move || dismiss_ui.close_invite())
 }
 
 /// The picked person: picture, display name and user id, so the user sees who gets the
@@ -219,7 +211,12 @@ pub(super) fn invite_rows(ui: &Ui, t: &Theme, key: &InviteRowsKey) -> AnyView {
                 } else {
                     row.subtitle(p.user.as_str().to_owned())
                 };
-                list = list.child(row);
+                // The whole row is the button, and the pointer tints it as it tints a row of
+                // the room list, so it does not read as a line of text.
+                list = list.child(schnellui::widgets::ThemeProvider::new(
+                    crate::theme::rows(*t),
+                    row,
+                ));
             }
         }
     }

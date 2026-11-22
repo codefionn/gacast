@@ -586,7 +586,8 @@ fn the_call_bar_sits_at_the_bottom_of_the_list_column_at_its_full_width() {
         "{bar:?} next to {row:?}"
     );
     assert!((bar.x - row.x).abs() < 1.0, "{bar:?} next to {row:?}");
-    // The buttons sit inside the bar. Three of them share one line.
+    // The buttons sit inside the bar. Leave ends the state line, a row over the toggles, so a
+    // slip off Share does not end the call.
     for button in [leave, mute] {
         assert!(button.x >= bar.x, "{button:?} in {bar:?}");
         assert!(
@@ -595,7 +596,7 @@ fn the_call_bar_sits_at_the_bottom_of_the_list_column_at_its_full_width() {
         );
         assert!(button.y >= bar.y && button.y + button.height <= bar.y + bar.height);
     }
-    assert!((leave.y - mute.y).abs() < 1.0, "{mute:?} {leave:?}");
+    assert!(leave.y + leave.height <= mute.y, "{mute:?} {leave:?}");
     assert!(leave.x > mute.x);
     // Below the rooms, at the bottom of the column.
     assert!(bar.y > row.y + row.height, "{bar:?} under {row:?}");

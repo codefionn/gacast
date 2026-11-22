@@ -24,6 +24,9 @@ pub mod names {
     pub const LOADING: &str = "Loading audio…";
 }
 
+/// The length of a clip whose length is not known yet.
+const UNKNOWN_LENGTH: &str = "--:--";
+
 /// The row of an audio clip.
 pub(super) fn audio(ui: &Ui, t: &Theme, item: &TimelineItem, audio: &AudioAttachment) -> AnyView {
     let Some(media) = &audio.file.media else {
@@ -134,7 +137,11 @@ pub(super) fn timing(
                 ("duration", &clip_time(d)),
             ],
         ),
-        None => clip_time(position()),
+        // A length nobody knows yet is no "0:00": the place of the digits says it is unknown.
+        None => time_ui.f(
+            "message.audio_time",
+            &[("position", &clip_time(position())), ("duration", &UNKNOWN_LENGTH)],
+        ),
     };
     (share, times)
 }
@@ -150,8 +157,9 @@ pub(super) fn play_button(
     match clip.map(|c| c.phase) {
         Some(ClipPhase::Loading) => {
             let words = ui.t("message.audio_loading");
+            let edge = crate::theme::PLAY_ROUND;
             boxed(
-                Stack::new().size(size::SMALL, size::SMALL).child(
+                Stack::new().size(edge, edge).child(
                     Row::new()
                         .fill()
                         .align(Align::Center)
@@ -162,29 +170,65 @@ pub(super) fn play_button(
         }
         Some(ClipPhase::Playing) => {
             let pause_ui = ui.clone();
-            // The clip's main action: a filled glyph as large as the download one beside it.
-            super::message::glyph_button(
-                size::SMALL,
-                size::glyph(),
+            round_button(
+                t,
                 ui.t("message.audio_pause"),
                 MdIcon::outlined_filled("pause", outlined::filled::ICON_PAUSE),
-                t.text,
                 move || pause_ui.pause_audio(),
             )
         }
         Some(ClipPhase::Paused) | None => {
             let (play_ui, id) = (ui.clone(), item.id.clone());
-            // The clip's main action: a filled glyph as large as the download one beside it.
-            super::message::glyph_button(
-                size::SMALL,
-                size::glyph(),
+            round_button(
+                t,
                 ui.t("message.audio_play"),
                 MdIcon::outlined_filled("play_arrow", outlined::filled::ICON_PLAY_ARROW),
-                t.text,
                 move || play_ui.play_audio(&id),
             )
         }
     }
+}
+
+/// The clip's main action: its glyph on a disc of the accent, so the button shows where it
+/// can be clicked, as the round Play over a video does. The pointer's wash is round too.
+fn round_button(
+    t: &Theme,
+    name: String,
+    glyph: MdIcon,
+    on_click: impl FnMut() + 'static,
+) -> AnyView {
+    let edge = crate::theme::PLAY_ROUND;
+    let (fill, ink) = crate::theme::strong_fill(t.accent);
+    boxed(
+        Stack::new()
+            .size(edge, edge)
+            .child(
+                Panel::new()
+                    .padding(space::none())
+                    .width(edge)
+                    .height(edge)
+                    .radius(size::ROUND)
+                    .no_outline()
+                    .surface(fill)
+                    .child(
+                        Row::new()
+                            .fill()
+                            .align(Align::Center)
+                            .justify(Justify::Center)
+                            .child(glyph.size(size::glyph_nav()).color(ink)),
+                    ),
+            )
+            .child(schnellui::widgets::ThemeProvider::new(
+                crate::theme::round(*t),
+                super::common::button(name.clone())
+                    .icon_only()
+                    .tooltip(name)
+                    .appearance(schnellui::widgets::ButtonAppearance::Ghost)
+                    .width(edge)
+                    .height(edge)
+                    .on_click(on_click),
+            )),
+    )
 }
 
 /// The seek bar: a slider over the share played. A voice message's waveform lies over it,
@@ -229,7 +273,7 @@ pub(super) fn seek_bar(
         wave = wave.child(
             Panel::new()
                 .width(size::AUDIO_BAR_W)
-                .height(size::audio_bar_h(bar.height))
+                .height(crate::theme::wave_bar_h(bar.height))
                 .radius(size::AUDIO_BAR_RADIUS)
                 .no_outline()
                 .surface(color)

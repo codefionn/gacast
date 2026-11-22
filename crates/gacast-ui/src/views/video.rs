@@ -251,10 +251,14 @@ fn muted_badge(t: &Theme, name: &str) -> AnyView {
 }
 
 /// A picture in its tile's slot, with a green ring at its edge while `speaking`. The ring
-/// takes the picture's outer pixels, so a speaking tile has the size and the edges of a quiet
+/// takes the slot's outer pixels, so a speaking tile has the size and the edges of a quiet
 /// one. `inner` makes the picture at the size it gets. Pictures draw over every box, so the
 /// ring cannot lie on the picture: the picture gets smaller inside it. An accent ring read as
 /// keyboard focus.
+///
+/// The ring is twice the ring width, the slot's own pad and the picture's outer pixels: a
+/// ring of one width was a hairline on a blue or a dark picture, and the speaker was hard to
+/// find in a grid of four.
 fn ring_around(
     t: &Theme,
     speaking: bool,
@@ -267,14 +271,12 @@ fn ring_around(
     let stack = if speaking {
         stack
             .child(
-                Pad::all(edge).child(
-                    Panel::new()
-                        .width(width)
-                        .height(height)
-                        .no_outline()
-                        .radius(size::TILE_RADIUS)
-                        .surface(t.positive),
-                ),
+                Panel::new()
+                    .width(ringed(width))
+                    .height(ringed(height))
+                    .no_outline()
+                    .radius(size::TILE_RADIUS + edge)
+                    .surface(t.positive),
             )
             // A gap of the card's colour between the ring and the picture, as the focus ring
             // has: on a picture of the same darkness the green alone did not show.
@@ -501,9 +503,8 @@ pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
     };
     let (tile, per_row) = (sizes.tile, sizes.per_row);
     // Stacked over the chat, and in theater mode, the people stand beside a large tile, not
-    // under it.
-    let beside = shared
-        && (theater || call.stage.is_none() && crate::stage::stacked_beside(call.stacked_room));
+    // under it: the sizes say where they go.
+    let beside = shared && sizes.beside;
     // Every block of tiles starts on the line of the card's title: centered, a screen and
     // the row of people under or beside it each had a left edge of their own.
     let mut column = Column::new().gap(space::m()).align(Align::Start);
@@ -520,11 +521,16 @@ pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
         .filter_map(|id| tile_view(ui, t, call, id, tile))
         .collect();
     // In theater mode the tiles are one block in the middle of the card, and a row that is
-    // not full stands in the middle of its block: at the left it left a blank column.
-    let mut people =
-        Column::new()
-            .gap(space::m())
-            .align(if theater { Align::Center } else { Align::Start });
+    // not full stands in the middle of its block: at the left it left a blank column. Beside
+    // a large tile the people are a grid that starts at its left edge, so a last tile alone
+    // stands under the first column and not in the middle of a hole.
+    let mut people = Column::new()
+        .gap(space::m())
+        .align(if theater && !beside {
+            Align::Center
+        } else {
+            Align::Start
+        });
     let mut tiles = tiles.into_iter().peekable();
     while tiles.peek().is_some() {
         let mut row = Row::new().gap(space::s()).align(Align::Start);
@@ -1088,8 +1094,10 @@ pub(super) fn screen_picker(ui: &Ui, t: &Theme, sources: &[ScreenSource]) -> Any
                 space::none()
             }
         };
-        let tint = crate::theme::laid_over(crate::theme::row_tint(t), t.surface_muted);
-        // A check in the chosen card's corner says it in one more way than color.
+        // The fill of a selected room row, a step stronger than the wash under the pointer:
+        // with the list's row tint the chosen card and a card under the pointer looked alike.
+        let tint = crate::theme::selected_row_fill(t).unwrap_or(t.selection);
+        // A filled check in the chosen card's corner says it in one more way than color.
         let mine = source.id.clone();
         let accent = t.accent;
         let check = move || {
@@ -1097,6 +1105,17 @@ pub(super) fn screen_picker(ui: &Ui, t: &Theme, sources: &[ScreenSource]) -> Any
                 accent
             } else {
                 crate::theme::CLEAR
+            }
+        };
+        // The chosen card's screen or window glyph takes the accent too; the others keep the
+        // muted ink.
+        let mine = source.id.clone();
+        let quiet = t.text_muted;
+        let glyph_ink = move || {
+            if choice.get().as_ref() == Some(&mine) {
+                accent
+            } else {
+                quiet
             }
         };
         let name = ui.m(&source.name);
@@ -1183,7 +1202,12 @@ pub(super) fn screen_picker(ui: &Ui, t: &Theme, sources: &[ScreenSource]) -> Any
                             .size(crate::theme::picker_tile_w(), crate::theme::picker_tile_h())
                             .align(Align::Center)
                             .justify(Justify::Center)
-                            .child(glyph.size(crate::theme::picker_glyph()).color(t.text_muted)),
+                            .child(
+                                glyph
+                                    .size(crate::theme::picker_glyph())
+                                    .color(t.text_muted)
+                                    .reactive_attr(Attribute::Color, glyph_ink),
+                            ),
                     )
                     .child(
                         Column::new()
@@ -1192,8 +1216,11 @@ pub(super) fn screen_picker(ui: &Ui, t: &Theme, sources: &[ScreenSource]) -> Any
                             .justify(Justify::Start)
                             .child(
                                 Pad::all(space::s()).child(
-                                    MdIcon::outlined("check_circle", outlined::ICON_CHECK_CIRCLE)
-                                        .size(size::glyph())
+                                    MdIcon::outlined_filled(
+                                        "check_circle",
+                                        outlined::filled::ICON_CHECK_CIRCLE,
+                                    )
+                                    .size(size::glyph())
                                         .reactive_attr(Attribute::Color, check),
                                 ),
                             ),

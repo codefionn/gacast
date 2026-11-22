@@ -4,7 +4,7 @@
 
 use gacast_core::Message;
 use schnellui::widgets::{
-    AnyView, Attribute, Column, Dialog, Form, PasswordInput, Text, Theme, View as _, WrapMode,
+    AnyView, Attribute, Column, Form, PasswordInput, Text, Theme, View as _, WrapMode,
 };
 
 use super::common::{boxed, error_dynamic, label_line, titled};
@@ -21,6 +21,8 @@ pub mod names {
     pub const SET: &str = "Set passphrase";
     pub const UNLOCK: &str = "Unlock";
     pub const CANCEL: &str = "Cancel";
+    /// The way out of the unlock dialog: the accounts stay locked for now.
+    pub const NOT_NOW: &str = "Not now";
     pub const SKIP: &str = "Use no passphrase";
     pub const START_OVER: &str = "Start over";
 }
@@ -164,9 +166,15 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
             dialog_body(),
             aside,
             vec![
+                // Unlocking cannot be called off, only put off: the accounts stay locked and
+                // the window goes on without them. "Cancel" did not say that.
                 boxed(
-                    crate::views::common::cancel_button(ui.t("dialog.cancel"))
-                        .on_click(move || cancel_ui.answer_passphrase(PassphraseAnswer::Cancel)),
+                    crate::views::common::cancel_button(ui.t(if creating {
+                        "dialog.cancel"
+                    } else {
+                        "passphrase.not_now"
+                    }))
+                    .on_click(move || cancel_ui.answer_passphrase(PassphraseAnswer::Cancel)),
                 ),
                 boxed(
                     crate::views::common::button(submit)
@@ -176,14 +184,8 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
             ],
         ));
     boxed(
-        Dialog::new(title.clone())
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
+        super::common::dialog_shell(ui, t, title.clone())
             .persistent()
-            .width(size::dialog())
-            .padding(space::l())
             .child(titled(title, body))
             .on_dismiss(move || dismiss_ui.answer_passphrase(PassphraseAnswer::Cancel)),
     )

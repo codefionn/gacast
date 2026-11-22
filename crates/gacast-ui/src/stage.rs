@@ -31,6 +31,8 @@ pub struct Stage {
     pub tile: (f32, f32),
     /// People in one row.
     pub per_row: usize,
+    /// The people stand beside the large tile, not under it.
+    pub beside: bool,
 }
 
 /// Whether a window this wide puts the chat beside the call.
@@ -197,6 +199,9 @@ pub fn stacked_in(shared: bool, screen: (u32, u32), room: u32, tall: u32, people
         let w = fill(per_row).min(size::thumb_w()).max(space::none());
         stage.tile = (w, (w / ASPECT).floor());
         stage.per_row = per_row;
+        if shared {
+            return narrow_beside(&stage, room_w, people).unwrap_or(stage);
+        }
         return stage;
     }
     if shared || tall == 0 {
@@ -211,6 +216,64 @@ pub fn stacked_in(shared: bool, screen: (u32, u32), room: u32, tall: u32, people
     stage.tile = (w, (w / ASPECT).floor());
     stage
 }
+
+/// A screen in a narrow stacked card is kept low, so the chat under the card keeps its share
+/// of the window, and is then much narrower than the card: the people under it left a blank
+/// strip beside it as wide as the screen was short of the card. When the people fit beside
+/// the screen, in the height the screen and the row under it took together, the screen gets
+/// that row's height back and grows, and the people fill the strip. `None` when that gives
+/// the screen too little more, or the people too little room.
+fn narrow_beside(under: &Stage, room: f32, people: usize) -> Option<Stage> {
+    let people = people.max(1);
+    let rows_under = people.div_ceil(under.per_row.max(1)) as f32;
+    // The height the screen with its people under it takes: the card keeps it.
+    let high = under.screen.1
+        + RING
+        + CAPTION
+        + space::m()
+        + rows_under * (under.tile.1 + RING + CAPTION)
+        + (rows_under - 1.0) * space::m();
+    // The people keep a thumbnail's size at least: smaller, the names under the tiles were
+    // cut to a letter or two beside their marks and volume button.
+    let least = size::thumb_w();
+    let by_height = ((high - RING - CAPTION) * ASPECT).floor();
+    let mut best: Option<(f32, f32, usize)> = None;
+    for per_row in 1..=people.min(MAX_PER_ROW) {
+        let rows = people.div_ceil(per_row) as f32;
+        let gaps = (per_row as f32 - 1.0) * space::s();
+        // The largest tile the rows fit in the height.
+        let tallest = (((high - (rows - 1.0) * space::m()) / rows - RING - CAPTION) * ASPECT)
+            .floor()
+            .min(size::tile_w());
+        if tallest < least {
+            continue;
+        }
+        // The tile that leaves the screen all the height allows, if that is no smaller than
+        // the least; else the least, and the screen takes what is left of the width.
+        let leaves = ((room - RING - space::l() - by_height - gaps) / per_row as f32 - RING).floor();
+        let tile = leaves.max(least).min(tallest);
+        let screen = (room - RING - space::l() - per_row as f32 * (tile + RING) - gaps)
+            .min(by_height);
+        let screen = (screen / STEP_WIDE).floor() * STEP_WIDE;
+        if best.is_none_or(|(s, t, _)| screen > s || screen == s && tile > t) {
+            best = Some((screen, tile, per_row));
+        }
+    }
+    let (screen, tile, per_row) = best?;
+    if screen < under.screen.0 * BESIDE_GAIN {
+        return None;
+    }
+    Some(Stage {
+        screen: (screen, (screen / ASPECT).floor()),
+        tile: (tile, (tile / ASPECT).floor()),
+        per_row,
+        beside: true,
+    })
+}
+
+/// How much wider the screen must get before the people move beside it: for a few pixels
+/// more the people are better as one row under it.
+const BESIDE_GAIN: f32 = 1.2;
 
 #[must_use]
 pub fn stacked(shared: bool, screen: (u32, u32), room: u32) -> Stage {
@@ -234,6 +297,7 @@ pub fn stacked(shared: bool, screen: (u32, u32), room: u32) -> Stage {
             screen: (screen.0 as f32, screen.1 as f32),
             tile: (w, (w / ASPECT).floor()),
             per_row,
+            beside: false,
         };
     }
     if !shared && room_w > 0.0 {
@@ -243,6 +307,7 @@ pub fn stacked(shared: bool, screen: (u32, u32), room: u32) -> Stage {
             screen: (screen.0 as f32, screen.1 as f32),
             tile: (w, (w / ASPECT).floor()),
             per_row,
+            beside: false,
         };
     }
     let room = room_w;
@@ -268,6 +333,7 @@ pub fn stacked(shared: bool, screen: (u32, u32), room: u32) -> Stage {
         } else {
             size::TILES_PER_ROW
         },
+        beside: shared,
     }
 }
 
@@ -326,6 +392,7 @@ pub fn theater(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
         screen,
         tile: (tile_w, (tile_w / ASPECT).floor()),
         per_row,
+        beside: true,
     }
 }
 
@@ -366,6 +433,7 @@ pub fn layout(stage: (u32, u32), tiles: usize, shared: bool) -> Stage {
             screen: (screen_w.floor(), screen_h),
             tile: (thumb_w, thumb_h),
             per_row: fit.max(size::THUMBS_PER_ROW),
+            beside: false,
         };
     }
     let mut best = (size::tile_w(), 1);
@@ -387,6 +455,7 @@ pub fn layout(stage: (u32, u32), tiles: usize, shared: bool) -> Stage {
         screen: (size::screen_w(), size::screen_h()),
         tile: (tile_w.floor(), (tile_w / ASPECT).floor()),
         per_row,
+        beside: false,
     }
 }
 
@@ -409,6 +478,41 @@ mod tests {
                 );
                 assert!(4usize.div_ceil(s.per_row) <= 2, "{width} {shared}: {s:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_low_screen_in_a_wide_enough_card_has_the_people_beside_it() {
+        // A card that is not wide enough for the fixed screen and the people beside it, in a
+        // window low enough that the screen is kept low: far narrower than the card.
+        let (room, screen) = (600, (208, 117));
+        let under = stacked(true, screen, room);
+        assert!(!under.beside);
+        for people in 1..=6 {
+            let s = stacked_in(true, screen, room, 700, people);
+            let what = format!("{people}: {s:?}");
+            assert!(s.beside, "{what}");
+            assert!(s.screen.0 >= screen.0 as f32 * BESIDE_GAIN, "{what}");
+            assert!(s.tile.0 >= size::thumb_w(), "{what}");
+            // Screen and people side by side inside the card.
+            let wide = s.screen.0
+                + RING
+                + space::l()
+                + s.per_row as f32 * (s.tile.0 + RING)
+                + (s.per_row as f32 - 1.0) * space::s();
+            assert!(wide <= room as f32 + 1.0, "{what}");
+            // No higher than the screen and the people under it were.
+            let rows_under = people.div_ceil(under.per_row) as f32;
+            let was = screen.1 as f32
+                + RING
+                + CAPTION
+                + space::m()
+                + rows_under * (under.tile.1 + RING + CAPTION)
+                + (rows_under - 1.0) * space::m();
+            let rows = people.div_ceil(s.per_row) as f32;
+            let people_high = rows * (s.tile.1 + RING + CAPTION) + (rows - 1.0) * space::m();
+            assert!(s.screen.1 + RING + CAPTION <= was + 1.0, "{what}");
+            assert!(people_high <= was + 1.0, "{what}");
         }
     }
 

@@ -87,6 +87,15 @@ impl Place {
             }
         }
     }
+
+    /// [`Place::wrap`] for the registration form, which is taller than every sign-in card:
+    /// in the window its place is as tall as it is.
+    pub(super) fn wrap_tall(self, t: &Theme, body: impl View) -> AnyView {
+        match self {
+            Place::Window => screen_in(t, crate::theme::signup_slot(), body),
+            Place::Step => self.wrap(t, body),
+        }
+    }
 }
 
 /// The kept reference of the homeserver field: the page asks for nothing else, so it takes
@@ -186,16 +195,40 @@ fn hinted_input(
     field
 }
 
-/// A card with `body`, centred across the window. Its top sits at a fixed height, so the logo
-/// and title stay put between steps of different length; a short window centres it instead.
+/// A card with `body`, centred across the window, in the place of the sign-in flow.
 pub(super) fn screen(t: &Theme, body: impl View) -> AnyView {
-    let room = || Flex::new().grow(GROW).basis(space::none());
+    screen_in(t, crate::theme::auth_slot(), body)
+}
+
+/// A card with `body`, centred across the window and hung from the top of a place `slot`
+/// high that is centred down it. The place is as tall as the flow's tall cards, so the logo
+/// and title stay put between steps of different length, and the card as a whole sits in the
+/// middle of the window instead of under its top edge with the window's height empty below.
+/// A card taller than the place pushes its top up by half the difference. A window shorter
+/// than the place puts the card a small edge under the window's top.
+pub(super) fn screen_in(t: &Theme, slot: f32, body: impl View) -> AnyView {
+    let room = || {
+        Flex::new()
+            .grow(GROW)
+            .basis(space::none())
+            .min_height(crate::theme::auth_edge())
+    };
     boxed(
         Column::new()
             .fill()
             .align(Align::Center)
-            .child(room().max_height(size::auth_top()))
-            .child(card(t, size::form(), body))
+            .child(room())
+            .child(
+                Flex::new()
+                    .basis(slot)
+                    .shrink(crate::theme::SHRINK)
+                    .min_height(space::none())
+                    .child(
+                        Column::new()
+                            .align(Align::Center)
+                            .child(card(t, size::form(), body)),
+                    ),
+            )
             .child(room()),
     )
 }
@@ -284,6 +317,35 @@ pub(super) fn address_line(t: &Theme, address: &str, copy: AnyView) -> AnyView {
                         .wrap(WrapMode::Anywhere)
                         .reactive_attr(Attribute::Color, move || link),
                 ),
+            )
+            .child(copy),
+    )
+}
+
+/// An [`address_line`] on one line: an address too long for it ends in an ellipsis. For a
+/// screen where the address is only there to be copied, as the browser sign-in's.
+pub(super) fn address_line_one(t: &Theme, address: &str, copy: AnyView) -> AnyView {
+    let link = t.text;
+    boxed(
+        Row::new()
+            .gap(space::s())
+            .align(Align::Center)
+            .child(
+                MdIcon::outlined("link", outlined::ICON_LINK)
+                    .size(size::glyph())
+                    .color(t.text_muted),
+            )
+            .child(
+                Flex::new()
+                    .grow(GROW)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(
+                        Text::new(address.to_owned())
+                            .size(text::body())
+                            .ellipsis()
+                            .reactive_attr(Attribute::Color, move || link),
+                    ),
             )
             .child(copy),
     )
@@ -654,6 +716,11 @@ pub(super) fn methods(
                 ),
         );
     }
+    // A password sign-in on its way cannot be stopped (the core refuses to cancel it), so
+    // the link that would leave it is not shown greyed out: it comes back with the answer.
+    if busy && password_form {
+        return boxed(form);
+    }
     // The other way out is a link under the buttons at the form's left edge, as the lock
     // screen's is.
     boxed(
@@ -756,7 +823,10 @@ fn password_fields(
             .width(form_body())
             .reactive_attr(Attribute::Disabled, move || pending.get() || !ready.get()),
     );
-    if can_register {
+    // While the sign-in is on its way the core cannot stop it, and nothing else on the card
+    // can be used: Create account goes rather than stand greyed under the only line that
+    // matters.
+    if can_register && !busy {
         form = form.child(create_account_button(ui));
     }
     form
@@ -813,16 +883,20 @@ fn browser_page(
                 .width(form_body())
                 // The address line spans the column, so it wraps inside the card.
                 .align(Align::Stretch)
-                // The whole address, wrapped under itself, as the device sign-in shows its
-                // address: in a one-line field a long one was cut off mid-letter.
-                .child(with_label(address_line(t, url, copy), ui.t("login.link")))
+                // One line that ends in an ellipsis: wrapped, a long address broke at
+                // arbitrary points over three lines. The copy button at its end and the
+                // text's accessible value carry the whole address.
+                .child(with_label(
+                    address_line_one(t, url, copy),
+                    ui.t("login.link"),
+                ))
                 .child(copy_note(ui, t, &slot, 0)),
         )
         .child(progress_line(ui, t, &ui.t("login.browser_waiting")))
         .child(
-            // Only the way out and opening the page again, both outlined: the screen waits
-            // for the browser, and opening again is the fallback, not the next step.
-            // Copying stands by the link.
+            // The way out and opening the page again. Open again is the one thing the user
+            // can do here when the browser did not come up, so it is the filled button at the
+            // row's end; Cancel is outlined. Copying stands by the link.
             Row::new()
                 .gap(space::s())
                 .width(form_body())
@@ -833,11 +907,9 @@ fn browser_page(
                         .on_click(move || cancel_ui.dispatch(Command::CancelLogin)),
                 )
                 .child(
-                    crate::views::common::button(ui.t("login.open_again"))
-                        .appearance(ButtonAppearance::Outline)
-                        .on_click(move || {
-                            (open_ui.inner.opener.borrow())(&link);
-                        }),
+                    crate::views::common::button(ui.t("login.open_again")).on_click(move || {
+                        (open_ui.inner.opener.borrow())(&link);
+                    }),
                 ),
         );
     place.wrap(t, form)
@@ -1357,7 +1429,7 @@ fn signup_form(
         ..EdgeInsets::default()
     })
     .child(actions);
-    place.wrap(t, form.child(actions))
+    place.wrap_tall(t, form.child(actions))
 }
 
 /// The server's policies as links, and the box that accepts them.

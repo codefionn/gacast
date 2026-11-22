@@ -60,7 +60,8 @@ fn clicking_sign_in_shows_pending_in_the_same_frame() {
         sign_in_disabled(&sim),
         "Sign in must be disabled while pending"
     );
-    assert!(sim.has_state(Role::Button, Some("Create account"), "disabled"));
+    // The sign-in cannot be stopped, so Create account is not shown greyed out while it runs.
+    assert!(sim.find(Role::Button, Some("Create account")).is_err());
     assert!(ui.with_state(|s| s.pending.contains(&PendingOp::Login)));
     assert_eq!(sink.commands(), vec![login("hunter22")]);
 

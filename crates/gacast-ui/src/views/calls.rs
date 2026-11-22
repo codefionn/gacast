@@ -325,49 +325,52 @@ pub fn row_marker_inline(ui: &Ui, members: usize) -> String {
     ui.n("call.marker_inline", members as u64, &[])
 }
 
-/// How a call bar control is painted. One scheme for every toggle: what is on has an accent
-/// tint, what is off is a neutral disc with a slashed icon in red, and a control that only
-/// starts something is a neutral disc with a plain icon. Leaving is solid red. The icon
-/// changes with the state, so the color is never the only sign, and the tooltip names what a
-/// click does. Under the pointer the disc has the button's plain tint.
+/// How a call bar control is painted. One scheme for every toggle, in the dock and in the
+/// call card alike: what runs as it should (the microphone open, the sound on, the camera
+/// sending) is a neutral disc with a plain icon, as a control that only starts something
+/// is. What the user cut off (muted, deafened, the camera off) is a red tint with a slashed
+/// icon, so a glance at the row finds what is off. Sending the screen has the accent's tint:
+/// the others see something of the user's that they did not see before. Leaving is solid
+/// red. The icon changes with the state, so the color is never the only sign, and the
+/// tooltip names what a click does and how things stand now. Under the pointer the disc has
+/// the button's plain tint.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tone {
-    /// A control that starts something and is no state: Share screen.
-    Quiet,
-    /// A toggle that is off: muted, deafened, the camera off. A neutral disc, as every
-    /// control at rest, with the slashed icon in red.
+    /// At rest: a toggle that is on, or a control that starts something. A neutral disc.
+    Live,
+    /// A toggle the user turned off: muted, deafened, the camera off. A red tint, the
+    /// slashed icon in red.
     Off,
-    /// A toggle that is on: the microphone open, the sound on, the camera or the screen
-    /// sent. An accent tint.
-    On,
+    /// Sharing the screen. An accent tint.
+    Sending,
     /// Leaving the call.
     Leave,
 }
 
-/// Where a row of call controls stands.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Place {
-    /// The dock under the room list: as wide as the list, with Leave at its far end. A
-    /// tooltip stands over the dock's state line, not across it.
-    Dock,
-    /// The call card or the bar over a whole-window picture: one group, with Leave at its
-    /// end, a gap apart.
-    Group,
-}
-
 /// A round control of the call bar: a painted disc, the icon on it, and an icon-only ghost
-/// button on top that takes the clicks. The name is the tooltip too, so the icon is never the
-/// only thing that says what the control does.
+/// button on top that takes the clicks. `name` says what a click does and is the accessible
+/// name; `tip` says it too, with how things stand now, so the icon is never the only thing
+/// that tells the state.
+#[allow(clippy::too_many_arguments)]
 fn control(
     t: &Theme,
     name: String,
+    tip: String,
     glyph: MdIcon,
     tone: Tone,
     disabled: bool,
     clear: f32,
     on_click: impl FnMut() + 'static,
 ) -> AnyView {
-    control_over(t, name, glyph, tone, disabled, clear, None, on_click)
+    control_over(t, name, tip, glyph, tone, disabled, clear, None, on_click)
+}
+
+/// The tooltip of a toggle: what a click does, then how it stands now.
+fn tip(ui: &Ui, action: &str, state: &str) -> String {
+    ui.f(
+        "call.control_tip",
+        &[("action", &ui.t(action)), ("state", &ui.t(state))],
+    )
 }
 
 /// One step of the microphone glyph's fill as an icon: the head of the microphone filled from
@@ -426,6 +429,7 @@ fn level_fill(ui: &Ui, t: &Theme) -> AnyView {
 fn control_over(
     t: &Theme,
     name: String,
+    tip: String,
     glyph: MdIcon,
     tone: Tone,
     disabled: bool,
@@ -435,9 +439,10 @@ fn control_over(
 ) -> AnyView {
     let (disc, ink) = match tone {
         _ if disabled => (t.surface_muted, crate::theme::pale_ink(t)),
-        Tone::Quiet => (t.surface_muted, t.text),
-        Tone::Off => (t.surface_muted, t.attention),
-        Tone::On => crate::theme::mark_tint(t, t.accent, t.surface),
+        Tone::Live => (t.surface_muted, t.text),
+        // The muted participant's mark under a tile is red too: one red for "not heard".
+        Tone::Off => crate::theme::off_tint(t),
+        Tone::Sending => crate::theme::mark_tint(t, t.accent, t.surface),
         // A saturated red with a white glyph in every layout: in a dark one the attention
         // color is a light salmon, and with dark ink it looked softer than the neutral discs.
         Tone::Leave => crate::theme::white_ink_fill(crate::theme::HANG_UP),
@@ -450,7 +455,7 @@ fn control_over(
     // A neutral disc is hardly a step off the list, light or dark: an edge gives it its round
     // shape. It is the muted text's grey thinned over the disc, a step over a field's outline,
     // which stood at 3 to 1 and no more.
-    let plain = disabled || matches!(tone, Tone::Quiet | Tone::Off);
+    let plain = disabled || matches!(tone, Tone::Live);
     let face = Panel::new()
         .width(width)
         .height(size::call_button())
@@ -458,7 +463,7 @@ fn control_over(
         .surface(disc);
     // A tinted disc has an edge in its glyph's color, so the row does not alternate
     // between discs with an edge and discs without.
-    let tinted = !disabled && matches!(tone, Tone::On);
+    let tinted = !disabled && matches!(tone, Tone::Off | Tone::Sending);
     let face = if plain {
         face.outline(crate::theme::tint_edge(t.text_muted, disc))
     } else if tinted {
@@ -481,9 +486,9 @@ fn control_over(
             .child(layer.unwrap_or_else(|| boxed(Column::new())))
             .child(ThemeProvider::new(
                 round(*t),
-                crate::views::common::button(name.clone())
+                crate::views::common::button(name)
                     .icon_only()
-                    .tooltip(name)
+                    .tooltip(tip)
                     // Above the control. In the dock `clear` lifts it over the state line,
                     // which it covered.
                     .tooltip_gap(clear)
@@ -496,8 +501,8 @@ fn control_over(
     )
 }
 
-/// The call bar: the room and the state, then one row of round controls: microphone, sound,
-/// camera, screen, and Leave at the far end. Empty when there is no call.
+/// The call bar: the room and the state with Leave at its end, then one row of round
+/// toggles: microphone, sound, camera, screen. Empty when there is no call.
 pub(crate) fn call_bar(ui: &Ui, key: &CallBarKey) -> AnyView {
     let (ui, key) = (ui.clone(), key.clone());
     boxed(themed(move |t| {
@@ -528,6 +533,8 @@ pub(crate) fn call_bar(ui: &Ui, key: &CallBarKey) -> AnyView {
         if let CallPhase::Failed(why, _) = &call.state {
             words = words.child(small(ui.m(why), t.text_muted));
         }
+        // Leave ends the state line, a row away from the toggles: at the end of their row it
+        // stood a gap from Share, and a slip ended the call.
         let state = Row::new()
             .gap(space::s())
             .align(Align::Center)
@@ -538,8 +545,12 @@ pub(crate) fn call_bar(ui: &Ui, key: &CallBarKey) -> AnyView {
                     .shrink(SHRINK)
                     .basis(space::none())
                     .child(words),
-            );
-        let controls = controls(&ui, t, call, Place::Dock);
+            )
+            .child(leave_control(&ui, t, space::none()));
+        // The toggles spread over the dock's width, so each has air on both sides.
+        let controls = toggles(&ui, t, call, crate::theme::dock_tip_clear())
+            .width(crate::theme::call_bar())
+            .justify(Justify::SpaceBetween);
         let mut column = Column::new()
             .width(crate::theme::call_bar())
             .gap(space::s())
@@ -565,34 +576,90 @@ pub(crate) fn call_bar(ui: &Ui, key: &CallBarKey) -> AnyView {
     }))
 }
 
-/// The round controls of a call: microphone, sound, camera, screen, and Leave at the far end.
-/// The call bar has them, and so has a call that fills the window, where the bar is gone.
-fn controls(ui: &Ui, t: &Theme, call: &BarCall, place: Place) -> Row {
-    let (mute_ui, deafen_ui, leave_ui) = (ui.clone(), ui.clone(), ui.clone());
-    let clear = match place {
-        Place::Dock => crate::theme::dock_tip_clear(),
-        Place::Group => space::none(),
-    };
-    // Leave stands apart from the toggles: at the dock's far end, or a gap off the group.
-    let apart: AnyView = match place {
-        Place::Dock => boxed(Flex::new().grow(GROW).child(Column::new())),
-        Place::Group => boxed(Column::new().width(space::l())),
-    };
+/// The round controls of a call as one group: microphone, sound, camera, screen, and Leave at
+/// the end, past a rule and a gap wider than the toggles have between them, so the red pill
+/// is never the next button over. A call that fills the window has them, where the dock is
+/// gone.
+fn controls(ui: &Ui, t: &Theme, call: &BarCall) -> Row {
+    toggles(ui, t, call, space::none())
+        .child(Column::new().width(space::l()))
+        .child(
+            Panel::new()
+                .width(size::RULE)
+                .height(size::call_button() - space::s())
+                .padding(space::none())
+                .radius(space::none())
+                .no_outline()
+                .surface(t.separator),
+        )
+        .child(Column::new().width(space::l()))
+        .child(leave_control(ui, t, space::none()))
+}
+
+/// The red pill that leaves the call. `clear` lifts its tooltip as [`control`]'s.
+fn leave_control(ui: &Ui, t: &Theme, clear: f32) -> AnyView {
+    let leave_ui = ui.clone();
+    let name = ui.t("call.leave");
+    control(
+        t,
+        name.clone(),
+        name,
+        MdIcon::outlined("call_end", outlined::ICON_CALL_END),
+        Tone::Leave,
+        false,
+        clear,
+        move || leave_ui.dispatch(Command::LeaveCall),
+    )
+}
+
+/// The call's toggles: microphone, sound, camera and screen. `clear` lifts their tooltips
+/// over what stands above the row.
+fn toggles(ui: &Ui, t: &Theme, call: &BarCall, clear: f32) -> Row {
+    let (mute_ui, deafen_ui) = (ui.clone(), ui.clone());
     let (camera_ui, share_ui) = (ui.clone(), ui.clone());
     let (muted, deafened) = (call.muted, call.deafened);
     let (camera_on, sharing, share_pending) = (call.camera_on, call.sharing, call.share_pending);
+    let (mute, mic) = if muted {
+        ("call.unmute", "call.state.mic_off")
+    } else {
+        ("call.mute", "call.state.mic_on")
+    };
+    let (deafen, sound) = if deafened {
+        ("call.undeafen", "call.state.sound_off")
+    } else {
+        ("call.deafen", "call.state.sound_on")
+    };
+    let (camera, seen) = if camera_on {
+        ("video.camera_off", "call.state.camera_on")
+    } else {
+        ("video.camera_on", "call.state.camera_off")
+    };
+    let off = |off: bool| if off { Tone::Off } else { Tone::Live };
+    // Share starts something and is no state while nothing is shared: its tooltip is its
+    // name alone.
+    let share = ui.t(if sharing {
+        "video.stop_share"
+    } else {
+        "video.share"
+    });
+    let share_tip = if sharing {
+        tip(ui, "video.stop_share", "call.state.sharing")
+    } else {
+        share.clone()
+    };
     Row::new()
         .gap(space::s())
         .align(Align::Center)
         .child(control_over(
             t,
-            ui.t(if muted { "call.unmute" } else { "call.mute" }),
+            ui.t(mute),
+            tip(ui, mute, mic),
             if muted {
                 MdIcon::outlined("mic_off", outlined::ICON_MIC_OFF)
             } else {
                 MdIcon::outlined("mic", outlined::ICON_MIC)
             },
-            if muted { Tone::Off } else { Tone::On },
+            off(muted),
             false,
             clear,
             // A muted microphone sends nothing, so it shows no level.
@@ -601,51 +668,42 @@ fn controls(ui: &Ui, t: &Theme, call: &BarCall, place: Place) -> Row {
         ))
         .child(control(
             t,
-            ui.t(if deafened {
-                "call.undeafen"
-            } else {
-                "call.deafen"
-            }),
+            ui.t(deafen),
+            tip(ui, deafen, sound),
             if deafened {
                 MdIcon::outlined("headset_off", outlined::ICON_HEADSET_OFF)
             } else {
                 MdIcon::outlined("headphones", outlined::ICON_HEADPHONES)
             },
-            if deafened { Tone::Off } else { Tone::On },
+            off(deafened),
             false,
             clear,
             move || deafen_ui.dispatch(Command::SetDeafened(!deafened)),
         ))
         .child(control(
             t,
-            ui.t(if camera_on {
-                "video.camera_off"
-            } else {
-                "video.camera_on"
-            }),
+            ui.t(camera),
+            tip(ui, camera, seen),
             if camera_on {
                 MdIcon::outlined("videocam", outlined::ICON_VIDEOCAM)
             } else {
                 MdIcon::outlined("videocam_off", outlined::ICON_VIDEOCAM_OFF)
             },
-            if camera_on { Tone::On } else { Tone::Off },
+            off(!camera_on),
             false,
             clear,
             move || camera_ui.dispatch(Command::SetCamera(!camera_on)),
         ))
         .child(control(
             t,
-            ui.t(if sharing {
-                "video.stop_share"
-            } else {
-                "video.share"
-            }),
+            share,
+            share_tip,
             if sharing {
                 MdIcon::outlined("stop_screen_share", outlined::ICON_STOP_SCREEN_SHARE)
             } else {
                 MdIcon::outlined("screen_share", outlined::ICON_SCREEN_SHARE)
             },
-            if sharing { Tone::On } else { Tone::Quiet },
+            if sharing { Tone::Sending } else { Tone::Live },
             share_pending && !sharing,
             clear,
             move || {
@@ -655,16 +713,6 @@ fn controls(ui: &Ui, t: &Theme, call: &BarCall, place: Place) -> Row {
                     Command::StartScreenShare(None)
                 });
             },
-        ))
-        .child(apart)
-        .child(control(
-            t,
-            ui.t("call.leave"),
-            MdIcon::outlined("call_end", outlined::ICON_CALL_END),
-            Tone::Leave,
-            false,
-            clear,
-            move || leave_ui.dispatch(Command::LeaveCall),
         ))
 }
 
@@ -999,12 +1047,7 @@ fn with_controls(ui: &Ui, t: &Theme, call: &PanelCall, mut column: Column) -> Co
         return column;
     };
     // One group in the middle of the card, under the middle of the tiles.
-    column = column.child(Row::new().justify(Justify::Center).child(controls(
-        ui,
-        t,
-        bar,
-        Place::Group,
-    )));
+    column = column.child(Row::new().justify(Justify::Center).child(controls(ui, t, bar)));
     for why in [&bar.camera_error, &bar.share_error].into_iter().flatten() {
         column = column.child(error_small(t, ui.m(why)));
     }
@@ -1014,9 +1057,15 @@ fn with_controls(ui: &Ui, t: &Theme, call: &PanelCall, mut column: Column) -> Co
 /// One tile filling the window: a bar with the way back, the tile's name and the call's
 /// controls, and the picture under it on a black ground, edge to edge. The rail and the pane's
 /// padding are gone. `None` when the tile has no picture.
+///
+/// The bar is part of the stage: the rail's dark strip with the rail's light ink, in every
+/// layout. A light bar over the black stage was a bright band that drew the eye off the
+/// picture, and its grey time was hard to read.
 fn full_view(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
     let (name, picture) = video::full_picture(ui, call)?;
     let back_ui = ui.clone();
+    let dark = crate::theme::spine(*t);
+    let t = &dark;
     let mut bar = Row::new()
         .gap(space::m())
         .align(Align::Center)
@@ -1031,15 +1080,14 @@ fn full_view(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
             ),
         ))
         .child(
-            Flex::new()
-                .shrink(SHRINK)
-                .min_width(space::none())
-                .child(Text::new(name).size(text::lead()).bold().ellipsis()),
+            Flex::new().shrink(SHRINK).min_width(space::none()).child(
+                Text::new(name).size(text::lead()).bold().ellipsis(),
+            ),
         )
         .child(call_time(ui, t))
         .child(Flex::new().grow(GROW).child(Column::new()));
     if let Some(call) = &call.bar {
-        bar = bar.child(controls(ui, t, call, Place::Group));
+        bar = bar.child(controls(ui, t, call));
     }
     // The bar keeps the air the pane's padding gave it; the picture has none.
     let inset = |view: AnyView| {
@@ -1051,8 +1099,7 @@ fn full_view(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
         })
         .child(view)
     };
-    let mut column = Column::new()
-        .fill()
+    let mut head = Column::new()
         .gap(space::none())
         .align(Align::Stretch)
         .child(inset(boxed(bar)));
@@ -1061,32 +1108,46 @@ fn full_view(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
             .into_iter()
             .flatten()
         {
-            column = column.child(inset(error_small(t, ui.m(why))));
+            head = head.child(inset(error_small(t, ui.m(why))));
         }
     }
+    let head = ThemeProvider::new(
+        dark,
+        Panel::new()
+            .padding(space::none())
+            .radius(space::none())
+            .no_outline()
+            .surface(dark.surface_muted)
+            .child(head),
+    );
     // The picture in the middle of a black ground: a window of another shape than the
     // picture has the picture's own black bars beside it, and the ground joins them.
     Some(boxed(
-        column.child(
-            Flex::new().grow(GROW).basis(space::none()).child(
-                Stack::new()
-                    .fill()
-                    .child(
-                        Panel::new()
-                            .padding(space::none())
-                            .radius(space::none())
-                            .no_outline()
-                            .surface(crate::theme::STAGE),
-                    )
-                    .child(
-                        Row::new()
-                            .fill()
-                            .justify(Justify::Center)
-                            .align(Align::Center)
-                            .child(picture),
-                    ),
+        Column::new()
+            .fill()
+            .gap(space::none())
+            .align(Align::Stretch)
+            .child(head)
+            .child(
+                Flex::new().grow(GROW).basis(space::none()).child(
+                    Stack::new()
+                        .fill()
+                        .child(
+                            Panel::new()
+                                .padding(space::none())
+                                .radius(space::none())
+                                .no_outline()
+                                .surface(crate::theme::STAGE),
+                        )
+                        .child(
+                            Row::new()
+                                .fill()
+                                .justify(Justify::Center)
+                                .align(Align::Center)
+                                .child(picture),
+                        ),
+                ),
             ),
-        ),
     ))
 }
 

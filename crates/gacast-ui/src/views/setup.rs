@@ -131,47 +131,46 @@ pub(super) fn screen(ui: &Ui, t: &Theme, key: &RootKey) -> AnyView {
             ),
     );
     // The step's head stands at one height on every step, as the sign-in and lock cards' tops
-    // do, and the buttons follow the step. The column takes the window's height, so a step
-    // scrolls only when the window is too short for it.
+    // do, and the buttons follow the step. The steps hang from the top of a place as tall as
+    // the tallest of them, centred down the window, so a tall window does not leave the
+    // wizard under its top edge with half the window empty below. The room over the place
+    // never gets smaller than the sign-in card's: a step too tall for the window shrinks its
+    // scrolling body, not that room, so the head does not jump between steps.
     let room = || Flex::new().grow(GROW).basis(space::none());
-    let column = Column::new().fill().justify(Justify::Center).child(
-        Flex::new()
-            .grow(GROW)
-            .shrink(SHRINK)
-            .basis(space::none())
-            .min_height(space::none())
-            .child(
-                Column::new()
-                    .fill()
-                    .gap(space::m())
-                    .align(Align::Stretch)
-                    // A fixed room over the head: a step too tall for the column shrinks its
-                    // scrolling body, not this, so the head does not jump between steps.
-                    .child(
-                        Flex::new()
-                            .shrink(space::none())
-                            .child(Column::new().height(size::auth_top())),
-                    )
-                    .child(head)
-                    .child(scroll)
-                    // The buttons stand a little further off the cards than the groups
-                    // of a step stand from one another, so they read as the step's own.
-                    .child(
-                        Pad::insets(EdgeInsets {
-                            top: space::s(),
-                            ..EdgeInsets::default()
-                        })
-                        .child(buttons(
-                            ui,
-                            step,
-                            *again,
-                            account.is_some(),
-                            auth.is_some(),
-                        )),
-                    )
-                    .child(room()),
-            ),
-    );
+    let column = Column::new()
+        .fill()
+        .align(Align::Stretch)
+        .child(room().min_height(size::auth_top()))
+        .child(
+            Flex::new()
+                .basis(crate::theme::setup_slot())
+                .shrink(SHRINK)
+                .min_height(space::none())
+                .child(
+                    Column::new()
+                        .gap(space::m())
+                        .align(Align::Stretch)
+                        .child(head)
+                        .child(scroll)
+                        // The buttons stand a little further off the cards than the groups
+                        // of a step stand from one another, so they read as the step's own.
+                        .child(
+                            Pad::insets(EdgeInsets {
+                                top: space::s(),
+                                ..EdgeInsets::default()
+                            })
+                            .child(buttons(
+                                ui,
+                                step,
+                                *again,
+                                account.is_some(),
+                                auth.is_some(),
+                            )),
+                        )
+                        .child(room()),
+                ),
+        )
+        .child(room());
     // Every step has the same column: its width and its top edge stay put.
     let widest = size::content();
     // A column up to that width, centered. A narrower window gives it all of it.
@@ -186,8 +185,7 @@ pub(super) fn screen(ui: &Ui, t: &Theme, key: &RootKey) -> AnyView {
                     .basis(space::none())
                     .max_width(widest + space::xl() + space::xl())
                     .child(
-                        // No room over the column: its own fixed room puts the head where
-                        // the sign-in card's top is.
+                        // No room over the column: its own rooms put the head in its place.
                         Pad::insets(EdgeInsets {
                             top: space::none(),
                             right: space::xl(),
@@ -514,8 +512,37 @@ fn system_short(ui: &Ui) -> String {
     )
 }
 
+/// The mark in the corner of the chosen card: a check on a disc of the accent, as unmistakable
+/// as the thicker outline it backs up, and seen without telling two outline widths apart.
+fn chosen_badge(t: &Theme) -> AnyView {
+    let (fill, ink) = crate::theme::strong_fill(t.accent);
+    let edge = size::glyph();
+    boxed(
+        Stack::new()
+            .size(edge, edge)
+            .child(
+                Panel::new()
+                    .width(edge)
+                    .height(edge)
+                    .radius(size::ROUND)
+                    .no_outline()
+                    .surface(fill),
+            )
+            .child(
+                Pad::all(size::HAIRLINE + size::HAIRLINE).child(
+                    schnellui_icons_md::MdIcon::outlined(
+                        "check",
+                        schnellui_icons_md::outlined::ICON_CHECK,
+                    )
+                    .size(crate::theme::chosen_check())
+                    .color(ink),
+                ),
+            ),
+    )
+}
+
 /// One card: the name (after the radio's mark) and a preview of the layout. The chosen card has
-/// an outline in the accent color. `(dark, on, size)`: whether the system is dark, whether the
+/// an outline in the accent color and a check in its corner. `(dark, on, size)`: whether the system is dark, whether the
 /// card is the chosen one, and whether it shows a size and not a set of colors.
 fn layout_card(
     ui: &Ui,
@@ -563,8 +590,9 @@ fn layout_card(
                         Stack::new()
                             .fill()
                             .height(size::radio_row())
-                            .child(
-                                Row::new()
+                            .child({
+                                let row = Row::new()
+                                    .fill()
                                     .height(size::radio_row())
                                     .align(Align::Center)
                                     .child(
@@ -575,8 +603,13 @@ fn layout_card(
                                         .child(
                                             Text::new(name.to_owned()).size(text::body()).bold(),
                                         ),
-                                    ),
-                            )
+                                    );
+                                if on {
+                                    row.child(Spacer::new()).child(chosen_badge(t))
+                                } else {
+                                    row
+                                }
+                            })
                             .child(radio),
                     )
                     // In the middle of the room under the name: a smaller preview in a row of

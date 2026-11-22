@@ -99,7 +99,9 @@ fn protection_line(ui: &Ui, protection: &Protection) -> String {
     }
 }
 
-/// A fact of a summary: its name in a muted column, its value bold after it.
+/// A fact of a summary: its name in a muted column, its value after it in the regular face.
+/// The muted name and the column already tell name from value; bold values made every line
+/// shout, and a card of them read as a row of headings.
 pub(super) fn line(t: &Theme, name: String, value: String) -> AnyView {
     let color = t.text_muted;
     boxed(
@@ -113,7 +115,7 @@ pub(super) fn line(t: &Theme, name: String, value: String) -> AnyView {
                         .reactive_attr(Attribute::Color, move || color),
                 ),
             )
-            .child(Text::new(value).size(text::body()).bold()),
+            .child(Text::new(value).size(text::body())),
     )
 }
 

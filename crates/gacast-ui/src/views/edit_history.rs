@@ -3,10 +3,10 @@
 
 use gacast_core::{EditHistoryState, Message};
 use schnellui::widgets::{
-    Align, AnyView, Attribute, Column, Dialog, Row, Scroll, Spacer, Text, Theme, View, WrapMode,
+    Align, AnyView, Attribute, Column, Row, Scroll, Spacer, Text, Theme, View,
 };
 
-use super::common::{boxed, button, titled};
+use super::common::button;
 use crate::theme::{dialog_body, size, space, text};
 use crate::ui::{EditHistoryKey, Ui};
 
@@ -24,21 +24,17 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &EditHistoryKey) -> AnyView {
     let (close_ui, dismiss_ui) = (ui.clone(), ui.clone());
     let muted = t.text_muted;
     let content: AnyView = match &key.state {
-        EditHistoryState::Loading => {
+        // Loading and a failure stand in the list's place at the list's height, so Close
+        // does not jump when the versions come.
+        EditHistoryState::Loading => list_place(
             // The status line every other loading state uses.
-            super::common::loading_line(t, ui.t("edit_history.loading"))
-        }
-        EditHistoryState::Failed(why) => boxed(
-            Column::new()
-                .gap(space::xs())
-                .child(super::common::error_line(t, &ui.t("edit_history.failed")))
-                .child(
-                    Text::new(ui.why(why))
-                        .size(text::caption())
-                        .wrap(WrapMode::Word)
-                        .reactive_attr(Attribute::Color, move || muted),
-                ),
+            super::common::loading_line(t, ui.t("edit_history.loading")),
         ),
+        EditHistoryState::Failed(why) => list_place(super::common::error_with_cause(
+            t,
+            &ui.t("edit_history.failed"),
+            &ui.why(why),
+        )),
         EditHistoryState::Loaded(versions) => {
             let mut list = Column::new()
                 .align(Align::Stretch)
@@ -85,10 +81,12 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &EditHistoryKey) -> AnyView {
                         .child(super::timeline::plain_body(ui, t, &item)),
                 );
             }
-            // As tall as the versions, up to the list height, then it scrolls. The title's
+            // The list height whatever the versions take, then it scrolls: one short
+            // version leaves air, but Close stays where it was while loading. The title's
             // rule is over it already: only the rule under it, as other dialog lists have.
             super::common::scroll_under_title(
                 schnellui::widgets::Flex::new()
+                    .min_height(size::dialog_list())
                     .max_height(size::dialog_list())
                     .child(
                         Scroll::new()
@@ -117,15 +115,18 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &EditHistoryKey) -> AnyView {
             // The one way out: filled, as every dialog's only button is.
             button(ui.t("dialog.close")).on_click(move || close_ui.close_edit_history()),
         ));
-    boxed(
-        Dialog::new(ui.t("edit_history.title"))
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
-            .width(size::dialog())
-            .padding(space::l())
-            .child(titled(ui.t("edit_history.title"), body))
-            .on_dismiss(move || dismiss_ui.close_edit_history()),
+    super::common::dialog_frame(ui, t, ui.t("edit_history.title"), body, move || {
+        dismiss_ui.close_edit_history()
+    })
+}
+
+/// `content` in the place of the versions' list: as tall as the list and its rule under it,
+/// with the content at the top.
+fn list_place(content: AnyView) -> AnyView {
+    super::common::scroll_under_title(
+        Column::new()
+            .height(size::dialog_list())
+            .align(Align::Stretch)
+            .child(super::common::top_air(content)),
     )
 }

@@ -339,12 +339,18 @@ fn pin_row(
             Flex::new().shrink(KEEP).child(
                 Stack::new()
                     .size(size::ACTION, size::ACTION)
+                    // Small and in the muted ink: one Unpin on every row of the opened list,
+                    // in the full ink and size, outweighed the pins themselves.
                     .child(
-                        Pad::all(size::action_inset()).child(
-                            MdIcon::outlined("keep_off", outlined::ICON_KEEP_OFF)
-                                .size(size::glyph())
-                                .color(t.text),
-                        ),
+                        Row::new()
+                            .size(size::ACTION, size::ACTION)
+                            .align(Align::Center)
+                            .justify(Justify::Center)
+                            .child(
+                                MdIcon::outlined("keep_off", outlined::ICON_KEEP_OFF)
+                                    .size(size::glyph_nav())
+                                    .color(t.text_muted),
+                            ),
                     )
                     .child(
                         button(ui.f("pins.unpin", &[("text", &pin.line)]))

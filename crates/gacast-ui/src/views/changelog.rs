@@ -4,7 +4,7 @@
 
 use schnellui::widgets::{Align, AnyView, Column, Flex, Row, Text, Theme, WrapMode};
 
-use super::common::{boxed, label_line, muted, muted_wrapped, part_rule, settings_card};
+use super::common::{boxed, muted, muted_wrapped, part_rule, settings_card};
 use crate::changelog::{self, Kind, Release, Section};
 use crate::theme::{GROW, SHRINK, space, text};
 use crate::ui::Ui;
@@ -65,15 +65,23 @@ fn bullet_row(t: &Theme, item: &str) -> AnyView {
 
 /// One category (`Added`, `Changed`, `Fixed`, ...) and its items.
 fn section_view(ui: &Ui, t: &Theme, section: &Section) -> AnyView {
-    let mut list = Column::new().gap(space::xs()).align(Align::Stretch);
+    // A gap between the items, so a bullet that wraps over two lines is not read as running on
+    // into the next one.
+    let mut list = Column::new().gap(space::s()).align(Align::Stretch);
     for item in &section.items {
         list = list.child(bullet_row(t, item));
     }
     boxed(
+        // The section's name a size over the body text and bold, so Added and Fixed head
+        // their lists; in the body size they read as one more line of them.
         Column::new()
-            .gap(space::xs())
+            .gap(space::s())
             .align(Align::Stretch)
-            .child(label_line(section_title(ui, &section.kind)))
+            .child(
+                Text::new(section_title(ui, &section.kind))
+                    .size(text::lead())
+                    .bold(),
+            )
             .child(list),
     )
 }
@@ -84,15 +92,17 @@ fn release_view(ui: &Ui, t: &Theme, release: &Release) -> AnyView {
     let mut header = Row::new()
         .gap(space::s())
         .align(Align::Center)
-        .child(Text::new(version).size(text::lead()).bold());
+        // The release heads its sections in the title size, a clear step over their names.
+        .child(Text::new(version).size(text::title()).bold());
     if let Some(date) = &release.date {
         header = header.child(muted(t, date.clone()));
     }
     if release.yanked {
         header = header.child(muted(t, ui.t("changelog.yanked")));
     }
+    // More air between sections than inside one, so each list ends before the next name.
     let mut body = Column::new()
-        .gap(space::m())
+        .gap(space::l())
         .align(Align::Stretch)
         .child(header);
     for section in &release.sections {

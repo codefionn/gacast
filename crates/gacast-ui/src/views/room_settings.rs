@@ -9,8 +9,8 @@ use gacast_core::{
 use schnellui::a11y::Role;
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Dialog, Dropdown, DropdownOption, Flex,
-    Pad, Radio, Row, Scroll, Stack, Switch, Text, TextInput, Theme, View as _, WrapMode,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Dropdown, DropdownOption, Flex, Pad,
+    Radio, Row, Scroll, Stack, Switch, Text, TextInput, Theme, View as _, WrapMode,
 };
 
 use super::common::{
@@ -90,7 +90,9 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
         None => {
             form = form.child(
                 Column::new()
-                    .height(crate::theme::loading_body(ui.inner.window.get().1))
+                    .height(crate::theme::loading_body(crate::theme::dialog_window(
+                        ui.inner.window.get().1,
+                    )))
                     .align(Align::Center)
                     .justify(schnellui::widgets::Justify::Center)
                     .child(super::common::loading_line(
@@ -134,7 +136,8 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
         }
     }
     let loading = panel.settings.is_none();
-    let height = crate::theme::room_form_height(ui.inner.window.get().1);
+    let height =
+        crate::theme::room_form_height(crate::theme::dialog_window(ui.inner.window.get().1));
     let scroll = super::common::scroll_edges(
         t.surface,
         Scroll::new()
@@ -177,18 +180,9 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
                 )
             }],
         ));
-    boxed(
-        Dialog::new(title.clone())
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
-            .width(size::dialog())
-            .padding(space::l())
-            // The title over its rule, as every dialog has it.
-            .child(super::common::titled(title, body))
-            .on_dismiss(move || dismiss_ui.dismiss_room_settings()),
-    )
+    super::common::dialog_frame(ui, t, title, body, move || {
+        dismiss_ui.dismiss_room_settings()
+    })
 }
 
 /// The warning over the settings before encryption goes on: what changes and that it stays.
@@ -214,19 +208,12 @@ pub(super) fn encryption_dialog(ui: &Ui, t: &Theme) -> AnyView {
                 ),
             ],
         ));
-    boxed(
-        Dialog::new(ui.t("room_settings.encrypt_title"))
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
-            .width(size::dialog())
-            .padding(space::l())
-            .child(super::common::titled(
-                ui.t("room_settings.encrypt_title"),
-                body,
-            ))
-            .on_dismiss(move || dismiss_ui.ask_room_encryption(false)),
+    super::common::dialog_frame(
+        ui,
+        t,
+        ui.t("room_settings.encrypt_title"),
+        body,
+        move || dismiss_ui.ask_room_encryption(false),
     )
 }
 
@@ -614,7 +601,9 @@ fn join_section(ui: &Ui, t: &Theme, key: &RoomSettingsKey, s: &RoomSettings) -> 
             on,
             picks,
         ));
-    if offer_space {
+    // The space only counts while Space members is the rule: under another rule the
+    // dropdown asked a question that changed nothing, so it shows with that rule alone.
+    if offer_space && restricted_now {
         // The dropdown says what it picks: the space whose members may join.
         // Someone who may not change the rule reads the space as words, as the name.
         let space = if panel.allowed(SettingsField::JoinRule) {

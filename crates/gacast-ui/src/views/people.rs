@@ -800,12 +800,22 @@ pub(super) fn member_rows(ui: &Ui, t: &Theme, d: &MembersDock) -> AnyView {
             // Likewise every row keeps the presence dot's room when any row has a dot, so
             // the avatars start at one x.
             let dots = list.iter().chain(&d.banned).any(|m| m.presence.is_some());
+            let banned: Vec<_> = d.banned.iter().filter(|m| matches(m)).collect();
+            // With a Banned section under them, the members in the room have a caption too,
+            // so the list reads as two groups and not as members with a few banned at the end.
+            let joined = list.iter().filter(|m| matches(m)).count();
+            if !banned.is_empty() && joined > 0 {
+                rows = rows.child(label_line(ui.f(
+                    "members.section",
+                    &[("name", &ui.t("members.joined")), ("count", &joined)],
+                )));
+            }
             for member in list {
                 if !matches(member) {
                     continue;
                 }
                 any = true;
-                rows = rows.child(member_row(ui, t, d, member, menus, dots));
+                rows = rows.child(member_row(ui, t, d, member, (menus, dots), false));
             }
             if !any && !list.is_empty() {
                 // Centred under the field, as every other filter says it finds nothing.
@@ -822,14 +832,16 @@ pub(super) fn member_rows(ui: &Ui, t: &Theme, d: &MembersDock) -> AnyView {
                         )),
                 );
             }
-            let banned: Vec<_> = d.banned.iter().filter(|m| matches(m)).collect();
             if !banned.is_empty() {
                 // Air above the section's heading, as above "In the room".
                 rows = rows
                     .child(Column::new().height(space::s()))
-                    .child(label_line(ui.t("members.banned")));
+                    .child(label_line(ui.f(
+                        "members.section",
+                        &[("name", &ui.t("members.banned")), ("count", &banned.len())],
+                    )));
                 for member in banned {
-                    rows = rows.child(member_row(ui, t, d, member, menus, dots));
+                    rows = rows.child(member_row(ui, t, d, member, (menus, dots), true));
                 }
             }
         }
@@ -839,14 +851,16 @@ pub(super) fn member_rows(ui: &Ui, t: &Theme, d: &MembersDock) -> AnyView {
 
 /// One row of the member list: the person, their role and identity mark, and the
 /// moderation button when `menus` (then a row with nothing to offer keeps its room). With
-/// `dots`, a row without presence keeps an unseen dot's room.
+/// `dots`, a row without presence keeps an unseen dot's room. A `banned` person's row steps
+/// back: their name in the muted ink and their initials on a grey disc, so they do not look
+/// like someone in the room.
 fn member_row(
     ui: &Ui,
     t: &Theme,
     d: &MembersDock,
     member: &crate::ui::MemberRow,
-    menus: bool,
-    dots: bool,
+    (menus, dots): (bool, bool),
+    banned: bool,
 ) -> AnyView {
     let width = if menus {
         d.room as f32 - size::ACTION - space::xs()
@@ -855,16 +869,19 @@ fn member_row(
     };
     let (row_ui, user) = (ui.clone(), member.user.clone());
     let initial = space_initials(&member.name);
+    let (disc, ink) = if banned {
+        (t.surface_muted, t.text_muted)
+    } else {
+        (
+            crate::theme::avatar_tint(t, member.user.as_str()),
+            crate::theme::avatar_ink(t, member.user.as_str()),
+        )
+    };
     let mut row = ListRow::new(member.name.clone())
         .width(width)
         .height(crate::theme::row_title())
         .padding(space::s())
-        .leading_mark(
-            initial,
-            crate::theme::avatar_tint(t, member.user.as_str()),
-            crate::theme::avatar_ink(t, member.user.as_str()),
-            size::row_mark(),
-        )
+        .leading_mark(initial, disc, ink, size::row_mark())
         .leading_mark_text(text::body())
         .title_size(text::body())
         .meta_size(text::caption())
@@ -921,7 +938,8 @@ fn member_row(
         // The own row says so, as the own call tile and founder row do.
         row = row.trailing(ui.t("people.you"));
     }
-    let row = boxed(ThemeProvider::new(crate::theme::rows(*t), row));
+    let ground = if banned { crate::theme::dimmed(t) } else { *t };
+    let row = boxed(ThemeProvider::new(crate::theme::rows(ground), row));
     if !menus {
         return row;
     }

@@ -59,10 +59,6 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
     });
     // The Send button too: it follows the draft from empty to not without the field.
     let send = AnyViewRef::new(ui.inner.regions.send.begin(ui.send_key()), send_button(ui));
-    let typing = AnyViewRef::new(
-        ui.inner.regions.typing.begin(ui.typing_key()),
-        typing_line(ui),
-    );
     let mentions = AnyViewRef::new(
         ui.inner
             .regions
@@ -76,10 +72,9 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
         let mut column = Column::new()
             .align(Align::Stretch)
             .gap(space::xs())
-            // The typing line first: it lies over the rule above the composer and takes no
-            // room, so it starts from the column's own top.
-            .child(typing)
-            // Air for the lower half of the typing line, between the rule and the field.
+            // Air between the rule and the field. Who is typing stands above the rule, in a
+            // strip of the timeline's own (`typing_line`).
+            .child(Column::new())
             .child(Column::new())
             .child(mentions);
         // A replaced room takes no messages: the composer's place says so, and nothing in
@@ -270,63 +265,41 @@ pub(crate) fn mention_list(ui: &Ui, field: MentionField) -> AnyView {
     }))
 }
 
-/// Who else is typing, on the rule above the composer, as a date stands on its rule in the
-/// timeline. It lies over the rule and takes no room, so the field and the messages stay where
-/// they are when somebody starts or stops. Empty when nobody types.
+/// Who is typing, in a strip of its own between the last message and the rule above the
+/// composer. The strip is there while nobody types too, empty, so the timeline does not jump
+/// when somebody starts or stops, and the words never lie on the last message or the rule.
+/// They start where the words of the messages start.
 pub(crate) fn typing_line(ui: &Ui) -> AnyView {
     let words = ui.typing_key();
     boxed(themed(move |t| {
-        // The layer stays while nobody types, empty: the column is laid out the same with
-        // and without the words, to the pixel.
-        let layer = |child: AnyView| {
-            boxed(crate::views::message::Layer {
-                up: size::typing_lift(),
-                height: Some(size::typing_line()),
-                bottom: true,
-                level: None,
-                child,
-            })
-        };
-        if words.is_empty() {
-            return layer(boxed(Column::new()));
+        let mut row = Row::new()
+            .height(size::typing_line())
+            .gap(space::xs())
+            .align(Align::Center);
+        if !words.is_empty() {
+            let (ink, dots) = (t.text_muted, t.accent);
+            row = row
+                // Three dots, as every chat marks somebody writing.
+                .child(
+                    MdIcon::outlined("more_horiz", outlined::ICON_MORE_HORIZ)
+                        .size(size::glyph_small())
+                        .color(dots),
+                )
+                .child(
+                    Text::new(words.clone())
+                        .size(text::caption())
+                        .ellipsis()
+                        .role(schnellui::a11y::Role::Status)
+                        .reactive_attr(Attribute::Color, move || ink),
+                );
         }
-        let (ink, dots) = (t.text_muted, t.accent);
-        // The page's color under the words breaks the rule where they stand.
-        let line = Panel::new()
-            .insets(schnellui::layout::EdgeInsets {
-                right: space::s(),
+        boxed(
+            schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                left: crate::theme::typing_indent(),
                 ..schnellui::layout::EdgeInsets::default()
             })
-            .radius(space::none())
-            .no_outline()
-            .surface(t.page)
-            .child(
-                Row::new()
-                    .gap(space::xs())
-                    .align(Align::Center)
-                    .height(size::typing_line())
-                    // Three dots, as every chat marks somebody writing.
-                    .child(
-                        MdIcon::outlined("more_horiz", outlined::ICON_MORE_HORIZ)
-                            .size(size::glyph_small())
-                            .color(dots),
-                    )
-                    .child(
-                        Text::new(words)
-                            .size(text::caption())
-                            .role(schnellui::a11y::Role::Status)
-                            .reactive_attr(Attribute::Color, move || ink),
-                    ),
-            );
-        // The layer holds its child at its right end: a row as wide as the layer keeps the
-        // words at the left, over the start of the rule.
-        layer(boxed(
-            Flex::new()
-                .grow(GROW)
-                .basis(space::none())
-                .min_width(space::none())
-                .child(Row::new().align(Align::Center).child(line)),
-        ))
+            .child(row),
+        )
     }))
 }
 
@@ -542,10 +515,11 @@ fn closed_bar(t: &Theme, words: &str) -> AnyView {
 
 /// Attach, Location and Poll, each a button; in a narrow pane one "+" menu that holds them.
 /// While a message is `editing` none of them shows: an edit changes the words and takes no
-/// file, place or poll.
+/// file, place or poll. Their place stays empty then.
 pub(super) fn tools(ui: &Ui, t: &Theme, (tight, editing, narrow): (bool, bool, bool)) -> AnyView {
     if editing {
-        return crate::views::common::nothing();
+        // Their place stays, empty, so the text does not jump to the left when an edit starts.
+        return boxed(Column::new().width(crate::theme::composer_tools_w(tight)));
     }
     let (attach_ui, poll_ui, location_ui) = (ui.clone(), ui.clone(), ui.clone());
     if tight {
@@ -844,10 +818,11 @@ fn search_field(ui: &Ui, t: &Theme) -> AnyView {
 fn picker(ui: &Ui, t: &Theme, grid: AnyViewRef) -> AnyView {
     boxed(
         // Air between the picker and the composer under it, so it clears the rule over the
-        // composer. Its right edge is the composer's: the timeline's scrollbar runs in the
-        // strip beside both.
+        // composer. Its right edge stands in from the composer's, so its own scrollbar is not
+        // a second thumb right beside the timeline's, which runs in the strip past both.
         schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
             bottom: space::l(),
+            right: crate::theme::picker_inset(),
             ..schnellui::layout::EdgeInsets::default()
         })
         .child(super::common::with_label(
@@ -874,16 +849,19 @@ fn picker(ui: &Ui, t: &Theme, grid: AnyViewRef) -> AnyView {
     )
 }
 
-/// The icon of a group's tab. A group the app has no icon for gets the smiley.
+/// The icon of a group's tab. A group the app has no icon for gets the smiley. Plain shapes
+/// that differ in outline (a person, a paw, a fork and knife, a ball, a car, a bulb, a #):
+/// the detailed emoji_* icons ran together at tab size.
 fn group_icon(id: &str) -> MdIcon {
     match id {
-        "people" => MdIcon::outlined("emoji_people", outlined::ICON_EMOJI_PEOPLE),
-        "nature" => MdIcon::outlined("emoji_nature", outlined::ICON_EMOJI_NATURE),
-        "food" => MdIcon::outlined("emoji_food_beverage", outlined::ICON_EMOJI_FOOD_BEVERAGE),
-        "activities" => MdIcon::outlined("emoji_events", outlined::ICON_EMOJI_EVENTS),
-        "travel" => MdIcon::outlined("emoji_transportation", outlined::ICON_EMOJI_TRANSPORTATION),
-        "objects" => MdIcon::outlined("emoji_objects", outlined::ICON_EMOJI_OBJECTS),
-        "symbols" => MdIcon::outlined("emoji_symbols", outlined::ICON_EMOJI_SYMBOLS),
+        "people" => MdIcon::outlined("person", outlined::ICON_PERSON),
+        "nature" => MdIcon::outlined("pets", outlined::ICON_PETS),
+        "food" => MdIcon::outlined("restaurant", outlined::ICON_RESTAURANT),
+        "activities" => MdIcon::outlined("sports_soccer", outlined::ICON_SPORTS_SOCCER),
+        "travel" => MdIcon::outlined("directions_car", outlined::ICON_DIRECTIONS_CAR),
+        "objects" => MdIcon::outlined("lightbulb", outlined::ICON_LIGHTBULB),
+        "symbols" => MdIcon::outlined("tag", outlined::ICON_TAG),
+        "flags" => MdIcon::outlined("flag", outlined::ICON_FLAG),
         _ => MdIcon::outlined("mood", outlined::ICON_MOOD),
     }
 }

@@ -108,7 +108,8 @@ pub(super) fn menu(ui: &Ui, call: &PanelCall, id: &TileId) -> Option<(String, Co
     let now = call.volume(&user, audio);
     let title = ui.f("call.volume.menu", &[("name", &name)]);
     // The level heads the menu: it says whose sound the slider under it sets and where it
-    // stands.
+    // stands. In whole words ("Volume of Bob: 100%"): the menu is as wide as its widest
+    // words, and with "Bob: 100%" it was too narrow for a slider that sets a level finely.
     let heading = if now.muted {
         ui.f("call.volume.level_muted", &[("name", &name)])
     } else {

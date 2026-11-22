@@ -20,7 +20,7 @@ fn the_log_of_the_chosen_time_is_copied_or_saved() {
     click(&ui, &mut sim, Role::Radio, "Last 24 hours");
     assert!(sim.has_state(Role::Radio, Some("Last 24 hours"), "checked"));
 
-    click(&ui, &mut sim, Role::Button, "Copy to clipboard");
+    click(&ui, &mut sim, Role::Button, "Copy logs");
     assert_eq!(
         sent(&sink).last(),
         Some(&Command::ExportLogs {
@@ -40,7 +40,7 @@ fn the_log_of_the_chosen_time_is_copied_or_saved() {
     );
     assert!(mentions(&sim, "Copied."));
 
-    click(&ui, &mut sim, Role::Button, "Save to file");
+    click(&ui, &mut sim, Role::Button, "Save logs to a file");
     assert_eq!(
         sent(&sink).last(),
         Some(&Command::ExportLogs {

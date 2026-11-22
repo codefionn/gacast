@@ -3,14 +3,14 @@
 use gacast_core::{Access, RoomField, RoomKind};
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Dialog, Divider, Dropdown, DropdownOption,
-    Flex, Pad, Row, Scroll, Switch, Text, TextArea, TextInput, Theme, View as _, WrapMode,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Dropdown, DropdownOption, Flex,
+    Pad, Row, Scroll, Switch, Text, TextArea, TextInput, Theme, View as _, WrapMode,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
 use super::common::{
     Choice, boxed, caption, error_dynamic, muted, muted_wrapped, outcome_dynamic, radio_list_keyed,
-    titled, with_label,
+    with_label,
 };
 use crate::theme::{GROW, SHRINK, dialog_body, dialog_form, size, space, text};
 use crate::ui::{AnyViewRef, DropdownRef, RoomKey, Ui};
@@ -107,17 +107,9 @@ pub(super) fn new_dm_dialog(ui: &Ui, t: &Theme) -> AnyView {
                 ),
             ],
         ));
-    boxed(
-        Dialog::new(ui.t("create.dm.dialog_title"))
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
-            .width(size::dialog())
-            .padding(space::l())
-            .child(titled(ui.t("create.dm.dialog_title"), body))
-            .on_dismiss(move || dismiss_ui.close_new_dm()),
-    )
+    super::common::dialog_frame(ui, t, ui.t("create.dm.dialog_title"), body, move || {
+        dismiss_ui.close_new_dm()
+    })
 }
 
 /// `line` with no height while `empty` says it has no words. A text with no words still takes
@@ -434,14 +426,17 @@ fn founders(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
                 })
                 .child(crate::views::common::captioned(
                     ui.t("create.room.founder"),
-                    Column::new()
+                    // Add stands beside the field it takes from, as Join beside the address of
+                    // the Add dialog: off beside an empty field it reads as waiting for the
+                    // field, where alone under it an off outline looked broken.
+                    Row::new()
                         .gap(space::s())
-                        .align(Align::Start)
+                        .align(Align::Center)
                         .child(AnyViewRef::new(
                             ui.kept_ref(crate::ui::ROOM_FOCUS_FOUNDER),
                             with_label(
                                 TextInput::new(&draft)
-                                    .width(dialog_form())
+                                    .width(dialog_form() - crate::theme::button_min() - space::s())
                                     .text_size(text::body())
                                     .height(size::field())
                                     // The shape of an id, as the New chat field says it.
@@ -458,8 +453,11 @@ fn founders(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
                             ),
                         ))
                         .child(
-                            // Outlined: Create is the dialog's one filled button.
+                            // Outlined: Create is the dialog's one filled button. Its name says
+                            // what it adds; the short word fits the width every such button has.
                             crate::views::common::button(ui.t("create.room.founder_add"))
+                                .display(ui.t("create.room.founder_add_short"))
+                                .width(crate::theme::button_min())
                                 .appearance(ButtonAppearance::Outline)
                                 .on_click(move || add_ui.add_founder())
                                 .reactive_attr(Attribute::Disabled, move || !typed.get()),
@@ -682,7 +680,8 @@ pub(super) fn new_room_dialog(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
     } else {
         "create.room.about"
     }));
-    let form_height = crate::theme::room_form_height(ui.inner.window.get().1);
+    let form_height =
+        crate::theme::room_form_height(crate::theme::dialog_window(ui.inner.window.get().1));
     let form = super::common::scroll_edges(
         t.surface,
         Scroll::new()
@@ -746,13 +745,7 @@ pub(super) fn new_room_dialog(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
             ],
         ));
     boxed(
-        Dialog::new(ui.t("create.room.title"))
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
-            .width(size::dialog())
-            .padding(space::l())
+        super::common::dialog_shell(ui, t, ui.t("create.room.title"))
             .child(
                 // No rule of the title's own: the scroll area's top rule is right under it.
                 Column::new()

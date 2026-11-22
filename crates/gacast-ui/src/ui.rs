@@ -512,8 +512,12 @@ pub(crate) struct OverviewKey {
     pub title: String,
     /// The spaces of the homeserver. Empty in a space.
     pub spaces: Vec<HomeSpace>,
-    /// The joined rooms of the open list, in its order.
+    /// The joined rooms of the open list, in its order, narrowed by its filter.
     pub rooms: Vec<OverviewRoom>,
+    /// How many joined rooms the open list has before its filter: the head counts these.
+    pub all_rooms: usize,
+    /// What the list's filter holds, trimmed. Empty with no filter.
+    pub filter: String,
     /// The open space and whether it is pinned to the sidebar, where the user may change
     /// that: not on the homeserver, and not in a space of another server.
     pub pin: Option<(RoomId, bool)>,
@@ -1128,6 +1132,41 @@ impl EchoKey {
     }
 }
 
+/// How wide the buttons of the room header are before Search and Threads fold into the
+/// room's menu: the person's button of a direct message, Search, Threads, Members with its
+/// count, Invite, the menu and the call's button, a small gap between each two. The call's
+/// button with people in the call has their count beside it, about two buttons wide.
+fn header_actions(key: &HeaderKey) -> f32 {
+    use crate::theme::{size, space};
+    let room = key.peer.is_some() || key.members.is_some();
+    let mut widths = Vec::new();
+    if key.peer.is_some() {
+        widths.push(size::ACTION);
+    }
+    if room {
+        widths.extend([size::ACTION, size::ACTION]);
+    }
+    if let Some(count) = key.members {
+        let digits = if count == 0 { 0 } else { count.to_string().len() };
+        widths.push(crate::theme::counted_action(digits));
+        if key.can_invite {
+            widths.push(size::ACTION);
+        }
+    }
+    if room {
+        widths.push(size::ACTION);
+    }
+    match &key.join {
+        Some(join) if join.members > 0 && !join.here => {
+            widths.push(2.0 * crate::theme::button_min());
+        }
+        Some(_) => widths.push(size::ACTION),
+        None => {}
+    }
+    let gaps = widths.len().saturating_sub(1) as f32 * space::s();
+    widths.iter().sum::<f32>() + gaps
+}
+
 /// What the open room's header shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HeaderKey {
@@ -1323,8 +1362,8 @@ pub(crate) struct OverlayKey {
     pub deactivate: Option<DeactivateKey>,
     /// The app is locked: no dialog shows.
     pub locked: bool,
-    /// The window's height while a dialog whose form grows with the window is open (new room,
-    /// room settings, roles), so a taller window rebuilds it taller.
+    /// The window's height while a dialog is open: a dialog stands a share of it under the
+    /// window's top, and the forms of some (new room, room settings, roles) grow with it.
     pub tall: Option<u32>,
 }
 
@@ -3409,8 +3448,13 @@ impl Ui {
                     self.show_message(event);
                 }
                 Change::Calls => self.refresh_call_rows(),
-                // The row shows the tag's mark and its menu says what a click does.
-                Change::RoomTag(room) => self.inner.rooms.refresh(room),
+                // The row's menu says what a click does. The captions of the tags' groups
+                // stand over the first room of each group, which may be another row now.
+                Change::RoomTag(_) => {
+                    for room in self.inner.rooms.keys() {
+                        self.inner.rooms.refresh(&room);
+                    }
+                }
                 // The row shows the muted mark and its menu marks the room's mode.
                 // The menu of a space checks the mode its rooms share.
                 Change::RoomNotificationMode(room) => {
@@ -5404,8 +5448,11 @@ impl Ui {
             _ => return None,
         };
         // The joined rooms of the list, narrowed by its filter as the column is. An invite is
-        // answered in the column, where its buttons are.
-        let rooms = self.filtered_rooms(self.with_state(visible_rooms));
+        // answered in the column, where its buttons are. The head counts them all.
+        let visible = self.with_state(visible_rooms);
+        let all_rooms = visible.iter().filter(|r| !r.is_invited()).count();
+        let rooms = self.filtered_rooms(visible);
+        let filter = self.inner.room_filter.borrow().trim().to_owned();
         let (rooms, calls) = self.with_state(|s| {
             let rooms: Vec<RoomSummary> = rooms.into_iter().filter(|r| !r.is_invited()).collect();
             let calls: Vec<(RoomId, usize)> = s
@@ -5417,7 +5464,7 @@ impl Ui {
         });
         // A homeserver with nothing on it keeps the welcome, which says how to start. An
         // empty space says so and still has its pin.
-        if spaces.is_empty() && rooms.is_empty() && pin.is_none() {
+        if spaces.is_empty() && all_rooms == 0 && pin.is_none() {
             return None;
         }
         let width = {
@@ -5473,6 +5520,8 @@ impl Ui {
             title,
             spaces,
             rooms,
+            all_rooms,
+            filter,
             pin,
             width,
             head,
@@ -5485,8 +5534,15 @@ impl Ui {
     /// from the room list.
     pub(crate) fn header_key(&self) -> HeaderKey {
         let (back, forward) = (self.can_back(), self.can_forward());
-        let folded = self.inner.window.get().0 > 0.0
-            && self.main_pane_width() < crate::theme::size::header_fold();
+        // No window yet: nothing folds.
+        let pane = (self.inner.window.get().0 > 0.0).then(|| self.main_pane_width());
+        let folded = pane.is_some_and(|pane| pane < crate::theme::size::header_fold());
+        // The pane as wide as it is with no side panel open: opening the search or member
+        // panel must not fold away the button that opened it.
+        let bare = pane.map(|_| {
+            use crate::theme::size;
+            self.inner.window.get().0 - size::sidebar() - size::room_list()
+        });
         self.with_state(|s| {
             let Selection::Room(id) = &s.selection else {
                 return HeaderKey {
@@ -5506,7 +5562,7 @@ impl Ui {
                 };
             };
             let header = s.header.as_ref().filter(|(room, _)| room == id);
-            HeaderKey {
+            let mut key = HeaderKey {
                 name: header.map(|(_, h)| h.name.clone()).unwrap_or_else(|| {
                     s.rooms
                         .iter()
@@ -5529,7 +5585,14 @@ impl Ui {
                 mode: gacast_core::room_mode(s, id),
                 back,
                 forward,
-            }
+            };
+            // Search and Threads fold into the room's menu too where the buttons would leave
+            // the name less than its least width: in a narrow pane a direct message with a
+            // call and its person's button showed its name as "...".
+            key.folded |= bare.is_some_and(|pane| {
+                pane < crate::theme::header_keeps(header_actions(&key))
+            });
+            key
         })
     }
 
@@ -6348,8 +6411,13 @@ impl Ui {
             locked: false,
             tall: None,
         };
-        // The forms of these dialogs are as tall as the window allows.
-        if key.room.is_some() || key.room_settings.is_some() || key.power.is_some() {
+        // A dialog stands a share of the window's height under its top, and the forms of
+        // some are as tall as the window allows: any open dialog follows the height.
+        let closed = OverlayKey {
+            locked: false,
+            ..OverlayKey::locked()
+        };
+        if key != closed {
             key.tall = Some(self.inner.window.get().1.max(0.0).floor() as u32);
         }
         key

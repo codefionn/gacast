@@ -438,7 +438,8 @@ fn public_row(ui: &Ui, id: &RoomId) -> AnyView {
                     )
                     .child(if let Some(open) = joined {
                         // A room or space the account is in already opens: Join would only
-                        // say so.
+                        // say so. Outlined, a step under Join, so the rows the user is not in
+                        // yet stand out.
                         let open_ui = ui.clone();
                         boxed(
                             crate::views::common::button(
@@ -458,9 +459,8 @@ fn public_row(ui: &Ui, id: &RoomId) -> AnyView {
                             )
                             .display(ui.t("home.join"))
                             .width(crate::theme::button_min())
-                            // One Join per row: outlined, so the list is not a column of
-                            // filled buttons.
-                            .appearance(schnellui::widgets::ButtonAppearance::Outline)
+                            // Join is what the page is for: filled, so it is told from Open
+                            // at a glance. Outlined, the two looked the same.
                             .on_click(move || {
                                 join_ui.dispatch(Command::Join {
                                     address: address.clone(),
@@ -493,7 +493,7 @@ fn knock_button(ui: &Ui, room: &PublicRoom, name: &str) -> AnyView {
         let answering =
             ui.with_state(|s| matches!(s.answering.get(&room.id), Some(a) if a.error.is_none()));
         // Both answers, as the invite has them on Home: Decline outlined, then Accept filled,
-        // the one answer waiting for the user where Join and Open are outlined.
+        // as Join is.
         return boxed(
             schnellui::widgets::Row::new()
                 .gap(space::s())
@@ -531,11 +531,17 @@ fn knock_button(ui: &Ui, room: &PublicRoom, name: &str) -> AnyView {
         )
     };
     let (open_ui, room) = (ui.clone(), room.clone());
+    // Ask to join is this room's Join, filled as Join is. Once asked, the button only opens
+    // the preview that says the request waits: outlined, as Open is.
     boxed(
         crate::views::common::button(label)
             .display(shown)
             .width(crate::theme::button_min())
-            .appearance(schnellui::widgets::ButtonAppearance::Outline)
+            .appearance(if asked {
+                schnellui::widgets::ButtonAppearance::Outline
+            } else {
+                schnellui::widgets::ButtonAppearance::Solid
+            })
             .on_click(move || open_ui.open_knock(room.clone())),
     )
 }

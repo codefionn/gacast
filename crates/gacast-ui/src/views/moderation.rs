@@ -4,10 +4,10 @@
 
 use gacast_core::{Command, DialogState, ModerationAction, ReportTarget, TimelineId, UserId};
 use schnellui::widgets::{
-    AnyView, Attribute, ButtonAppearance, Column, Dialog, Row, Spacer, TextInput, Theme, View as _,
+    AnyView, Attribute, ButtonAppearance, Column, Row, Spacer, TextInput, Theme, View as _,
 };
 
-use super::common::{body_wrapped, boxed, button, error_line, muted_wrapped, titled};
+use super::common::{body_wrapped, boxed, button, error_with_cause};
 use crate::theme::{dialog_body, size, space, text};
 use crate::ui::Ui;
 
@@ -190,13 +190,21 @@ impl Ui {
 
 /// The reason field under the caption that names it, as the fields of other forms are, so
 /// it still says what it is once typed into. Enter sends.
+/// The optional reason. After a refusal that asking again cannot change, the dialog only
+/// reports: a reason the user gave stays readable in the field, which is off; with none, the
+/// field goes, as an empty grey box said nothing.
 fn reason_field(
     name: String,
     value: String,
-    sending: bool,
+    state: &DialogState,
     on_input: impl FnMut(&str) + 'static,
     on_submit: impl FnMut() + 'static,
 ) -> AnyView {
+    let sending = blocked(state);
+    let done = matches!(state, DialogState::Failed(why) if crate::i18n::final_refusal(why));
+    if done && value.trim().is_empty() {
+        return super::common::nothing();
+    }
     super::common::named_caption(
         name,
         TextInput::new(value)
@@ -231,37 +239,27 @@ pub(super) fn state_lines(
     match state {
         DialogState::Editing => {}
         DialogState::Sending => body = body.child(super::common::loading_line(t, ui.t(sending))),
-        DialogState::Failed(why) => {
-            body = body
-                .child(error_line(t, &failed))
-                .child(muted_wrapped(t, ui.why(why)));
-        }
+        // What failed and the server's reason as one block, not a red and a grey line.
+        DialogState::Failed(why) => body = body.child(error_with_cause(t, &failed, &ui.why(why))),
     }
     body
 }
 
 pub(super) fn frame(
+    ui: &Ui,
     t: &Theme,
     title: String,
     body: Column,
     on_dismiss: impl FnMut() + 'static,
 ) -> AnyView {
-    boxed(
-        Dialog::new(title.clone())
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
-            .width(size::dialog())
-            .padding(space::l())
-            .child(titled(title, body))
-            .on_dismiss(on_dismiss),
-    )
+    super::common::dialog_frame(ui, t, title, body, on_dismiss)
 }
 
 /// The buttons at the bottom: Cancel and the confirm button.
 /// `takes` is the theme when the step takes something away (kick, ban, ignore): the
-/// confirm button is then the red outline every such action has. While `sending` the confirm
+/// confirm button is then the filled red of every last step that takes something away, as
+/// Leave has it. The keyboard does not start on it: the reason field or Cancel comes first.
+/// While `sending` the confirm
 /// button is greyed, so a second click cannot send again.
 /// After a refusal that asking again cannot change, the confirm button goes and Cancel
 /// becomes Close: the one thing left to do is to leave.
@@ -275,12 +273,15 @@ pub(super) fn buttons(
 ) -> Row {
     let sending = blocked(state);
     let refused = matches!(state, DialogState::Failed(why) if crate::i18n::final_refusal(why));
+    // While the request is on its way, the way out is Close: it shuts the dialog and the
+    // request still goes. Cancel there promised to stop it.
+    let on_way = *state == DialogState::Sending;
     let row = Row::new()
         .gap(space::s())
         .width(dialog_body())
         .child(Spacer::new())
         .child(
-            button(ui.t(if refused {
+            button(ui.t(if refused || on_way {
                 "dialog.close"
             } else {
                 "dialog.cancel"
@@ -301,7 +302,7 @@ pub(super) fn buttons(
         }
     });
     row.child(match takes {
-        Some(t) => boxed(super::common::danger(t, go)),
+        Some(t) => boxed(super::common::danger_confirm(t, go)),
         None => boxed(go),
     })
 }
@@ -339,7 +340,7 @@ pub(super) fn moderation_dialog(ui: &Ui, t: &Theme, key: &ModerationKey) -> AnyV
         .child(reason_field(
             ui.t("moderation.reason"),
             ui.moderation_reason(),
-            blocked(&key.state),
+            &key.state,
             move |typed| input_ui.set_moderation_reason(typed),
             move || submit_ui.confirm_moderation(),
         ))
@@ -366,7 +367,7 @@ pub(super) fn moderation_dialog(ui: &Ui, t: &Theme, key: &ModerationKey) -> AnyV
             move || cancel_ui.close_moderation(),
             move || confirm_ui.confirm_moderation(),
         ));
-    frame(t, ask, body, move || dismiss_ui.close_moderation())
+    frame(ui, t, ask, body, move || dismiss_ui.close_moderation())
 }
 
 /// The Report dialog for a message or the room: who gets the report, the reason and Send.
@@ -386,7 +387,7 @@ pub(super) fn report_dialog(ui: &Ui, t: &Theme, key: &ReportKey) -> AnyView {
         .child(reason_field(
             ui.t("moderation.reason"),
             ui.report_reason(),
-            blocked(&key.state),
+            &key.state,
             move |typed| input_ui.set_report_reason(typed),
             move || submit_ui.send_report(),
         ))
@@ -405,5 +406,5 @@ pub(super) fn report_dialog(ui: &Ui, t: &Theme, key: &ReportKey) -> AnyView {
             move || cancel_ui.close_report(),
             move || confirm_ui.send_report(),
         ));
-    frame(t, title, body, move || dismiss_ui.close_report())
+    frame(ui, t, title, body, move || dismiss_ui.close_report())
 }

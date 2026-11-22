@@ -917,14 +917,14 @@ fn a_space_has_the_same_menu_in_the_list_and_in_the_sidebar() {
     assert_eq!(
         sim.names(Role::MenuItem),
         [
-            "Move up",
-            "Move down",
             "Mark as read",
             "Browse rooms",
             "Add existing rooms",
             "Invite",
             "Copy link",
             "Space settings",
+            "Move up",
+            "Move down",
             "Leave space"
         ]
     );

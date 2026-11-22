@@ -284,7 +284,7 @@ fn the_create_dialog_names_no_account_says_what_skip_means_and_skip_answers() {
     assert!(mentions(&sim, "Protects every account on this computer."));
     assert!(mentions(
         &sim,
-        "Without a passphrase, anyone who can read this computer's files can read your messages."
+        "Anyone who can read this computer's files can read your messages."
     ));
     assert!(!mentions(&sim, "@alice"));
     click(&ui, &mut sim, Role::Button, "Use no passphrase");
@@ -334,7 +334,8 @@ fn only_the_create_dialog_has_skip_and_a_legacy_prompt_names_its_account() {
     ));
     // The earlier unanswered request was replaced and cancelled; this one is still open.
     assert!(answer.borrow().is_none());
-    click(&ui, &mut sim, Role::Button, "Cancel");
+    // Unlocking is put off, not cancelled.
+    click(&ui, &mut sim, Role::Button, "Not now");
     assert_eq!(answer.borrow().as_deref(), Some("cancel"));
 }
 
@@ -424,7 +425,7 @@ fn passphrase_dialog_unlock_retry_and_cancel() {
             .is_err(),
         "unlock asks once"
     );
-    click(&ui, &mut sim, Role::Button, "Cancel");
+    click(&ui, &mut sim, Role::Button, "Not now");
     assert_eq!(answer.borrow().as_deref(), Some("cancel"));
 }
 

@@ -4,14 +4,12 @@
 
 use gacast_core::{Command, Coordinates, Location, LocationState, TimelineItem};
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Dialog, Flex, Panel, Row, Spacer, Text,
-    TextInput, Theme, View as _, WrapMode,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Flex, Panel, Row, Spacer, Text, TextInput,
+    Theme, View as _, WrapMode,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
-use super::common::{
-    body_wrapped, boxed, button, error_dynamic, error_line, muted_wrapped, named_caption, titled,
-};
+use super::common::{body_wrapped, boxed, button, error_dynamic, muted_wrapped, named_caption};
 use crate::theme::{GROW, SHRINK, dialog_body, size, space, text};
 use crate::ui::Ui;
 
@@ -249,30 +247,56 @@ fn field(ui: &Ui, t: &Theme, field: LocationField, name: String) -> AnyView {
     // A paste that reads as a place wins over the two number fields: they turn off, so the
     // dialog shows one answer to what will be sent.
     let typed = ui.inner.sig.location_typed;
-    let pasted = move || {
+    // The number this field stands for in what the paste reads as: shown in its place, so
+    // the user checks the two numbers that will go, not one line under the paste field.
+    let from_paste = move || -> Option<String> {
         typed.get();
-        matches!(field, LocationField::Latitude | LocationField::Longitude) && {
-            let form = paste_ui.inner.location_form.borrow();
-            let text = form.geo_uri.trim();
-            !text.is_empty() && read_paste(text).is_ok()
+        if !matches!(field, LocationField::Latitude | LocationField::Longitude) {
+            return None;
         }
+        let form = paste_ui.inner.location_form.borrow();
+        let text = form.geo_uri.trim();
+        if text.is_empty() {
+            return None;
+        }
+        read_paste(text).ok().map(|(_, c)| {
+            if field == LocationField::Latitude {
+                c.latitude.to_string()
+            } else {
+                c.longitude.to_string()
+            }
+        })
+    };
+    let pasted = {
+        let from_paste = from_paste.clone();
+        move || from_paste().is_some()
     };
     let refused = move || {
         local
             .get()
             .is_some_and(|m| refused_field(m.id()) == Some(field))
     };
-    let input = named_caption(
-        name,
-        TextInput::new(ui.location_field(field))
-            .text_size(text::body())
-            .height(size::field())
-            .width(dialog_body())
-            .on_input(move |typed| input_ui.set_location_field(field, typed))
-            .on_submit(move || submit_ui.send_location())
-            .reactive_attr(Attribute::Invalid, refused)
-            .reactive_attr(Attribute::Disabled, pasted),
-    );
+    let text_input = TextInput::new(ui.location_field(field))
+        .text_size(text::body())
+        .height(size::field())
+        .width(dialog_body())
+        .on_input(move |typed| input_ui.set_location_field(field, typed))
+        .on_submit(move || submit_ui.send_location())
+        .reactive_attr(Attribute::Invalid, refused)
+        .reactive_attr(Attribute::Disabled, pasted);
+    let input = if matches!(field, LocationField::Latitude | LocationField::Longitude) {
+        // While the paste wins, the number it read lies over the field, which is off.
+        // The field keeps its name; the caption names the pair.
+        super::common::captioned(
+            name.clone(),
+            schnellui::widgets::Stack::new()
+                .size(dialog_body(), size::field())
+                .child(super::common::with_label(text_input, name))
+                .child(read_field(t, from_paste)),
+        )
+    } else {
+        named_caption(name, text_input)
+    };
     // Under the paste field, the place it reads, so the user sees the paste was understood
     // before sending.
     let read = (field == LocationField::GeoUri).then(|| {
@@ -290,9 +314,11 @@ fn field(ui: &Ui, t: &Theme, field: LocationField, name: String) -> AnyView {
             )
         };
         let shown = place.clone();
-        super::create::collapsing(super::common::muted_dynamic(t, place), move || {
-            refused() || shown().is_empty()
-        })
+        // Wrapped to the field's width: the line is longer than the dialog in some languages.
+        super::create::collapsing(
+            super::common::muted_dynamic_wrapped(t, schnellui::widgets::TextAlign::Start, place),
+            move || refused() || shown().is_empty(),
+        )
     });
     let column = Column::new()
         .gap(space::xs())
@@ -312,6 +338,53 @@ fn field(ui: &Ui, t: &Theme, field: LocationField, name: String) -> AnyView {
         }),
         move || !refused(),
     )))
+}
+
+/// The number a pasted place gives a latitude or longitude field, where the field stands
+/// while the paste wins: as wide and as tall as the field, on the ground of a field that is
+/// off, with the number in the text color, so it reads as a value that cannot be typed into.
+/// Without a paste it takes no room and draws nothing.
+fn read_field(t: &Theme, value: impl Fn() -> Option<String> + Clone + 'static) -> AnyView {
+    let (words, wide, tall) = (value.clone(), value.clone(), value);
+    let ink = t.text;
+    // A stack stretches what lies in it; the column lets the panel keep its own size, which
+    // is nothing without a paste.
+    boxed(
+        Column::new().align(Align::Start).child(
+            Panel::new()
+                .padding(space::none())
+                .no_outline()
+                .radius(size::ROW_RADIUS)
+                .surface(t.surface_muted)
+                .child(
+                    Row::new().height(size::field()).align(Align::Center).child(
+                        schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                            left: space::s(),
+                            ..schnellui::layout::EdgeInsets::default()
+                        })
+                        .child(
+                            Text::dynamic(move || words().unwrap_or_default())
+                                .size(text::body())
+                                .reactive_attr(Attribute::Color, move || ink),
+                        ),
+                    ),
+                )
+                .reactive_attr(Attribute::Width, move || {
+                    if wide().is_some() {
+                        dialog_body()
+                    } else {
+                        space::none()
+                    }
+                })
+                .reactive_attr(Attribute::Height, move || {
+                    if tall().is_some() {
+                        size::field()
+                    } else {
+                        space::none()
+                    }
+                }),
+        ),
+    )
 }
 
 /// The latitude and longitude in pasted text that is not a `geo:` URI: "52.5163, 13.3777",
@@ -373,19 +446,24 @@ fn pasted_pair(text: &str) -> Option<(String, String)> {
 /// description. Send checks the ranges before anything goes.
 pub(super) fn dialog(ui: &Ui, t: &Theme, key: &LocationKey) -> AnyView {
     let (close_ui, dismiss_ui, send_ui) = (ui.clone(), ui.clone(), ui.clone());
-    let mut body = Column::new()
+    // Pasting is what most people do: the paste field comes first, typing the two numbers
+    // is the other way. It stays above the scroll, so the dialog opens with it focused: a
+    // scroll area is a tab stop of its own and would take the first focus.
+    let head = Column::new()
         .align(Align::Stretch)
         .gap(space::m())
         .width(dialog_body())
         .child(body_wrapped(ui.t("location.about")))
-        // Pasting is what most people do: the paste field comes first, typing the two
-        // numbers is the other way.
         .child(field(
             ui,
             t,
             LocationField::GeoUri,
             ui.t("location.geo_uri"),
-        ))
+        ));
+    let mut body = Column::new()
+        .align(Align::Stretch)
+        .gap(space::m())
+        .width(dialog_body())
         .child(field(
             ui,
             t,
@@ -419,16 +497,43 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &LocationKey) -> AnyView {
         move || !unowned(),
     ));
     let sending = key.state == LocationState::Sending;
-    match &key.state {
-        LocationState::Editing => {}
-        LocationState::Sending => {
-            body = body.child(super::common::loading_line(t, ui.t("location.sending")))
-        }
-        LocationState::Failed(why) => {
-            body = body
-                .child(error_line(t, &ui.t("location.failed")))
-                .child(muted_wrapped(t, ui.why(why)));
-        }
+    // How the send went stays beside the buttons, out of the scroll, so it is never under
+    // the fold.
+    let outcome = match &key.state {
+        LocationState::Editing => None,
+        LocationState::Sending => Some(super::common::loading_line(t, ui.t("location.sending"))),
+        LocationState::Failed(why) => Some(super::common::error_with_cause(
+            t,
+            &ui.t("location.failed"),
+            &ui.why(why),
+        )),
+    };
+    // In a short window or with large text the fields scroll and the buttons stay in view.
+    // The outcome takes up to two lines and its gap from what the fields may have, and so
+    // does the head: three lines of help, the paste field with its name and the two lines
+    // that say what it read.
+    let head_tall = crate::theme::location_head_tall();
+    let below = if outcome.is_some() {
+        crate::theme::location_outcome_tall()
+    } else {
+        space::none()
+    };
+    let most = crate::theme::room_form_height(crate::theme::dialog_window(ui.inner.window.get().1))
+        - below
+        - head_tall;
+    let mut body = Column::new()
+        .align(Align::Stretch)
+        .gap(space::m())
+        .width(dialog_body())
+        .child(head)
+        .child(schnellui::widgets::Flex::new().max_height(most).child(
+            super::common::scroll_edges(
+                t.surface,
+                schnellui::widgets::Scroll::new().fit_width().child(body),
+            ),
+        ));
+    if let Some(outcome) = outcome {
+        body = body.child(outcome);
     }
     let body = body.child(
         Row::new()
@@ -446,17 +551,9 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &LocationKey) -> AnyView {
                 }
             })),
     );
-    boxed(
-        Dialog::new(ui.t("location.title"))
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
-            .width(size::dialog())
-            .padding(space::l())
-            .child(titled(ui.t("location.title"), body))
-            .on_dismiss(move || dismiss_ui.close_location()),
-    )
+    super::common::dialog_frame(ui, t, ui.t("location.title"), body, move || {
+        dismiss_ui.close_location()
+    })
 }
 
 #[cfg(test)]

@@ -3,8 +3,9 @@
 
 use gacast_core::{SearchHit, search_excerpt};
 use schnellui::widgets::{
-    Align, AnyView, Attribute, Column, Flex, ListRow, Pad, RichBlock, RichDoc, RichSpan, RichText,
-    Row, Scroll, SpanStyle, Text, TextInput, Theme, ThemeProvider, View as _,
+    Align, AnyView, Attribute, Column, Flex, Justify, ListRow, LoadingSpinner, RichBlock,
+    RichDoc, RichSpan, RichText, Row, Scroll, SpanStyle, Stack, Text, TextInput, Theme,
+    ThemeProvider, View as _,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -65,14 +66,12 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
         body = body.child(if !term.is_empty() && !loaded {
             super::common::loading_line(t, status)
         } else if !term.is_empty() && hits.is_empty() {
+            // At the left under the field, where the count, the wait and a failure stand:
+            // a centred line read as a different kind of thing.
             boxed(
                 Column::new()
                     .gap(space::xs())
-                    .align(Align::Center)
-                    .child(Pad::insets(schnellui::layout::EdgeInsets {
-                        top: space::l(),
-                        ..schnellui::layout::EdgeInsets::default()
-                    }))
+                    .align(Align::Start)
                     .child(
                         Text::new(status)
                             .size(text::body())
@@ -99,9 +98,10 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
             .child(muted_wrapped(t, ui.why(error)));
         if error.id() != "err.forbidden" {
             body = body.child(
+                // A button, not a link: it is the one way on from the failure.
                 schnellui::widgets::Row::new().child(
                     super::common::button(ui.t("search.retry"))
-                        .appearance(schnellui::widgets::ButtonAppearance::Link)
+                        .appearance(schnellui::widgets::ButtonAppearance::Outline)
                         .on_click(move || retry_ui.search_room()),
                 ),
             );
@@ -210,6 +210,9 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         "search.hit",
         &[("name", &name), ("time", &ui.date_time(found.timestamp_ms))],
     );
+    // While the message loads the row has a spinner where its time was: no selection fill,
+    // which reads as a room that is open, and no line more, so the rows under it stay put.
+    let busy = clicked && d.jumping;
     // The sender in bold, the time muted at the row's end, as a message's own line has them.
     let row = ListRow::new(name)
         .width(d.room as f32)
@@ -218,10 +221,36 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         .title_size(text::body())
         .title_bold(true)
         .meta_size(text::caption())
-        .trailing(ui.date_time(found.timestamp_ms))
-        .selected(clicked)
+        .trailing(if busy {
+            String::new()
+        } else {
+            ui.date_time(found.timestamp_ms)
+        })
+        // The hit the timeline shows, once it is there.
+        .selected(clicked && !d.jumping && d.jump_error.is_none())
         .value(plain)
         .on_click(move || row_ui.jump_to(&event));
+    let row: AnyView = if busy {
+        boxed(
+            Stack::new()
+                .size(d.room as f32, crate::theme::row_title())
+                .child(row)
+                .child(
+                    Row::new()
+                        .fill()
+                        .align(Align::Center)
+                        .justify(Justify::End)
+                        .child(
+                            LoadingSpinner::new()
+                                .size(size::glyph_small())
+                                .name(ui.t("search.jumping")),
+                        )
+                        .child(Column::new().width(space::s())),
+                ),
+        )
+    } else {
+        boxed(row)
+    };
     let (fill, ink) = (t.selection, t.text);
     let spans: Vec<RichSpan> = runs
         .into_iter()
@@ -242,10 +271,8 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         .collect();
     let excerpt =
         RichText::new(RichDoc::new().block(RichBlock::Paragraph(spans))).size(text::body());
-    let status: Option<AnyView> = if !clicked {
+    let status: Option<AnyView> = if !clicked || d.jumping {
         None
-    } else if d.jumping {
-        Some(super::common::loading_line(t, ui.t("search.jumping")))
     } else {
         d.jump_error
             .as_ref()

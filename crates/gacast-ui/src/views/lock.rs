@@ -3,8 +3,8 @@
 
 use gacast_core::{Command, IDLE_CHOICES, Message};
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Flex, Form, Pad, Panel,
-    PasswordInput, Row, Stack, Switch, Text, View as _,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Form, Pad, Panel, PasswordInput,
+    Row, Stack, Switch, Text, View as _,
 };
 
 use super::calls;
@@ -13,7 +13,7 @@ use super::common::{
     settings_card, with_label,
 };
 use super::login;
-use crate::theme::{GROW, form_body, size, space, text};
+use crate::theme::{form_body, size, space, text};
 use crate::ui::{AnyViewRef, LockKey, RootKey, Ui};
 
 /// Names the tests click and read.
@@ -190,7 +190,14 @@ pub(super) fn screen(ui: &Ui, t: &schnellui::widgets::Theme, key: &RootKey) -> A
                 ),
             ),
         ));
-        body = said(body).child(
+        // The line for what the check says is there before it says anything, so the button
+        // under it does not move down when a passphrase is refused.
+        body = if *checking || error.is_some() {
+            said(body)
+        } else {
+            body.child(Column::new().height(size::status_line()))
+        };
+        body = body.child(
             crate::views::common::button(ui.t("lock.unlock_passphrase"))
                 .width(form_body())
                 .disabled(*checking)
@@ -218,17 +225,10 @@ pub(super) fn screen(ui: &Ui, t: &schnellui::widgets::Theme, key: &RootKey) -> A
     let call = ui.lock_call_key();
     let call_ref = ui.inner.regions.lock_call.begin(call);
     body = body.child(AnyViewRef::new(call_ref, call_controls(ui, call)));
-    // In the middle of the window, across and down: the lock screen is one card and nothing
-    // else, and it has no steps whose titles would have to stay put, as the sign-in has.
-    let room = || Flex::new().grow(GROW).basis(space::none());
-    boxed(
-        Column::new()
-            .fill()
-            .align(Align::Center)
-            .child(room())
-            .child(super::common::card(t, size::form(), body))
-            .child(room()),
-    )
+    // In the middle of the window, across and down, hung from the top of a place as tall as
+    // the card with the call controls: the title stays put when the passphrase field opens,
+    // an error comes or a call starts, and only the card's bottom moves.
+    login::screen_in(t, crate::theme::lock_slot(), body)
 }
 
 /// The mark over the lock screen's title: a closed lock on the app mark's rounded square, so
@@ -267,10 +267,13 @@ pub(super) fn call_controls(ui: &Ui, call: Option<bool>) -> AnyView {
         return crate::views::common::nothing();
     };
     let (mute_ui, leave_ui) = (ui.clone(), ui.clone());
+    // The call is a part of its own at the card's foot: a wider gap and a rule part it from
+    // the unlock buttons, so Hang up never reads as one more way in.
     boxed(
         Column::new()
             .gap(space::m())
             .align(Align::Stretch)
+            .child(Column::new().height(space::xs()))
             .child(Divider::new())
             // A muted microphone shows in the attention color, as the call bar shows it, so
             // the state reads before the button that changes it.
@@ -318,8 +321,9 @@ pub(super) fn call_controls(ui: &Ui, call: Option<bool>) -> AnyView {
                         .appearance(ButtonAppearance::Outline)
                         .on_click(move || mute_ui.dispatch(Command::SetMuted(!muted))),
                     ))
-                    // Hang up sits a row's gap from Mute, as buttons in every row do. Its red
-                    // outline tells the two apart.
+                    // Hang up stands at the row's other end, away from Mute: the one button
+                    // that ends something, in its red outline.
+                    .child(schnellui::widgets::Spacer::new())
                     .child({
                         let hang_up = crate::views::common::button(ui.t("lock.hang_up"))
                             .on_click(move || leave_ui.dispatch(Command::LeaveCall));

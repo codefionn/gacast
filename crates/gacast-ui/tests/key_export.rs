@@ -98,9 +98,15 @@ fn export_needs_a_file_and_the_same_long_passphrase_twice() {
         "correct horse battery staple",
     );
     assert!(mentions(&sim, "Strong passphrase."));
+    // A confirmation still being typed is no mismatch yet, but Export waits for all of it.
     type_into(&ui, &mut sim, keys::CONFIRM, "correct horse");
-    click(&ui, &mut sim, Role::Button, keys::SUBMIT_EXPORT);
+    assert!(!mentions(&sim, "The passphrases do not match."));
+    assert!(disabled(&sim, keys::SUBMIT_EXPORT));
+    // One that has gone another way says so, and Export stays off.
+    type_into(&ui, &mut sim, keys::CONFIRM, "correct horses");
     assert!(mentions(&sim, "The passphrases do not match."));
+    assert!(disabled(&sim, keys::SUBMIT_EXPORT));
+    click(&ui, &mut sim, Role::Button, keys::SUBMIT_EXPORT);
     assert!(sent_transfers(&sink).is_empty());
 
     type_into(&ui, &mut sim, keys::CONFIRM, "correct horse battery staple");

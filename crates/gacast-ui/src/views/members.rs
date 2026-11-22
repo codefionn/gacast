@@ -28,7 +28,7 @@ pub mod names {
 
     /// A level that is neither 100, 50 nor the room's default.
     pub fn custom(level: i64) -> String {
-        format!("Level {level}")
+        format!("Custom ({level})")
     }
     /// The button that opens a member's moderation menu.
     pub fn moderate(name: &str) -> String {
@@ -36,13 +36,15 @@ pub mod names {
     }
 }
 
-/// The words for a role.
+/// The words for a role. A level with no name of its own says so, with its number: "Custom
+/// (20)", as the power levels page calls it. "Level 20" alone was the protocol's word.
 pub(crate) fn role_words(ui: &Ui, role: Role) -> String {
     match role {
         Role::Creator => ui.t("members.role.creator"),
         Role::Admin => ui.t("members.role.admin"),
         Role::Moderator => ui.t("members.role.moderator"),
-        Role::Default | Role::Custom(_) => ui.f("members.role.custom", &[("level", &role.level())]),
+        Role::Default => ui.t("power.role.default"),
+        Role::Custom(_) => ui.f("members.role.custom", &[("level", &role.level())]),
     }
 }
 

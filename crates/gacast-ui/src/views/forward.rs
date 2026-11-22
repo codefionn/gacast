@@ -4,11 +4,11 @@
 
 use gacast_core::ForwardState;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Dialog, ListRow, Panel, Scroll, Spacer,
-    Text, TextInput, Theme, View as _, WrapMode,
+    Align, AnyView, Attribute, ButtonAppearance, Column, ListRow, Panel, Scroll, Spacer, Text,
+    TextInput, Theme, View as _, WrapMode,
 };
 
-use super::common::{body_wrapped, boxed, button, error_line, muted_wrapped, titled};
+use super::common::{body_wrapped, boxed, button};
 use crate::theme::{dialog_body, size, space, text};
 use crate::ui::{AnyViewRef, ForwardKey, ForwardRowsKey, Ui};
 
@@ -90,10 +90,13 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
             ));
         }
         ForwardState::Failed(why) => {
-            body = body
-                .child(error_line(t, &ui.t("forward.failed")))
-                // The reason is a sentence of its own, as after every failed action.
-                .child(muted_wrapped(t, super::message::sentence(&ui.m(why))));
+            // What failed and why as one block; the reason is a sentence of its own, as
+            // after every failed action.
+            body = body.child(super::common::error_with_cause(
+                t,
+                &ui.t("forward.failed"),
+                &super::message::sentence(&ui.m(why)),
+            ));
         }
     }
     let body = body.child(
@@ -116,17 +119,9 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
                     .reactive_attr(Attribute::Disabled, move || sending || pick.get().is_none()),
             ),
     );
-    boxed(
-        Dialog::new(ui.t("forward.title"))
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
-            .width(size::dialog())
-            .padding(space::l())
-            .child(titled(ui.t("forward.title"), body))
-            .on_dismiss(move || dismiss_ui.close_forward()),
-    )
+    super::common::dialog_frame(ui, t, ui.t("forward.title"), body, move || {
+        dismiss_ui.close_forward()
+    })
 }
 
 /// The joined rooms the filter leaves, one row each. A room that is not encrypted says so, so
@@ -161,20 +156,25 @@ pub(super) fn forward_rows(ui: &Ui, t: &Theme, key: &ForwardRowsKey) -> AnyView 
     for (room, name, encrypted, dm, seed) in &key.rooms {
         if group != Some(*dm) {
             group = Some(*dm);
-            list = list.child(
-                // A group's heading stands clear of the rows above it and a step off its own.
-                schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
-                    left: space::s(),
-                    top: space::s(),
-                    bottom: space::xs(),
-                    ..schnellui::layout::EdgeInsets::default()
-                })
-                .child(super::common::label_line(ui.t(if *dm {
-                    "forward.dms"
-                } else {
-                    "forward.rooms"
-                }))),
-            );
+            list =
+                list.child(
+                    // A group's heading is as tall as a row, its words at the row's foot, so it
+                    // stands clear of the rows above it and the list is whole rows at every
+                    // stop: the area under it ends between two rows, not through an avatar.
+                    schnellui::widgets::Row::new()
+                        .height(size::field())
+                        .align(Align::End)
+                        .child(
+                            schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                                left: space::s(),
+                                bottom: space::xs(),
+                                ..schnellui::layout::EdgeInsets::default()
+                            })
+                            .child(super::common::label_line(
+                                ui.t(if *dm { "forward.dms" } else { "forward.rooms" }),
+                            )),
+                        ),
+                );
         }
         let (pick_ui, room) = (ui.clone(), room.clone());
         let busy = key.busy;

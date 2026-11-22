@@ -88,11 +88,21 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
     }
     let muted = t.text_muted;
     let (share, times) = timing(ui, clip.as_ref(), video.duration_ms);
+    // One Play at a time: while the round one lies over the picture, the controls keep its
+    // place empty, and they take Pause (or the spinner) while the video plays.
+    let over = clip
+        .as_ref()
+        .is_none_or(|c| !matches!(c.phase, ClipPhase::Playing | ClipPhase::Loading));
+    let control = if over {
+        boxed(Column::new().size(crate::theme::PLAY_ROUND, crate::theme::PLAY_ROUND))
+    } else {
+        play_button(ui, t, item, clip.as_ref())
+    };
     let controls = Row::new()
         .width(width)
         .gap(space::s())
         .align(Align::Center)
-        .child(play_button(ui, t, item, clip.as_ref()))
+        .child(control)
         .child(
             Flex::new()
                 .grow(GROW)
