@@ -322,7 +322,11 @@ fn rail_button_kept(
 /// rail had three looks for one state. The strip's hairline keeps the ring apart from a plate
 /// in the accent's own color. The keyboard's ring is the rail's light ink and stands outside
 /// the entry, so the two never look alike.
-fn selected_frame(t: &Theme, outline: Outline, face: impl schnellui::widgets::View + 'static) -> Panel {
+fn selected_frame(
+    t: &Theme,
+    outline: Outline,
+    face: impl schnellui::widgets::View + 'static,
+) -> Panel {
     Panel::new()
         .padding(size::RING_WIDTH)
         .no_outline()
@@ -520,12 +524,18 @@ fn news_dot(shown: impl Fn() -> bool + Clone + 'static) -> AnyView {
         super::common::with_role(
             Image::from_rgba(width, height, rgba)
                 .size(edge, edge)
-                .reactive_attr(Attribute::Width, move || {
-                    if wide() { edge } else { space::none() }
-                })
-                .reactive_attr(Attribute::Height, move || {
-                    if high() { edge } else { space::none() }
-                }),
+                .reactive_attr(
+                    Attribute::Width,
+                    move || {
+                        if wide() { edge } else { space::none() }
+                    },
+                )
+                .reactive_attr(
+                    Attribute::Height,
+                    move || {
+                        if high() { edge } else { space::none() }
+                    },
+                ),
             Role::Group,
         )
     };

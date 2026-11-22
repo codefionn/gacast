@@ -7415,12 +7415,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         Scenario::RoomMentions => {
             // The pills stand in the flow of the words, each name in the text, and the
             // sentence around them reads as one.
-            for pill in [
-                "Carol",
-                "Alice",
-                "#general",
-                gacast_core::EVERYONE,
-            ] {
+            for pill in ["Carol", "Alice", "#general", gacast_core::EVERYONE] {
                 need_text(&tree, pill)?;
             }
             need_text(&tree, "the notes are in")?;

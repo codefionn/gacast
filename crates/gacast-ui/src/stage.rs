@@ -250,10 +250,11 @@ fn narrow_beside(under: &Stage, room: f32, people: usize) -> Option<Stage> {
         }
         // The tile that leaves the screen all the height allows, if that is no smaller than
         // the least; else the least, and the screen takes what is left of the width.
-        let leaves = ((room - RING - space::l() - by_height - gaps) / per_row as f32 - RING).floor();
+        let leaves =
+            ((room - RING - space::l() - by_height - gaps) / per_row as f32 - RING).floor();
         let tile = leaves.max(least).min(tallest);
-        let screen = (room - RING - space::l() - per_row as f32 * (tile + RING) - gaps)
-            .min(by_height);
+        let screen =
+            (room - RING - space::l() - per_row as f32 * (tile + RING) - gaps).min(by_height);
         let screen = (screen / STEP_WIDE).floor() * STEP_WIDE;
         if best.is_none_or(|(s, t, _)| screen > s || screen == s && tile > t) {
             best = Some((screen, tile, per_row));

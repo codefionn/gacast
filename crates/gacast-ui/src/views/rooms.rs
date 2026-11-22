@@ -1067,10 +1067,7 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
                         .align(Align::End)
                         .justify(Justify::Center)
                         .child(super::overview::end_mark(
-                            MdIcon::outlined(
-                                "notifications_off",
-                                outlined::ICON_NOTIFICATIONS_OFF,
-                            ),
+                            MdIcon::outlined("notifications_off", outlined::ICON_NOTIFICATIONS_OFF),
                             ink,
                         )),
                 ),

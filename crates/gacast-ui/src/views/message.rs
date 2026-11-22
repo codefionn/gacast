@@ -1588,7 +1588,9 @@ fn pill_label<'a>(
     target: &gacast_core::MentionTarget,
     me: Option<&gacast_core::UserId>,
 ) -> &'a str {
-    let home = me.and_then(|me| me.as_str().split_once(':')).map(|(_, server)| server);
+    let home = me
+        .and_then(|me| me.as_str().split_once(':'))
+        .map(|(_, server)| server);
     match (target, home) {
         (gacast_core::MentionTarget::Room(_), Some(home)) if label.starts_with('#') => label
             .trim()

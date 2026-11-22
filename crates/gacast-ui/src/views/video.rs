@@ -524,13 +524,11 @@ pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
     // not full stands in the middle of its block: at the left it left a blank column. Beside
     // a large tile the people are a grid that starts at its left edge, so a last tile alone
     // stands under the first column and not in the middle of a hole.
-    let mut people = Column::new()
-        .gap(space::m())
-        .align(if theater && !beside {
-            Align::Center
-        } else {
-            Align::Start
-        });
+    let mut people = Column::new().gap(space::m()).align(if theater && !beside {
+        Align::Center
+    } else {
+        Align::Start
+    });
     let mut tiles = tiles.into_iter().peekable();
     while tiles.peek().is_some() {
         let mut row = Row::new().gap(space::s()).align(Align::Start);
@@ -1221,7 +1219,7 @@ pub(super) fn screen_picker(ui: &Ui, t: &Theme, sources: &[ScreenSource]) -> Any
                                         outlined::filled::ICON_CHECK_CIRCLE,
                                     )
                                     .size(size::glyph())
-                                        .reactive_attr(Attribute::Color, check),
+                                    .reactive_attr(Attribute::Color, check),
                                 ),
                             ),
                     ),

@@ -51,17 +51,9 @@ pub(super) fn overview(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
         for room in &key.rooms {
             rows = rows.child(room_row(ui, t, room, key.width));
         }
-        body = body.child(section(
-            t,
-            ui.t("spaces.rooms_heading"),
-            count,
-            boxed(rows),
-        ));
+        body = body.child(section(t, ui.t("spaces.rooms_heading"), count, boxed(rows)));
     } else if !key.filter.is_empty() && key.all_rooms > 0 {
-        let line = super::common::muted(
-            t,
-            ui.f("overview.no_match", &[("filter", &key.filter)]),
-        );
+        let line = super::common::muted(t, ui.f("overview.no_match", &[("filter", &key.filter)]));
         body = body.child(section(t, ui.t("spaces.rooms_heading"), count, line));
     } else if key.spaces.is_empty() {
         body = body.child(super::common::muted(t, ui.t("rooms.none_in_space")));

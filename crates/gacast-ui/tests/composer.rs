@@ -726,10 +726,7 @@ fn received_mentions_show_as_chips_and_the_users_is_lit() {
         .filter_map(|n| n.value.clone())
         .map(|v| v.replace('\u{00A0}', ""))
         .collect();
-    for pill in [
-        "Carol and Alice, the notes are in #general",
-        "@room",
-    ] {
+    for pill in ["Carol and Alice, the notes are in #general", "@room"] {
         assert!(words.iter().any(|w| w.contains(pill)), "missing {pill:?}");
     }
     // Both messages that mention the user stand out.
@@ -757,9 +754,7 @@ fn a_message_with_a_pill_keeps_its_lines() {
         .map(|v| v.replace('\u{00A0}', ""))
         .collect();
     assert!(
-        words
-            .iter()
-            .any(|w| w.contains("#general\nSee you there")),
+        words.iter().any(|w| w.contains("#general\nSee you there")),
         "{words:?}"
     );
 }

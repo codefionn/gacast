@@ -361,7 +361,13 @@ pub fn selected_row_fill(t: &Theme) -> Option<Color> {
 pub fn selected_row_edge(t: &Theme) -> Option<Color> {
     use schnellui::widgets::contrast_ratio;
     let fill = selected_nav_fill(t);
-    (is_dark(t) && contrast_ratio(fill, list_surface(t)) < SELECTED_ROW_EDGE).then_some(t.outline)
+    // Only where the fill had to be lifted (high contrast): elsewhere the fill and the accent
+    // bar at the row's left edge mark it, as in the light layout, and a dark-only frame made
+    // the two layouts show the selection differently.
+    (is_dark(t)
+        && selected_row_fill(t).is_some()
+        && contrast_ratio(fill, list_surface(t)) < SELECTED_ROW_EDGE)
+        .then_some(t.outline)
 }
 
 /// The least contrast between the selection fill and a dark list that marks the row as it
@@ -1351,7 +1357,27 @@ pub(crate) const fn components(accent: Color, text: Color) -> ComponentInteracti
     ComponentInteractions {
         button: Some(button_interactions(accent, text)),
         filled_button: Some(filled_button_interactions(accent, text)),
+        editable: Some(editable_interactions(accent, text)),
         ..ComponentInteractions::NONE
+    }
+}
+
+/// What a text field does under the pointer: its edge darkens from the outline's grey to the
+/// ink, so a field shows it can be clicked as a button does. Focus keeps the accent ring. A
+/// field with no hover change looked like a label next to buttons that had one.
+pub(crate) const fn editable_interactions(accent: Color, text: Color) -> InteractionStates {
+    InteractionStates {
+        hover: InteractionStyle {
+            background: None,
+            foreground: None,
+            border: Some(text),
+        },
+        focus: InteractionStyle::border(accent),
+        active: InteractionStyle {
+            background: None,
+            foreground: None,
+            border: None,
+        },
     }
 }
 
@@ -1659,8 +1685,9 @@ pub fn rail_fade() -> f32 {
 }
 
 /// Height of one strip of the fade at the top of the timeline. Eight of them are as tall as
-/// a line of small text, so the fade never lies on more than one line of a row.
-pub const TIMELINE_FADE_STRIP: f32 = 2.0;
+/// a line of body text, so a line cut by the header's rule fades out whole and does not read
+/// as a half-visible, clipped line; the fade still never lies on more than one line of a row.
+pub const TIMELINE_FADE_STRIP: f32 = 2.5;
 
 /// How many steps the fill of the microphone glyph rises in, from empty to full.
 pub const MIC_FILL_STEPS: u8 = 16;
@@ -2127,6 +2154,24 @@ pub const fn bare_field(base: Theme) -> Theme {
             // for the accent and darkens it until it shows, which drew a dark box.
             focus: InteractionStyle::border(CLEAR),
             ..base.interactions
+        },
+        // A bare field lies inside a box that shows hover and focus for it (the composer):
+        // no edge of its own under the pointer or with the caret.
+        component_interactions: ComponentInteractions {
+            editable: Some(InteractionStates {
+                hover: InteractionStyle {
+                    background: None,
+                    foreground: None,
+                    border: None,
+                },
+                focus: InteractionStyle::border(CLEAR),
+                active: InteractionStyle {
+                    background: None,
+                    foreground: None,
+                    border: None,
+                },
+            }),
+            ..base.component_interactions
         },
         ..base
     }
@@ -2616,14 +2661,18 @@ pub const OWN_REACTION_EDGE: f32 = 2.0;
 /// How much of the caution's amber a message that mentions the user is washed with, of 255,
 /// on a light page and on a dark one. The card-surface mix it had stood about 1.05 to 1 from
 /// the page, so only the rule at its edge marked the row.
-const MENTION_WASH: u8 = 0x26;
+const MENTION_WASH: u8 = 0x3A;
+/// The gold a light page's mention wash is thinned from.
+const MENTION_GOLD: Color = Color::rgb(0xF2, 0xB2, 0x1C);
 const MENTION_WASH_DARK: u8 = 0x22;
 
 /// The ground of a message row that mentions the user: the caution's amber laid over the
 /// page, a clear step from it in every layout.
 #[must_use]
 pub fn mention_wash(t: &Theme) -> Color {
-    let amber = caution(t);
+    // On a light page the caution's dark brown, thinned, came out a grey tan that read as a
+    // stale or disabled row. A clear gold thinned the same way reads as a highlight.
+    let amber = if is_dark(t) { caution(t) } else { MENTION_GOLD };
     let alpha = if is_dark(t) {
         MENTION_WASH_DARK
     } else {
@@ -3473,7 +3522,6 @@ pub fn dimmed(t: &Theme) -> Theme {
         ..*t
     }
 }
-
 
 // ---------------------------------------------------------------------------------------
 // Dialog placement. A dialog stands a fixed share of the window's height under its top edge

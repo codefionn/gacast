@@ -140,7 +140,10 @@ pub(super) fn timing(
         // A length nobody knows yet is no "0:00": the place of the digits says it is unknown.
         None => time_ui.f(
             "message.audio_time",
-            &[("position", &clip_time(position())), ("duration", &UNKNOWN_LENGTH)],
+            &[
+                ("position", &clip_time(position())),
+                ("duration", &UNKNOWN_LENGTH),
+            ],
         ),
     };
     (share, times)

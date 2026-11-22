@@ -256,7 +256,10 @@ pub(crate) fn tombstone_bar(ui: &Ui, key: &tombstone::TombstoneKey) -> AnyView {
 pub(crate) fn room_banner(ui: &Ui, key: &RoomBannerKey) -> AnyView {
     let shows = key.unverified || !key.warnings.is_empty();
     let (ui, key) = (ui.clone(), key.clone());
-    timeline::gapped(boxed(themed(move |t| trust::room_banner(&ui, t, &key))), shows)
+    timeline::gapped(
+        boxed(themed(move |t| trust::room_banner(&ui, t, &key))),
+        shows,
+    )
 }
 
 pub(crate) fn profile_card(ui: &Ui, key: &crate::ui::CardKey) -> AnyView {

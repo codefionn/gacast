@@ -1047,7 +1047,11 @@ fn with_controls(ui: &Ui, t: &Theme, call: &PanelCall, mut column: Column) -> Co
         return column;
     };
     // One group in the middle of the card, under the middle of the tiles.
-    column = column.child(Row::new().justify(Justify::Center).child(controls(ui, t, bar)));
+    column = column.child(
+        Row::new()
+            .justify(Justify::Center)
+            .child(controls(ui, t, bar)),
+    );
     for why in [&bar.camera_error, &bar.share_error].into_iter().flatten() {
         column = column.child(error_small(t, ui.m(why)));
     }
@@ -1080,9 +1084,10 @@ fn full_view(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
             ),
         ))
         .child(
-            Flex::new().shrink(SHRINK).min_width(space::none()).child(
-                Text::new(name).size(text::lead()).bold().ellipsis(),
-            ),
+            Flex::new()
+                .shrink(SHRINK)
+                .min_width(space::none())
+                .child(Text::new(name).size(text::lead()).bold().ellipsis()),
         )
         .child(call_time(ui, t))
         .child(Flex::new().grow(GROW).child(Column::new()));

@@ -3,9 +3,9 @@
 
 use gacast_core::{SearchHit, search_excerpt};
 use schnellui::widgets::{
-    Align, AnyView, Attribute, Column, Flex, Justify, ListRow, LoadingSpinner, RichBlock,
-    RichDoc, RichSpan, RichText, Row, Scroll, SpanStyle, Stack, Text, TextInput, Theme,
-    ThemeProvider, View as _,
+    Align, AnyView, Attribute, Column, Flex, Justify, ListRow, LoadingSpinner, RichBlock, RichDoc,
+    RichSpan, RichText, Row, Scroll, SpanStyle, Stack, Text, TextInput, Theme, ThemeProvider,
+    View as _,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 

@@ -251,7 +251,10 @@ pub(super) fn timeline(ui: &Ui, t: &Theme, layout: RoomLayout) -> AnyView {
                                         .align(Align::Stretch)
                                         .gap(space::s())
                                         .child(Column::new().height(space::none()))
-                                        .child(above_messages(vec![banner, tombstone, pins], messages))
+                                        .child(above_messages(
+                                            vec![banner, tombstone, pins],
+                                            messages,
+                                        ))
                                         .child(rule())
                                         .child(write),
                                 ),
