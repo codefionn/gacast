@@ -350,8 +350,8 @@ enum Tone {
 
 /// A round control of the call bar: a painted disc, the icon on it, and an icon-only ghost
 /// button on top that takes the clicks. `name` says what a click does and is the accessible
-/// name; `tip` says it too, with how things stand now, so the icon is never the only thing
-/// that tells the state.
+/// name; `tip` says it in full, naming what it acts on ("Mute microphone"), so the icon is
+/// never the only thing that tells it.
 #[allow(clippy::too_many_arguments)]
 fn control(
     t: &Theme,
@@ -373,14 +373,6 @@ fn control(
         (clear, TooltipSide::Above),
         None,
         on_click,
-    )
-}
-
-/// The tooltip of a toggle: what a click does, then how it stands now.
-fn tip(ui: &Ui, action: &str, state: &str) -> String {
-    ui.f(
-        "call.control_tip",
-        &[("action", &ui.t(action)), ("state", &ui.t(state))],
     )
 }
 
@@ -637,49 +629,37 @@ fn toggles(ui: &Ui, t: &Theme, call: &BarCall, clear: f32) -> Row {
     let (camera_ui, share_ui) = (ui.clone(), ui.clone());
     let (muted, deafened) = (call.muted, call.deafened);
     let (camera_on, sharing, share_pending) = (call.camera_on, call.sharing, call.share_pending);
-    let (mute, mic) = if muted {
-        ("call.unmute", "call.state.mic_off")
+    // The tooltips name the action and what it acts on. "Mute (microphone on)" said the
+    // state a second time, and its length ran over the controls beside it.
+    let (mute, mute_tip) = if muted {
+        ("call.unmute", "call.tip.unmute")
     } else {
-        ("call.mute", "call.state.mic_on")
+        ("call.mute", "call.tip.mute")
     };
-    let (deafen, sound) = if deafened {
-        ("call.undeafen", "call.state.sound_off")
+    let (deafen, deafen_tip) = if deafened {
+        ("call.undeafen", "call.tip.undeafen")
     } else {
-        ("call.deafen", "call.state.sound_on")
+        ("call.deafen", "call.tip.deafen")
     };
-    let (camera, seen) = if camera_on {
-        ("video.camera_off", "call.state.camera_on")
+    let camera = if camera_on {
+        "video.camera_off"
     } else {
-        ("video.camera_on", "call.state.camera_off")
+        "video.camera_on"
     };
     let off = |off: bool| if off { Tone::Off } else { Tone::Live };
-    // Share starts something and is no state while nothing is shared: its tooltip is its
-    // name alone.
     let share = ui.t(if sharing {
         "video.stop_share"
     } else {
         "video.share"
     });
-    let share_tip = if sharing {
-        tip(ui, "video.stop_share", "call.state.sharing")
-    } else {
-        share.clone()
-    };
-    // The dock's first control is a step from the rail: a tooltip centred over it ran across
-    // the rail's buttons. There it stands right of the control, level with it, inside the
-    // list's column. In a card the row is in the middle, and above has room.
-    let first = if clear > space::none() {
-        (space::none(), TooltipSide::After)
-    } else {
-        (clear, TooltipSide::Above)
-    };
+    // Every tooltip stands above its control, so none covers the control beside it.
     Row::new()
         .gap(space::s())
         .align(Align::Center)
         .child(control_over(
             t,
             ui.t(mute),
-            tip(ui, mute, mic),
+            ui.t(mute_tip),
             if muted {
                 MdIcon::outlined("mic_off", outlined::ICON_MIC_OFF)
             } else {
@@ -687,7 +667,7 @@ fn toggles(ui: &Ui, t: &Theme, call: &BarCall, clear: f32) -> Row {
             },
             off(muted),
             false,
-            first,
+            (clear, TooltipSide::Above),
             // A muted microphone sends nothing, so it shows no level.
             (!muted).then(|| level_fill(ui, t)),
             move || mute_ui.dispatch(Command::SetMuted(!muted)),
@@ -695,7 +675,7 @@ fn toggles(ui: &Ui, t: &Theme, call: &BarCall, clear: f32) -> Row {
         .child(control(
             t,
             ui.t(deafen),
-            tip(ui, deafen, sound),
+            ui.t(deafen_tip),
             if deafened {
                 MdIcon::outlined("headset_off", outlined::ICON_HEADSET_OFF)
             } else {
@@ -709,7 +689,7 @@ fn toggles(ui: &Ui, t: &Theme, call: &BarCall, clear: f32) -> Row {
         .child(control(
             t,
             ui.t(camera),
-            tip(ui, camera, seen),
+            ui.t(camera),
             if camera_on {
                 MdIcon::outlined("videocam", outlined::ICON_VIDEOCAM)
             } else {
@@ -722,8 +702,8 @@ fn toggles(ui: &Ui, t: &Theme, call: &BarCall, clear: f32) -> Row {
         ))
         .child(control(
             t,
+            share.clone(),
             share,
-            share_tip,
             if sharing {
                 MdIcon::outlined("stop_screen_share", outlined::ICON_STOP_SCREEN_SHARE)
             } else {
@@ -977,6 +957,24 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
         // them. Above the chat it is as high as its tiles too, so the chat keeps the rest of
         // the window.
         if call.stage.is_some() && call.layout != (RoomLayout::Theater { chat: true }) {
+            // Beside the chat the card ends where the composer ends, and its tiles stand in
+            // the middle of the height under its title: a card as high as its tiles left a
+            // blank band under it in a window whose column is higher than the tiles need.
+            if call.layout == RoomLayout::Beside {
+                let mut middle = Column::new().fill().justify(Justify::Center);
+                if let Some(grid) = grid {
+                    middle = middle.child(grid);
+                }
+                column = column
+                    .fill()
+                    .child(Flex::new().grow(GROW).basis(space::none()).child(middle));
+                return boxed(
+                    Column::new()
+                        .fill()
+                        .align(Align::Stretch)
+                        .child(card.min_height(call.beside_high as f32).child(column)),
+                );
+            }
             if let Some(grid) = grid {
                 column = column.child(grid);
             }
@@ -1098,14 +1096,15 @@ fn full_view(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
     let mut bar = Row::new()
         .gap(space::m())
         .align(Align::Center)
+        // The way back in words: a lone icon in the corner of a black screen was found only
+        // by those who knew it was there.
         .child(kept(
             ui,
             crate::ui::CALL_FULL_LEAVE_FOCUS,
-            crate::views::common::icon_button(
-                t,
-                ui.t("call.leave_full"),
-                MdIcon::outlined("fullscreen_exit", outlined::ICON_FULLSCREEN_EXIT),
-                move || back_ui.set_call_full(false),
+            boxed(
+                crate::views::common::button(ui.t("call.leave_full"))
+                    .appearance(ButtonAppearance::Outline)
+                    .on_click(move || back_ui.set_call_full(false)),
             ),
         ))
         .child(
@@ -2071,22 +2070,18 @@ fn denoise_devices(ui: &Ui, t: &Theme, audio: &gacast_core::AudioSettings) -> An
             DenoiseDevice::Gpu(g.clone()),
         ));
     }
-    // The chosen device that does not run says so in its own row, in place of its kind: the
-    // row then reads as one sentence. No other row is marked, so the list has one row that
-    // stands out, the chosen one. The full reason stands under the list.
+    // The chosen device that does not run says so in its own row, in place of its kind. No
+    // other row is marked, so the list has one row that stands out, the chosen one. The
+    // reason stands under the list.
     let fell_back = audio.denoise_fallback.as_ref();
     let list = choices
         .into_iter()
         .map(|(label, detail, choice)| {
             let chosen = audio.denoise_device == choice;
+            // The row says only that the device is not in use: the line under the list says
+            // why, and the same reason in the row read twice.
             let detail = match (&choice, fell_back) {
-                (DenoiseDevice::Gpu(_), Some(why)) if chosen => {
-                    Some(ui.t(if why.id() == "denoise.too_slow" {
-                        "call.fallback_inline.too_slow"
-                    } else {
-                        "call.fallback_inline.unusable"
-                    }))
-                }
+                (DenoiseDevice::Gpu(_), Some(_)) if chosen => Some(ui.t("call.fallback_inline")),
                 _ => detail,
             };
             let click_ui = ui.clone();

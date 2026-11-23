@@ -193,8 +193,12 @@ pub(super) fn timeline(ui: &Ui, t: &Theme, layout: RoomLayout) -> AnyView {
             .child(view),
         )
     };
+    // Beside the chat the call has its whole column, as `stage::stage_box` sizes its tiles
+    // for: capped at the room's column, its tiles ran past the card in a wide window.
     let call = if theater {
         full(boxed(call))
+    } else if beside {
+        boxed(call)
     } else {
         edged(boxed(call))
     };

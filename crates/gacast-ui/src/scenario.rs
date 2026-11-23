@@ -8946,8 +8946,16 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         Scenario::CallVideoNarrow => {
             let screen = rect_of(&built.app, Role::Image, Some(&video::screen_tile("Bob")))?;
             let bob = rect_of(&built.app, Role::Image, Some(&video::camera_tile("Bob")))?;
-            if bob.y < screen.y + screen.height {
-                return Err(format!("Bob {bob:?} is not under the screen {screen:?}"));
+            let carol = rect_of(&built.app, Role::Image, Some(&video::camera_tile("Carol")))?;
+            // The people stand under the screen or beside it, never on it, and the screen is
+            // the larger: it was once a thumbnail beside people of its size.
+            if bob.y < screen.y + screen.height && bob.x < screen.x + screen.width {
+                return Err(format!("Bob {bob:?} is on the screen {screen:?}"));
+            }
+            if screen.width < 2.0 * bob.width {
+                return Err(format!(
+                    "the screen {screen:?} is not larger than Bob {bob:?}"
+                ));
             }
             // The card keeps to about half of the window, and the chat has 200 px or more.
             let composer = rect_of(
@@ -8955,8 +8963,9 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
                 Role::MultilineTextInput,
                 Some(names::composer::INPUT),
             )?;
-            let people_end = bob.y + bob.height + 2.0 * crate::theme::space::xl();
-            let tiles = bob.y + bob.height - screen.y;
+            let bottom = (carol.y + carol.height).max(screen.y + screen.height);
+            let people_end = bottom + 2.0 * crate::theme::space::xl();
+            let tiles = bottom - screen.y;
             if tiles > HEIGHT as f32 * 0.4 {
                 return Err(format!(
                     "the tiles are {tiles} high, over two fifths of the window"

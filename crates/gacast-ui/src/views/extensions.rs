@@ -10,7 +10,7 @@ use gacast_core::{
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
     Align, AnyView, Attribute, ButtonAppearance, Column, Dialog, Flex, ListRow, Pad,
-    Panel as Surface, Row, Scroll, Stack, Switch, Text, Theme, View as _, WrapMode,
+    Panel as Surface, Row, Scroll, Stack, Switch, Text, TextInput, Theme, View as _, WrapMode,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -19,7 +19,7 @@ use super::common::{
     with_label,
 };
 use crate::theme::{GROW, SHRINK, dialog_body, size, space, text};
-use crate::ui::{ConfirmKey, ExtensionsKey, PickerKey, SettingsTab, Ui};
+use crate::ui::{AnyViewRef, ConfirmKey, ExtensionsKey, PickerKey, PickerRowsKey, SettingsTab, Ui};
 
 /// Names the e2e tests and the simulator tests click and read.
 pub mod names {
@@ -419,7 +419,7 @@ fn capability_row(
 }
 
 pub(super) fn picker_dialog(ui: &Ui, t: &Theme, key: &PickerKey) -> AnyView {
-    let (done_ui, dismiss_ui) = (ui.clone(), ui.clone());
+    let (done_ui, dismiss_ui, input_ui) = (ui.clone(), ui.clone(), ui.clone());
     let hint = ui.f(
         match key.capability {
             Capability::MessagesSend => "ext.picker_hint_send",
@@ -428,11 +428,95 @@ pub(super) fn picker_dialog(ui: &Ui, t: &Theme, key: &PickerKey) -> AnyView {
         },
         &[("name", &key.name)],
     );
+    let mut body = Column::new()
+        .gap(space::m())
+        .width(dialog_body())
+        .child(super::common::body_wrapped(hint));
+    // A filter over the rooms, as "Add existing rooms" has one: a user in many rooms found
+    // the one to tick by scrolling. With no room at all there is nothing to find.
+    if key.offered > 0 {
+        body = body.child(boxed(
+            TextInput::new(ui.room_picker_filter())
+                .hint(ui.t("ext.picker_filter"))
+                .text_size(text::body())
+                .height(size::field())
+                .width(dialog_body())
+                .on_input(move |typed| input_ui.set_room_picker_filter(typed)),
+        ));
+    }
+    let rows = ui.picker_rows_key();
+    let list: AnyView = match rows {
+        Some(rows) => {
+            let reference = ui.inner.regions.ext_rows.begin(rows.clone());
+            boxed(AnyViewRef::new(reference, picker_rows(ui, t, &rows)))
+        }
+        None => boxed(Column::new()),
+    };
+    let body = body
+        .child(super::common::scroll_frame(
+            Scroll::new()
+                .label(ui.t("ext.rooms_list"))
+                .scrollbar(true)
+                // The rows fade out at an edge with more beyond it, so the last whole row
+                // does not read as the end of the list.
+                .edge_fade(t.surface, crate::theme::fade_height())
+                // As many whole rows as fit the list's height, and the air under the last.
+                .size(
+                    dialog_body(),
+                    (size::picker_list() / size::field()).floor() * size::field() + space::s(),
+                )
+                .child(list),
+        ))
+        .child(crate::views::common::dialog_footer(
+            dialog_body(),
+            // How many are ticked, also those scrolled out of view or hidden by the filter.
+            Some(super::common::muted(
+                t,
+                ui.n("ext.picker_chosen", key.chosen, &[]),
+            )),
+            vec![boxed(
+                crate::views::common::button(ui.t("ext.picker_done"))
+                    .on_click(move || done_ui.close_room_picker()),
+            )],
+        ));
+    boxed(
+        Dialog::new(ui.t("ext.picker_title"))
+            .undecorated()
+            .backdrop(crate::theme::scrim(t))
+            .modal()
+            .non_fixed()
+            .width(size::dialog())
+            .padding(space::l())
+            .child(titled(ui.t("ext.picker_title"), body))
+            .on_dismiss(move || dismiss_ui.close_room_picker()),
+    )
+}
+
+/// The rooms of the room picker that its filter leaves, each a row with a box to tick.
+pub(super) fn picker_rows(ui: &Ui, t: &Theme, key: &PickerRowsKey) -> AnyView {
     // The rows lie one under the other with no gap, so the scroll area ends on a row's
     // edge: it is a whole number of rows high.
     let mut list = Column::new().align(Align::Start);
     if key.rooms.is_empty() {
-        list = list.child(muted_wrapped(t, ui.t("ext.no_rooms")));
+        let words = if key.offered == 0 {
+            "ext.no_rooms"
+        } else {
+            "ext.picker_no_match"
+        };
+        // Said in the middle of the list, as the other room filters say it, so the empty
+        // box does not look like one that failed to load.
+        let said = ui.t(words);
+        return boxed(
+            Column::new()
+                .width(dialog_body())
+                .align(Align::Center)
+                .child(Column::new().height(space::l()))
+                .child(super::common::muted_dynamic_wrapped(
+                    t,
+                    schnellui::widgets::TextAlign::Center,
+                    move || said.clone(),
+                )),
+        );
     }
     // A heading over the direct messages and one over the rooms, each a row high, so a chat
     // with Bob and a room named Bob are told apart.
@@ -553,59 +637,15 @@ pub(super) fn picker_dialog(ui: &Ui, t: &Theme, key: &PickerKey) -> AnyView {
                 ),
         );
     }
-    let body = Column::new()
-        .gap(space::m())
-        .width(dialog_body())
-        .child(super::common::body_wrapped(hint))
-        .child(super::common::scroll_frame(
-            Scroll::new()
-                .label(ui.t("ext.rooms_list"))
-                .scrollbar(true)
-                // The rows fade out at an edge with more beyond it, so the last whole row
-                // does not read as the end of the list.
-                .edge_fade(t.surface, crate::theme::fade_height())
-                // As many whole rows as fit the list's height, and the air under the last.
-                .size(
-                    dialog_body(),
-                    (size::picker_list() / size::field()).floor() * size::field() + space::s(),
-                )
-                .child(
-                    // No inset at the left: the boxes stand where the radio circles of the
-                    // other dialogs stand. Air under the last row keeps its box off the rule.
-                    Pad::insets(EdgeInsets {
-                        right: if scrolls { space::s() } else { space::none() },
-                        bottom: space::s(),
-                        ..EdgeInsets::default()
-                    })
-                    .child(list),
-                ),
-        ))
-        .child(crate::views::common::dialog_footer(
-            dialog_body(),
-            // How many are ticked, also those scrolled out of view.
-            Some(super::common::muted(
-                t,
-                ui.n(
-                    "ext.picker_chosen",
-                    key.rooms.iter().filter(|(_, _, on, _)| *on).count() as u64,
-                    &[],
-                ),
-            )),
-            vec![boxed(
-                crate::views::common::button(ui.t("ext.picker_done"))
-                    .on_click(move || done_ui.close_room_picker()),
-            )],
-        ));
+    // No inset at the left: the boxes stand where the radio circles of the other dialogs
+    // stand. Air under the last row keeps its box off the rule.
     boxed(
-        Dialog::new(ui.t("ext.picker_title"))
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
-            .width(size::dialog())
-            .padding(space::l())
-            .child(titled(ui.t("ext.picker_title"), body))
-            .on_dismiss(move || dismiss_ui.close_room_picker()),
+        Pad::insets(EdgeInsets {
+            right: if scrolls { space::s() } else { space::none() },
+            bottom: space::s(),
+            ..EdgeInsets::default()
+        })
+        .child(list),
     )
 }
 

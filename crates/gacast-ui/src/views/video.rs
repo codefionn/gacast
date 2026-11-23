@@ -172,9 +172,11 @@ fn label_line() -> f32 {
     size::glyph_nav() + space::xs()
 }
 
-/// Edge of the volume button at the end of the line under a tile.
+/// Edge of the volume button at the end of the line under a tile: the small glyph with room
+/// round it, 24 pixels, the least target WCAG 2.2 asks for. It reaches into the gap over the
+/// line, not into the picture.
 fn more_edge() -> f32 {
-    label_line()
+    size::glyph_small() + space::s()
 }
 
 /// A caption marker: the icon alone, with the words as its accessible name. Words next to
@@ -442,13 +444,7 @@ pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
     let sizes = match call.stage {
         Some(stage) if theater => crate::stage::theater(stage, count, shared),
         Some(stage) => crate::stage::layout(stage, count, shared),
-        None => crate::stage::stacked_in(
-            shared,
-            call.stacked_screen,
-            call.stacked_room,
-            call.stacked_tall,
-            count,
-        ),
+        None => crate::stage::stacked(call.stacked, count, shared),
     };
     let (tile, per_row) = (sizes.tile, sizes.per_row);
     // Stacked over the chat, and in theater mode, the people stand beside a large tile, not
@@ -486,11 +482,20 @@ pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
     } else {
         space::m()
     };
-    let mut people = Column::new().gap(row_gap).align(if theater && !beside {
-        Align::Center
-    } else {
-        Align::Start
-    });
+    // Under a screen as wide as the card beside the chat, a row of people that ends short of
+    // the screen's right edge stands under its middle: at the left it left a blank strip at
+    // the card's right end.
+    let wide = call.layout == RoomLayout::Beside && shared;
+    let mut people = Column::new()
+        .gap(row_gap)
+        .align(if theater && !beside || wide {
+            Align::Center
+        } else {
+            Align::Start
+        });
+    if wide {
+        people = people.width(ringed(sizes.screen.0));
+    }
     let mut tiles = tiles.into_iter().peekable();
     while tiles.peek().is_some() {
         let mut row = Row::new().gap(space::s()).align(Align::Start);
@@ -714,13 +719,29 @@ fn tile_view(
     // The picture and the line under it, as the tile has them.
     let (width, height) = (ringed(size.0), ringed(size.1) + space::xs() + label_line());
     let (click_ui, clicked) = (ui.clone(), id.clone());
+    // A tile too narrow for "Not encrypted" beside the name shows the triangle alone: its
+    // tooltip says it in words.
+    let unencrypted = size.0 <= size::thumb_w() + size::thumb_h()
+        && match id {
+            TileId::Person { user, device } => call
+                .participants
+                .iter()
+                .any(|p| p.user.as_str() == user && p.device == *device && !p.encrypted),
+            TileId::Own => own.is_some_and(|p| !p.encrypted),
+            TileId::Screen { .. } => false,
+        };
+    let tip = if unencrypted {
+        ui.f("video.tip_unencrypted", &[("action", &words)])
+    } else {
+        words.clone()
+    };
     // The tooltip says what a click does, with the whole name: under a narrow tile a long
     // name ends in an ellipsis.
     // Below the tile: above it, the tooltip of a tile in the first row covered the card's
     // title line.
     let button = crate::views::common::button(words.clone())
         .icon_only()
-        .tooltip(words)
+        .tooltip(tip)
         .tooltip_side(schnellui::widgets::TooltipSide::Below)
         .appearance(ButtonAppearance::Ghost)
         .width(width)
@@ -733,7 +754,10 @@ fn tile_view(
         .child(face)
         .child(crate::ui::AnyViewRef::new(
             ui.kept_ref(&id.kept_key()),
-            boxed(button),
+            boxed(schnellui::widgets::ThemeProvider::new(
+                tile_theme(t),
+                button,
+            )),
         ));
     if let Some((title, menu)) = volume {
         // Over the tile's own button, at the end of the name's line: a container is
@@ -764,6 +788,20 @@ fn tile_view(
         )),
         None => boxed(tile),
     })
+}
+
+/// The theme of the button over a tile: under the pointer and while pressed it draws a frame
+/// round the tile, not a wash. The wash lay on the picture and turned a shared screen blue.
+fn tile_theme(t: &Theme) -> Theme {
+    let frame = schnellui::widgets::InteractionStyle::border(t.text_muted);
+    let mut theme = *t;
+    theme.interactions.hover = frame;
+    theme.interactions.active = frame;
+    if let Some(button) = theme.component_interactions.button.as_mut() {
+        button.hover = frame;
+        button.active = frame;
+    }
+    theme
 }
 
 /// The button at the end of the line under someone else's tile that opens the volume
@@ -925,21 +963,31 @@ pub(super) fn camera_section(
     if let Some(error) = preview_error {
         column = column.child(error_line(t, error));
     }
-    if preview {
-        // Rounded as a call's tiles are: it is the picture the others will see there.
-        column = column.child(boxed(Row::new().child(live_image_rounded(
-            ui,
-            PictureSpot::Preview,
-            true,
-            ui.t("video.preview"),
-            size::preview_w(),
-            size::preview_h(),
-            false,
-            size::TILE_RADIUS,
-        ))));
-    }
     column = column.child(muted_wrapped(t, ui.t("video.camera_note")));
-    boxed(column)
+    if !preview {
+        return boxed(column);
+    }
+    // The preview stands beside the controls where the card has room, and under them where
+    // it has not: under them in a wide card it left the card's right half empty, and the
+    // picture jumped in under the button that turned it on.
+    boxed(
+        Row::new()
+            .wrap()
+            .gap(space::l())
+            .align(Align::Start)
+            .child(column.width(size::device_pick()))
+            // Rounded as a call's tiles are: it is the picture the others will see there.
+            .child(live_image_rounded(
+                ui,
+                PictureSpot::Preview,
+                true,
+                ui.t("video.preview"),
+                size::preview_w(),
+                size::preview_h(),
+                false,
+                size::TILE_RADIUS,
+            )),
+    )
 }
 
 /// The camera view of the QR scanner: the picture with a frame guide, the cameras to pick

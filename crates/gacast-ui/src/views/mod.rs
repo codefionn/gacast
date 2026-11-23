@@ -208,6 +208,12 @@ pub(crate) fn space_rows(ui: &Ui, key: &SpaceRowsKey) -> AnyView {
     boxed(themed(move |t| space_children::rows_view(&ui, t, &key)))
 }
 
+/// The rooms of an extension's room picker, as a replacement view.
+pub(crate) fn ext_rows(ui: &Ui, key: &crate::ui::PickerRowsKey) -> AnyView {
+    let (ui, key) = (ui.clone(), key.clone());
+    boxed(themed(move |t| extensions::picker_rows(&ui, t, &key)))
+}
+
 /// The rooms of the Forward dialog, as a replacement view.
 pub(crate) fn forward_rows(ui: &Ui, key: &crate::ui::ForwardRowsKey) -> AnyView {
     let (ui, key) = (ui.clone(), key.clone());

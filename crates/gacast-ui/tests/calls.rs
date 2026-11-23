@@ -731,10 +731,10 @@ fn the_noise_device_picker_sends_the_choice_and_says_why_the_cpu_runs() {
     let (ui, mut sim, sink) = start(fixtures::signed_in_with_denoise_device());
     open_audio(&ui, &mut sim);
     sink.clear();
-    // The saved GPU stays chosen while the CPU runs. Its row says so, the reason is in
-    // words, and no second line repeats what runs.
+    // The saved GPU stays chosen while the CPU runs. Its row says it is not in use, the
+    // reason is in words under the list, and no second line repeats what runs.
     assert!(!mentions(&sim, &calls::backend("the CPU")));
-    assert!(mentions(&sim, "(too slow, using the CPU)"));
+    assert!(mentions(&sim, "(not in use)"));
     assert!(mentions(
         &sim,
         "Intel UHD 770 is too slow for live noise suppression, so the CPU is used. Choose Automatic or another device."
@@ -947,8 +947,8 @@ fn the_noise_device_picker_names_the_gpu_kind_in_german() {
         &sim,
         "Rauschunterdrückung auf Intel UHD 770 (integriert) ausführen"
     ));
-    // The chosen GPU does not run: its row says what runs in its place, not its kind.
-    assert!(mentions(&sim, "(zu langsam, nutzt CPU)"));
+    // The chosen GPU does not run: its row says so in place of its kind.
+    assert!(mentions(&sim, "(wird nicht genutzt)"));
     assert!(mentions(&sim, "Dedizierte GPU"));
     let tree = sim.tree();
     let nodes = flatten(&tree);

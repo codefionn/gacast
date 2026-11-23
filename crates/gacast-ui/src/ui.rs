@@ -947,14 +947,12 @@ pub(crate) struct PanelCall {
     /// The box the tiles get while the chat sits beside the call. `None` while the call is
     /// stacked over the chat.
     pub stage: Option<(u32, u32)>,
-    /// The size of a shared screen while the call is stacked over the chat: as wide as the
-    /// card, up to a share of the window's height.
-    pub stacked_screen: (u32, u32),
-    /// Width of the card's content while the call is stacked over the chat; `0` in a narrow
-    /// window.
-    pub stacked_room: u32,
-    /// The window's height, 0 before the first frame: the stacked tiles keep the chat its share.
-    pub stacked_tall: u32,
+    /// The box the tiles get while the call is stacked over the chat: the card's width, and
+    /// its share of the pane's height (`stage::stacked_box`).
+    pub stacked: (u32, u32),
+    /// Height of the card beside the chat, so it ends where the composer ends; 0 in the other
+    /// layouts.
+    pub beside_high: u32,
     /// The tile the user clicked, shown larger than the rest.
     pub focus: Option<TileId>,
     /// How the room's pane lays the call out.
@@ -1259,9 +1257,23 @@ pub(crate) struct PickerKey {
     pub extension: String,
     pub name: String,
     pub capability: Capability,
-    /// Every joined room, with whether the capability is granted for it and whether it is a
-    /// direct message. Direct messages come first.
+    /// How many joined rooms the picker offers with no filter.
+    pub offered: usize,
+    /// How many of them have the capability, also those the filter hides.
+    pub chosen: u64,
+}
+
+/// The rooms the room picker lists under its filter. A region of their own, so typing in the
+/// filter keeps the caret in the field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PickerRowsKey {
+    pub extension: String,
+    pub capability: Capability,
+    /// The joined rooms whose name holds the filter, with whether the capability is granted
+    /// for each and whether it is a direct message. Direct messages come first.
     pub rooms: Vec<(RoomId, String, bool, bool)>,
+    /// How many joined rooms there are with no filter.
+    pub offered: usize,
 }
 
 /// A grant the user is asked to confirm.
@@ -1931,6 +1943,8 @@ pub(crate) struct Regions {
     pub invite_rows: Region<InviteRowsKey>,
     /// The rooms of the "Add existing rooms" picker, keyed by what its filter leaves.
     pub space_rows: Region<crate::views::SpaceRowsKey>,
+    /// The rooms of an extension's room picker, keyed by what its filter leaves.
+    pub ext_rows: Region<PickerRowsKey>,
     /// The pinned messages at the top of the open room.
     pub pinned_bar: Region<PinsKey>,
     /// The replaced-room banner and the link to the older room, keyed by what they show.
@@ -2216,8 +2230,9 @@ pub(crate) struct Inner {
     pub user_from_members: Cell<bool>,
     /// The lock screen shows the passphrase field although a platform method exists.
     pub lock_pass_open: Cell<bool>,
-    /// The call card above the timeline shows only its title line.
-    pub call_folded: Cell<bool>,
+    /// The call card above the timeline shows only its title line. `None` until the user
+    /// folds or opens it: until then a low window folds it.
+    pub call_folded: Cell<Option<bool>>,
     /// The room whose call is in theater mode. It counts while that room is open and its
     /// call is the user's.
     pub call_theater: RefCell<Option<RoomId>>,
@@ -2263,6 +2278,8 @@ pub(crate) struct Inner {
     pub open_panel: RefCell<Option<String>>,
     /// The room picker: extension id and capability.
     pub ext_picker: RefCell<Option<(String, Capability)>>,
+    /// What the room picker's filter holds.
+    pub ext_picker_filter: RefCell<String>,
     /// A grant waiting for a yes: extension id, capability, room.
     pub ext_confirm: RefCell<Option<(String, Capability, Option<RoomId>)>>,
     pub ext_add_submitted: Cell<bool>,
@@ -2500,7 +2517,7 @@ impl Ui {
             recover_dehydrate: Cell::new(false),
             user_from_members: Cell::new(false),
             lock_pass_open: Cell::new(false),
-            call_folded: Cell::new(false),
+            call_folded: Cell::new(None),
             call_theater: RefCell::new(None),
             theater_chat: Cell::new(true),
             call_focus: RefCell::new(None),
@@ -2521,6 +2538,7 @@ impl Ui {
             settings_opened: Cell::new(0),
             open_panel: RefCell::new(None),
             ext_picker: RefCell::new(None),
+            ext_picker_filter: RefCell::new(String::new()),
             ext_confirm: RefCell::new(None),
             ext_add_submitted: Cell::new(false),
             ext_add_serial: Cell::new(0),
@@ -2572,6 +2590,7 @@ impl Ui {
                 forward_rows: Region::new(),
                 invite_rows: Region::new(),
                 space_rows: Region::new(),
+                ext_rows: Region::new(),
                 pinned_bar: Region::new(),
                 tombstone_bar: Region::new(),
                 timeline_empty: Region::new(),
@@ -4064,6 +4083,16 @@ impl Ui {
     /// Opens the room picker of a room-scoped capability.
     pub fn open_room_picker(&self, id: &str, capability: Capability) {
         *self.inner.ext_picker.borrow_mut() = Some((id.to_owned(), capability));
+        self.inner.ext_picker_filter.borrow_mut().clear();
+    }
+
+    /// Lists only the rooms of the room picker whose name holds `text`.
+    pub fn set_room_picker_filter(&self, text: &str) {
+        *self.inner.ext_picker_filter.borrow_mut() = text.to_owned();
+    }
+
+    pub(crate) fn room_picker_filter(&self) -> String {
+        self.inner.ext_picker_filter.borrow().clone()
     }
 
     pub fn close_room_picker(&self) {
@@ -4335,6 +4364,16 @@ impl Ui {
                     "gacast invite rows",
                 ));
             }
+        }
+        if overlay_key.ext_picker.is_some()
+            && let Some(rows) = self.picker_rows_key()
+            && let Some(reference) = inner.regions.ext_rows.update(&rows)
+        {
+            out.push(SubtreeReplacement::new(
+                reference,
+                views::ext_rows(self, &rows),
+                "gacast extension picker rows",
+            ));
         }
         // The picker's rooms follow its filter and ticks the same way.
         if overlay_key.space_children.is_some() {
@@ -5827,9 +5866,7 @@ impl Ui {
             RoomLayout::Full => Some(crate::stage::full_box(window, self.dock_taken())),
             RoomLayout::Stacked => None,
         };
-        let docked = self.with_state(|s| s.side_panel.is_some());
-        let stacked_screen = crate::stage::stacked_screen(window, docked);
-        let stacked_room = crate::stage::stacked_room(window, docked);
+        let stacked = crate::stage::stacked_box(window, self.main_pane_width());
         let focus = self.focused_tile();
         let bar = if self.call_bar_shown() {
             None
@@ -5862,9 +5899,12 @@ impl Ui {
                         me,
                         me_device,
                         stage,
-                        stacked_screen,
-                        stacked_room,
-                        stacked_tall: window.1.max(0.0).floor() as u32,
+                        stacked,
+                        beside_high: if layout == RoomLayout::Beside {
+                            crate::stage::beside_card(window)
+                        } else {
+                            0
+                        },
                         focus,
                         layout,
                         bar,
@@ -5875,14 +5915,18 @@ impl Ui {
             };
             CallPanelKey {
                 call,
-                folded: self.inner.call_folded.get(),
+                // A window too low for the tiles over the chat starts with the card folded,
+                // until the user opens or folds it.
+                folded: self.inner.call_folded.get().unwrap_or(
+                    layout == RoomLayout::Stacked && crate::stage::stacked_short(window),
+                ),
             }
         })
     }
 
     /// Folds the call card above the timeline to its title line, or opens it again.
     pub(crate) fn fold_call(&self, folded: bool) {
-        self.inner.call_folded.set(folded);
+        self.inner.call_folded.set(Some(folded));
     }
 
     /// Puts the open room's call in theater mode, or takes it out.
@@ -6425,29 +6469,54 @@ impl Ui {
                 .capabilities
                 .iter()
                 .find(|g| g.capability == capability)?;
+            let joined = s
+                .rooms
+                .iter()
+                .filter(|r| r.membership == Membership::Joined);
             Some(PickerKey {
                 extension: id,
                 name: ext.name.clone(),
                 capability,
-                // Direct messages first, then the rooms, each in the list's order: the dialog
-                // shows them under a heading each.
-                rooms: {
-                    let mut rooms: Vec<_> = s
-                        .rooms
-                        .iter()
-                        .filter(|r| r.membership == Membership::Joined)
-                        .map(|r| {
-                            (
-                                r.id.clone(),
-                                r.name.clone(),
-                                grant.rooms.contains(&r.id),
-                                r.is_dm,
-                            )
-                        })
-                        .collect();
-                    rooms.sort_by_key(|r| !r.3);
-                    rooms
-                },
+                offered: joined.clone().count(),
+                chosen: joined.filter(|r| grant.rooms.contains(&r.id)).count() as u64,
+            })
+        })
+    }
+
+    /// The rooms of the open room picker under its filter.
+    pub(crate) fn picker_rows_key(&self) -> Option<PickerRowsKey> {
+        let (id, capability) = self.inner.ext_picker.borrow().clone()?;
+        let filter = self.room_picker_filter().trim().to_lowercase();
+        self.with_state(|s| {
+            let ext = s.extensions.iter().find(|e| e.id == id)?;
+            let grant = ext
+                .capabilities
+                .iter()
+                .find(|g| g.capability == capability)?;
+            let joined = s
+                .rooms
+                .iter()
+                .filter(|r| r.membership == Membership::Joined);
+            // Direct messages first, then the rooms, each in the list's order: the dialog
+            // shows them under a heading each.
+            let mut rooms: Vec<_> = joined
+                .clone()
+                .filter(|r| filter.is_empty() || r.name.to_lowercase().contains(&filter))
+                .map(|r| {
+                    (
+                        r.id.clone(),
+                        r.name.clone(),
+                        grant.rooms.contains(&r.id),
+                        r.is_dm,
+                    )
+                })
+                .collect();
+            rooms.sort_by_key(|r| !r.3);
+            Some(PickerRowsKey {
+                extension: id,
+                capability,
+                rooms,
+                offered: joined.count(),
             })
         })
     }
