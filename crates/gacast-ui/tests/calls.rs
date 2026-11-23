@@ -1083,7 +1083,7 @@ fn the_microphone_test_shows_the_meter_until_the_page_closes() {
         replay: Some(MicTestPhase::Recording),
     });
     settle(&ui, &mut sim);
-    assert!(mentions(&sim, "It plays back when you pause"));
+    assert!(mentions(&sim, "Stop talking to hear yourself played back"));
     assert_eq!(
         sim.find(Role::Button, Some(calls::STOP_TEST)).ok(),
         Some(stop)

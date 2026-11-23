@@ -308,7 +308,11 @@ fn stacked_share(window: (f32, f32)) -> f32 {
 pub fn stacked_short(window: (f32, f32)) -> bool {
     // The controls' row counts here: it comes out of the chat's part, and in a low window
     // the chat kept a message and a half beside an open card.
-    stacked_share(window) - space::m() - size::call_button() < size::thumb_h() + RING + CAPTION
+    // A row of thumbnails that only just fits is no use either: at 900 by 600 the people were
+    // tiles of 75 by 40 with their names cut, and the chat under the card kept a message and
+    // a half. The card needs the row and a step of air, or it starts folded.
+    stacked_share(window) - space::m() - size::call_button()
+        < size::thumb_h() + RING + CAPTION + space::l()
 }
 
 /// The sizes of a call stacked over the chat, in the box `stage` of [`stacked_box`], with
@@ -379,6 +383,8 @@ pub fn stacked(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
     // wins, and the people grow as far as that leaves them room.
     let enough = size::thumb_w() * ENOUGH;
     let mut best: Option<(f32, f32, usize, bool)> = None;
+    // Whether the best so far fills the large tile's height and has full rows.
+    let mut best_rank = (false, false);
     for beside in [true, false] {
         let most = tiles.min(MAX_PER_ROW);
         for per_row in 1..=if beside { most } else { tiles } {
@@ -399,10 +405,25 @@ pub fn stacked(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
             // People about as large either way: the larger large tile wins. Three people
             // in one row three pixels wider than in two rows took 60 pixels off the tile the
             // user clicked, and left a band of the card empty under the row.
+            // About as large either way, rows that stand as high as the large tile beside
+            // them win first, then rows without a gap: one row of three people beside a tile
+            // twice their height left a band of the card empty under them, and two to a row
+            // beside a screen left the third person alone under the other two in a narrow
+            // card, where one row under the screen keeps them together at the same size.
+            let rank = (
+                !beside
+                    || rows_high(kept, tiles.div_ceil(per_row) as f32)
+                        >= FILLS * ((large / ASPECT).floor() + RING + CAPTION),
+                tiles <= per_row || tiles.is_multiple_of(per_row),
+            );
             let better = best.is_none_or(|(bw, bl, ..)| {
                 let bw = bw.min(enough).floor();
                 if kept >= bw * CLOSE && bw >= kept * CLOSE {
-                    large > bl
+                    if rank == best_rank {
+                        large > bl
+                    } else {
+                        rank > best_rank
+                    }
                 } else {
                     kept > bw
                 }
@@ -416,6 +437,7 @@ pub fn stacked(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
                     grown += 1.0;
                 }
                 best = Some((grown, large, per_row, beside));
+                best_rank = rank;
             }
         }
     }
@@ -443,6 +465,10 @@ pub fn stacked(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
 /// be taken for its full rows or its fewer rows.
 const ROWS_GAIN: f32 = 1.25;
 
+/// How high the people beside a large tile stand, at least, as a share of the large tile, for
+/// their rows to count as filling its height.
+const FILLS: f32 = 0.75;
+
 /// The sizes in theater mode. A large tile, a shared screen or the tile the user clicked, is as
 /// high as `stage` allows and the `tiles` others stand beside it in the width it leaves: a
 /// theater box is much wider than high, and a row under the large tile took its height.
@@ -451,9 +477,11 @@ const ROWS_GAIN: f32 = 1.25;
 /// Each way to set the people in rows gives them tiles as large as the height allows, as long
 /// as the large tile stays `LARGE_OVER` times as wide; the large tile takes the width they
 /// leave, up to the height. Of the ways whose tiles are within `ROWS_GAIN` of the largest,
-/// one with full rows wins, then the one with the fewest rows. A screen as wide as the box less
-/// two thumbnails left three people a narrow column spread over a height they did not fill,
-/// and two to a row left a third person alone under the other two.
+/// one whose rows fill the large tile's height wins, then one with full rows, then the one
+/// with the fewest rows. A screen as wide as the box less two thumbnails left three people a
+/// narrow column spread over a height they did not fill. Three people in one row beside a
+/// screen twice their height left a band of the card empty under them: two rows fill it,
+/// the third person in the middle under the other two.
 #[must_use]
 pub fn theater(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
     if !large {
@@ -486,12 +514,19 @@ pub fn theater(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
     let full = |&(_, per_row, rows, _): &(f32, usize, usize, f32)| {
         rows == 1 || tiles.is_multiple_of(per_row)
     };
+    // Whether the people's rows stand about as high as the large tile beside them.
+    let fills = |&(w, _, rows, screen): &(f32, usize, usize, f32)| {
+        let rows = rows as f32;
+        let people = rows * ((w / ASPECT).floor() + RING + CAPTION) + (rows - 1.0) * space::m();
+        people >= FILLS * ((screen / ASPECT).floor() + RING + CAPTION)
+    };
     let (tile_w, per_row, _, screen_w) = ways
         .iter()
         .filter(|w| w.0 * ROWS_GAIN >= largest)
         .min_by(|a, b| {
-            full(b)
-                .cmp(&full(a))
+            fills(b)
+                .cmp(&fills(a))
+                .then(full(b).cmp(&full(a)))
                 .then(a.2.cmp(&b.2))
                 .then(b.0.total_cmp(&a.0))
         })
@@ -784,7 +819,9 @@ mod tests {
             }
         }
         assert!(stacked_short((628.0, 480.0)));
-        assert!(!stacked_short((900.0, 600.0)));
+        assert!(stacked_short((900.0, 600.0)));
+        assert!(!stacked_short((1024.0, 640.0)));
+        assert!(!stacked_short((1100.0, 700.0)));
     }
 
     #[test]

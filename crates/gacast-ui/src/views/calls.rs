@@ -16,7 +16,7 @@ use super::common::{
 };
 use super::video;
 use crate::theme::{
-    GROW, MIC_FILL_STEPS, SHRINK, mic_fill_color, mic_fill_svg, ring_inner, round, size, space,
+    GROW, MIC_FILL_STEPS, SHRINK, mic_fill_color, mic_ring_svg, ring_inner, round, size, space,
     text,
 };
 use crate::ui::{
@@ -403,55 +403,57 @@ fn control(
     )
 }
 
-/// One step of the microphone glyph's fill as an icon: the head of the microphone filled from
-/// the bottom up to that step.
+/// One step of the microphone control's level ring as an icon: a circle at the disc's edge
+/// as thick as that step.
 #[derive(Clone, Copy)]
-struct MicFill(u8);
+struct MicRing(u8);
 
-impl schnellui::icons::IconSource for MicFill {
+impl schnellui::icons::IconSource for MicRing {
     fn id(&self) -> schnellui::icons::IconId {
-        schnellui::icons::IconId::new("gacast", "mic_fill", mic_fills()[usize::from(self.0)].0)
+        schnellui::icons::IconId::new("gacast", "mic_ring", mic_rings()[usize::from(self.0)].0)
     }
 
     fn svg(&self) -> &'static str {
-        mic_fills()[usize::from(self.0)].1
+        mic_rings()[usize::from(self.0)].1
     }
 }
 
-/// The cache name and the SVG of every step of the fill, made once.
-fn mic_fills() -> &'static [(&'static str, &'static str)] {
-    static FILLS: std::sync::OnceLock<Vec<(&'static str, &'static str)>> =
+/// The cache name and the SVG of every step of the ring, made once.
+fn mic_rings() -> &'static [(&'static str, &'static str)] {
+    static RINGS: std::sync::OnceLock<Vec<(&'static str, &'static str)>> =
         std::sync::OnceLock::new();
-    FILLS.get_or_init(|| {
+    RINGS.get_or_init(|| {
         (0..=MIC_FILL_STEPS)
             .map(|step| {
                 let name: &'static str = Box::leak(step.to_string().into_boxed_str());
-                let svg: &'static str = Box::leak(mic_fill_svg(step).into_boxed_str());
+                let svg: &'static str = Box::leak(mic_ring_svg(step).into_boxed_str());
                 (name, svg)
             })
             .collect()
     })
 }
 
-/// The level of the microphone control: the head of the microphone glyph fills from the
-/// bottom as the microphone gets louder, grey for sound and green for speech.
-/// Each step is its own icon laid on the glyph, and only the one for the current level has
-/// a color, so the fill follows two signals and is never rebuilt.
-fn level_fill(ui: &Ui, t: &Theme) -> AnyView {
+/// The level of the microphone control: a ring at the disc's edge that grows thicker as the
+/// microphone gets louder, grey for sound and green for speech. The glyph keeps its plain
+/// ink, so the control's state and the level never mix: a fill inside the glyph read as a
+/// change of state. Each step is its own icon laid on the disc, and only the one for the
+/// current level has a color, so the ring follows two signals and is never rebuilt.
+fn level_ring(ui: &Ui, t: &Theme) -> AnyView {
     let (level, speaking) = (ui.inner.sig.mic_level, ui.inner.sig.mic_speaking);
     let t = *t;
-    let mut steps = Stack::new().size(size::glyph(), size::glyph());
+    let edge = size::call_button();
+    let mut steps = Stack::new().size(edge, edge);
     for step in 1..=MIC_FILL_STEPS {
         steps = steps.child(
-            schnellui::icons::Icon::new(MicFill(step))
-                .size(size::glyph())
+            schnellui::icons::Icon::new(MicRing(step))
+                .size(edge)
                 .color(mic_fill_color(&t, false, false))
                 .reactive_attr(Attribute::Color, move || {
                     mic_fill_color(&t, level.get() == step, speaking.get())
                 }),
         );
     }
-    boxed(Pad::all(size::call_glyph_inset()).child(steps))
+    boxed(steps)
 }
 
 /// [`control`] with a layer over the icon, and its tooltip on `side` of it, `clear` further
@@ -707,7 +709,7 @@ fn toggles(ui: &Ui, t: &Theme, call: &BarCall, clear: f32) -> Row {
             false,
             (clear, TooltipSide::Above),
             // A muted microphone sends nothing, so it shows no level.
-            (!muted).then(|| level_fill(ui, t)),
+            (!muted).then(|| level_ring(ui, t)),
             move || mute_ui.dispatch(Command::SetMuted(!muted)),
         ))
         .child(control(
@@ -779,14 +781,19 @@ fn phase_line(ui: &Ui, t: &Theme, phase: &CallPhase, color: Color) -> AnyView {
 /// How long the call has run, `m:ss`, in the muted ink of a caption. Empty until the clock
 /// has seen the call connect.
 fn call_time(ui: &Ui, t: &Theme) -> AnyView {
-    let (clock, ink) = (ui.inner.sig.call_clock, t.text_muted);
+    call_time_in(ui, text::caption(), t.text_muted)
+}
+
+/// [`call_time`] at the text size `size` in `ink`.
+fn call_time_in(ui: &Ui, size: f32, ink: Color) -> AnyView {
+    let clock = ui.inner.sig.call_clock;
     boxed(
         Text::dynamic(move || {
             clock.get().map_or_else(String::new, |seconds| {
                 crate::format::clip_time(u64::from(seconds) * crate::theme::MS_PER_SECOND)
             })
         })
-        .size(text::caption())
+        .size(size)
         .reactive_attr(Attribute::Color, move || ink),
     )
 }
@@ -886,9 +893,11 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
         // only while it is something else: connecting, reconnecting or failed.
         if !matches!(call.state, CallPhase::Connected) {
             title = title.child(muted(t, phase_text(&ui, &call.state)));
-        } else if !call.docked {
-            // The dock with the call's time is gone while the call fills the window: the
-            // card's title has it then.
+        } else if !folded || !call.docked {
+            // How long the call has run, in every layout of the open card: it had it only
+            // while the dock with its own time was gone, so the time came and went with
+            // theater mode. A folded card beside the dock leaves it to the dock: its title
+            // line has the faces, and a narrow one had no room for the time as well.
             title = title.child(call_time(&ui, t));
         }
         title = title.child(Flex::new().grow(GROW).child(Column::new()));
@@ -936,7 +945,13 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
                     *color,
                 ))
             });
-        if let Some((icon, words, color)) = mark {
+        // Folded beside the dock, the mark stands on the controls' line, at its start, which
+        // is empty: on the title's line, after four faces, "Encrypted" ended in an ellipsis.
+        let folded_mark = mark
+            .clone()
+            .filter(|_| folded && call.bar.is_some())
+            .map(|(icon, words, color)| mark_row(icon, words, color));
+        if let Some((icon, words, color)) = mark.filter(|_| folded_mark.is_none()) {
             title = if fills {
                 title.child(mark_row(icon, words, color))
             } else {
@@ -981,10 +996,10 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
         // them under its tiles while open: the controls have one home while the card shows.
         let folded_bar = call.bar.as_ref().filter(|_| folded);
         match (folded_bar, own_line) {
-            (Some(bar), line) => {
+            (Some(bar), _) => {
                 let mut row = Row::new().gap(space::s()).align(Align::Center);
-                if let Some(line) = line {
-                    row = row.child(line);
+                if let Some(mark) = folded_mark {
+                    row = row.child(mark);
                 }
                 row = row
                     .child(Flex::new().grow(GROW).child(Column::new()))
@@ -1124,18 +1139,19 @@ fn view_buttons(ui: &Ui, t: &Theme, call: &PanelCall, folded: bool) -> Vec<AnyVi
         buttons.push(kept(
             ui,
             crate::ui::CALL_CHAT_FOCUS,
-            crate::views::common::icon_button(
+            // One glyph either way, with the selection's fill while the chat shows, as the
+            // room header's panel buttons show an open panel: a glyph that swapped with the
+            // state read as two different buttons.
+            crate::views::common::icon_button_clear_on(
                 t,
                 ui.t(if chat {
                     "call.hide_chat"
                 } else {
                     "call.show_chat"
                 }),
-                if chat {
-                    MdIcon::outlined("bottom_panel_close", outlined::ICON_BOTTOM_PANEL_CLOSE)
-                } else {
-                    MdIcon::outlined("bottom_panel_open", outlined::ICON_BOTTOM_PANEL_OPEN)
-                },
+                MdIcon::outlined("bottom_panel_open", outlined::ICON_BOTTOM_PANEL_OPEN),
+                space::none(),
+                chat,
                 move || chat_ui.show_theater_chat(!chat),
             ),
         ));
@@ -1149,21 +1165,20 @@ fn view_buttons(ui: &Ui, t: &Theme, call: &PanelCall, folded: bool) -> Vec<AnyVi
     buttons.push(kept(
         ui,
         crate::ui::CALL_THEATER_FOCUS,
-        crate::views::common::icon_button(
+        // A frame as wide as the window: the corners of Fill window beside it and the
+        // diagonal arrows after them were two arrows of one kind, and nobody told the two
+        // apart. One glyph in and out of theater mode, with the selection's fill while it is
+        // on: a frame that turned into columns read as another button.
+        crate::views::common::icon_button_clear_on(
             t,
             ui.t(if theater {
                 "call.leave_theater"
             } else {
                 "call.theater"
             }),
-            // A frame as wide as the window and back: the corners of Fill window beside it
-            // and the diagonal arrows after them were two arrows of one kind, and nobody
-            // told the two apart.
-            if theater {
-                MdIcon::outlined("width_normal", outlined::ICON_WIDTH_NORMAL)
-            } else {
-                MdIcon::outlined("width_full", outlined::ICON_WIDTH_FULL)
-            },
+            MdIcon::outlined("width_full", outlined::ICON_WIDTH_FULL),
+            space::none(),
+            theater,
             move || theater_ui.set_theater(!theater),
         ),
     ));
@@ -1232,7 +1247,9 @@ fn full_view(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
                 .min_width(space::none())
                 .child(Text::new(name).size(text::lead()).bold().ellipsis()),
         )
-        .child(call_time(ui, t))
+        // The time in the name's ink and a step over a caption: a grey caption on the black
+        // bar was hard to read from where one watches a picture that fills the window.
+        .child(call_time_in(ui, text::body(), t.text))
         .child(Flex::new().grow(GROW).child(Column::new()));
     if let Some(call) = &call.bar {
         // Discs a step lighter than the rail's: the rail's near-black discs on the black
@@ -1446,8 +1463,11 @@ pub(super) fn audio_section(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
                 ))
                 .child(AnyViewRef::new(
                     ui.kept_ref(names::SAVE_SERVER),
+                    // Off until the address changes, as every form's primary: the tooltip
+                    // says so, where a grey Save beside the address in use said nothing of why.
                     crate::views::common::button(ui.t("call.save_server"))
                         .display(ui.t("call.save"))
+                        .tooltip(ui.t("call.save_tip"))
                         .on_click(move || {
                             let text = save_ui.inner.forms.borrow().call_server.trim().to_owned();
                             save_ui.dispatch(Command::SetCallServer(
@@ -1812,26 +1832,33 @@ fn mic_test(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
         let (input, output, open) = (sig.meter_input, sig.meter_output, sig.meter_open);
         // Green, the color of sound that gets through: in the accent the bars read as
         // progress bars. A grey bar read as an idle one, so only a shut gate turns the second
-        // bar grey.
-        let (quiet, live) = (t.text_muted, crate::theme::level_ink(t));
+        // bar grey. A loud voice turns a bar amber and one that clips red: green all the way
+        // said "good" for a voice that distorted.
+        let (quiet, t) = (t.text_muted, *t);
         column = column
             .child(meter_row(
-                t,
+                &t,
                 ui.t("call.meter_input"),
                 MeterBar {
                     level: input,
-                    color: Box::new(move || live),
+                    color: Box::new(move || crate::theme::meter_zone_ink(&t, input.get())),
                     mark: None,
                 },
             ))
             .child(meter_row(
-                t,
+                &t,
                 ui.t("call.meter_output"),
                 MeterBar {
                     level: output,
                     // Silence goes out while the gate is shut: a fill left over from the
                     // fade turns grey with it.
-                    color: Box::new(move || if open.get() { live } else { quiet }),
+                    color: Box::new(move || {
+                        if open.get() {
+                            crate::theme::meter_zone_ink(&t, output.get())
+                        } else {
+                            quiet
+                        }
+                    }),
                     mark: None,
                 },
             ));
@@ -1905,22 +1932,20 @@ fn gate_meter(ui: &Ui, t: &Theme) -> AnyView {
         )
         // Whether the gate is open stands in the value column, where the sliders under it
         // show their values, so the three rows keep one grid.
-        .child(
-            Column::new().width(size::TOKEN_VALUE).child(
-                Text::dynamic(move || {
-                    if open.get() {
-                        word_open.clone()
-                    } else {
-                        word_closed.clone()
-                    }
-                })
-                .size(text::body())
-                .role(schnellui::a11y::Role::Status)
-                .reactive_attr(Attribute::Color, move || {
-                    if open.get() { open_color } else { state_color }
-                }),
-            ),
-        );
+        .child(value_cell(
+            Text::dynamic(move || {
+                if open.get() {
+                    word_open.clone()
+                } else {
+                    word_closed.clone()
+                }
+            })
+            .size(text::body())
+            .role(schnellui::a11y::Role::Status)
+            .reactive_attr(Attribute::Color, move || {
+                if open.get() { open_color } else { state_color }
+            }),
+        ));
     boxed(bar)
 }
 
@@ -2167,11 +2192,19 @@ fn slider_row(ui: &Ui, s: GateSlider, command: impl Fn(f32) -> Command + 'static
                         slider,
                     )),
             )
-            .child(
-                Text::new(s.shown)
-                    .size(text::body())
-                    .min_width(size::TOKEN_VALUE),
-            ),
+            .child(value_cell(Text::new(s.shown).size(text::body()))),
+    )
+}
+
+/// The value column at the end of a slider's row, and of the voice gate's meter: as wide for
+/// every row, its words at the column's right edge, so "100%", "−40 dB" and "Closed" end on
+/// one line. Left-aligned, values of different lengths ended at different places.
+fn value_cell(value: impl schnellui::widgets::View + 'static) -> AnyView {
+    boxed(
+        Column::new()
+            .width(size::TOKEN_VALUE)
+            .align(Align::End)
+            .child(value),
     )
 }
 

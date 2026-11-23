@@ -204,19 +204,26 @@ fn extension_card(ui: &Ui, t: &Theme, key: &ExtensionsKey, info: &ExtensionInfo)
                 .size(crate::theme::settings_card_title())
                 .bold(),
         );
-    if !info.version.is_empty() {
+    // An extension whose manifest names no version says so, as the others name theirs: a
+    // bare id with nothing after it looked like a row that had not loaded.
+    if info.version.is_empty() {
+        title = title.child(muted(t, ui.t("ext.version_unknown")));
+    } else {
         title = title.child(muted(t, ui.f("ext.version", &[("version", &info.version)])));
     }
     let (remove_ui, id) = (ui.clone(), info.id.clone());
-    // Remove ends the extension's head line, red words with no outline, after the switch
-    // and a wide gap away from it, so a click meant for one does not land on the other. On
-    // a line of its own under the permissions, an outlined red button left a dead band in
-    // every extension. At the end it stands in one column in every card: before the switch
-    // it moved right in a card that has none.
+    // Remove ends the extension's head line, a bin after the switch and a wide gap away from
+    // it, so a click meant for one does not land on the other. On a line of its own under the
+    // permissions, an outlined red button left a dead band in every extension, and at the
+    // line's end an outlined red Remove in every card was the loudest thing on the page. At
+    // the end it stands in one column in every card: before the switch it moved right in a
+    // card that has none.
+    let remove_name = ui.f("ext.remove", &[("name", &name)]);
     let remove = super::echo::remove_button(
         t,
-        crate::views::common::button(ui.f("ext.remove", &[("name", &name)]))
-            .display(ui.t("ext.remove_word"))
+        remove_name.clone(),
+        true,
+        crate::views::common::button(remove_name)
             .on_click(move || remove_ui.dispatch(Command::RemoveExtension { id: id.clone() })),
     );
     let mut actions = Row::new().gap(space::s()).align(Align::Center);
@@ -224,19 +231,12 @@ fn extension_card(ui: &Ui, t: &Theme, key: &ExtensionsKey, info: &ExtensionInfo)
     if !invalid {
         let toggle_ui = ui.clone();
         let id = info.id.clone();
-        // The word stands before the switch, as it does beside every switch of Settings.
-        // An extension the host stopped says so here too: "Enabled" beside a switch that is
-        // on read as running, over a line that said it had stopped.
-        let stopped = info.enabled && matches!(info.status, ExtStatus::Stopped(_));
+        // The word stands before the switch, as it does beside every switch of Settings. It
+        // names what the switch sets and nothing more: "Enabled, stopped" beside a switch mixed
+        // the user's choice with the host's state, which the red status line under the
+        // description says with its reason and Restart.
         actions = actions
-            .child(
-                Text::new(ui.t(if stopped {
-                    "ext.enabled_stopped"
-                } else {
-                    "ext.enabled"
-                }))
-                .size(text::body()),
-            )
+            .child(Text::new(ui.t("ext.enabled")).size(text::body()))
             .child(with_label(
                 Switch::new(info.enabled).on_toggle(move |on| {
                     let command = if on {
@@ -710,28 +710,26 @@ fn panel_head(ui: &Ui, t: &Theme, head: &PanelHead<'_>) -> AnyView {
     if !head.version.is_empty() {
         title = title.child(muted(t, ui.f("ext.version", &[("version", &head.version)])));
     }
+    let back_ui = ui.clone();
+    // The link ends the title's line, centred on it as the switch and the bin are on an
+    // extension's line in Settings: at the top of a column of its own it floated between the
+    // title and the description.
+    title = title
+        .child(Flex::new().grow(GROW).child(Column::new()))
+        .child(
+            crate::views::common::button(ui.f("ext.panel_permissions", &[("name", &head.name)]))
+                .display(ui.t("ext.panel_permissions_word"))
+                .appearance(ButtonAppearance::Link)
+                .on_click(move || back_ui.select_settings_tab(SettingsTab::Extensions)),
+        );
     let mut words = Column::new()
         .gap(space::xs())
-        .align(Align::Start)
+        .align(Align::Stretch)
         .child(title);
     if !head.about.is_empty() {
         words = words.child(muted_wrapped(t, head.about.to_owned()));
     }
-    let back_ui = ui.clone();
-    boxed(
-        Row::new()
-            .gap(space::l())
-            .align(Align::Start)
-            .child(Flex::new().grow(GROW).shrink(SHRINK).child(words))
-            .child(
-                crate::views::common::button(
-                    ui.f("ext.panel_permissions", &[("name", &head.name)]),
-                )
-                .display(ui.t("ext.panel_permissions_word"))
-                .appearance(ButtonAppearance::Link)
-                .on_click(move || back_ui.select_settings_tab(SettingsTab::Extensions)),
-            ),
-    )
+    boxed(words)
 }
 
 /// The main pane for an extension's panel: its head, then plain text and buttons.

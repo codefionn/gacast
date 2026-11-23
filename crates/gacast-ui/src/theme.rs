@@ -1695,18 +1695,11 @@ pub fn rail_fade() -> f32 {
 /// as a half-visible, clipped line; the fade still never lies on more than one line of a row.
 pub const TIMELINE_FADE_STRIP: f32 = 2.5;
 
-/// How many steps the fill of the microphone glyph rises in, from empty to full.
+/// How many steps a microphone level shows in, from silence to full: the ring of the call's
+/// microphone control and the voice recording's meter.
 pub const MIC_FILL_STEPS: u8 = 16;
 
-/// The head of the microphone glyph (`mic` of the Material icons) in its own viewBox
-/// `0 -960 960 960`: a capsule from x 360 to 600 and y -880 to -400 with round ends.
-const MIC_LEFT: f32 = 360.0;
-const MIC_RIGHT: f32 = 600.0;
-const MIC_TOP: f32 = -880.0;
-const MIC_BOTTOM: f32 = -400.0;
-const MIC_RADIUS: f32 = 120.0;
-
-/// The color of one step of the microphone's fill: none unless it is the step the level is
+/// The color of one step of the microphone's level: none unless it is the step the level is
 /// at, then grey for sound and the green of the speaking mark for speech. The accent means
 /// "sends something extra" on the call bar.
 #[must_use]
@@ -1716,51 +1709,6 @@ pub fn mic_fill_color(t: &Theme, lit: bool, speaking: bool) -> Color {
         (true, false) => t.text_muted,
         (true, true) => t.positive,
     }
-}
-
-/// The SVG of the microphone's head filled from the bottom up to `step` of
-/// [`MIC_FILL_STEPS`], in the viewBox of the Material icon so it lies on the glyph.
-#[must_use]
-pub fn mic_fill_svg(step: u8) -> String {
-    let middle = (MIC_LEFT + MIC_RIGHT) / 2.0;
-    let (top_centre, bottom_centre) = (MIC_TOP + MIC_RADIUS, MIC_BOTTOM - MIC_RADIUS);
-    let step = f32::from(step.min(MIC_FILL_STEPS));
-    let cut = MIC_BOTTOM - (MIC_BOTTOM - MIC_TOP) * step / f32::from(MIC_FILL_STEPS);
-    // Half the head's width at the height of the cut.
-    let half = |centre: f32| {
-        (MIC_RADIUS * MIC_RADIUS - (cut - centre).powi(2))
-            .max(0.0)
-            .sqrt()
-    };
-    let w = if cut < top_centre {
-        half(top_centre)
-    } else if cut > bottom_centre {
-        half(bottom_centre)
-    } else {
-        MIC_RADIUS
-    };
-    let r = MIC_RADIUS;
-    let arc = |x: f32, y: f32| format!("A{r} {r} 0 0 1 {x} {y}");
-    let mut d = format!("M{} {cut}L{} {cut}", middle - w, middle + w);
-    if cut > bottom_centre {
-        // Only the round bottom is filled.
-        d += &arc(middle, MIC_BOTTOM);
-        d += &arc(middle - w, cut);
-    } else {
-        if cut < top_centre {
-            d += &arc(MIC_RIGHT, top_centre);
-        }
-        d += &format!("L{MIC_RIGHT} {bottom_centre}");
-        d += &arc(middle, MIC_BOTTOM);
-        d += &arc(MIC_LEFT, bottom_centre);
-        d += &format!("L{MIC_LEFT} {}", cut.max(top_centre));
-        if cut < top_centre {
-            d += &arc(middle - w, cut);
-        }
-    }
-    format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 -960 960 960" width="24"><path d="{d}Z"/></svg>"#
-    )
 }
 
 /// The fill of the selected settings entry: the selected room row's, so the two lists show one
@@ -2940,41 +2888,6 @@ pub const fn card_rows(base: Theme) -> Theme {
 }
 
 // ---- end timeline r3 additions ----
-
-#[cfg(test)]
-mod level_tests {
-    use super::*;
-
-    /// The numbers of the one path in a fill's SVG, in order.
-    fn numbers(step: u8) -> Vec<f32> {
-        let svg = mic_fill_svg(step);
-        let d = svg.split(" d=\"").nth(1).expect("a path");
-        d.split(|c: char| c.is_ascii_alphabetic() || c == ' ' || c == '"')
-            .filter_map(|n| n.parse().ok())
-            .collect()
-    }
-
-    #[test]
-    fn the_microphone_fill_rises_inside_the_head() {
-        let mut last = MIC_BOTTOM;
-        for step in 1..=MIC_FILL_STEPS {
-            // The path starts at the left end of the cut and runs to its right end.
-            let n = numbers(step);
-            let (left, cut, right) = (n[0], n[1], n[2]);
-            assert!(cut < last, "step {step}: {cut} after {last}");
-            assert_eq!(n[3], cut);
-            assert!(MIC_LEFT <= left && left <= right && right <= MIC_RIGHT);
-            assert_eq!(left + right, MIC_LEFT + MIC_RIGHT, "step {step}: centred");
-            last = cut;
-        }
-        // Full, the fill reaches the top of the head, where it is one point wide.
-        assert_eq!(last, MIC_TOP);
-        assert_eq!(numbers(MIC_FILL_STEPS)[0], (MIC_LEFT + MIC_RIGHT) / 2.0);
-        // Half way, it is as wide as the head.
-        let half = numbers(MIC_FILL_STEPS / 2);
-        assert_eq!((half[0], half[2]), (MIC_LEFT, MIC_RIGHT));
-    }
-}
 
 // ---- onboarding additions ----
 
@@ -4894,6 +4807,62 @@ pub fn dialog_form_indented() -> f32 {
     dialog_form() - radio_text_indent()
 }
 // ---- end onboarding r9 additions ----
+// ---- calls r9 additions ----
+/// Thickness of the microphone control's level ring at the first step and at the last, as
+/// shares of the control's edge: a hairline at a whisper, a band at full voice.
+const MIC_RING_LEAST: f32 = 0.035;
+const MIC_RING_MOST: f32 = 0.1;
+
+/// The SVG of the level ring at `step` of [`MIC_FILL_STEPS`]: a circle at the edge of the
+/// round microphone control, thicker the louder the microphone is. A fill inside the glyph
+/// read as a change of the control's state; a ring round the disc reads as a level, as the
+/// speaking ring round a face does.
+#[must_use]
+pub fn mic_ring_svg(step: u8) -> String {
+    let share = f32::from(step.min(MIC_FILL_STEPS)) / f32::from(MIC_FILL_STEPS);
+    let width = (MIC_RING_LEAST + (MIC_RING_MOST - MIC_RING_LEAST) * share) * 100.0;
+    let radius = 50.0 - width / 2.0;
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" height="100" viewBox="0 0 100 100" width="100"><circle cx="50" cy="50" r="{radius}" fill="none" stroke="black" stroke-width="{width}"/></svg>"#
+    )
+}
+
+/// From this level of a meter (0 to 100) up the voice is loud: the fill turns amber.
+pub const METER_LOUD: u8 = 85;
+/// From this level up the microphone is close to clipping: the fill turns red.
+pub const METER_CLIPS: u8 = 95;
+
+/// The fill of a level meter at `level`: green while the sound is fine, amber when it is
+/// loud and red where it clips. A meter green all the way said "good" for a voice that
+/// distorted.
+#[must_use]
+pub fn meter_zone_ink(t: &Theme, level: u8) -> Color {
+    if level >= METER_CLIPS {
+        t.attention
+    } else if level >= METER_LOUD {
+        caution(t)
+    } else {
+        level_ink(t)
+    }
+}
+/// Thickness of the corner brackets round the QR scanner's picture: twice the ring under
+/// them, so they read as a viewfinder's corners and not as the ring.
+pub const SCAN_CORNER_WIDTH: f32 = 2.0 * size::RING_WIDTH;
+/// Length of each arm of a corner bracket round the QR scanner's picture.
+pub const SCAN_CORNER: f32 = 24.0;
+
+/// The outer edge of the QR scanner's viewfinder round a picture `inner` wide or high.
+#[must_use]
+pub fn scan_framed(inner: f32) -> f32 {
+    inner + 2.0 * SCAN_CORNER_WIDTH
+}
+
+/// The widest picture the QR scanner's viewfinder holds in `outer`.
+#[must_use]
+pub fn scan_frame_inner(outer: f32) -> f32 {
+    outer - 2.0 * SCAN_CORNER_WIDTH
+}
+// ---- end calls r9 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

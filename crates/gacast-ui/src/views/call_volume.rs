@@ -157,12 +157,10 @@ pub(super) fn menu(ui: &Ui, call: &PanelCall, id: &TileId) -> Option<(String, Co
         .text_size(crate::theme::text::control())
         .row_height(crate::theme::menu_row())
         .item(ContextMenuItem::heading(heading))
+        // No line with the slider's ends under it: "From 10% to 200%" in a caption read as a
+        // technical range, and its small "10" as "13". The heading over the slider says the
+        // level as it moves.
         .item(slider)
-        // The slider's ends in words under it: the menu has no room for labels beside it.
-        .item(ContextMenuItem::heading(ui.f(
-            "call.volume.range",
-            &[("min", &Volume::MIN_PERCENT), ("max", &Volume::MAX_PERCENT)],
-        )))
         .item(
             ContextMenuItem::new(ui.t("call.volume.mute"))
                 .selected(now.muted)

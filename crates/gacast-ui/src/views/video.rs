@@ -299,27 +299,71 @@ fn under_tile(caption: impl schnellui::widgets::View) -> AnyView {
     )
 }
 
-/// A picture inside a ring of `ring`.
-fn ring_in(
+/// The scanner's picture in a viewfinder: a thin ring of `ring` round it and, over the ring,
+/// a bracket at each corner in the text's ink, so "the whole code is visible" has a frame to
+/// fill. Pictures draw over every box, so the marks lie outside the picture, not on it.
+fn viewfinder(
+    t: &Theme,
     ring: schnellui::scene::Color,
     width: f32,
     height: f32,
     inner: impl schnellui::widgets::View,
 ) -> AnyView {
-    let (outer_w, outer_h) = (ringed(width), ringed(height));
+    let edge = crate::theme::SCAN_CORNER_WIDTH;
+    let (outer_w, outer_h) = (
+        crate::theme::scan_framed(width),
+        crate::theme::scan_framed(height),
+    );
+    let long = crate::theme::SCAN_CORNER;
+    let ink = t.text;
+    // One corner: a bar along the top or bottom edge and one along the side, in a box as
+    // large as the whole frame that puts them where `across` and `down` say.
+    let corner = |across: Align, down: Justify| {
+        let bar = |w: f32, h: f32| {
+            Panel::new()
+                .width(w)
+                .height(h)
+                .padding(space::none())
+                .no_outline()
+                .radius(space::none())
+                .surface(ink)
+        };
+        Stack::new()
+            .size(outer_w, outer_h)
+            .child(
+                Column::new()
+                    .size(outer_w, outer_h)
+                    .align(across)
+                    .justify(down)
+                    .child(bar(long, edge)),
+            )
+            .child(
+                Column::new()
+                    .size(outer_w, outer_h)
+                    .align(across)
+                    .justify(down)
+                    .child(bar(edge, long)),
+            )
+    };
     boxed(
         Stack::new()
             .size(outer_w, outer_h)
             .child(
-                // Square like the scanner's picture inside it.
-                Panel::new()
-                    .width(outer_w)
-                    .height(outer_h)
-                    .no_outline()
-                    .radius(space::none())
-                    .surface(ring),
+                Pad::all(edge - size::RING_WIDTH).child(
+                    // Square like the scanner's picture inside it.
+                    Panel::new()
+                        .width(ringed(width))
+                        .height(ringed(height))
+                        .no_outline()
+                        .radius(space::none())
+                        .surface(ring),
+                ),
             )
-            .child(Pad::all(size::RING_WIDTH).child(inner)),
+            .child(corner(Align::Start, Justify::Start))
+            .child(corner(Align::End, Justify::Start))
+            .child(corner(Align::Start, Justify::End))
+            .child(corner(Align::End, Justify::End))
+            .child(Pad::all(edge).child(inner)),
     )
 }
 
@@ -854,10 +898,9 @@ fn tile_view(
     };
     // The tooltip says what a click does, with the whole name: under a narrow tile a long
     // name ends in an ellipsis.
-    // Below the tile: above it, the tooltip of a tile in the first row covered the card's
-    // title line. The toolkit measures from the tile with its name line, so the tooltip
-    // stands right under the name with no gap of its own: with one it stood 60 pixels off the
-    // tile, over the timeline.
+    // Right under the picture, over the tile's own name line, which it says again in full:
+    // above the tile it covered the card's title line, and measured from the name line it
+    // stood over the call's controls under the tiles.
     // The button covers the picture and its ring, not the name under it: the frame under the
     // pointer stands two pixels off the picture and runs clear of the caption, which it
     // crossed.
@@ -870,17 +913,21 @@ fn tile_view(
         .height(ringed(size.1))
         .on_click(move || click_ui.focus_tile(clicked.clone()));
     // The button has the tile's corners, so the wash under the pointer and the keyboard's
-    // ring follow them.
-    let mut tile = Stack::new()
-        .size(width, height)
-        .child(face)
-        .child(crate::ui::AnyViewRef::new(
-            ui.kept_ref(&id.kept_key()),
-            boxed(schnellui::widgets::ThemeProvider::new(
-                tile_theme(t),
-                button,
+    // ring follow them. A stack stretches what lies in it: the column lets the button keep
+    // the picture's height, so the tooltip is measured from the picture's foot.
+    let mut tile = Stack::new().size(width, height).child(face).child(
+        Column::new()
+            .size(width, height)
+            .align(Align::Start)
+            .justify(Justify::Start)
+            .child(crate::ui::AnyViewRef::new(
+                ui.kept_ref(&id.kept_key()),
+                boxed(schnellui::widgets::ThemeProvider::new(
+                    tile_theme(t),
+                    button,
+                )),
             )),
-        ));
+    );
     if let Some((title, menu)) = volume {
         // Over the tile's own button, at the end of the name's line: a container is
         // transparent to the pointer, so the rest of the tile still takes its click.
@@ -1121,13 +1168,15 @@ pub(super) fn camera_section(
 /// The camera view of the QR scanner: the picture with a frame guide, the cameras to pick
 /// from, and why it failed, if it did. The caller adds its own way out.
 pub(super) fn scan_view(ui: &Ui, t: &Theme, key: &ScanKey) -> AnyView {
-    scan_view_within(ui, t, key, ringed(size::scan_w()))
+    scan_view_within(ui, t, key, crate::theme::scan_framed(size::scan_w()))
 }
 
 /// Like `scan_view`, for a parent `room` wide: the picture and its ring shrink to fit, and keep
 /// their shape.
 pub(super) fn scan_view_within(ui: &Ui, t: &Theme, key: &ScanKey, room: f32) -> AnyView {
-    let width = size::scan_w().min(ring_inner(room)).max(space::none());
+    let width = size::scan_w()
+        .min(crate::theme::scan_frame_inner(room))
+        .max(space::none());
     let height = width * size::scan_h() / size::scan_w();
     let picture = live_image(
         ui,
@@ -1139,8 +1188,9 @@ pub(super) fn scan_view_within(ui: &Ui, t: &Theme, key: &ScanKey, room: f32) -> 
         false,
     );
     // Images draw over every box, so the frame guide is a ring around the picture, in the
-    // grey of a field's outline: in the accent it read as keyboard focus.
-    let frame = ring_in(t.outline, width, height, picture);
+    // grey of a field's outline, with a viewfinder's corners over it: in the accent it read
+    // as keyboard focus, and a flat grey slab gave the code nothing to line up with.
+    let frame = viewfinder(t, t.outline, width, height, picture);
     let mut column = Column::new()
         .gap(space::s())
         .align(Align::Start)

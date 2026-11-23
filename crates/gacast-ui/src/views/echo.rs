@@ -336,11 +336,46 @@ fn round_line(ui: &Ui, n: usize, r: &EchoRound) -> String {
     }
 }
 
-/// A button that takes something away, outlined in the attention color as every such button
-/// of the app (`common::danger`). It ends a header line, so it adds no band of its own; red
-/// words with no outline there read as a status, not as something to click.
-pub(super) fn remove_button(t: &Theme, button: Button) -> AnyView {
-    boxed(super::common::danger(t, button))
+/// A bin at the end of a header line that takes something away, in the muted ink and red
+/// while the pointer is on it, as the bins beside a poll's answers. `tip` names what it
+/// removes. An outlined red Remove on every row of a list made the removals the loudest marks
+/// of the page; the bin is found where it is looked for and stays quiet elsewhere. Off
+/// (`on` false), it is pale and its tooltip says why.
+pub(super) fn remove_button(t: &Theme, tip: String, on: bool, button: Button) -> AnyView {
+    use schnellui::widgets::View as _;
+    let hot = schnellui::signal::create_signal(false);
+    let (rest, danger) = if on {
+        (t.text_muted, t.attention)
+    } else {
+        let pale = crate::theme::pale_ink(t);
+        (pale, pale)
+    };
+    boxed(
+        schnellui::widgets::HoverWithin::new(
+            Stack::new()
+                .size(size::ACTION, size::ACTION)
+                .child(
+                    schnellui::widgets::Pad::all(size::action_inset()).child(
+                        MdIcon::outlined("delete", outlined::ICON_DELETE)
+                            .size(size::glyph())
+                            .color(rest)
+                            .reactive_attr(schnellui::widgets::Attribute::Color, move || {
+                                if hot.get() { danger } else { rest }
+                            }),
+                    ),
+                )
+                .child(
+                    button
+                        .icon_only()
+                        .tooltip(tip)
+                        .appearance(ButtonAppearance::Ghost)
+                        .width(size::ACTION)
+                        .height(size::ACTION)
+                        .disabled(!on),
+                ),
+        )
+        .on_change(move |inside| hot.set(inside)),
+    )
 }
 
 /// The verdict on a profile in one line, with a green check when echo cancellation does its
@@ -477,14 +512,14 @@ fn profile_card(ui: &Ui, t: &Theme, p: &EchoProfile, running: bool, open: bool) 
             ui.kept_ref(names::REMOVE),
             remove_button(
                 t,
-                super::common::button(names::REMOVE)
-                    .display(ui.t("echo.remove"))
-                    .on_click(move || {
-                        remove_ui.dispatch(Command::RemoveEchoProfile {
-                            input: input.clone(),
-                            output: output.clone(),
-                        });
-                    }),
+                ui.t("echo.remove"),
+                true,
+                super::common::button(names::REMOVE).on_click(move || {
+                    remove_ui.dispatch(Command::RemoveEchoProfile {
+                        input: input.clone(),
+                        output: output.clone(),
+                    });
+                }),
             ),
         ));
     let mut body = Column::new()
@@ -546,23 +581,22 @@ fn others_card(ui: &Ui, t: &Theme, others: &[EchoProfile], running: bool) -> Any
             )
             .child(AnyViewRef::new(
                 ui.kept_ref(&name),
-                remove_button(t, {
-                    let button = super::common::button(name.clone())
-                        .display(ui.t("echo.remove"))
-                        .disabled(running)
-                        .on_click(move || {
-                            remove_ui.dispatch(Command::RemoveEchoProfile {
-                                input: input.clone(),
-                                output: output.clone(),
-                            });
-                        });
-                    // A greyed button says why under the pointer.
-                    if running {
-                        button.tooltip(ui.t("echo.remove_wait"))
+                // A greyed bin says why under the pointer.
+                remove_button(
+                    t,
+                    ui.t(if running {
+                        "echo.remove_wait"
                     } else {
-                        button
-                    }
-                }),
+                        "echo.remove"
+                    }),
+                    !running,
+                    super::common::button(name.clone()).on_click(move || {
+                        remove_ui.dispatch(Command::RemoveEchoProfile {
+                            input: input.clone(),
+                            output: output.clone(),
+                        });
+                    }),
+                ),
             ));
         body = body.child(boxed(
             Column::new()

@@ -323,7 +323,8 @@ pub(crate) struct Sig {
     /// How long the device code is still good, in words.
     pub device_left: Signal<String>,
     pub join_pending: Signal<bool>,
-    /// How many steps of [`crate::theme::MIC_FILL_STEPS`] the microphone glyph is filled.
+    /// How many steps of [`crate::theme::MIC_FILL_STEPS`] the microphone control's level ring
+    /// is thick.
     pub mic_level: Signal<u8>,
     /// The user's own voice is over the speaking threshold.
     pub mic_speaking: Signal<bool>,
@@ -6082,7 +6083,7 @@ impl Ui {
     }
 
     /// Shows how loud the microphone is on the call bar's microphone control, with `percent`
-    /// from 0 to 100, and whether the user counts as speaking. Only the fill changes: nothing
+    /// from 0 to 100, and whether the user counts as speaking. Only the ring changes: nothing
     /// is rebuilt, so the host may call this every frame.
     pub fn set_mic_level(&self, percent: u8, speaking: bool) {
         let steps = u16::from(crate::theme::MIC_FILL_STEPS);
