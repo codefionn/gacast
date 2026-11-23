@@ -988,7 +988,8 @@ const NOISE_BACKEND: &str = "Noise suppression runs on the Intel Arc B580 (dedic
 
 /// The lines of the audio-denoise-device scenario.
 const DENOISE_BACKEND: &str = "Noise suppression runs on the CPU.";
-const DENOISE_REASON: &str = "Intel UHD 770 is too slow for live noise suppression, so the CPU is used. Choose Automatic or another device.";
+const DENOISE_REASON: &str =
+    "Intel UHD 770 is too slow for live noise suppression. Choose Automatic or another device.";
 
 /// Window size of the scenarios.
 pub const WIDTH: u32 = 1100;

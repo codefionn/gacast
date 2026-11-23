@@ -4392,13 +4392,6 @@ const PAIR: f32 = 2.0;
 /// `gacast-media` does them.
 pub const ECHO_CHECKS: u8 = 3;
 
-/// Width of the progress bar under a running echo setup: about as wide as the line of its
-/// step above it.
-#[must_use]
-pub fn echo_progress_w() -> f32 {
-    320.0
-}
-
 /// Height of that bar: thin, so it reads as progress and not as one more meter.
 #[must_use]
 pub fn echo_progress_h() -> f32 {
@@ -4767,6 +4760,44 @@ mod settings_r7_tests {
 }
 
 // ---- end settings r7 additions ----
+// ---- calls r7 additions ----
+/// Edge of a face in the strip a folded call card shows after its count: a glyph and a
+/// little, so two initials still read at the caption's size.
+#[must_use]
+pub fn call_face() -> f32 {
+    size::glyph() + space::xs()
+}
+/// Most faces a folded call card shows; the count before them says how many there are.
+pub const CALL_FACES: usize = 4;
+/// `base` for a round control of a call: round, and under the pointer the button's wash with
+/// the disc's edge in the text's ink. The wash alone was about 1.15 to 1 from the disc at
+/// rest, and a glance did not find which control the pointer was on.
+#[must_use]
+pub fn call_control(base: Theme) -> Theme {
+    let mut theme = round(base);
+    let edge = Some(base.text);
+    theme.interactions.hover.border = edge;
+    if let Some(button) = theme.component_interactions.button.as_mut() {
+        button.hover.border = edge;
+    }
+    theme
+}
+/// A dim laid over a call tile under the pointer, with the accent frame round it: the frame
+/// alone was a hairline beside the speaking ring of the tile next to it.
+#[must_use]
+pub fn tile_hover_dim() -> Color {
+    Color::rgba(0, 0, 0, 0x2E)
+}
+/// Harmonics this loud against the echo, in dB, or louder, are strong distortion. The echo
+/// setup's plan takes the strongest suppression from here on.
+pub const ECHO_DISTORTION_STRONG: i16 = -15;
+/// From here on up to [`ECHO_DISTORTION_STRONG`] the distortion is some; under it, little.
+pub const ECHO_DISTORTION_SOME: i16 = -25;
+/// A room whose noise is under this, in dBFS, is quiet for the echo setup.
+pub const ROOM_QUIET_DBFS: i16 = -50;
+/// From [`ROOM_QUIET_DBFS`] up to this the room has some noise; from here on it is noisy.
+pub const ROOM_NOISY_DBFS: i16 = -40;
+// ---- end calls r7 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

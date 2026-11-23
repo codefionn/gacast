@@ -110,11 +110,17 @@ fn label(
                     .ellipsis(),
             ),
         );
-    // A narrow tile with a volume button has no room for the speaking mark as well: the
+    // A narrow tile with a volume button may have no room for the speaking mark as well: the
     // button stays, since it is the only way to the person's volume, and the green ring round
     // the tile still says who speaks. The mark went first the other way round, and the
-    // volume buttons of a narrow card were gone.
-    let crowded = room.reserve > space::none() && width < size::thumb_w();
+    // volume buttons of a narrow card were gone. It goes only when the name would keep less
+    // than its least width beside it and the other marks: a short name under a thumbnail
+    // lost the mark that says who speaks, with room to spare.
+    let mark = size::glyph_nav() + space::s();
+    let others = p.map_or(0, |p| usize::from(p.muted) + usize::from(!p.encrypted))
+        + usize::from(heard.is_some_and(|v| !v.is_default()));
+    let crowded = room.reserve > space::none()
+        && width - room.reserve - (others + 1) as f32 * mark < crate::theme::tile_name_least();
     if let Some(p) = p {
         if p.speaking && !crowded {
             row = row.child(icon_marker(
@@ -891,10 +897,15 @@ fn tile_view(
 }
 
 /// The theme of the button over a tile: under the pointer and while pressed it draws a frame
-/// round the tile, not a wash. The wash lay on the picture and turned a shared screen blue.
-/// The frame is in the accent: a grey one beside a dark picture was hardly seen.
+/// round the tile and dims it a little. The accent's wash lay on the picture and turned a
+/// shared screen blue; the frame alone was a hairline beside the thick green ring of a
+/// speaker next to it, and read as a fault of the drawing. The frame is in the accent: a grey
+/// one beside a dark picture was hardly seen.
 fn tile_theme(t: &Theme) -> Theme {
-    let frame = schnellui::widgets::InteractionStyle::border(t.accent);
+    let frame = schnellui::widgets::InteractionStyle {
+        background: Some(crate::theme::tile_hover_dim()),
+        ..schnellui::widgets::InteractionStyle::border(t.accent)
+    };
     let mut theme = *t;
     theme.interactions.hover = frame;
     theme.interactions.active = frame;

@@ -954,6 +954,10 @@ pub(crate) struct BarCall {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CallBarKey {
     pub call: Option<BarCall>,
+    /// The open room's call card has the call's controls under its tiles (the chat beside
+    /// the call): the bar keeps the call's name and time, and leaves the controls to the
+    /// card. Two rows of the same buttons, each with its red Leave, read as two calls.
+    pub in_card: bool,
 }
 
 /// The participants of the call of the open room.
@@ -6038,7 +6042,9 @@ impl Ui {
     }
 
     pub(crate) fn call_bar_key(&self) -> CallBarKey {
+        let in_card = self.room_layout() == RoomLayout::Beside;
         self.with_state(|s| CallBarKey {
+            in_card,
             call: s.active_call.as_ref().map(|c| BarCall {
                 room_name: room_name_of(s, &c.room),
                 state: c.state.clone(),

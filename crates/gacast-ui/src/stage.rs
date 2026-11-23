@@ -439,24 +439,23 @@ pub fn stacked(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
     }
 }
 
-/// Thumbnails to a row beside a large tile in theater mode.
-pub const BESIDE_PER_ROW: usize = 2;
-
 /// How much larger the people's tiles in rows under a shared screen must be than in one row:
 /// rows only a few pixels larger stood in the card's left half and left its right half empty.
+/// In theater mode, how close to the largest tiles a way to set the people is, at least, to
+/// be taken for its full rows or its fewer rows.
 const ROWS_GAIN: f32 = 1.25;
 
-/// Width of the people beside a stacked shared screen and the gap between the two.
-fn beside_people() -> f32 {
-    BESIDE_PER_ROW as f32 * (size::thumb_w() + RING)
-        + (BESIDE_PER_ROW as f32 - 1.0) * space::s()
-        + space::l()
-}
-
 /// The sizes in theater mode. A large tile, a shared screen or the tile the user clicked, is as
-/// high as `stage` allows and the `tiles` others stand beside it in the width it leaves, one or
-/// two to a row: a theater box is much wider than high, and a row under the large tile took
-/// its height. Without a large tile it is the grid of [`layout`].
+/// high as `stage` allows and the `tiles` others stand beside it in the width it leaves: a
+/// theater box is much wider than high, and a row under the large tile took its height.
+/// Without a large tile it is the grid of [`layout`].
+///
+/// Each way to set the people in rows gives them tiles as large as the height allows, as long
+/// as the large tile stays `LARGE_OVER` times as wide; the large tile takes the width they
+/// leave, up to the height. Of the ways whose tiles are within `ROWS_GAIN` of the largest,
+/// one with full rows wins, then the one with the fewest rows. A screen as wide as the box less
+/// two thumbnails left three people a narrow column spread over a height they did not fill,
+/// and two to a row left a third person alone under the other two.
 #[must_use]
 pub fn theater(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
     if !large {
@@ -464,30 +463,45 @@ pub fn theater(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
     }
     let (width, height) = (stage.0 as f32, stage.1 as f32);
     let tiles = tiles.max(1);
-    let by_height = (height - RING - CAPTION) * ASPECT;
-    let screen_w = (width - RING - beside_people())
-        .min(by_height)
+    // The widest the large tile gets: as high as the box.
+    let screen_most = ((height - RING - CAPTION) * ASPECT)
         .max(size::screen_w())
         .floor();
-    let screen = (screen_w, (screen_w / ASPECT).floor());
-    // The people have the width right of the large tile and its whole height.
-    let left = width - screen_w - RING - space::l();
-    let mut best = (0.0_f32, 1);
-    for per_row in 1..=BESIDE_PER_ROW.min(tiles) {
-        let rows = tiles.div_ceil(per_row) as f32;
-        let by_width = (left - (per_row as f32 - 1.0) * space::s()) / per_row as f32 - RING;
-        let by_height = ((height - (rows - 1.0) * space::m()) / rows - RING - CAPTION) * ASPECT;
-        // As large as the room beside the large tile allows, so no column stays empty
-        // there. Never larger than the large tile itself.
-        let tile_w = by_width.min(by_height).min(TILE_MAX).min(screen_w);
-        if tile_w > best.0 {
-            best = (tile_w, per_row);
-        }
-    }
-    let (tile_w, per_row) = best;
+    // (people's width, people to a row, rows, the large tile's width)
+    let ways: Vec<(f32, usize, usize, f32)> = (1..=MAX_PER_ROW.min(tiles))
+        .map(|per_row| {
+            let (per, rows) = (per_row as f32, tiles.div_ceil(per_row));
+            let fill =
+                (((height - (rows as f32 - 1.0) * space::m()) / rows as f32 - RING - CAPTION)
+                    * ASPECT)
+                    .min(TILE_MAX);
+            // The width the large tile and the people share.
+            let room = width - RING - space::l() - per * RING - (per - 1.0) * space::s();
+            let w = fill
+                .min((room / (per + LARGE_OVER)).max((room - screen_most) / per))
+                .min(screen_most / LARGE_OVER)
+                .floor();
+            (w, per_row, rows, screen_most.min(room - per * w).floor())
+        })
+        .collect();
+    let largest = ways.iter().map(|w| w.0).fold(0.0_f32, f32::max);
+    let full = |&(_, per_row, rows, _): &(f32, usize, usize, f32)| {
+        rows == 1 || tiles.is_multiple_of(per_row)
+    };
+    let (tile_w, per_row, _, screen_w) = ways
+        .iter()
+        .filter(|w| w.0 * ROWS_GAIN >= largest)
+        .min_by(|a, b| {
+            full(b)
+                .cmp(&full(a))
+                .then(a.2.cmp(&b.2))
+                .then(b.0.total_cmp(&a.0))
+        })
+        .copied()
+        .unwrap_or((space::none(), 1, 1, screen_most));
     let tile_w = tile_w.max(size::thumb_w() / 2.0).floor();
     Stage {
-        screen,
+        screen: (screen_w, (screen_w / ASPECT).floor()),
         tile: (tile_w, (tile_w / ASPECT).floor()),
         per_row,
         beside: true,

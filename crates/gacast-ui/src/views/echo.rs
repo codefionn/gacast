@@ -8,13 +8,14 @@ use gacast_core::{
     Command, EchoChange, EchoProfile, EchoRound, EchoSetupRun, EchoSetupStep, Speaker, SpeakerEcho,
 };
 use schnellui::widgets::{
-    Align, AnyView, Button, ButtonAppearance, Column, Flex, LoadingSpinner, Row, Text, Theme,
+    Align, AnyView, Button, ButtonAppearance, Column, Flex, LoadingSpinner, Panel, Row, Stack,
+    Text, Theme,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
 use super::common::{
     body_wrapped, boxed, error_line, loading_line, muted, muted_wrapped, settings_card,
-    success_line, themed, warning_wrapped,
+    success_line, themed, warning_wrapped, with_name, with_value,
 };
 use crate::theme::{GROW, SHRINK, size, space, text};
 use crate::ui::{AnyViewRef, AudioKey, EchoKey, Ui};
@@ -89,7 +90,7 @@ pub(crate) fn page(ui: &Ui, key: &EchoKey) -> AnyView {
             column = column.child(profile_card(&ui, t, profile, key.running(), key.details));
         }
         if !key.others.is_empty() {
-            column = column.child(others_card(&ui, t, &key.others));
+            column = column.child(others_card(&ui, t, &key.others, key.running()));
         }
         boxed(column)
     }))
@@ -125,6 +126,48 @@ fn echo_progress(step: Option<EchoSetupStep>) -> (f32, f32) {
     };
     let most = last + usize::from(crate::theme::ECHO_CHECKS) + 1;
     (done as f32, most as f32)
+}
+
+/// How far a run is, `done` steps of `most`, as a thin bar as wide as the card's text: at a
+/// width of its own it ended in the middle of the card, under nothing.
+fn progress_track(ui: &Ui, t: &Theme, done: f32, most: f32) -> AnyView {
+    let height = crate::theme::echo_progress_h();
+    let track = Stack::new()
+        .height(height)
+        .child(
+            Panel::new()
+                .height(height)
+                .no_outline()
+                .radius(size::ROUND)
+                .surface(t.separator),
+        )
+        .child(
+            Row::new()
+                .align(Align::Stretch)
+                .child(
+                    Flex::new().grow(done).basis(space::none()).child(
+                        Panel::new()
+                            .height(height)
+                            .no_outline()
+                            .radius(size::ROUND)
+                            .surface(t.accent),
+                    ),
+                )
+                .child(
+                    Flex::new()
+                        .grow(most - done)
+                        .basis(space::none())
+                        .child(Column::new()),
+                ),
+        );
+    let percent = (done / most * crate::theme::LEVEL_FULL).round();
+    boxed(super::common::with_role(
+        with_value(
+            with_name(track, ui.t("echo.progress")),
+            ui.f("call.level_percent", &[("percent", &percent)]),
+        ),
+        schnellui::a11y::Role::ProgressIndicator,
+    ))
 }
 
 fn setup_card(ui: &Ui, t: &Theme, key: &EchoKey) -> AnyView {
@@ -165,14 +208,7 @@ fn setup_card(ui: &Ui, t: &Theme, key: &EchoKey) -> AnyView {
             // How far the run is: the steps it took of the most it can take. A check that
             // meets its target ends the run early, and the bar ends with it.
             let (done, most) = echo_progress(*step);
-            body = body.child(row).child(
-                schnellui::widgets::ProgressBar::new(done, f32::default(), most)
-                    .name(ui.t("echo.progress"))
-                    .size(
-                        crate::theme::echo_progress_w(),
-                        crate::theme::echo_progress_h(),
-                    ),
-            );
+            body = body.child(row).child(progress_track(ui, t, done, most));
             return settings_card(t, ui.t("echo.run"), ui.t("echo.page_about"), body);
         }
         _ => {
@@ -231,6 +267,31 @@ fn level(db: impl std::fmt::Display) -> String {
     db.to_string().replace('-', "\u{2212}")
 }
 
+/// How distorted an echo is, in words with its number: "-31 dB" alone said nothing to most
+/// people. The steps are where the setup's plan turns the suppression up.
+fn distortion(ui: &Ui, db: i16) -> String {
+    let key = if db >= crate::theme::ECHO_DISTORTION_STRONG {
+        "echo.distortion.strong"
+    } else if db >= crate::theme::ECHO_DISTORTION_SOME {
+        "echo.distortion.some"
+    } else {
+        "echo.distortion.little"
+    };
+    ui.f(key, &[("db", &level(db))])
+}
+
+/// How noisy the room is, in words with its number.
+fn room_noise(ui: &Ui, dbfs: i16) -> String {
+    let key = if dbfs < crate::theme::ROOM_QUIET_DBFS {
+        "echo.noise.quiet"
+    } else if dbfs < crate::theme::ROOM_NOISY_DBFS {
+        "echo.noise.some"
+    } else {
+        "echo.noise.loud"
+    };
+    ui.f(key, &[("db", &level(dbfs))])
+}
+
 fn speaker_line(ui: &Ui, t: &Theme, s: &SpeakerEcho) -> AnyView {
     let words = if s.heard {
         ui.f(
@@ -239,7 +300,7 @@ fn speaker_line(ui: &Ui, t: &Theme, s: &SpeakerEcho) -> AnyView {
                 ("delay", &s.delay_ms),
                 ("level", &level(s.level_db)),
                 ("tail", &s.tail_ms),
-                ("distortion", &level(s.distortion_db)),
+                ("distortion", &distortion(ui, s.distortion_db)),
             ],
         )
     } else {
@@ -340,10 +401,7 @@ fn measured(ui: &Ui, t: &Theme, p: &EchoProfile) -> AnyView {
     }
     body = body.child(group(
         ui.t("echo.group.room"),
-        vec![muted(
-            t,
-            ui.f("echo.noise", &[("db", &level(p.noise_dbfs))]),
-        )],
+        vec![muted(t, room_noise(ui, p.noise_dbfs))],
     ));
     if p.heard() {
         let tuning = &p.tuning;
@@ -465,8 +523,9 @@ fn other_summary(ui: &Ui, t: &Theme, p: &EchoProfile) -> AnyView {
 }
 
 /// The profiles of the other microphones and speakers the setup ran on. Each applies again
-/// when its devices are in use.
-fn others_card(ui: &Ui, t: &Theme, others: &[EchoProfile]) -> AnyView {
+/// when its devices are in use. While a run measures, none can be removed: the run saves
+/// the profiles when it ends.
+fn others_card(ui: &Ui, t: &Theme, others: &[EchoProfile], running: bool) -> AnyView {
     let mut body = Column::new().gap(space::m()).align(Align::Stretch);
     for p in others {
         let name = names::remove_other(&p.input, &p.output);
@@ -491,6 +550,7 @@ fn others_card(ui: &Ui, t: &Theme, others: &[EchoProfile]) -> AnyView {
                     t,
                     super::common::button(name.clone())
                         .display(ui.t("echo.remove"))
+                        .disabled(running)
                         .on_click(move || {
                             remove_ui.dispatch(Command::RemoveEchoProfile {
                                 input: input.clone(),

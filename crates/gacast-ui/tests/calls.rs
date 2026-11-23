@@ -737,7 +737,7 @@ fn the_noise_device_picker_sends_the_choice_and_says_why_the_cpu_runs() {
     assert!(mentions(&sim, "(CPU used instead)"));
     assert!(mentions(
         &sim,
-        "Intel UHD 770 is too slow for live noise suppression, so the CPU is used. Choose Automatic or another device."
+        "Intel UHD 770 is too slow for live noise suppression. Choose Automatic or another device."
     ));
     let nvidia = GpuDevice {
         name: "NVIDIA GeForce RTX 4070".into(),
@@ -1075,7 +1075,7 @@ fn the_microphone_test_shows_the_meter_until_the_page_closes() {
         replay: Some(MicTestPhase::Recording),
     });
     settle(&ui, &mut sim);
-    assert!(mentions(&sim, "Pause to hear it played back"));
+    assert!(mentions(&sim, "Stop talking to hear it played back"));
     assert_eq!(
         sim.find(Role::Button, Some(calls::STOP_TEST)).ok(),
         Some(stop)

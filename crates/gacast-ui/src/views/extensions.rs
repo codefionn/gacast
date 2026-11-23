@@ -124,11 +124,12 @@ pub(super) fn extensions_section(ui: &Ui, t: &Theme, key: &ExtensionsKey) -> Any
     if key.extensions.is_empty() {
         installed = installed.child(muted_wrapped(t, ui.t("ext.none")));
     }
-    for (at, info) in key.extensions.iter().enumerate() {
-        if at > 0 {
-            installed = installed.child(schnellui::widgets::Divider::new());
-        }
-        installed = installed.child(extension_card(ui, t, key, info));
+    // A rule over every extension, the first too: the card's intro then stands off the list
+    // as one extension does from the next.
+    for info in &key.extensions {
+        installed = installed
+            .child(schnellui::widgets::Divider::new())
+            .child(extension_card(ui, t, key, info));
     }
     let add = action_lines(
         ui,

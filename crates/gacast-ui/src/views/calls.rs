@@ -79,7 +79,7 @@ pub mod names {
     /// The bars of the microphone meter: what the microphone picks up, what the others hear,
     /// and what the voice gate hears.
     pub const METER_INPUT: &str = "Microphone input";
-    pub const METER_OUTPUT: &str = "What others hear";
+    pub const METER_OUTPUT: &str = "What others hear after processing";
     pub const METER_GATE: &str = "Voice gate level";
 
     /// The radio that sets the voice gate to `choice` ("Off", "Automatic" or "Manual").
@@ -492,10 +492,12 @@ fn control_over(
             .child(ThemeProvider::new(
                 // Leave darkens its own red under the pointer; the accent's wash of the other
                 // controls turned it magenta.
+                // The others take the text's ink on their edge, so the one under the pointer
+                // stands out of the row.
                 if matches!(tone, Tone::Leave) {
                     crate::theme::hang_up_button(round(*t))
                 } else {
-                    round(*t)
+                    crate::theme::call_control(*t)
                 },
                 crate::views::common::button(name)
                     .icon_only()
@@ -514,7 +516,9 @@ fn control_over(
 }
 
 /// The call bar: the room and the state with Leave at its end, then one row of round
-/// toggles: microphone, sound, camera, screen. Empty when there is no call.
+/// toggles: microphone, sound, camera, screen. Empty when there is no call. While the open
+/// room's call card has the controls (`CallBarKey::in_card`), the bar is the room and the
+/// state alone.
 pub(crate) fn call_bar(ui: &Ui, key: &CallBarKey) -> AnyView {
     let (ui, key) = (ui.clone(), key.clone());
     boxed(themed(move |t| {
@@ -547,7 +551,7 @@ pub(crate) fn call_bar(ui: &Ui, key: &CallBarKey) -> AnyView {
         }
         // Leave ends the state line, a row away from the toggles: at the end of their row it
         // stood a gap from Share, and a slip ended the call.
-        let state = Row::new()
+        let mut state = Row::new()
             .gap(space::s())
             .align(Align::Center)
             .child(state_glyph.size(size::glyph()).color(state_color))
@@ -557,24 +561,29 @@ pub(crate) fn call_bar(ui: &Ui, key: &CallBarKey) -> AnyView {
                     .shrink(SHRINK)
                     .basis(space::none())
                     .child(words),
-            )
-            .child(leave_control(&ui, t, space::none()));
-        // The toggles spread over the dock's width, so each has air on both sides.
-        let controls = toggles(&ui, t, call, crate::theme::dock_tip_clear())
-            .width(crate::theme::call_bar())
-            .justify(Justify::SpaceBetween);
+            );
         let mut column = Column::new()
             .width(crate::theme::call_bar())
             .gap(space::s())
             .align(Align::Stretch)
-            .child(Divider::new())
-            .child(state)
-            .child(controls);
-        for why in [&call.camera_error, &call.share_error]
-            .into_iter()
-            .flatten()
-        {
-            column = column.child(error_small(t, ui.m(why)));
+            .child(Divider::new());
+        if key.in_card {
+            // The card beside the chat has the controls and their failures. The bar says
+            // which call runs, so it is not lost when the user opens another room.
+            column = column.child(state);
+        } else {
+            state = state.child(leave_control(&ui, t, space::none()));
+            // The toggles spread over the dock's width, so each has air on both sides.
+            let controls = toggles(&ui, t, call, crate::theme::dock_tip_clear())
+                .width(crate::theme::call_bar())
+                .justify(Justify::SpaceBetween);
+            column = column.child(state).child(controls);
+            for why in [&call.camera_error, &call.share_error]
+                .into_iter()
+                .flatten()
+            {
+                column = column.child(error_small(t, ui.m(why)));
+            }
         }
         // The column's own padding is small; the rest lifts the buttons onto the composer's
         // bottom line beside them, so the two bars end on one line.
@@ -842,6 +851,11 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
                 boxed(schnellui::widgets::Responsive::new(inline).child(count))
             });
         }
+        // Folded, the faces of the first few stand after the count, the speaker's in its green
+        // ring: a glance tells the call is live and who talks, where the count alone did not.
+        if folded && !call.participants.is_empty() {
+            title = title.child(faces(&ui, t, call));
+        }
         // "In call" is what the dock and the room's row already say. The card names a phase
         // only while it is something else: connecting, reconnecting or failed.
         if !matches!(call.state, CallPhase::Connected) {
@@ -934,8 +948,12 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
             .child(title);
         // Folded without the call bar, the card has the call's controls on the line under
         // its title: with the room list gone, the header's phone button was the only way
-        // out of the call, and nothing muted the microphone.
-        let folded_bar = call.bar.as_ref().filter(|_| folded && !call.docked);
+        // out of the call, and nothing muted the microphone. Beside the chat the bar leaves
+        // the controls to the card, folded or not.
+        let folded_bar = call
+            .bar
+            .as_ref()
+            .filter(|_| folded && (!call.docked || call.layout == RoomLayout::Beside));
         match (folded_bar, own_line) {
             (Some(bar), line) => {
                 let mut row = Row::new().gap(space::s()).align(Align::Center);
@@ -1151,15 +1169,23 @@ fn full_view(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
         .gap(space::m())
         .align(Align::Center)
         // The way back in words: a lone icon in the corner of a black screen was found only
-        // by those who knew it was there.
+        // by those who knew it was there. Its edge is the one the round controls at the other
+        // end have: the rail's faint outline on the black bar left a label, not a button. The
+        // tooltip names Esc, which does the same.
         .child(kept(
             ui,
             crate::ui::CALL_FULL_LEAVE_FOCUS,
-            boxed(
+            boxed(ThemeProvider::new(
+                Theme {
+                    outline: crate::theme::tint_edge(t.text_muted, t.surface),
+                    ..*t
+                },
                 crate::views::common::button(ui.t("call.leave_full"))
                     .appearance(ButtonAppearance::Outline)
+                    .tooltip(ui.t("call.leave_full_tip"))
+                    .tooltip_side(TooltipSide::Below)
                     .on_click(move || back_ui.set_call_full(false)),
-            ),
+            )),
         ))
         .child(
             Flex::new()
@@ -1232,6 +1258,34 @@ fn full_view(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
                 ),
             ),
     ))
+}
+
+/// The faces of the first `theme::CALL_FACES` people of `call` in a row, each named for a
+/// screen reader, and how many more there are.
+fn faces(ui: &Ui, t: &Theme, call: &PanelCall) -> AnyView {
+    let edge = crate::theme::call_face();
+    let mut row = Row::new().gap(space::xs()).align(Align::Center);
+    for p in call.participants.iter().take(crate::theme::CALL_FACES) {
+        let name = who(p);
+        row = row.child(with_label(
+            avatar_disc(
+                t,
+                &gacast_core::space_initials(&name),
+                p.user.as_str(),
+                p.speaking,
+                edge,
+            ),
+            name,
+        ));
+    }
+    let more = call
+        .participants
+        .len()
+        .saturating_sub(crate::theme::CALL_FACES);
+    if more > 0 {
+        row = row.child(muted(t, ui.f("call.more_faces", &[("count", &more)])));
+    }
+    boxed(row)
 }
 
 /// A person's name for a call: the display name, else the user id.
@@ -1711,10 +1765,8 @@ fn mic_test(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
         column = column.child(error_line(t, &ui.why(error)));
     }
     if key.meter {
-        // What the two bars are stands over them, so it is read before them.
-        if !key.call_mic {
-            column = column.child(muted_wrapped(t, ui.t("call.meter_note")));
-        }
+        // Each bar's name says what it shows: a line over them that said it again was read
+        // as one more thing to do.
         let sig = &ui.inner.sig;
         let (input, output, open) = (sig.meter_input, sig.meter_output, sig.meter_open);
         // Green, the color of sound that gets through: in the accent the bars read as
@@ -1772,9 +1824,9 @@ fn gate_meter(ui: &Ui, t: &Theme) -> AnyView {
     // accent made the meter look like the slider under it, which is the one to drag.
     let (quiet, accent) = (t.text_muted, crate::theme::level_ink(t));
     let (word_open, word_closed) = (ui.t("call.gate_open_word"), ui.t("call.gate_closed_word"));
-    // Closed in the text color, as the values in the column under it; open in green, the
-    // one change the eye should catch.
-    let (state_color, open_color) = (t.text, t.positive);
+    // Closed in the muted grey of the shut gate's fill, open in its green: the word and the
+    // bar beside it change together.
+    let (state_color, open_color) = (t.text_muted, t.positive);
     let label = ui.t("call.gate_meter");
     // A row like the sliders' under it: its name in their names' column, and the bar where
     // their tracks run, from the same start to the same end.
