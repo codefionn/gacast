@@ -139,24 +139,66 @@ fn fixed_row(ui: &Ui, t: &Theme, field: PowerField, label: String, locked: bool)
                         left: space::s(),
                         ..schnellui::layout::EdgeInsets::default()
                     })
-                    .child({
-                        let mut number = schnellui::widgets::Row::new()
+                    .child(
+                        schnellui::widgets::Text::new(value.trim().to_owned())
+                            .size(crate::theme::text::body()),
+                    ),
+                ),
+        );
+    // A row the user's level does not reach is a field that cannot be typed into: the box of
+    // the fields above and below it, on the muted ground, with the lock inside before the
+    // number. A bare number left the column of fields ragged.
+    let row = if locked {
+        schnellui::widgets::Row::new()
+            .gap(space::s())
+            .min_height(size::field())
+            .align(schnellui::widgets::Align::Center)
+            .child(
+                schnellui::widgets::Flex::new()
+                    .grow(crate::theme::GROW)
+                    .shrink(crate::theme::SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(
+                        Column::new()
+                            .gap(space::none())
+                            .align(schnellui::widgets::Align::Stretch)
+                            .child(body_wrapped(label.clone()))
+                            .child(super::common::muted(t, who(ui, &value))),
+                    ),
+            )
+            .child(
+                schnellui::widgets::Panel::new()
+                    .width(crate::theme::level_field())
+                    .height(size::field())
+                    .padding(space::none())
+                    .radius(size::ROW_RADIUS)
+                    .surface(t.surface_muted)
+                    .outline(t.outline)
+                    .child(
+                        schnellui::widgets::Row::new()
+                            .fill()
                             .gap(space::xs())
-                            .align(schnellui::widgets::Align::Center);
-                        if locked {
-                            number = number.child(
+                            .align(schnellui::widgets::Align::Center)
+                            .child(Column::new().width(space::xs()))
+                            .child(
                                 MdIcon::outlined("lock", outlined::ICON_LOCK)
                                     .size(size::glyph_small())
                                     .color(t.text_muted),
-                            );
-                        }
-                        number.child(
-                            schnellui::widgets::Text::new(value.trim().to_owned())
-                                .size(crate::theme::text::body()),
-                        )
-                    }),
-                ),
-        );
+                            )
+                            .child(
+                                schnellui::widgets::Text::new(value.trim().to_owned())
+                                    .size(crate::theme::text::body())
+                                    .reactive_attr(Attribute::Color, {
+                                        let muted = t.text_muted;
+                                        move || muted
+                                    }),
+                            ),
+                    ),
+            )
+    } else {
+        row
+    };
     boxed(with_label(row, heard))
 }
 
@@ -212,6 +254,19 @@ fn number(ui: &Ui, t: &Theme, field: PowerField, enabled: bool, why_off: bool) -
     boxed(row)
 }
 
+/// A heading of the form with `aside`, muted, at the right of its line.
+fn heading_row(t: &Theme, heading: String, aside: Option<String>) -> AnyView {
+    let row = schnellui::widgets::Row::new()
+        .gap(space::s())
+        .align(schnellui::widgets::Align::Center)
+        .child(label_line(heading))
+        .child(schnellui::widgets::Spacer::new());
+    boxed(match aside {
+        Some(aside) => row.child(super::common::muted(t, aside)),
+        None => row,
+    })
+}
+
 fn form(ui: &Ui, t: &Theme, key: &PowerKey) -> Column {
     let d = &key.dialog;
     let enabled = d.editable();
@@ -229,21 +284,25 @@ fn form(ui: &Ui, t: &Theme, key: &PowerKey) -> Column {
         .gap(space::m())
         .width(dialog_form())
         .align(schnellui::widgets::Align::Stretch);
+    // The user's own level stands at the right of the first heading, on its line: it is what
+    // the role choices and the locked rows are measured against. Alone over the form it
+    // floated with nothing to belong to.
+    // A creator's sentence is too long for a heading's line: it leads the form instead.
+    let mut own = None;
     if let Some(loaded) = &d.loaded {
-        let own = if loaded.levels.is_creator(&loaded.own) {
-            ui.t("power.own_creator")
+        if loaded.levels.is_creator(&loaded.own) {
+            form = form.child(muted_wrapped(t, ui.t("power.own_creator")));
         } else {
             let level = loaded.levels.level_of(&loaded.own).to_string();
-            ui.f("power.own_level", &[("level", &level)])
-        };
-        form = form.child(muted_wrapped(t, own));
-        if !loaded.editable {
-            form = form.child(body_wrapped(ui.t("power.read_only")));
+            own = Some(ui.f("power.own_level", &[("level", &level)]));
         }
+    }
+    if d.loaded.as_ref().is_some_and(|l| !l.editable) {
+        form = form.child(body_wrapped(ui.t("power.read_only")));
     }
     if let (Some(role), Some(name)) = (key.role, key.member_name.as_deref()) {
         let heading = ui.f("power.member", &[("name", &name)]);
-        form = form.child(label_line(heading.clone()));
+        form = form.child(heading_row(t, heading.clone(), own.take()));
         let creator = d
             .loaded
             .as_ref()
@@ -293,7 +352,7 @@ fn form(ui: &Ui, t: &Theme, key: &PowerKey) -> Column {
     // A rule between the member's role and the room's requirements: two groups, not one.
     form = form
         .child(schnellui::widgets::Divider::new())
-        .child(label_line(ui.t("power.requirements")));
+        .child(heading_row(t, ui.t("power.requirements"), own));
     // The rows of the requirements stand closer than the form's groups.
     let mut rows = Column::new()
         .gap(space::s())

@@ -388,13 +388,13 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
         file_column = file_column.child(error_line(t, &ui.why(why)));
     }
     body = body.child(file_column);
-    // A file that is no key export has no passphrase to try: the field waits for another
-    // file, as Import does.
+    // The passphrase stays open after a file that is no key export: only the file is wrong,
+    // and a greyed field read as one more thing to fix. Import waits for another file.
     body = body.child(field(
         ui,
         KeyField::Passphrase,
         ui.t("keys.passphrase"),
-        running || bad_file.is_some(),
+        running,
     ));
     if export {
         let (strength, hint_ui) = (ui.inner.sig.key_strength, ui.clone());
@@ -421,11 +421,28 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
             .child(field(ui, KeyField::Confirm, ui.t("keys.confirm"), running));
     }
     // No refusal, no line: an empty one reads as a hole between the fields and the buttons.
+    // The form's line and the refusal of the last try are one block under the fields, so a
+    // refusal stands the form's one gap under its field and not two.
     let (local, said_ui) = (ui.inner.sig.dialog_local, ui.clone());
-    body = body.child(super::create::collapsing(
-        error_dynamic(t, move || said_ui.said(local.get().as_ref())),
-        move || local.get().is_none(),
-    ));
+    let mut said = Column::new()
+        .gap(space::none())
+        .align(Align::Stretch)
+        .child(super::create::collapsing(
+            error_dynamic(t, move || said_ui.said(local.get().as_ref())),
+            move || local.get().is_none(),
+        ));
+    if let Some(why) = key.error.as_ref().filter(|_| bad_file.is_none()) {
+        said = said.child(super::common::error_with_cause(
+            t,
+            &ui.t(if export {
+                "keys.export_failed_title"
+            } else {
+                "keys.import_failed_title"
+            }),
+            &ui.why(why),
+        ));
+    }
+    body = body.child(said);
     match &key.transfer.step {
         // Close stands beside the running line: the line under it says that closing leaves
         // the keys going, so Close does not read as a Cancel that might lose them.
@@ -440,17 +457,6 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
                 .child(muted_wrapped(t, ui.t("keys.close_running")));
         }
         KeyStep::Exported { .. } | KeyStep::Imported { .. } | KeyStep::Idle => {}
-    }
-    if let Some(why) = key.error.as_ref().filter(|_| bad_file.is_none()) {
-        body = body.child(super::common::error_with_cause(
-            t,
-            &ui.t(if export {
-                "keys.export_failed_title"
-            } else {
-                "keys.import_failed_title"
-            }),
-            &ui.why(why),
-        ));
     }
     // The primary waits for a file and the passphrase, as every form's does. Enter in a
     // field still says what is missing.

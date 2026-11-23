@@ -818,8 +818,6 @@ macro_rules! tokens {
             pub const PREVIEW_ROOMS: usize = 3;
             /// Groups of four characters a line of the recovery key shows.
             pub const KEY_GROUPS_PER_LINE: usize = 4;
-            /// Columns of colors in the layout editor where the page is wide.
-            pub const COLOR_COLUMNS: usize = 2;
             /// Round icons the layout editor's preview draws on the rail.
             pub const PREVIEW_DISCS: usize = 3;
             /// Round icons a setup preview draws on its rail: with three the rail set the
@@ -847,9 +845,9 @@ macro_rules! tokens {
             pub const PERSON_AVATAR: f32 = 72.0;
             /// Edge of one picture of the verification emoji: large enough to tell seven
             /// pictures apart at a glance.
-            pub const SAS_EMOJI: f32 = 44.0;
+            pub const SAS_EMOJI: f32 = 52.0;
             /// Size of the emoji inside that box.
-            pub const SAS_FACE: f32 = 36.0;
+            pub const SAS_FACE: f32 = 42.0;
             /// Edge of the large check that says a verification is done.
             pub const VERIFY_DONE: f32 = 56.0;
             /// Width one more letter adds to the pill of a reaction that is letters, not an emoji.
@@ -1167,8 +1165,9 @@ tokens! {
         /// The width a room keeps beside a docked panel while the room list still shows. A
         /// window with less hides the list, so the messages are not squeezed into a strip.
         main_comfortable = 400.0;
-        /// Width of one emoji cell in the verification panel.
-        emoji_cell = 56.0;
+        /// Width of one emoji cell in the verification panel: four of them and their gaps fill
+        /// the docked panel's column.
+        emoji_cell = 64.0;
         /// Width of the wide content column (explore, profile).
         content = 640.0;
         /// The most width of the column a room (its bar, messages and composer) and a

@@ -420,7 +420,7 @@ fn import_validates_the_whole_file_first_and_a_refusal_changes_nothing() {
         (
             "version",
             good.replace("\"gacast_layout\": 1", "\"gacast_layout\": 2"),
-            "newer version of gacast (version 2)",
+            "needs a newer gacast",
         ),
         ("not json", "{".to_owned(), "not valid JSON"),
         (

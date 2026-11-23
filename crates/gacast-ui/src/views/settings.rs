@@ -594,9 +594,12 @@ fn update_status(ui: &Ui, u: &UpdateState) -> Result<String, String> {
 /// with no controls.
 pub(crate) fn update_card(ui: &Ui, t: &Theme, u: &UpdateState) -> AnyView {
     let title = ui.t("settings.updates.title");
-    let version = Text::new(ui.f("settings.updates.version", &[("version", &VERSION)]))
-        .size(text::body())
-        .bold();
+    // The installed version is a fact under the card's title, muted and in regular weight, so
+    // a found release under it is the line that stands out.
+    let version = muted(
+        t,
+        ui.f("settings.updates.version", &[("version", &VERSION)]),
+    );
     let mut body = Column::new()
         .gap(space::m())
         .align(Align::Stretch)
@@ -605,15 +608,32 @@ pub(crate) fn update_card(ui: &Ui, t: &Theme, u: &UpdateState) -> AnyView {
         body = body.child(muted_wrapped(t, ui.t("settings.updates.unsupported")));
         return settings_card(t, title, ui.t("settings.updates.about"), body);
     }
-    // A release that waits is the news of the card: it is said in the body's ink and weight
-    // under the installed version, not as a muted line under a bold one.
+    // A release that waits is the news of the card: bold, in the body's ink, after the
+    // accent's mark of a new release, under the muted installed version.
     let news = matches!(u.status, UpdateStatus::Available { .. });
     body = body.child(match update_status(ui, u) {
         Ok(line) if news => boxed(
-            Text::new(line)
-                .size(text::body())
-                .bold()
-                .wrap(WrapMode::Word),
+            Row::new()
+                .gap(space::s())
+                .align(Align::Start)
+                .child(
+                    MdIcon::outlined("new_releases", outlined::ICON_NEW_RELEASES)
+                        .size(size::glyph_small())
+                        .color(t.accent),
+                )
+                .child(
+                    Flex::new()
+                        .grow(GROW)
+                        .shrink(SHRINK)
+                        .basis(space::none())
+                        .min_width(space::none())
+                        .child(
+                            Text::new(line)
+                                .size(text::body())
+                                .bold()
+                                .wrap(WrapMode::Word),
+                        ),
+                ),
         ),
         Ok(line) => status_line(t, &line),
         Err(why) => error_line(t, &why),
@@ -635,6 +655,17 @@ pub(crate) fn update_card(ui: &Ui, t: &Theme, u: &UpdateState) -> AnyView {
                     .display(ui.f("settings.updates.install_version", &[("version", version)]))
                     .on_click(move || install_ui.dispatch(Command::InstallUpdate)),
             );
+            // What the release brings, before it goes on: its page has the release notes.
+            if let Some(page) = u.page.clone() {
+                let open_ui = ui.clone();
+                buttons = buttons.child(
+                    crate::views::common::link_action(
+                        crate::views::common::button(ui.t("settings.updates.notes_name"))
+                            .display(ui.t("settings.updates.notes")),
+                    )
+                    .on_click(move || (open_ui.inner.opener.borrow())(&page)),
+                );
+            }
         } else if let Some(page) = u.page.clone() {
             let open_ui = ui.clone();
             buttons = buttons.child(
@@ -862,7 +893,7 @@ fn appearance_card(ui: &Ui, t: &Theme) -> AnyView {
         );
     }
     let (customize_ui, import_ui) = (ui.clone(), ui.clone());
-    let mut actions = Row::new()
+    let actions = Row::new()
         .gap(space::s())
         .align(Align::Center)
         .child(
@@ -876,33 +907,11 @@ fn appearance_card(ui: &Ui, t: &Theme) -> AnyView {
             named(ui.t("layout.import_button"), ui.t("layout.import_button"))
                 .on_click(move || import_ui.import_layout()),
         );
-    // What an import said stands beside the button that asked, in the room the row has left:
-    // under the buttons it was below the fold of a window of the usual height.
-    let note = ui.layout_note();
-    let beside = matches!(
-        note,
-        LayoutNote::Imported(_) | LayoutNote::Refused(_) | LayoutNote::Failed(_)
-    );
-    if beside && let Some(note) = layout_note(ui, t) {
-        // It may shrink under its longest word, so a long refusal wraps inside the card
-        // beside the buttons instead of running out past the card's edge.
-        actions = actions.child(
-            Flex::new()
-                .grow(GROW)
-                .shrink(SHRINK)
-                .basis(space::none())
-                .min_width(space::none())
-                .child(
-                    Pad::insets(EdgeInsets {
-                        left: space::s(),
-                        ..EdgeInsets::default()
-                    })
-                    .child(note),
-                ),
-        );
-    }
+    // What an export or import said has a line of its own under the buttons, across the
+    // card: squeezed beside them, a refusal wrapped into the room the buttons left and ran
+    // into them.
     body = body.child(actions);
-    if !beside && let Some(note) = layout_note(ui, t) {
+    if let Some(note) = layout_note(ui, t) {
         body = body.child(note);
     }
     settings_card(t, title, ui.t("settings.appearance.about"), body)
@@ -1154,8 +1163,14 @@ pub(crate) fn page(ui: &Ui, tab: SettingsTab) -> AnyView {
             }
         };
         // Cancel and Save of the layout editor stand under the scroll area, always in sight.
-        let footer = (tab == SettingsTab::General && ui.editing())
-            .then(|| super::editor::footer(&ui, size::GUTTER + size::SCROLLBAR));
+        // In the column of the page's cards and its bar, so the rule and the buttons end
+        // where the cards end and not at the far side of a wide pane.
+        let footer = (tab == SettingsTab::General && ui.editing()).then(|| {
+            boxed(super::common::centered(
+                size::reading() + size::SCROLLBAR + size::GUTTER,
+                super::editor::footer(&ui, size::GUTTER + size::SCROLLBAR),
+            ))
+        });
         // The viewport takes the pane's height, so the page scrolls and the list does not.
         let page = Column::new().fill().align(Align::Stretch).child(
             Flex::new()

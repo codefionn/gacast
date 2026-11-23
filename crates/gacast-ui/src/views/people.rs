@@ -541,10 +541,10 @@ pub(super) fn user_panel(ui: &Ui, t: &Theme, d: &UserDock) -> AnyView {
     )
 }
 
-/// The width of the Person panel's column: the panel less the strip of its scrollbar.
+/// The width of the Person panel's column: the panel less the strip of its scrollbar. The
+/// buttons, the rule and the device cards all end at it, so the panel has one right edge.
 fn panel_column(d: &UserDock) -> f32 {
-    // Clear of the scrollbar's strip by a small gap, not touching its thumb.
-    d.room as f32 - size::GUTTER - space::xs()
+    d.room as f32 - size::GUTTER
 }
 
 fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Column {
@@ -691,8 +691,34 @@ fn ignore_action(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colum
     } else {
         ("ignore.ignore", "ignore.ignore_word")
     };
+    // The state is a note on the muted ground of an inset panel, across the panel as the
+    // buttons under it are, with the mark of hidden things: a loose left-aligned line under
+    // the centred name read as a stray caption.
     if d.ignored {
-        actions = actions.child(muted_wrapped(t, ui.t("ignore.ignored_note")));
+        actions = actions.child(
+            crate::views::common::inset_panel(t)
+                .width(panel_column(d))
+                .padding(space::m())
+                .radius(size::ROW_RADIUS)
+                .child(
+                    Row::new()
+                        .gap(space::s())
+                        .align(Align::Start)
+                        .child(
+                            MdIcon::outlined("visibility_off", outlined::ICON_VISIBILITY_OFF)
+                                .size(size::glyph_small())
+                                .color(t.text_muted),
+                        )
+                        .child(
+                            Flex::new()
+                                .grow(crate::theme::GROW)
+                                .shrink(crate::theme::SHRINK)
+                                .basis(space::none())
+                                .min_width(space::none())
+                                .child(super::common::body_wrapped(ui.t("ignore.ignored_note"))),
+                        ),
+                ),
+        );
     }
     let (ignore_ui, ignore_user, ignore) = (ui.clone(), d.user.clone(), !d.ignored);
     actions.child(

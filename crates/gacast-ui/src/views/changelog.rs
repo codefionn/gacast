@@ -74,14 +74,14 @@ fn section_view(ui: &Ui, t: &Theme, section: &Section) -> AnyView {
         list = list.child(bullet_row(t, item));
     }
     boxed(
-        // The section's name a size over the body text and bold, so Added and Fixed head
-        // their lists; in the body size they read as one more line of them.
+        // The section's name bold in the body size, a step under its release: Added and
+        // Fixed head their lists, and the release heads them.
         Column::new()
             .gap(space::s())
             .align(Align::Stretch)
             .child(
                 Text::new(section_title(ui, &section.kind))
-                    .size(text::lead())
+                    .size(text::body())
                     .bold(),
             )
             .child(list),
@@ -94,8 +94,9 @@ fn release_view(ui: &Ui, t: &Theme, release: &Release) -> AnyView {
     let mut header = Row::new()
         .gap(space::s())
         .align(Align::Center)
-        // The release heads its sections in the title size, a clear step over their names.
-        .child(Text::new(version).size(text::title()).bold());
+        // The release heads its sections in the card title's size: in the larger title size
+        // it stood over the card's own title and turned the page upside down.
+        .child(Text::new(version).size(text::lead()).bold());
     if let Some(date) = &release.date {
         header = header.child(muted(t, date.clone()));
     }

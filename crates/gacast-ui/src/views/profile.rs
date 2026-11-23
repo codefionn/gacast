@@ -332,11 +332,11 @@ fn page_link(ui: &Ui, t: &Theme, url: &str) -> (AnyView, AnyView) {
             Column::new()
                 .gap(space::xs())
                 .align(Align::Stretch)
-                // The link, wrapped under itself, with its copy button right after it, as the
-                // browser sign-in shows it: across the whole card the button stood far from
-                // what it copies.
+                // The link on one line that ends in an ellipsis, with its copy button at the
+                // end, as the browser sign-in shows it: a session URL wrapped over the card
+                // was a wall of characters nobody reads. The copy button takes all of it.
                 .child(with_label(
-                    super::login::address_line(
+                    super::login::address_line_one(
                         t,
                         url,
                         super::login::copy_icon(ui, t, "copy.link", url, &slot, 0),
@@ -580,32 +580,35 @@ pub(super) fn export_card(ui: &Ui, t: &Theme, key: &ExportKey) -> AnyView {
                 );
         }
         state => {
+            let mut copy_path = None;
             if let DataExport::Done { path } = state {
-                // The path with a copy button at its end, as every address has, so the file
-                // is found from a file manager or a terminal.
-                let slot = super::login::copy_slot();
                 // The line that names it and the path stand close, as a label and its value:
-                // the path in regular weight, as every address has it.
+                // the path in regular weight, as every address has it. Copy path is a button
+                // with words under it, beside Download again: an unlabelled icon at the card's
+                // far edge stood a long way from the path it copies.
+                let slot = super::login::copy_slot();
                 column = column.child(
                     Column::new()
                         .gap(space::xs())
                         .align(Align::Stretch)
                         .child(status_line(t, &ui.t("data.done")))
                         .child(
-                            Row::new()
-                                .gap(space::s())
-                                .align(Align::Center)
-                                .child(
-                                    Flex::new().grow(GROW).basis(space::none()).child(
-                                        Text::new(path.clone())
-                                            .size(text::body())
-                                            .wrap(WrapMode::Anywhere),
-                                    ),
-                                )
-                                .child(super::login::copy_icon(ui, t, "copy.path", path, &slot, 0)),
-                        )
-                        .child(super::login::copy_note(ui, t, &slot, 0)),
+                            Text::new(path.clone())
+                                .size(text::body())
+                                .wrap(WrapMode::Anywhere),
+                        ),
                 );
+                let (copy_ui, copied) = (ui.clone(), path.clone());
+                let slot_set = slot.clone();
+                copy_path = Some((
+                    crate::views::common::button(ui.t("copy.path"))
+                        .appearance(ButtonAppearance::Outline)
+                        .on_click(move || {
+                            slot_set.set(0);
+                            copy_ui.copy_text(&copied);
+                        }),
+                    super::login::copy_note(ui, t, &slot, 0),
+                ));
             }
             if let Some(error) = &key.error {
                 column = column.child(error_line(t, &ui.why(error)));
@@ -623,7 +626,17 @@ pub(super) fn export_card(ui: &Ui, t: &Theme, key: &ExportKey) -> AnyView {
             if again {
                 start = start.appearance(ButtonAppearance::Outline);
             }
-            column = column.child(Row::new().child(start));
+            // Copy path first: with a file there, it is the likelier next step.
+            let mut row = Row::new().gap(space::s());
+            let mut note = None;
+            if let Some((copy, said)) = copy_path {
+                row = row.child(copy);
+                note = Some(said);
+            }
+            column = column.child(row.child(start));
+            if let Some(note) = note {
+                column = column.child(note);
+            }
         }
     }
     settings_card(t, ui.t("data.title"), ui.t("data.about"), column)
@@ -785,13 +798,20 @@ pub(super) fn identity_card(ui: &Ui, t: &Theme, key: &IdentityKey) -> AnyView {
                 .align(Align::Start)
                 .child(face)
                 .child(
-                    Flex::new().shrink(crate::theme::SHRINK).child(
-                        schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
-                            top: crate::theme::beside_avatar_drop(),
-                            ..schnellui::layout::EdgeInsets::default()
-                        })
-                        .child(picture),
-                    ),
+                    // It takes the rest of the line and wraps a long refusal in it, clear of
+                    // the picture: shrunk from its own width, it slid over the row's gap.
+                    Flex::new()
+                        .grow(crate::theme::GROW)
+                        .shrink(crate::theme::SHRINK)
+                        .basis(space::none())
+                        .min_width(space::none())
+                        .child(
+                            schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                                top: crate::theme::beside_avatar_drop(),
+                                ..schnellui::layout::EdgeInsets::default()
+                            })
+                            .child(picture),
+                        ),
                 ),
         )
         .child(form);

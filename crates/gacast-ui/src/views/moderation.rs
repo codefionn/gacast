@@ -4,7 +4,7 @@
 
 use gacast_core::{Command, DialogState, ModerationAction, ReportTarget, TimelineId, UserId};
 use schnellui::widgets::{
-    AnyView, Attribute, ButtonAppearance, Column, Row, Spacer, TextInput, Theme, View as _,
+    AnyView, Attribute, ButtonAppearance, Column, Row, Spacer, Text, TextInput, Theme, View as _,
 };
 
 use super::common::{body_wrapped, boxed, button, error_with_cause};
@@ -55,6 +55,18 @@ pub(crate) struct ModerationKey {
 pub(crate) struct ReportKey {
     pub room: bool,
     pub state: DialogState,
+    /// What the report points at, as the dialog quotes it: the message's sender and time and
+    /// its words, or the room's name.
+    pub subject: Option<ReportSubject>,
+}
+
+/// The quote of a report's target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReportSubject {
+    /// The sender and the time of a message, or the room's name.
+    pub head: String,
+    /// The message's words on one line; empty for a room.
+    pub words: String,
 }
 
 impl Ui {
@@ -181,9 +193,39 @@ impl Ui {
 
     pub(crate) fn report_key(&self) -> Option<ReportKey> {
         let d = self.with_state(|s| s.report.clone())?;
+        let subject = match &d.target {
+            ReportTarget::Room => Some(ReportSubject {
+                head: self.with_state(|s| crate::ui::room_name_of(s, &d.room)),
+                words: String::new(),
+            }),
+            ReportTarget::Event(event) => self
+                .with_state(|s| {
+                    s.timeline.as_ref().and_then(|(_, items)| {
+                        items
+                            .iter()
+                            .find(|i| i.event_id.as_ref() == Some(event))
+                            .map(|i| {
+                                let name = i
+                                    .sender_name
+                                    .clone()
+                                    .filter(|n| !n.trim().is_empty())
+                                    .unwrap_or_else(|| i.sender.as_str().to_owned());
+                                (name, i.timestamp_ms, i.body.clone())
+                            })
+                    })
+                })
+                .map(|(name, at, body)| ReportSubject {
+                    head: self.f(
+                        "report.subject",
+                        &[("name", &name), ("time", &self.preview_time(at))],
+                    ),
+                    words: self.body_words(&body),
+                }),
+        };
         Some(ReportKey {
             room: d.target == ReportTarget::Room,
             state: d.state,
+            subject,
         })
     }
 }
@@ -238,7 +280,16 @@ pub(super) fn state_lines(
     let mut body = Column::new().gap(space::s());
     match state {
         DialogState::Editing => {}
-        DialogState::Sending => body = body.child(super::common::loading_line(t, ui.t(sending))),
+        // Close stands beside the line while the request is on its way: the line under it
+        // says that closing does not take the request back.
+        DialogState::Sending => {
+            body = body
+                .child(super::common::loading_line(t, ui.t(sending)))
+                .child(super::common::muted_wrapped(
+                    t,
+                    ui.t("dialog.close_running"),
+                ));
+        }
         // What failed and the server's reason as one block, not a red and a grey line.
         DialogState::Failed(why) => body = body.child(error_with_cause(t, &failed, &ui.why(why))),
     }
@@ -370,6 +421,34 @@ pub(super) fn moderation_dialog(ui: &Ui, t: &Theme, key: &ModerationKey) -> AnyV
     frame(ui, t, ask, body, move || dismiss_ui.close_moderation())
 }
 
+/// What a report points at, quoted under the words that say where it goes: the sender and
+/// time over the message's first line, or the room's name, in a muted inset box. Without it the
+/// dialog never said which message or room it was about.
+fn subject_quote(t: &Theme, subject: &ReportSubject) -> AnyView {
+    let mut lines = Column::new()
+        .gap(space::xs())
+        .align(schnellui::widgets::Align::Stretch)
+        .child(
+            Text::new(subject.head.clone())
+                .size(text::body())
+                .bold()
+                .ellipsis(),
+        );
+    if !subject.words.is_empty() {
+        lines = lines.child(
+            Text::new(subject.words.clone())
+                .size(text::body())
+                .ellipsis(),
+        );
+    }
+    boxed(
+        super::common::inset_panel(t)
+            .padding(space::m())
+            .radius(size::ROW_RADIUS)
+            .child(lines),
+    )
+}
+
 /// The Report dialog for a message or the room: who gets the report, the reason and Send.
 pub(super) fn report_dialog(ui: &Ui, t: &Theme, key: &ReportKey) -> AnyView {
     let (title, about) = if key.room {
@@ -379,11 +458,15 @@ pub(super) fn report_dialog(ui: &Ui, t: &Theme, key: &ReportKey) -> AnyView {
     };
     let (input_ui, submit_ui, cancel_ui, confirm_ui, dismiss_ui) =
         (ui.clone(), ui.clone(), ui.clone(), ui.clone(), ui.clone());
-    let body = Column::new()
+    let mut body = Column::new()
         .align(schnellui::widgets::Align::Stretch)
         .gap(space::m())
         .width(dialog_body())
-        .child(body_wrapped(about))
+        .child(body_wrapped(about));
+    if let Some(subject) = &key.subject {
+        body = body.child(subject_quote(t, subject));
+    }
+    let body = body
         .child(reason_field(
             ui.t("moderation.reason"),
             ui.report_reason(),

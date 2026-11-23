@@ -5153,7 +5153,7 @@ fn check_identity(
         }
         _ => {
             need_text(tree, "Profile changes are off")?;
-            need_text(tree, "me.png is not a supported image format")?;
+            need_text(tree, "me.png could not be read as an image")?;
             if has_text(tree, names::profile::SAVING_NAME) {
                 return Err("a refused name is not saving".to_owned());
             }

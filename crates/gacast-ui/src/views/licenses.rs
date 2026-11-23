@@ -276,15 +276,34 @@ fn libraries(ui: &Ui, t: &Theme) -> AnyView {
                     .child(muted(t, total)),
             )
             .child(
-                Row::new().child(with_label(
-                    TextInput::new(key.filter.clone())
-                        .hint(ui.t("licenses.filter_hint"))
-                        .text_size(text::body())
-                        .height(size::field())
-                        .width(crate::theme::settings_field())
-                        .on_input(move |typed| input_ui.set_licenses_filter(typed)),
-                    ui.t("licenses.filter"),
-                )),
+                // A search icon inside the field's end, as the emoji picker's search has it,
+                // so the field reads as a search before anything is typed. It lies over the
+                // field and is nothing to click on.
+                Row::new().child(
+                    Stack::new()
+                        .size(crate::theme::settings_field(), size::field())
+                        .child(with_label(
+                            TextInput::new(key.filter.clone())
+                                .hint(ui.t("licenses.filter_hint"))
+                                .text_size(text::body())
+                                .height(size::field())
+                                .width(crate::theme::settings_field())
+                                .on_input(move |typed| input_ui.set_licenses_filter(typed)),
+                            ui.t("licenses.filter"),
+                        ))
+                        .child(
+                            Row::new()
+                                .fill()
+                                .align(Align::Center)
+                                .justify(schnellui::widgets::Justify::End)
+                                .child(
+                                    MdIcon::outlined("search", outlined::ICON_SEARCH)
+                                        .size(size::glyph_small())
+                                        .color(t.text_muted),
+                                )
+                                .child(Column::new().width(space::m())),
+                        ),
+                ),
             )
             .child(AnyViewRef::new(
                 reference,

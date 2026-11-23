@@ -44,6 +44,39 @@ pub(super) fn status(glyph: MdIcon, words: String, color: schnellui::scene::Colo
     )
 }
 
+/// The way to drop the passphrase, apart from Change under a rule: it takes the protection
+/// away, so it says what that costs before the button. The first click asks again under the
+/// button; the second removes it. It uses the current passphrase typed above.
+fn remove_part(
+    ui: &Ui,
+    t: &schnellui::widgets::Theme,
+    body: Form,
+    remove_ui: Ui,
+    by_remove: schnellui::signal::Signal<bool>,
+) -> Form {
+    let (local, said_ui) = (ui.inner.sig.storage_local, ui.clone());
+    body.child(super::common::part_rule())
+        .child(super::common::label_line(ui.t("storage.remove_title")))
+        .child(muted_wrapped(t, ui.t("storage.remove_about")))
+        .child(Row::new().child(crate::views::common::danger(
+            t,
+            crate::views::common::button(ui.t("storage.remove")).on_click(move || {
+                by_remove.set(true);
+                remove_ui.remove_storage_passphrase();
+            }),
+        )))
+        .child(super::create::collapsing(
+            error_dynamic(t, move || {
+                if by_remove.get() {
+                    said_ui.said(local.get().as_ref())
+                } else {
+                    String::new()
+                }
+            }),
+            move || local.get().is_none() || !by_remove.get(),
+        ))
+}
+
 pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &StorageKey) -> AnyView {
     if !key.used {
         return nothing();
@@ -65,13 +98,19 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &StorageKey) -> 
         (ui.clone(), ui.clone(), ui.clone(), ui.clone());
     let local = ui.inner.sig.storage_local;
     let said_ui = ui.clone();
+    // Which button spoke last. Remove's question and refusals stand under Remove, in its own
+    // part of the card, and the form's under Change.
+    let by_remove = schnellui::signal::create_signal(false);
     // A form, so Enter in a field sets or changes the passphrase as the button does.
     let enter_ui = ui.clone();
     let mut body = Form::new()
         .label(ui.t("storage.card"))
         .gap(space::s())
         .align(Align::Stretch)
-        .on_submit(move || enter_ui.submit_storage_passphrase())
+        .on_submit(move || {
+            by_remove.set(false);
+            enter_ui.submit_storage_passphrase();
+        })
         // The state is a status line with its mark, not a bold line that reads as the label
         // of a field under it. With no passphrase the warning's box says it, titled with the
         // state, across the card like the text above it. Red, not the amber of advice: anyone
@@ -144,8 +183,14 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &StorageKey) -> 
     }
     // No refusal, no line: an empty one reads as a hole between the fields and the button.
     body = body.child(super::create::collapsing(
-        error_dynamic(t, move || said_ui.said(local.get().as_ref())),
-        move || local.get().is_none(),
+        error_dynamic(t, move || {
+            if by_remove.get() {
+                String::new()
+            } else {
+                said_ui.said(local.get().as_ref())
+            }
+        }),
+        move || local.get().is_none() || by_remove.get(),
     ));
     // Filled: the button that commits a form is, on every page. Set and Change once had two
     // weights and read as two kinds of action.
@@ -153,15 +198,7 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &StorageKey) -> 
         crate::views::common::button(ui.t(if has { "storage.change" } else { "storage.set" }))
             .submit()
             .reactive_attr(Attribute::Disabled, move || !ready.get());
-    let mut buttons = Row::new().gap(space::s()).child(submit);
-    if has {
-        buttons = buttons.child(crate::views::common::danger(
-            t,
-            crate::views::common::button(ui.t("storage.remove"))
-                .on_click(move || remove_ui.remove_storage_passphrase()),
-        ));
-    }
-    body = body.child(buttons);
+    body = body.child(Row::new().child(submit));
     // A greyed button alone does not say why it waits: the line under it names what is
     // missing until every field has text. It goes under the buttons, so they do not move
     // when it goes.
@@ -184,6 +221,9 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &StorageKey) -> 
         ),
         move || ready.get(),
     ));
+    if has {
+        body = remove_part(ui, t, body, remove_ui, by_remove);
+    }
     boxed(settings_card(
         t,
         ui.t("storage.card"),

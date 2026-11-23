@@ -477,30 +477,34 @@ fn dehydration_row(ui: &Ui, t: &Theme, key: &RecoveryKey) -> AnyView {
                 } else {
                     boxed(Text::new(name).size(text::body()).bold())
                 };
+                // The name, then what the switch does, then what is wrong with it now and
+                // its fix: a warning between the name and its help pushed the help under
+                // the action it explains.
                 let mut words = Column::new()
                     .gap(space::xs())
                     .align(Align::Start)
-                    .child(title);
+                    .child(title)
+                    .child(muted_wrapped(t, about));
                 // After a restart the SDK can not refresh the device without Secret Storage,
                 // which only the recovery key opens (see gacast-matrix's dehydration.rs).
-                // The warning and its fix stand right under the switch's name, before the
-                // long help: under it they fell below the window's edge.
                 if key.dehydration == Dehydration::On && !key.rotating && !key.asking {
                     let refresh = ui.clone();
                     words = words
+                        .child(Column::new().height(space::xs()))
                         .child(super::common::warning_wrapped(
                             t,
                             ui.t("trust.dehydration_stale"),
                         ))
+                        // An outlined button, as Change recovery key above it: a bare blue
+                        // word read as a link to somewhere else.
                         .child(
                             super::common::button(ui.t("trust.dehydration_refresh"))
-                                .appearance(ButtonAppearance::Link)
-                                .side_pad(space::none())
+                                .appearance(ButtonAppearance::Outline)
                                 .on_click(move || refresh.set_dehydration(true))
                                 .reactive_attr(Attribute::Disabled, move || fixed),
                         );
                 }
-                words.child(muted_wrapped(t, about))
+                words
             }),
     )
 }
@@ -1055,7 +1059,11 @@ fn emoji_grid(ui: &Ui, t: &Theme, emoji: &[(String, String)], span: f32) -> AnyV
     let mut grid = Column::new().gap(space::m()).align(Align::Start);
     // All seven on one line where the panel is wide enough, so they read in one sweep as the
     // other side shows them; else in two rows, the first one longer.
-    let fit = ((span + space::s()) / (size::emoji_cell() + space::s())).floor();
+    // A cell never so wide that four of them overrun the panel: a larger layout widens the
+    // cells, the pictures keep their size.
+    let cell =
+        size::emoji_cell().min((span + space::s()) / size::EMOJI_PER_ROW as f32 - space::s());
+    let fit = ((span + space::s()) / (cell + space::s())).floor();
     let per_row = if fit >= emoji.len() as f32 {
         emoji.len().max(1)
     } else {
@@ -1072,7 +1080,7 @@ fn emoji_grid(ui: &Ui, t: &Theme, emoji: &[(String, String)], span: f32) -> AnyV
                 .child(super::sas_emoji::picture(symbol, name));
             row = row.child(
                 Column::new()
-                    .width(size::emoji_cell())
+                    .width(cell)
                     .gap(space::xs())
                     .align(Align::Center)
                     .child(picture)
@@ -1086,6 +1094,20 @@ fn emoji_grid(ui: &Ui, t: &Theme, emoji: &[(String, String)], span: f32) -> AnyV
         grid = grid.child(row);
     }
     boxed(grid)
+}
+
+/// A QR code on its plate: the paper of the code with the corners and the hairline of a card,
+/// so in a dark window it reads as a card of the page and not as a white hole cut into it.
+/// The plate has the code's own paper, so the quiet zone stays as wide as the standard asks.
+pub(crate) fn qr_plate(t: &Theme, code: AnyView) -> AnyView {
+    boxed(
+        Panel::new()
+            .padding(space::xs())
+            .radius(size::CARD_RADIUS)
+            .surface(crate::theme::QR_PAPER)
+            .outline(t.outline)
+            .child(code),
+    )
 }
 
 /// The docked panel for the open verification flow: it sits beside the window's content and
@@ -1177,9 +1199,16 @@ pub(super) fn verification_panel(
                                 .size(text::body())
                                 .wrap(WrapMode::Word),
                         )
-                        .child(boxed(Row::new().justify(Justify::Center).child(
-                            qr_image_within(ui, t, payload, ui.t("trust.qr_code"), room),
-                        )))
+                        .child(boxed(Row::new().justify(Justify::Center).child(qr_plate(
+                            t,
+                            qr_image_within(
+                                ui,
+                                t,
+                                payload,
+                                ui.t("trust.qr_code"),
+                                room - space::s(),
+                            ),
+                        ))))
                         // The app waits for the other device, as every sign-in code says.
                         .child(super::login::progress_line(
                             ui,

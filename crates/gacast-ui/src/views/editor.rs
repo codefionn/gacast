@@ -246,47 +246,12 @@ fn colors_card(ui: &Ui, t: &Theme) -> AnyView {
         )))
         .child(presets)
         .child(Divider::new());
-    // Two columns that share the card's width, so the hex fields end at the card's right
-    // edge; one in the narrow page. The colors go by pairs, row by row, so the two of a
-    // pair stand on one line even when one has a contrast line and the other not.
-    let narrow = layouts_key(ui).1;
-    let tokens: Vec<_> = layouts::colors().collect();
-    let half = |token: &&'static layouts::ColorToken, reserve: bool| {
-        Flex::new()
-            .grow(GROW)
-            .shrink(SHRINK)
-            .basis(space::none())
-            .min_width(space::none())
-            .child(color_row(ui, t, &layout, token, selected, reserve))
-    };
+    // One color to a row, in every width: swatch, name and hex field on one grid down the
+    // card, with a role's contrast line right under its own row. Two columns side by side
+    // did not fit the card beside the preview: the names went and the fields ran past it.
     let mut rows = Column::new().gap(space::xs()).align(Align::Stretch);
-    if narrow {
-        for token in tokens {
-            rows = rows.child(color_row(ui, t, &layout, token, selected, false));
-        }
-    } else {
-        // The columns stand a wide gap apart, wider than a name from its field.
-        for pair in tokens.chunks(size::COLOR_COLUMNS) {
-            // A pair keeps the room of a contrast line only when one of the two has one, so
-            // the swatches stay on one grid; a pair with none is a row of its own height.
-            let reserve = pair.iter().any(|token| has_contrast(&layout, token.key));
-            let mut line = Row::new().gap(space::xl()).align(Align::Start);
-            for token in pair {
-                line = line.child(half(token, reserve));
-            }
-            // A last color alone keeps its half, so it lines up with the column above.
-            if pair.len() < size::COLOR_COLUMNS {
-                line = line.child(
-                    Flex::new()
-                        .grow(GROW)
-                        .shrink(SHRINK)
-                        .basis(space::none())
-                        .min_width(space::none())
-                        .child(Column::new()),
-                );
-            }
-            rows = rows.child(line);
-        }
+    for token in layouts::colors() {
+        rows = rows.child(color_row(ui, t, &layout, token, selected));
     }
     column = column.child(rows);
     settings_card(
@@ -297,21 +262,14 @@ fn colors_card(ui: &Ui, t: &Theme) -> AnyView {
     )
 }
 
-/// The color `key` is a text color with a contrast line under its row.
-fn has_contrast(layout: &Layout, key: &str) -> bool {
-    layouts::TEXT_COLORS.contains(&key) && layouts::worst_of(layout, key).is_some()
-}
-
 /// One color's row: its swatch, name and hex field, and under them its contrast line if it is
-/// a text color. `reserve` keeps that line's room on a row that has none, so the other color
-/// of its pair, which has one, does not stand off the grid.
+/// a text color.
 fn color_row(
     ui: &Ui,
     t: &Theme,
     layout: &Layout,
     token: &'static layouts::ColorToken,
     selected: &str,
-    reserve: bool,
 ) -> AnyView {
     let key = token.key;
     let color = (token.get)(layout);
@@ -443,10 +401,6 @@ fn color_row(
             })
             .child(note),
         );
-    } else if reserve {
-        // A role with no contrast line beside one that has one keeps the line's room, so
-        // the two rows are equally tall and the swatches stay on one grid.
-        column = column.child(Column::new().height(size::status_line()));
     }
     boxed(
         Panel::new()

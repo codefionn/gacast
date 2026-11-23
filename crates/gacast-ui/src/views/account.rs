@@ -351,13 +351,9 @@ fn remove_buttons(
 
 /// Add email: the address and Send link, then I clicked the link with the password.
 fn add_email(ui: &Ui, t: &Theme, key: &ThreePidKey, mut column: Column) -> Column {
-    // A rule sets the form apart from the addresses above it, so its heading does not read
-    // as one more address.
-    column = column.child(schnellui::widgets::Divider::new()).child(
-        Text::new(ui.t("threepid.add_email"))
-            .size(text::body())
-            .bold(),
-    );
+    // A rule sets the form apart from the addresses above it. The field's caption says what
+    // to add: a heading over it said the same thing twice.
+    column = column.child(schnellui::widgets::Divider::new());
     match &key.email {
         EmailStep::Idle => {
             let (input_ui, send_ui) = (ui.clone(), ui.clone());
@@ -366,7 +362,12 @@ fn add_email(ui: &Ui, t: &Theme, key: &ThreePidKey, mut column: Column) -> Colum
                 ui.t("threepid.email_field"),
                 TextInput::new(ui.email_text())
                     // A refused address marks the field it is about, as every refused field.
-                    .invalid(key.add_error.is_some())
+                    // An expired link is no fault of the address: the field stays as it was.
+                    .invalid(
+                        key.add_error
+                            .as_ref()
+                            .is_some_and(|why| !why.is("err.email_not_requested")),
+                    )
                     .text_size(text::body())
                     .height(size::field())
                     .width(crate::theme::settings_field())
