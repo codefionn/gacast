@@ -459,7 +459,10 @@ fn dehydration_row(ui: &Ui, t: &Theme, key: &RecoveryKey) -> AnyView {
             .child(AnyViewRef::new(
                 ui.kept_ref(names::DEHYDRATION),
                 super::common::with_label(
+                    // Disabled from the start and not only once the attribute is read, so the
+                    // switch is drawn faded, as every switch that cannot move is.
                     Switch::new(on)
+                        .disabled(fixed)
                         .on_toggle(move |v| toggle.set_dehydration(v))
                         .reactive_attr(Attribute::Disabled, move || fixed),
                     name.clone(),
@@ -1048,7 +1051,7 @@ fn who(ui: &Ui, s: &AppState, v: &Verification) -> Who {
     }
 }
 
-fn emoji_grid(ui: &Ui, t: &Theme, emoji: &[(String, String)]) -> AnyView {
+fn emoji_grid(ui: &Ui, t: &Theme, emoji: &[(String, String)], span: f32) -> AnyView {
     // On a dark panel a dark emoji (the top hat) all but vanished, and these pictures are
     // what the user compares. Each stands on a chip with an edge.
     // A mid tone in dark, so a black emoji still reads and the chips are not the brightest
@@ -1057,7 +1060,15 @@ fn emoji_grid(ui: &Ui, t: &Theme, emoji: &[(String, String)]) -> AnyView {
     // From the left edge, as the question and the words over it: centred, the grid stood on
     // another line than everything else of the step.
     let mut grid = Column::new().gap(space::m()).align(Align::Start);
-    for chunk in emoji.chunks(size::EMOJI_PER_ROW) {
+    // All seven on one line where the panel is wide enough, so they read in one sweep as the
+    // other side shows them; else in two rows, the first one longer.
+    let fit = ((span + space::s()) / (size::emoji_cell() + space::s())).floor();
+    let per_row = if fit >= emoji.len() as f32 {
+        emoji.len().max(1)
+    } else {
+        size::EMOJI_PER_ROW
+    };
+    for chunk in emoji.chunks(per_row) {
         let mut row = Row::new().gap(space::s());
         for (symbol, name) in chunk {
             let picture = Panel::new()
@@ -1258,7 +1269,7 @@ pub(super) fn verification_panel(
                         .wrap(WrapMode::Word),
                 )
                 .child(body_wrapped(ui.f("trust.compare", &[("who", &who.plain)])))
-                .child(emoji_grid(ui, t, emoji));
+                .child(emoji_grid(ui, t, emoji, span));
             answers.push(
                 crate::views::common::button(ui.t("trust.match"))
                     .on_click(move || match_ui.dispatch(Command::ConfirmSas)),

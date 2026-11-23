@@ -5,8 +5,8 @@
 
 use gacast_core::{Command, KeyDirection, KeyStep, KeyTransfer, Message, Strength};
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Form, PasswordInput, Row, Spacer, Theme,
-    View as _,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Flex, Form, PasswordInput, Row, Spacer,
+    Theme, View as _,
 };
 use zeroize::Zeroizing;
 
@@ -360,21 +360,33 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
     // A file that is no key export is a fault of the file: the line stands right under the
     // path it is about, not under the passphrase, and the button that picks another follows.
     let bad_file = key.error.as_ref().filter(|why| why.id() == "keys.bad_file");
-    let choose = Row::new().gap(space::s()).align(Align::Center).child(
-        button(ui.t("keys.choose"))
-            .appearance(ButtonAppearance::Outline)
-            .disabled(running)
-            .on_click(move || choose_ui.pick_key_file()),
-    );
+    // The button and the file it picked share a line, so they read as one control: the path
+    // over a separate button read as two.
+    let choose = Row::new()
+        .gap(space::m())
+        .align(Align::Center)
+        .child(
+            button(ui.t("keys.choose"))
+                .appearance(ButtonAppearance::Outline)
+                .disabled(running)
+                .on_click(move || choose_ui.pick_key_file()),
+        )
+        .child(
+            Flex::new()
+                .grow(crate::theme::GROW)
+                .shrink(crate::theme::SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(muted_wrapped(t, file)),
+        );
     let mut file_column = Column::new()
         .gap(space::xs())
         .align(Align::Stretch)
         .child(label_line(ui.t("keys.file")))
-        .child(muted_wrapped(t, file));
+        .child(choose);
     if let Some(why) = bad_file {
         file_column = file_column.child(error_line(t, &ui.why(why)));
     }
-    let file_column = file_column.child(choose);
     body = body.child(file_column);
     // A file that is no key export has no passphrase to try: the field waits for another
     // file, as Import does.
@@ -415,11 +427,17 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
         move || local.get().is_none(),
     ));
     match &key.transfer.step {
+        // Close stands beside the running line: the line under it says that closing leaves
+        // the keys going, so Close does not read as a Cancel that might lose them.
         KeyStep::Running(KeyDirection::Export) => {
-            body = body.child(super::common::loading_line(t, ui.t("keys.exporting")));
+            body = body
+                .child(super::common::loading_line(t, ui.t("keys.exporting")))
+                .child(muted_wrapped(t, ui.t("keys.close_running")));
         }
         KeyStep::Running(KeyDirection::Import) => {
-            body = body.child(super::common::loading_line(t, ui.t("keys.importing")));
+            body = body
+                .child(super::common::loading_line(t, ui.t("keys.importing")))
+                .child(muted_wrapped(t, ui.t("keys.close_running")));
         }
         KeyStep::Exported { .. } | KeyStep::Imported { .. } | KeyStep::Idle => {}
     }

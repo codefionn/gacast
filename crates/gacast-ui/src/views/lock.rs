@@ -477,7 +477,14 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &LockKey) -> Any
                 ui.t("lock.no_passphrase"),
                 t.text_muted,
             )
-        })
+        });
+    // The storage passphrase asks for the current one, since its key is wrapped with it. This
+    // one only opens the lock screen of an app that is open now: the line says why the form
+    // has no field for it, so it does not read as the weaker of the two.
+    if has_passphrase {
+        passphrase = passphrase.child(muted_wrapped(t, ui.t("lock.change_unlocked")));
+    }
+    passphrase = passphrase
         .child(
             Row::new().child(crate::views::common::named_caption(
                 ui.t("lock.new_passphrase"),

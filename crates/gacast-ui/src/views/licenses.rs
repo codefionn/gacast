@@ -122,9 +122,11 @@ fn group_view(
     let kept = ui.kept_ref(&focus);
     // The arrow says whether the group is open. The row is one button named by the license:
     // the arrow, the license and the count lie under it, so a click anywhere on them lands.
+    // The arrow and the count keep to the first line of a license that wraps, where the
+    // arrow of every other row is: centred, they slid down between its lines.
     let face = Row::new()
         .gap(space::xs())
-        .align(Align::Center)
+        .align(Align::Start)
         .child(
             if open {
                 MdIcon::outlined("expand_more", outlined::ICON_EXPAND_MORE)
@@ -143,15 +145,22 @@ fn group_view(
                 .basis(space::none())
                 .min_width(space::none())
                 .child(
-                    Text::new(group.license.clone())
-                        .size(text::body())
-                        .wrap(schnellui::widgets::WrapMode::Word),
+                    Pad::insets(EdgeInsets {
+                        top: crate::theme::glyph_line_drop(),
+                        ..EdgeInsets::default()
+                    })
+                    .child(
+                        Text::new(group.license.clone())
+                            .size(text::body())
+                            .wrap(schnellui::widgets::WrapMode::Word),
+                    ),
                 ),
         )
         // The count keeps a gap of its own from a license cut short, so the two never touch.
         .child(
             schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
                 left: space::s(),
+                top: crate::theme::glyph_line_drop(),
                 ..Default::default()
             })
             .child(muted(t, count)),

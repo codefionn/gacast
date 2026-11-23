@@ -935,8 +935,12 @@ fn member_row(
         // ran into the user id under the name.
         row = row.trailing(words).trailing_pill_ink(fill, ink);
     } else if member.own {
-        // The own row says so, as the own call tile and founder row do.
-        row = row.trailing(ui.t("people.you"));
+        // The own row says so, as the own call tile and founder row do. A pill like the
+        // marks', in the muted ink, so it stands where they stand and on their line.
+        let (fill, ink) = crate::theme::mark_tint(t, t.text_muted, t.surface);
+        row = row
+            .trailing(ui.t("people.you"))
+            .trailing_pill_ink(fill, ink);
     }
     let ground = if banned { crate::theme::dimmed(t) } else { *t };
     let row = boxed(ThemeProvider::new(crate::theme::rows(ground), row));

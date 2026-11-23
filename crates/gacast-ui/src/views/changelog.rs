@@ -54,6 +54,8 @@ fn bullet_row(t: &Theme, item: &str) -> AnyView {
                     .shrink(SHRINK)
                     .basis(space::none())
                     .min_width(space::none())
+                    // A line of prose ends at a readable length, however wide the card is.
+                    .max_width(crate::theme::reading_measure())
                     .child(
                         Text::new(item.to_owned())
                             .size(text::body())

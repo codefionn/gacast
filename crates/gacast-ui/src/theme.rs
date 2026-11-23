@@ -943,7 +943,7 @@ macro_rules! tokens {
             pub const AREA_PAD: f32 = 12.0;
             /// Rows the recovery key field reserves.
             pub const KEY_ROWS: u32 = 2;
-            /// Emoji in one row of the verification grid.
+            /// Emoji in one row of the verification grid when the seven do not fit on one line.
             pub const EMOJI_PER_ROW: usize = 4;
             /// Roundness multiplier that turns a button into a circle.
             pub const ROUND: f32 = 64.0;
@@ -3525,6 +3525,32 @@ pub fn gate_scale(gauge: u8) -> u8 {
         .round()
         .clamp(0.0, 100.0) as u8
 }
+
+// ---- settings r2 additions ----
+
+/// How many times the body size a line of running prose, such as a changelog item, may be
+/// wide: about 80 letters. Lines as wide as a wide card were tiring to follow back to their
+/// start.
+const READING_EMS: f32 = 40.0;
+
+/// The widest a line of running prose gets: [`READING_EMS`] of the body size.
+#[must_use]
+pub fn reading_measure() -> f32 {
+    text::body() * READING_EMS
+}
+
+/// The height of a line of text, in times its size, as the toolkit sets the app's face.
+const LINE_EMS: f32 = 1.15;
+
+/// How far a line of body text beside a glyph at its top starts below the glyph's top, so the
+/// line's middle meets the glyph's: used where the glyph keeps to the first line of words
+/// that wrap.
+#[must_use]
+pub fn glyph_line_drop() -> f32 {
+    ((size::glyph() - text::body() * LINE_EMS) / 2.0).max(0.0)
+}
+
+// ---- end settings r2 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

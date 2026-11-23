@@ -2604,6 +2604,8 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
             ));
             let mut built = open_settings(core, SettingsTab::Security)?;
             scroll_until(&mut built, &[(Role::Switch, names::trust::DEHYDRATION)])?;
+            let title = built.ui.t("trust.recovery_title");
+            scroll_card_to_top(&mut built, &title)?;
             Ok(built)
         }
         Scenario::VerificationIncoming => {
@@ -3245,6 +3247,8 @@ fn password_browser_scenario() -> Result<Built, String> {
         url: PASSWORD_PAGE.to_owned(),
     });
     settle(&built.ui, &mut built.app);
+    let title = built.ui.t("password.title");
+    scroll_card_to_top(&mut built, &title)?;
     Ok(built)
 }
 
@@ -3450,9 +3454,13 @@ fn account_extra_scenario(scenario: Scenario) -> Result<Built, String> {
                 names::account::SEND_LINK
             };
             scroll_until(&mut built, &[(Role::Button, shown)])?;
+            let title = built.ui.t("threepid.title");
+            scroll_card_to_top(&mut built, &title)?;
         }
         _ => {
             scroll_until(&mut built, &[(Role::Button, names::account::SEND_LINK)])?;
+            let title = built.ui.t("threepid.title");
+            scroll_card_to_top(&mut built, &title)?;
         }
     }
     Ok(built)
@@ -4353,6 +4361,8 @@ fn ignore_scenario(scenario: Scenario) -> Result<Built, String> {
             // Scrolled to the card the scenario is about.
             let mallory = names::ignore::unignore(fixtures::user_id("mallory").as_str());
             scroll_until(&mut built, &[(Role::Button, mallory.as_str())])?;
+            let title = built.ui.t("ignore.list");
+            scroll_card_to_top(&mut built, &title)?;
             Ok(built)
         }
         Scenario::SettingsIgnoredEmpty => {
@@ -4364,6 +4374,8 @@ fn ignore_scenario(scenario: Scenario) -> Result<Built, String> {
                     (Role::Label, names::ignore::HOW_TO_IGNORE),
                 ],
             )?;
+            let title = built.ui.t("ignore.list");
+            scroll_card_to_top(&mut built, &title)?;
             Ok(built)
         }
         _ => open_settings(fixtures::signed_in_with_spaces(), SettingsTab::Account),
@@ -4931,6 +4943,35 @@ fn scroll_until(built: &mut Built, shown: &[(Role, &str)]) -> Result<(), String>
             if pane_offset(&built.ui, &built.app) == before {
                 break;
             }
+        }
+    }
+    Ok(())
+}
+
+/// Scrolls the settings page on from where `scroll_until` leaves it, in small steps, until the
+/// card titled `title` starts near the top of the pane, under the fade. The card's help lines
+/// then show under its control instead of sitting at the pane's bottom edge. A page that ends
+/// first stops there.
+fn scroll_card_to_top(built: &mut Built, title: &str) -> Result<(), String> {
+    scroll_until(built, &[(Role::Label, title)])?;
+    let point = schnellui::scene::Point {
+        x: size::sidebar() + size::content() / 2.0,
+        y: f32::from(u16::try_from(HEIGHT / 2).unwrap_or(0)),
+    };
+    let step = EXTENSIONS_SCROLL_STEP / f32::from(u8::try_from(EXTENSIONS_FINE).unwrap_or(1));
+    let page = built.ui.t("settings.page");
+    let margin = crate::theme::settings_fade() + crate::theme::space::m() + step;
+    for _ in 0..EXTENSIONS_SCROLL_STEPS * EXTENSIONS_FINE {
+        let pane = full_rect(&built.app, Role::ScrollView, Some(&page))?;
+        let top = full_rect(&built.app, Role::Label, Some(title))?;
+        if top.y - pane.y <= margin {
+            break;
+        }
+        let before = pane_offset(&built.ui, &built.app);
+        built.app.dispatch_wheel_at(point, step);
+        settle(&built.ui, &mut built.app);
+        if pane_offset(&built.ui, &built.app) == before {
+            break;
         }
     }
     Ok(())
@@ -5660,6 +5701,8 @@ fn build_read_state(scenario: Scenario) -> Result<Built, String> {
                 &mut built,
                 &[(Role::Switch, names::profile::SEND_READ_RECEIPTS)],
             )?;
+            let title = built.ui.t("settings.privacy");
+            scroll_card_to_top(&mut built, &title)?;
             Ok(built)
         }
         _ => Err(format!("{} is no read state scenario", scenario.name())),

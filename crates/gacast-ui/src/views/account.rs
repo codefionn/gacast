@@ -277,17 +277,24 @@ fn list(ui: &Ui, t: &Theme, key: &ThreePidKey, mut column: Column) -> Column {
                                 .shrink(crate::theme::SHRINK)
                                 .basis(space::none())
                                 .min_width(space::none())
+                                // The kind is a caption after the address on its line, so a row
+                                // is one line and its kind does not read as an empty field.
                                 .child(
-                                    Column::new()
-                                        .gap(space::xs())
-                                        .align(Align::Start)
+                                    Row::new()
+                                        .gap(space::s())
+                                        .align(Align::Center)
                                         .child(
-                                            Text::new(shown)
-                                                .size(text::body())
-                                                .bold()
-                                                .wrap(WrapMode::Anywhere),
+                                            Flex::new()
+                                                .shrink(crate::theme::SHRINK)
+                                                .min_width(space::none())
+                                                .child(
+                                                    Text::new(shown)
+                                                        .size(text::body())
+                                                        .bold()
+                                                        .wrap(WrapMode::Anywhere),
+                                                ),
                                         )
-                                        .child(muted_wrapped(t, kind)),
+                                        .child(super::common::muted(t, kind)),
                                 ),
                         )
                         .child(remove_buttons(ui, t, key, id, remove_ui, target)),
@@ -358,6 +365,8 @@ fn add_email(ui: &Ui, t: &Theme, key: &ThreePidKey, mut column: Column) -> Colum
             column = column.child(super::common::named_caption(
                 ui.t("threepid.email_field"),
                 TextInput::new(ui.email_text())
+                    // A refused address marks the field it is about, as every refused field.
+                    .invalid(key.add_error.is_some())
                     .text_size(text::body())
                     .height(size::field())
                     .width(crate::theme::settings_field())

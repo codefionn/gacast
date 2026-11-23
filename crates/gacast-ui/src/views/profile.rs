@@ -190,6 +190,21 @@ pub(super) fn storage_card(ui: &Ui, t: &Theme, account: &Account) -> AnyView {
             protection_line(ui, &account.protection),
         ))
         .child(muted_wrapped(t, ui.t("account.storage_note")));
+    // The passphrase itself is set and changed with the other things that guard this device,
+    // under App lock: the link leads there from where people look for their disk's protection.
+    let storage = if account.protection == Protection::Passphrase {
+        let open_ui = ui.clone();
+        storage.child(
+            Row::new().child(
+                crate::views::common::button(ui.t("account.storage_change"))
+                    .appearance(ButtonAppearance::Link)
+                    .side_pad(space::none())
+                    .on_click(move || open_ui.open_settings(crate::ui::SettingsTab::Lock)),
+            ),
+        )
+    } else {
+        storage
+    };
     settings_card(
         t,
         ui.t("account.storage"),

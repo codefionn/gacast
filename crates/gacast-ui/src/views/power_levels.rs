@@ -431,6 +431,9 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PowerKey) -> AnyView {
         _ => {}
     }
     let (close_ui, dismiss_ui) = (ui.clone(), ui.clone());
+    // A greyed Save alone did not say why it waits: the footer says so at its left until a
+    // level or the role differs from the room's.
+    let mut aside = None;
     let buttons = if matches!(d.state, PowerDialogState::Confirm(_)) {
         let (back_ui, confirm_ui) = (ui.clone(), ui.clone());
         vec![
@@ -451,8 +454,19 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PowerKey) -> AnyView {
             button(ui.t("dialog.close")).on_click(move || close_ui.close_power_levels()),
         )]
     } else {
-        let (save_ui, changed_ui) = (ui.clone(), ui.clone());
+        let (save_ui, changed_ui, said_ui) = (ui.clone(), ui.clone(), ui.clone());
         let (enabled, typed) = (d.editable(), ui.inner.sig.power_typed);
+        if enabled {
+            let unchanged = ui.t("power.unchanged");
+            aside = Some(super::common::muted_dynamic(t, move || {
+                typed.get();
+                if said_ui.power_changed() {
+                    String::new()
+                } else {
+                    unchanged.clone()
+                }
+            }));
+        }
         vec![
             boxed(
                 cancel_button(ui.t("dialog.cancel"))
@@ -469,7 +483,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PowerKey) -> AnyView {
             ),
         ]
     };
-    body = body.child(dialog_footer(dialog_body(), None, buttons));
+    body = body.child(dialog_footer(dialog_body(), aside, buttons));
     super::common::dialog_frame(ui, t, ui.t("power.title"), body, move || {
         dismiss_ui.close_power_levels()
     })

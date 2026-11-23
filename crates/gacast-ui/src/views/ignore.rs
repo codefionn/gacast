@@ -8,7 +8,7 @@ use schnellui::widgets::{
 
 use super::common::{body_wrapped, boxed, button, muted_wrapped, settings_card, themed};
 use super::moderation::{buttons, frame, state_lines};
-use crate::theme::{dialog_body, space, text};
+use crate::theme::{dialog_body, size, space, text};
 use crate::ui::Ui;
 
 /// Names the tests look for.
@@ -155,16 +155,38 @@ fn ignored_card(ui: &Ui, t: &Theme, list: &[UserId]) -> AnyView {
     let mut body = Column::new().gap(space::s()).align(Align::Stretch);
     for user in list {
         let (open_ui, open_user) = (ui.clone(), user.clone());
+        // A person as the member list shows them: their initials, the name they go by, and
+        // the id under it. A bare id was hard to put a face to.
+        let name = ui.with_state(|s| crate::ui::person_name(s, user));
+        let mut who = Column::new()
+            .gap(space::none())
+            .align(Align::Stretch)
+            .child(
+                Text::new(name.clone())
+                    .size(text::body())
+                    .bold()
+                    .wrap(WrapMode::Anywhere),
+            );
+        if name != user.as_str() {
+            who = who.child(muted_wrapped(t, user.as_str().to_owned()));
+        }
         body = body.child(
             Row::new()
                 .gap(space::m())
                 .align(Align::Center)
+                .child(super::common::avatar(
+                    t,
+                    user.as_str(),
+                    &name,
+                    size::member_avatar(),
+                ))
                 .child(
-                    Flex::new().grow(crate::theme::GROW).child(
-                        Text::new(user.as_str().to_owned())
-                            .size(text::body())
-                            .wrap(WrapMode::Word),
-                    ),
+                    Flex::new()
+                        .grow(crate::theme::GROW)
+                        .shrink(crate::theme::SHRINK)
+                        .basis(space::none())
+                        .min_width(space::none())
+                        .child(who),
                 )
                 .child(
                     button(ui.f("ignore.unignore", &[("name", &user.as_str())]))

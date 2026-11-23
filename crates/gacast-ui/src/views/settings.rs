@@ -605,7 +605,16 @@ pub(crate) fn update_card(ui: &Ui, t: &Theme, u: &UpdateState) -> AnyView {
         body = body.child(muted_wrapped(t, ui.t("settings.updates.unsupported")));
         return settings_card(t, title, ui.t("settings.updates.about"), body);
     }
+    // A release that waits is the news of the card: it is said in the body's ink and weight
+    // under the installed version, not as a muted line under a bold one.
+    let news = matches!(u.status, UpdateStatus::Available { .. });
     body = body.child(match update_status(ui, u) {
+        Ok(line) if news => boxed(
+            Text::new(line)
+                .size(text::body())
+                .bold()
+                .wrap(WrapMode::Word),
+        ),
         Ok(line) => status_line(t, &line),
         Err(why) => error_line(t, &why),
     });
@@ -617,12 +626,13 @@ pub(crate) fn update_card(ui: &Ui, t: &Theme, u: &UpdateState) -> AnyView {
             .disabled(u.busy())
             .on_click(move || check_ui.dispatch(Command::CheckForUpdates)),
     );
-    if let UpdateStatus::Available { installs, .. } = &u.status {
+    if let UpdateStatus::Available { installs, version } = &u.status {
         if *installs {
             let install_ui = ui.clone();
             buttons = buttons.child(
+                // The button names the version it puts on, so Install says what it does.
                 crate::views::common::button(ui.t("settings.updates.install_name"))
-                    .display(ui.t("settings.updates.install"))
+                    .display(ui.f("settings.updates.install_version", &[("version", version)]))
                     .on_click(move || install_ui.dispatch(Command::InstallUpdate)),
             );
         } else if let Some(page) = u.page.clone() {
