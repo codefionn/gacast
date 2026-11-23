@@ -204,7 +204,7 @@ fn changes(t: &Theme, before: &TimelineBody, now: &TimelineBody) -> Option<AnyVi
             // A removed run carries its own stroke: the toolkit's line is thinner than a pixel
             // at the body's size and did not show.
             let run = if change == Change::Removed {
-                super::message::struck(&run)
+                crate::theme::struck(&run)
             } else {
                 run
             };

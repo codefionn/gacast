@@ -1682,7 +1682,7 @@ pub(super) fn rich(
             let words = if let Some(target) = span.mention.as_ref() {
                 pill_words(pill_label(&span.text, target, me.as_ref()))
             } else if span.style.strike {
-                struck(&span.text)
+                crate::theme::struck(&span.text)
             } else {
                 span.text.clone()
             };
@@ -1779,25 +1779,6 @@ pub(super) fn rich(
         column = column.child(part);
     }
     boxed(column)
-}
-
-/// `words` struck through: a combining long stroke after every letter, which the font
-/// draws as one line through the run. The toolkit's own strikethrough is thinner than a pixel
-/// at the body's size and did not show at all.
-/// The spaces at either end stay clear, so the stroke ends with the struck words.
-pub(super) fn struck(words: &str) -> String {
-    let core = words.trim();
-    let start = words.len() - words.trim_start().len();
-    let mut out = String::with_capacity(words.len() * 3);
-    out.push_str(&words[..start]);
-    for c in core.chars() {
-        out.push(c);
-        if !c.is_control() {
-            out.push('\u{0336}');
-        }
-    }
-    out.push_str(&words[start + core.len()..]);
-    out
 }
 
 /// The signed-in user.

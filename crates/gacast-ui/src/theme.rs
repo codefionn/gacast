@@ -4497,6 +4497,36 @@ pub fn settings_page_alone() -> f32 {
 }
 // ---- end resp r6 additions ----
 
+// ---- lead r6 additions ----
+
+/// The combining long stroke [`struck`] lays over each letter.
+const LONG_STROKE: char = '\u{0336}';
+/// How many bytes a struck letter may take for each byte of the plain one: the letter and
+/// its two-byte stroke.
+const STRUCK_GROWTH: usize = 3;
+
+/// `words` struck through: a combining long stroke after every letter, which the font
+/// draws as one line through the run. The toolkit's own strikethrough is thinner than a pixel
+/// at the body's size and did not show at all.
+/// The spaces at either end stay clear, so the stroke ends with the struck words.
+#[must_use]
+pub fn struck(words: &str) -> String {
+    let core = words.trim();
+    let start = words.len() - words.trim_start().len();
+    let mut out = String::with_capacity(words.len() * STRUCK_GROWTH);
+    out.push_str(&words[..start]);
+    for c in core.chars() {
+        out.push(c);
+        if !c.is_control() {
+            out.push(LONG_STROKE);
+        }
+    }
+    out.push_str(&words[start + core.len()..]);
+    out
+}
+
+// ---- end lead r6 additions ----
+
 #[cfg(test)]
 mod gate_scale_tests {
     use super::gate_scale;
