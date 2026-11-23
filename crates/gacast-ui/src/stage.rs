@@ -139,17 +139,25 @@ pub fn beside_card(window: (f32, f32)) -> u32 {
 pub fn stage_box(window: (f32, f32)) -> (u32, u32) {
     // The column less the card's padding.
     let width = beside_column(window) - 2.0 * space::l();
-    // The card's height less its padding and its title line with the gap under it.
-    let height = beside_card(window) as f32 - 2.0 * space::l() - size::header();
+    // The card's height less its padding, its title line with the gap under it, and the
+    // call's controls under the tiles with the gap over them. The controls stand under the
+    // tiles, where the eye is: in the dock alone they were far off at the window's left
+    // corner, and the card had a blank band where they now stand.
+    let height = beside_card(window) as f32
+        - 2.0 * space::l()
+        - size::header()
+        - space::m()
+        - size::call_button();
     let step = |v: f32, by: f32| ((v.max(0.0) / by).floor() * by) as u32;
     (step(width, STEP_WIDE), step(height, STEP))
 }
 
-/// Least height the chat keeps under the call in theater mode: a few messages and the
-/// composer.
-const THEATER_CHAT: f32 = 200.0;
+/// Least height the chat keeps under the call in theater mode: three messages and the
+/// composer. With 200 pixels a window of 1600 by 900 showed a message and a half under the
+/// call, the first one half gone under the card's edge.
+const THEATER_CHAT: f32 = 300.0;
 /// Share of the height the call takes in theater mode while the chat shows under it.
-pub const THEATER_SHARE: f32 = 0.7;
+pub const THEATER_SHARE: f32 = 0.6;
 
 /// Height around the tiles of a call in theater mode: the room's bar, the pane's and the
 /// card's padding, the card's title and its row of controls, and the gaps between them.
@@ -487,6 +495,36 @@ pub fn theater(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
     }
 }
 
+/// The widths of a shared screen and of the `tiles` people in one row under it that are as
+/// wide as each other and fill `height`, where the row under a screen of `screen_w` has
+/// only the height `left` for tiles that would be `in_row` wide. `None` where the row
+/// fills the screen's width already, or where people that wide would be larger than a tile
+/// gets or than half the screen.
+fn balanced(
+    height: f32,
+    screen_w: f32,
+    tiles: usize,
+    left: f32,
+    in_row: f32,
+) -> Option<(f32, f32)> {
+    if tiles < 2 || left >= in_row / ASPECT {
+        return None;
+    }
+    let n = tiles as f32;
+    let gaps = (n - 1.0) * space::s();
+    // The screen's and the row's pictures, each as high as its width allows, fill what the
+    // captions, the rings and the gap between the two leave.
+    let free = (height - 2.0 * (RING + CAPTION) - space::m()) * ASPECT;
+    let wide = ((free + RING - (RING - gaps) / n) / (1.0 + 1.0 / n)).floor();
+    let tile = ((wide + RING - gaps) / n - RING).floor();
+    (wide < screen_w
+        && wide >= size::screen_w()
+        && tile >= size::thumb_w()
+        && tile <= TILE_MAX
+        && tile <= wide / 2.0)
+        .then_some((wide, tile))
+}
+
 /// The largest tiles that fit `tiles` people into `stage`. With a shared screen the screen
 /// takes the room and the people are a row of thumbnails under it.
 #[must_use]
@@ -544,6 +582,19 @@ pub fn layout(stage: (u32, u32), tiles: usize, shared: bool) -> Stage {
                 screen: (screen_w.floor(), screen_h),
                 tile: (w, (w / ASPECT).floor()),
                 per_row,
+                beside: false,
+                together: false,
+            };
+        }
+        // A row the height keeps narrower than the screen: the screen gives up width until
+        // the row under it is as wide. The two blocks share their edges, and the people grow
+        // more than the screen shrinks. At 2560 by 1440 the screen ran the card's width over
+        // a row that ended 160 pixels short at each side.
+        if let Some((screen_w, thumb_w)) = balanced(height, screen_w, tiles, left, in_row) {
+            return Stage {
+                screen: (screen_w, (screen_w / ASPECT).floor()),
+                tile: (thumb_w, (thumb_w / ASPECT).floor()),
+                per_row: tiles,
                 beside: false,
                 together: false,
             };
@@ -871,8 +922,18 @@ mod tests {
         // A card much higher than a screen of its width is: the thumbnails take the rest.
         let s = layout((800, 800), 3, true);
         assert!(s.tile.1 > size::thumb_h(), "{s:?}");
-        // A card with no height to spare keeps the thumbnail size.
+        // A card with no height to spare: the screen gives up width until the row of people
+        // under it is as wide as it, and the people are never smaller than thumbnails.
         let tight = layout((800, 400), 3, true);
-        assert_eq!(tight.tile, (size::thumb_w(), size::thumb_h()));
+        assert!(tight.tile.0 >= size::thumb_w(), "{tight:?}");
+        assert!(tight.screen.0 < 800.0 - RING, "{tight:?}");
+        let (row, _) = people(&tight, 3);
+        let screen = tight.screen.0 + RING;
+        assert!(
+            (row - screen).abs() <= 4.0,
+            "{tight:?}: row {row}, screen {screen}"
+        );
+        let high = tight.screen.1 + RING + CAPTION + space::m() + tight.tile.1 + RING + CAPTION;
+        assert!(high <= 400.0, "{tight:?}: {high}");
     }
 }

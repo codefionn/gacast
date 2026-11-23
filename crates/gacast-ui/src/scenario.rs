@@ -8905,14 +8905,22 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             Ok(())
         }
         Scenario::CallTheater | Scenario::CallTheaterNoChat => {
-            let screen = rect_of(&built.app, Role::Image, Some(&video::screen_tile("Bob")))?;
-            // The room list is gone: the call starts right of the rail.
+            // The room list is gone: the call's card starts right of the rail. Its tiles
+            // stand in the middle of the card.
             if has_role_named(&tree, "group", calls::BAR) {
                 return Err("the room list and its call bar show in theater mode".to_owned());
             }
-            if screen.x > size::sidebar() + size::room_list() / 2.0 {
-                return Err(format!("the screen {screen:?} does not start by the rail"));
+            let title = rect_of(
+                &built.app,
+                Role::Label,
+                Some(&built.ui.t("call.participants")),
+            )?;
+            if title.x > size::sidebar() + size::room_list() / 2.0 {
+                return Err(format!(
+                    "the call's title {title:?} does not start by the rail"
+                ));
             }
+            let screen = rect_of(&built.app, Role::Image, Some(&video::screen_tile("Bob")))?;
             // The call has its own controls, since the call bar went with the list.
             need(&tree, "button", calls::MUTE)?;
             need(&tree, "button", calls::LEAVE)?;
@@ -8930,9 +8938,10 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
                     "the controls from {mute:?} to {leave:?} are not one group in the middle"
                 ));
             }
-            // The tiles take the card's width: no blank column beside the people.
+            // Without the chat the tiles take the card's width: no blank column beside the
+            // people. With it the height is the limit, and the tiles stand in the middle.
             let carol = rect_of(&built.app, Role::Image, Some(&video::camera_tile("Carol")))?;
-            if carol.width <= size::tile_w() {
+            if scenario == Scenario::CallTheaterNoChat && carol.width <= size::tile_w() {
                 return Err(format!("Carol's tile {carol:?} did not grow with the card"));
             }
             need_text(&tree, CALL_RAN)?;

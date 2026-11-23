@@ -934,8 +934,9 @@ fn theater_mode_fills_the_window_and_the_chat_can_be_hidden() {
     click(&ui, &mut sim, Role::Button, calls::THEATER);
     assert!(sim.find(Role::Group, Some(calls::BAR)).is_err());
     let theater = image_rect(&sim, &video::screen_tile("Bob"));
-    // The call starts where the room list and its call bar were.
-    assert!(theater.x < list.x + list.width, "{theater:?} {list:?}");
+    // The call's card starts where the room list and its call bar were.
+    let title = rect_of(&sim, Role::Label, "Call participants");
+    assert!(title.x < list.x + list.width, "{title:?} {list:?}");
     let composer = rect_of(&sim, Role::MultilineTextInput, composer_names::INPUT);
     assert!(composer.y > theater.y + theater.height);
     assert!(composer.y + composer.height <= 900.0);

@@ -106,6 +106,27 @@ fn step_words(ui: &Ui, step: Option<EchoSetupStep>) -> String {
     }
 }
 
+/// The steps a run of the setup has taken at `step`, and the most it takes: opening the
+/// devices, the room's noise, the speakers, and up to three checks.
+fn echo_progress(step: Option<EchoSetupStep>) -> (f32, f32) {
+    // The steps before the checks, in their order. One sound on both speakers stands where
+    // the right one does.
+    let before = [
+        None,
+        Some(EchoSetupStep::Quiet),
+        Some(EchoSetupStep::Speaker(Speaker::Left)),
+        Some(EchoSetupStep::Speaker(Speaker::Right)),
+    ];
+    let last = before.len() - 1;
+    let done = match step {
+        Some(EchoSetupStep::Check(n)) => last + usize::from(n),
+        Some(EchoSetupStep::Speaker(Speaker::Both)) => last,
+        step => before.iter().position(|s| *s == step).unwrap_or_default(),
+    };
+    let most = last + usize::from(crate::theme::ECHO_CHECKS) + 1;
+    (done as f32, most as f32)
+}
+
 fn setup_card(ui: &Ui, t: &Theme, key: &EchoKey) -> AnyView {
     let mut body = Column::new()
         .gap(space::s())
@@ -141,6 +162,18 @@ fn setup_card(ui: &Ui, t: &Theme, key: &EchoKey) -> AnyView {
                         .name(words.clone()),
                 )
                 .child(Text::new(words).size(text::body()));
+            // How far the run is: the steps it took of the most it can take. A check that
+            // meets its target ends the run early, and the bar ends with it.
+            let (done, most) = echo_progress(*step);
+            body = body.child(row).child(
+                schnellui::widgets::ProgressBar::new(done, f32::default(), most)
+                    .name(ui.t("echo.progress"))
+                    .size(
+                        crate::theme::echo_progress_w(),
+                        crate::theme::echo_progress_h(),
+                    ),
+            );
+            return settings_card(t, ui.t("echo.run"), ui.t("echo.page_about"), body);
         }
         _ => {
             let start_ui = ui.clone();
@@ -192,15 +225,21 @@ fn group(heading: String, lines: Vec<AnyView>) -> AnyView {
     boxed(column)
 }
 
+/// A level in decibels with the minus sign, not the hyphen, as the voice gate's slider
+/// shows it.
+fn level(db: impl std::fmt::Display) -> String {
+    db.to_string().replace('-', "\u{2212}")
+}
+
 fn speaker_line(ui: &Ui, t: &Theme, s: &SpeakerEcho) -> AnyView {
     let words = if s.heard {
         ui.f(
             "echo.heard",
             &[
                 ("delay", &s.delay_ms),
-                ("level", &s.level_db),
+                ("level", &level(s.level_db)),
                 ("tail", &s.tail_ms),
-                ("distortion", &s.distortion_db),
+                ("distortion", &level(s.distortion_db)),
             ],
         )
     } else {
@@ -301,7 +340,10 @@ fn measured(ui: &Ui, t: &Theme, p: &EchoProfile) -> AnyView {
     }
     body = body.child(group(
         ui.t("echo.group.room"),
-        vec![muted(t, ui.f("echo.noise", &[("db", &p.noise_dbfs)]))],
+        vec![muted(
+            t,
+            ui.f("echo.noise", &[("db", &level(p.noise_dbfs))]),
+        )],
     ));
     if p.heard() {
         let tuning = &p.tuning;

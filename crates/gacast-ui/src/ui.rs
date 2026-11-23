@@ -977,9 +977,13 @@ pub(crate) struct PanelCall {
     pub focus: Option<TileId>,
     /// How the room's pane lays the call out.
     pub layout: RoomLayout,
-    /// The call bar's controls, while the call fills the window and the room list column with
-    /// the bar is gone.
+    /// The call bar's controls for the card: while the call fills the window and the room
+    /// list column with the bar is gone, and beside the chat, where the card has them under
+    /// its tiles.
     pub bar: Option<BarCall>,
+    /// The call bar in the room list column shows: it has the call's time, and a folded card
+    /// leaves the controls to it.
+    pub docked: bool,
     /// How loud the user hears the people of the call, where it is not the default.
     pub volumes: std::collections::BTreeMap<
         (gacast_core::UserId, gacast_core::CallAudio),
@@ -6149,13 +6153,14 @@ impl Ui {
             RoomLayout::Full => Some(crate::stage::full_box(window, self.dock_taken())),
             RoomLayout::Stacked => None,
         };
-        let bar = if self.call_bar_shown() {
+        let docked = self.call_bar_shown();
+        let bar = if docked && layout != RoomLayout::Beside {
             None
         } else {
             self.call_bar_key().call
         };
         // Without the call bar the card has the controls, and its tiles get less height.
-        let stacked = crate::stage::stacked_box(window, self.main_pane_width(), bar.is_some());
+        let stacked = crate::stage::stacked_box(window, self.main_pane_width(), !docked);
         let focus = self.focused_tile();
         self.with_state(|s| {
             let call = match (&s.selection, &s.active_call) {
@@ -6193,6 +6198,7 @@ impl Ui {
                         focus,
                         layout,
                         bar,
+                        docked,
                         volumes,
                     })
                 }
@@ -6209,10 +6215,7 @@ impl Ui {
                 call
             });
             let short = layout == RoomLayout::Stacked
-                && crate::stage::stacked_short(
-                    window,
-                    call.as_ref().is_some_and(|c| c.bar.is_some()),
-                );
+                && crate::stage::stacked_short(window, call.as_ref().is_some_and(|c| !c.docked));
             CallPanelKey {
                 call,
                 folded: self.inner.call_folded.get(),

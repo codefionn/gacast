@@ -200,10 +200,10 @@ fn label_line() -> f32 {
 }
 
 /// Edge of the volume button at the end of the line under a tile: the small glyph with room
-/// round it, 24 pixels, the least target WCAG 2.2 asks for. It reaches into the gap over the
-/// line, not into the picture.
+/// round it, 28 pixels. It reaches into the gap over the line, not into the picture. At 24,
+/// the least target WCAG 2.2 asks for, the pointer missed it beside a 14 pixel glyph.
 fn more_edge() -> f32 {
-    size::glyph_small() + space::s()
+    size::glyph_small() + space::m()
 }
 
 /// A caption marker: the icon alone, with the words as its accessible name. Words next to
@@ -331,10 +331,15 @@ fn avatar_tile(
 ) -> AnyView {
     // The quiet ground is hardly a step off the card, in light and in dark (1.2:1): a
     // hairline gives the tile its edge, as a speaking tile has its ring.
+    // A speaking tile has the green ring instead: a hairline inside it doubled the edge.
     let ground = Panel::new()
         .radius(size::TILE_RADIUS)
-        .surface(t.surface_muted)
-        .outline(t.separator);
+        .surface(t.surface_muted);
+    let ground = if p.speaking {
+        ground.no_outline()
+    } else {
+        ground.outline(t.separator)
+    };
     // The ring follows the tile: small on a thumbnail next to a shared screen, large on the
     // tiles of a wide window.
     let ring = if width < crate::theme::thumb_tile_below() {
@@ -563,9 +568,11 @@ pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
     // Beside the chat without a large tile, a last row that is not full stands in the middle
     // of the grid, as in theater mode: under the first column it left a hole at the right.
     let grid_wide = call.layout == RoomLayout::Beside && !shared;
+    // Beside a large tile in theater mode a last row that is not full stands in the middle of
+    // the people's block too: under the first column it left an empty cell beside it.
     let mut people = Column::new()
         .gap(row_gap)
-        .align(if theater && !beside || wide || grid_wide {
+        .align(if theater || wide || grid_wide {
             Align::Center
         } else {
             Align::Start
@@ -600,16 +607,14 @@ pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
     };
     // Over the chat too the tiles are one block in the middle of the card: at its left, a
     // block whose tiles are as high as the card's share allows left a band of the card empty
-    // at its right.
-    if theater || call.layout == RoomLayout::Stacked {
-        return Some(boxed(
-            Row::new()
-                .justify(Justify::Center)
-                .align(Align::Start)
-                .child(block),
-        ));
-    }
-    Some(block)
+    // at its right. Beside the chat as well, where a screen the height keeps narrower than
+    // the card stands over a row as wide as it.
+    Some(boxed(
+        Row::new()
+            .justify(Justify::Center)
+            .align(Align::Start)
+            .child(block),
+    ))
 }
 
 /// What a tile of the call shows: its picture with the picture's name, or `None` while it
@@ -828,7 +833,9 @@ fn tile_view(
     // The tooltip says what a click does, with the whole name: under a narrow tile a long
     // name ends in an ellipsis.
     // Below the tile: above it, the tooltip of a tile in the first row covered the card's
-    // title line.
+    // title line. The toolkit measures from the tile with its name line, so the tooltip
+    // stands right under the name with no gap of its own: with one it stood 60 pixels off the
+    // tile, over the timeline.
     // The button covers the picture and its ring, not the name under it: the frame under the
     // pointer stands two pixels off the picture and runs clear of the caption, which it
     // crossed.
@@ -836,8 +843,6 @@ fn tile_view(
         .icon_only()
         .tooltip(tip)
         .tooltip_side(schnellui::widgets::TooltipSide::Below)
-        // Past the name line, which the tooltip would cover.
-        .tooltip_gap(space::xs() + label_line())
         .appearance(ButtonAppearance::Ghost)
         .width(width)
         .height(ringed(size.1))
@@ -887,8 +892,9 @@ fn tile_view(
 
 /// The theme of the button over a tile: under the pointer and while pressed it draws a frame
 /// round the tile, not a wash. The wash lay on the picture and turned a shared screen blue.
+/// The frame is in the accent: a grey one beside a dark picture was hardly seen.
 fn tile_theme(t: &Theme) -> Theme {
-    let frame = schnellui::widgets::InteractionStyle::border(t.text_muted);
+    let frame = schnellui::widgets::InteractionStyle::border(t.accent);
     let mut theme = *t;
     theme.interactions.hover = frame;
     theme.interactions.active = frame;

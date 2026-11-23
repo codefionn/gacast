@@ -846,7 +846,7 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
         // only while it is something else: connecting, reconnecting or failed.
         if !matches!(call.state, CallPhase::Connected) {
             title = title.child(muted(t, phase_text(&ui, &call.state)));
-        } else if call.bar.is_some() {
+        } else if !call.docked {
             // The dock with the call's time is gone while the call fills the window: the
             // card's title has it then.
             title = title.child(call_time(&ui, t));
@@ -935,7 +935,8 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
         // Folded without the call bar, the card has the call's controls on the line under
         // its title: with the room list gone, the header's phone button was the only way
         // out of the call, and nothing muted the microphone.
-        match (folded.then_some(call.bar.as_ref()).flatten(), own_line) {
+        let folded_bar = call.bar.as_ref().filter(|_| folded && !call.docked);
+        match (folded_bar, own_line) {
             (Some(bar), line) => {
                 let mut row = Row::new().gap(space::s()).align(Align::Center);
                 if let Some(line) = line {
@@ -989,11 +990,18 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
             // under its title: a card as high as its tiles left a blank band under it in a
             // window whose column is higher than the tiles need, and tiles in the middle of
             // the height stood apart from their title.
+            // The call's controls stand under the tiles, as `stage::stage_box` leaves them
+            // room.
             if call.layout == RoomLayout::Beside {
-                let mut middle = Column::new().fill().justify(Justify::Start);
+                let mut middle = Column::new()
+                    .fill()
+                    .gap(space::m())
+                    .align(Align::Stretch)
+                    .justify(Justify::Start);
                 if let Some(grid) = grid {
                     middle = middle.child(grid);
                 }
+                middle = with_controls(&ui, t, call, middle);
                 column = column
                     .fill()
                     .child(Flex::new().grow(GROW).basis(space::none()).child(middle));
@@ -1051,21 +1059,26 @@ fn view_buttons(ui: &Ui, t: &Theme, call: &PanelCall) -> Vec<AnyView> {
         && crate::stage::theater_chat_fits(window)
     {
         let chat_ui = ui.clone();
-        // In words: a crossed speech bubble was a puzzle, and theater mode leaves the title
-        // line room for them.
+        // An icon button like the others of the title line, its words in the tooltip: a
+        // bordered button of words stood apart from the icons beside it. A panel at the
+        // bottom closing and opening, as the chat is under the call; a crossed speech bubble
+        // was a puzzle.
         buttons.push(kept(
             ui,
             crate::ui::CALL_CHAT_FOCUS,
-            // Outlined: a ghost button's bare words read as one more status beside
-            // "Encrypted".
-            boxed(
-                crate::views::common::button(ui.t(if chat {
+            crate::views::common::icon_button(
+                t,
+                ui.t(if chat {
                     "call.hide_chat"
                 } else {
                     "call.show_chat"
-                }))
-                .appearance(ButtonAppearance::Outline)
-                .on_click(move || chat_ui.show_theater_chat(!chat)),
+                }),
+                if chat {
+                    MdIcon::outlined("bottom_panel_close", outlined::ICON_BOTTOM_PANEL_CLOSE)
+                } else {
+                    MdIcon::outlined("bottom_panel_open", outlined::ICON_BOTTOM_PANEL_OPEN)
+                },
+                move || chat_ui.show_theater_chat(!chat),
             ),
         ));
     }

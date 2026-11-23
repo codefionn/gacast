@@ -4381,6 +4381,27 @@ pub fn founder_field() -> f32 {
 }
 // ---- end resp r5 additions ----
 
+// ---- calls r6 additions ----
+
+/// The most checks a run of the echo setup makes after its tones, as the calibration in
+/// `gacast-media` does them.
+pub const ECHO_CHECKS: u8 = 3;
+
+/// Width of the progress bar under a running echo setup: about as wide as the line of its
+/// step above it.
+#[must_use]
+pub fn echo_progress_w() -> f32 {
+    320.0
+}
+
+/// Height of that bar: thin, so it reads as progress and not as one more meter.
+#[must_use]
+pub fn echo_progress_h() -> f32 {
+    6.0
+}
+
+// ---- end calls r6 additions ----
+
 #[cfg(test)]
 mod gate_scale_tests {
     use super::gate_scale;

@@ -196,7 +196,13 @@ fn extension_card(ui: &Ui, t: &Theme, key: &ExtensionsKey, info: &ExtensionInfo)
     let mut title = Row::new()
         .gap(space::s())
         .align(Align::Center)
-        .child(Text::new(info.name.clone()).size(text::lead()).bold());
+        // A step over the permissions under it, as a settings card's title is over its
+        // fields: each extension starts with a name that stands out of the card.
+        .child(
+            Text::new(info.name.clone())
+                .size(crate::theme::settings_card_title())
+                .bold(),
+        );
     if !info.version.is_empty() {
         title = title.child(muted(t, ui.f("ext.version", &[("version", &info.version)])));
     }
@@ -405,13 +411,10 @@ fn capability_row(
     boxed(
         Column::new()
             .align(Align::Start)
-            // Bold, as a switch's label is, so each permission heads its own state line and
-            // the box does not read as one run of sentences.
-            .child(
-                Text::new(capability_text(ui, capability))
-                    .size(text::body())
-                    .bold(),
-            )
+            // In the text color over its grey state line, so each permission heads its own
+            // line. Not bold: bold permissions were hardly weaker than the extension's name,
+            // and the eye did not find where one extension ends.
+            .child(Text::new(capability_text(ui, capability)).size(text::body()))
             .child(state_line),
     )
 }
