@@ -1264,12 +1264,13 @@ const TINT_HOVER: u8 = 0x24;
 /// The same on a dark ground, where that tint steps less than 1.25:1 and a Join button on a
 /// card showed no change.
 const TINT_HOVER_DARK: u8 = 0x30;
-/// The wash of a rail entry under the pointer: a sixth of the rail's light ink over the
-/// entry's dark disc. Neutral, not the accent: an accent wash of two fifths read stronger
-/// than the selected entry's bar and frame.
-const TINT_HOVER_RAIL: u8 = 0x2A;
+/// The wash of a rail entry under the pointer: about a quarter of the rail's light ink over
+/// the entry's dark disc. Neutral, not the accent: an accent wash of two fifths read stronger
+/// than the selected entry's bar and frame. A sixth was under 10 L* steps on the disc, and
+/// only the tooltip showed the entry was under the pointer.
+const TINT_HOVER_RAIL: u8 = 0x3C;
 /// A pressed rail entry: a clear step past its hover.
-const TINT_PRESSED_RAIL: u8 = 0x48;
+const TINT_PRESSED_RAIL: u8 = 0x5C;
 /// The same while pressed.
 const TINT_PRESSED: u8 = 0x47;
 /// How much of the page's ink a filled button gets under the pointer, of 255. The fill
