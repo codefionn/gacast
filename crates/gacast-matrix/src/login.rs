@@ -219,8 +219,9 @@ pub(crate) async fn run(
         _ => unreachable!("checked above"),
     };
     if r.is_err() {
-        // Do not leave an SDK store behind whose passphrase the app may drop.
-        let _ = tokio::fs::remove_dir_all(inner.data_dir.join(&store)).await;
+        // Do not leave an SDK store behind whose passphrase the app may drop. The client may
+        // still be closing its files, which Windows will not delete while they are open.
+        crate::service::remove_store(&inner.data_dir, &store).await;
     }
     r
 }

@@ -2683,8 +2683,9 @@ async fn sign_in(
     let store = store_name(homeserver, username);
     let r = sign_in_inner(inner, homeserver, username, password, &store, secrets).await;
     if r.is_err() {
-        // Do not leave an SDK store behind whose passphrase the app may drop.
-        let _ = tokio::fs::remove_dir_all(inner.data_dir.join(&store)).await;
+        // Do not leave an SDK store behind whose passphrase the app may drop. The client may
+        // still be closing its files, which Windows will not delete while they are open.
+        remove_store(&inner.data_dir, &store).await;
     }
     r
 }
@@ -3466,7 +3467,7 @@ const REMOVAL_LIST: &str = "remove-at-start.txt";
 /// do not unlink open files (Windows) cannot remove the store of a client that the SDK still
 /// holds. Its name goes on the removal list, and the next start removes it before any client
 /// opens it.
-async fn remove_store(data_dir: &std::path::Path, store: &str) {
+pub(crate) async fn remove_store(data_dir: &std::path::Path, store: &str) {
     let dir = data_dir.join(store);
     let mut last = None;
     for attempt in 0..8 {
