@@ -389,7 +389,7 @@ pub enum Scenario {
     /// The thread list the same way: its title names the room.
     ThreadListCompact,
     /// The unencrypted general room with its search in the dock: the hits for "sync" with the
-    /// matching words marked, and More results for the server's next page.
+    /// matching words marked, and More messages for the server's next page.
     RoomSearchResults,
     /// The search of the general room found nothing for its term.
     RoomSearchEmpty,
@@ -1995,7 +1995,7 @@ fn check_message_actions(tree: &a11y::A11yTreeDump) -> Result<(), String> {
     // What failed and why are one line.
     need_text(
         tree,
-        "The reaction was not sent. Too many attempts. Try again in a moment.",
+        "Reaction not sent. Too many attempts. Try again in a moment.",
     )?;
     need(tree, "button", names::message::DISMISS)
 }
@@ -3715,7 +3715,7 @@ fn check_search(
             need_text(
                 tree,
                 if has_button(tree, names::search::MORE) {
-                    "2 results so far"
+                    "2 messages so far"
                 } else {
                     "2 messages"
                 },
@@ -3726,7 +3726,7 @@ fn check_search(
             let more = has_button(tree, names::search::MORE);
             if scenario == Scenario::RoomSearchResults {
                 if !more {
-                    return Err("no More results for the server's next page".to_owned());
+                    return Err("no More messages for the server's next page".to_owned());
                 }
                 if has_text(tree, note) {
                     return Err("an unencrypted room shows the encrypted note".to_owned());

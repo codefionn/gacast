@@ -1460,6 +1460,8 @@ pub(crate) struct PollKey {
 pub(crate) struct ForwardKey {
     pub item: TimelineId,
     pub excerpt: String,
+    /// Who sent the message, and what their name's color comes from.
+    pub sender: Option<(String, String)>,
     pub state: gacast_core::ForwardState,
 }
 

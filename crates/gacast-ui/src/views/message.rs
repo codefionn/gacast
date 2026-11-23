@@ -340,12 +340,13 @@ pub(crate) const MESSAGE_MORE: &str = "message-more";
 /// A layer over the box it is a child of. It takes no place there, so what lies under it
 /// keeps its size, and it is nothing to click on itself: only `child` takes the pointer.
 /// The layer starts `up` above the top of its parent and is `height` tall, or as tall as
-/// the parent with no height. `child` sits at the layer's right end, at its top or its
-/// bottom.
+/// the parent with no height. `child` sits at the layer's right end, or its left end with
+/// `left`, at its top or its bottom.
 pub(super) struct Layer {
     pub up: f32,
     pub height: Option<f32>,
     pub bottom: bool,
+    pub left: bool,
     /// The overlay level it is drawn and hit at, before the rest of the window and its
     /// tooltip controls, for a layer that lies on a neighbour. `None` keeps it in the flow's
     /// order.
@@ -364,7 +365,11 @@ impl View for Layer {
         let mut style = ContainerStyle::new(Container::Row);
         style.fill = true;
         style.height = self.height;
-        style.justify = Justify::End;
+        style.justify = if self.left {
+            Justify::Start
+        } else {
+            Justify::End
+        };
         style.align = if self.bottom {
             Align::End
         } else {
@@ -1376,11 +1381,13 @@ pub(super) fn sticker(ui: &Ui, t: &Theme, file: &Attachment) -> AnyView {
                 } else {
                     fit_sticker(Some(pixels.width), Some(pixels.height))
                 };
+                // Square corners, as the sticker was drawn: the picture's rounded corners
+                // made it look like any photo sent in the room.
                 let (rgba, across, down) = crate::pictures::rounded(
                     &pixels.rgba,
                     (pixels.width, pixels.height),
                     (width, height),
-                    size::ROW_RADIUS,
+                    space::none(),
                 );
                 boxed(
                     Image::from_rgba(across, down, rgba)

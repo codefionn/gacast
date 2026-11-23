@@ -2657,7 +2657,7 @@ pub fn picker_list(rows: usize) -> f32 {
 /// reads as going on under the room's bar or the call card, not as sliced off.
 #[must_use]
 pub fn timeline_fade() -> f32 {
-    space::xl()
+    timeline_fade_r5()
 }
 
 /// Width of the accent edge of the user's own reaction: twice a hairline, so it is told
@@ -2668,23 +2668,12 @@ pub const OWN_REACTION_EDGE: f32 = 2.0;
 /// on a light page and on a dark one. The card-surface mix it had stood about 1.05 to 1 from
 /// the page, so only the rule at its edge marked the row.
 const MENTION_WASH: u8 = 0x3A;
-/// The gold a light page's mention wash is thinned from.
-const MENTION_GOLD: Color = Color::rgb(0xF2, 0xB2, 0x1C);
-const MENTION_WASH_DARK: u8 = 0x22;
 
-/// The ground of a message row that mentions the user: the caution's amber laid over the
-/// page, a clear step from it in every layout.
+/// The ground of a message row that mentions the user: an amber laid over the page, a clear
+/// step from it in every layout (see [`mention_wash_r5`]).
 #[must_use]
 pub fn mention_wash(t: &Theme) -> Color {
-    // On a light page the caution's dark brown, thinned, came out a grey tan that read as a
-    // stale or disabled row. A clear gold thinned the same way reads as a highlight.
-    let amber = if is_dark(t) { caution(t) } else { MENTION_GOLD };
-    let alpha = if is_dark(t) {
-        MENTION_WASH_DARK
-    } else {
-        MENTION_WASH
-    };
-    laid_over(Color::rgba(amber.r, amber.g, amber.b, alpha), t.page)
+    mention_wash_r5(t)
 }
 
 /// How far the typing line stands in from the timeline's left edge: to where the words of
@@ -2842,9 +2831,10 @@ pub fn spoiler_cover(t: &Theme) -> (Color, Color) {
 /// The faint tint a spoiler keeps once shown.
 #[must_use]
 pub fn spoiler_shown(t: &Theme) -> Color {
-    // Twice the chip of inline code: at a third of it the shown words read as plain text,
-    // and on the row under the pointer the tint was gone in the row's own wash.
-    laid_over(Color::rgba(t.text.r, t.text.g, t.text.b, 0x30), t.page)
+    // Half again the chip of inline code: at a third of it the shown words read as plain
+    // text, and on the row under the pointer the tint was gone in the row's own wash; at
+    // twice it the words sat on a mid grey.
+    laid_over(Color::rgba(t.text.r, t.text.g, t.text.b, 0x24), t.page)
 }
 
 /// The chip behind inline code: a thin wash of the text ink over the page.
@@ -4132,13 +4122,6 @@ pub fn row_focus_ring() -> f32 {
     schnellui::widgets::FOCUS_RING_W
 }
 
-/// The height of the Forward dialog's list when the filter matches no room: a few rows, so
-/// the dialog keeps most of its height and the line saying so has air around it.
-#[must_use]
-pub fn forward_empty() -> f32 {
-    3.0 * size::field()
-}
-
 /// The air between the typing line and the rule above the composer: more than above it, so
 /// the words do not sit on the rule.
 #[must_use]
@@ -4219,6 +4202,82 @@ pub fn meter_mark_radius() -> f32 {
 }
 
 // ---- end calls r5 additions ----
+// ---- timeline r5 additions ----
+
+/// The fade at the timeline's edges while more messages lie beyond them: as tall as a
+/// sender's line and the first line of words, so a row cut by the edge fades out whole and
+/// does not read as a ghost line sliced by the room's bar.
+#[must_use]
+pub fn timeline_fade_r5() -> f32 {
+    space::xxl()
+}
+
+/// The gold a light page's mention wash is thinned from, and how much of it lies over the
+/// page, of 255: a pale, clear amber. The stronger mix read as a muddy tan beside the pills.
+const MENTION_GOLD_R5: Color = Color::rgb(0xF5, 0xB8, 0x2E);
+const MENTION_WASH_LIGHT_R5: u8 = 0x2A;
+/// The amber a dark page's mention wash is thinned from, and how much of it: a pure amber,
+/// as the caution's pale one laid over the blue page came out a grey-brown block that looked
+/// switched off.
+const MENTION_AMBER_DARK_R5: Color = Color::rgb(0xFF, 0xAA, 0x00);
+const MENTION_WASH_DARK_R5: u8 = 0x30;
+
+/// The ground of a message row that mentions the user. On a light page the caution's dark
+/// brown, thinned, came out a grey tan that read as a stale row, so a clear gold is thinned
+/// there instead.
+#[must_use]
+pub fn mention_wash_r5(t: &Theme) -> Color {
+    let (amber, alpha) = if is_dark(t) {
+        (MENTION_AMBER_DARK_R5, MENTION_WASH_DARK_R5)
+    } else {
+        (MENTION_GOLD_R5, MENTION_WASH_LIGHT_R5)
+    };
+    laid_over(Color::rgba(amber.r, amber.g, amber.b, alpha), t.page)
+}
+
+/// Height of the layer the mention suggestions lie in over the timeline: the longest list,
+/// its padding, and the air under it.
+#[must_use]
+pub fn mention_layer() -> f32 {
+    gacast_core::MAX_SUGGESTIONS as f32 * menu_row() + 3.0 * space::xs()
+}
+
+/// Height of the status place under the Forward dialog's list: two lines, as a failure's
+/// headline and its reason take, so the buttons under it keep their place in every state.
+#[must_use]
+pub fn forward_status() -> f32 {
+    2.0 * size::status_line() + space::xs()
+}
+
+/// The ground of a word a search matched: a marker's amber, light on a light panel and deep
+/// on a dark one, so it reads on the panel and on the picked hit's selection fill alike.
+#[must_use]
+pub fn search_mark(t: &Theme) -> Color {
+    if is_dark(t) {
+        laid_over(Color::rgba(0xFF, 0xAA, 0x00, 0x60), t.surface)
+    } else {
+        Color::rgb(0xFF, 0xE0, 0x8A)
+    }
+}
+
+/// Width and height of the chip that gives a video's length on its poster, for `chars`
+/// characters of the length: the digits with a little air at both ends.
+#[must_use]
+pub fn video_chip(chars: usize) -> (f32, f32) {
+    let wide = chars as f32 * text::caption() * DIGIT_WIDTH + 2.0 * space::s();
+    (
+        wide.ceil(),
+        (text::caption() * size::LINE).ceil() + space::xs(),
+    )
+}
+
+/// The widest the level meter of a recording spreads to in the composer.
+#[must_use]
+pub fn record_meter_most() -> f32 {
+    size::dialog_list()
+}
+
+// ---- end timeline r5 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

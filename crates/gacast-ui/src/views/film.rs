@@ -109,6 +109,11 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
     // it have Play and Pause: two Play buttons, one over the other, asked which to press.
     if clip.is_none() {
         picture = picture.child(play_over(ui, item));
+        // How long it runs, in the corner, as players show it on a poster: the picture alone
+        // did not say it was a film until the controls under it were found.
+        if let Some(ms) = video.duration_ms.filter(|ms| *ms > 0) {
+            picture = picture.child(length_chip(ms));
+        }
     }
     let muted = t.text_muted;
     let (share, times) = timing(ui, clip.as_ref(), video.duration_ms);
@@ -144,11 +149,24 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
         ),
         None => video.file.name.clone(),
     };
+    // The picture and its controls in one card, as an audio clip's are: a play button, a thin
+    // slider and a save icon loose under the picture did not read as the film's own bar.
+    let card = Panel::new()
+        .padding(space::xs())
+        .radius(size::ROW_RADIUS)
+        .outline(t.separator)
+        .surface(t.surface_muted)
+        .child(
+            Column::new()
+                .gap(space::xs())
+                .align(Align::Start)
+                .child(picture)
+                .child(controls),
+        );
     let mut column = Column::new()
         .gap(space::xs())
         .align(Align::Start)
-        .child(picture)
-        .child(controls)
+        .child(card)
         .child(
             Row::new().width(width).child(
                 Flex::new()
@@ -171,6 +189,43 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
         column = column.child(words);
     }
     boxed(column)
+}
+
+/// The length of a video that has not started, in a dark chip at the picture's bottom right
+/// corner. The chip is drawn as a picture, as the Play disc is, so it lies over the poster.
+fn length_chip(ms: u64) -> AnyView {
+    let words = crate::format::clip_time(ms);
+    let (ground, ink) = crate::theme::video_play_disc();
+    let (w, h) = crate::theme::video_chip(words.chars().count());
+    let side = (w.ceil() as u32, h.ceil() as u32);
+    let solid: Vec<u8> =
+        [ground.r, ground.g, ground.b, ground.a].repeat((side.0 * side.1) as usize);
+    let (rgba, across, down) = crate::pictures::rounded(&solid, side, (w, h), size::ROUND.min(h));
+    boxed(
+        Row::new()
+            .fill()
+            .align(Align::End)
+            .justify(Justify::End)
+            .child(
+                schnellui::widgets::Pad::all(space::s()).child(
+                    Stack::new()
+                        .size(w, h)
+                        .child(Image::from_rgba(across, down, rgba).size(w, h))
+                        .child(
+                            Row::new()
+                                .fill()
+                                .align(Align::Center)
+                                .justify(Justify::Center)
+                                .child(
+                                    Text::new(words)
+                                        .size(text::caption())
+                                        .bold()
+                                        .reactive_attr(Attribute::Color, move || ink),
+                                ),
+                        ),
+                ),
+            ),
+    )
 }
 
 /// The bottom layer: the sender's poster once its pixels are here, else the dark place of

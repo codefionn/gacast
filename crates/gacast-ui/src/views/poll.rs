@@ -96,111 +96,18 @@ pub(super) fn poll(ui: &Ui, t: &Theme, item: &TimelineItem, poll: &Poll) -> AnyV
                                 .bold()
                                 .wrap(WrapMode::Word),
                         ),
-                ),
+                )
+                .child(if poll.ended {
+                    // That the poll is closed heads it, next to the question, so it is read
+                    // before the answers and not found in the grey of the foot.
+                    ended_pill(ui, t)
+                } else {
+                    super::common::nothing()
+                }),
         );
     for answer in &poll.answers {
         let winner = winners.contains(&answer.id.as_str());
-        // The answer's line: the vote button, as wide as the card so the targets line up
-        // with their bars, or once the poll is closed, the user's check and the words with
-        // the winner's mark right after them.
-        let line: AnyView = if can_vote {
-            let (vote_ui, id, answer_id) = (ui.clone(), item.id.clone(), answer.id.clone());
-            // The user's vote is a picked option, not a command: an accent outline and a check
-            // on the selection's fill, as a chosen card has, with words in the ink that reads
-            // on that fill (the pale accent did not in a dark window). The filled accent
-            // stays for commands.
-            let picked = Theme {
-                text: crate::theme::on_selection(t),
-                outline: t.accent,
-                surface: t.selection,
-                ..*t
-            };
-            let vote = button(answer.text.clone())
-                .display(if answer.own {
-                    format!("\u{2713} {}", answer.text)
-                } else {
-                    answer.text.clone()
-                })
-                .appearance(ButtonAppearance::Outline)
-                .selected(answer.own)
-                .width(crate::theme::poll_card())
-                .tooltip(ui.f("poll.vote_for", &[("answer", &answer.text)]))
-                .on_click(move || vote_ui.vote_poll(&id, &answer_id));
-            if answer.own {
-                boxed(schnellui::widgets::ThemeProvider::new(picked, vote))
-            } else {
-                boxed(vote)
-            }
-        } else {
-            // The other answers keep the check's room, with no empty circle that would read
-            // as a choice still to make.
-            let mut row = Row::new()
-                .gap(space::s())
-                .align(Align::Center)
-                .child(if answer.own {
-                    boxed(
-                        MdIcon::outlined("check_circle", outlined::ICON_CHECK_CIRCLE)
-                            .size(size::glyph_small())
-                            .color(t.accent),
-                    )
-                } else {
-                    boxed(Column::new().width(size::glyph_small()))
-                });
-            // The winner in bold, so it stands out before the eye finds the trophy.
-            let words = Text::new(answer.text.clone())
-                .size(text::body())
-                .wrap(WrapMode::Word);
-            row = row.child(Flex::new().shrink(SHRINK).min_width(space::none()).child(
-                if winner && poll.ended {
-                    words.bold()
-                } else {
-                    words
-                },
-            ));
-            if winner {
-                row = row
-                    .child(
-                        MdIcon::outlined("emoji_events", outlined::ICON_EMOJI_EVENTS)
-                            .size(size::glyph_small())
-                            .color(t.accent),
-                    )
-                    .child(caption_line(t, ui.t("poll.winner")));
-            }
-            boxed(row)
-        };
-        // Under it, the share as a bar with the user's vote and the count at its end, so
-        // the counts compare at a glance and the marks do not crowd the answer.
-        let mut notes = Vec::new();
-        if answer.own {
-            notes.push(ui.t("poll.own_vote"));
-        }
-        if poll.shows_counts() {
-            let votes = ui.n("poll.votes", u64::from(answer.votes), &[]);
-            notes.push(ui.f(
-                "poll.answer_result",
-                &[("votes", &votes), ("percent", &poll.percent(answer))],
-            ));
-        }
-        let mut block = Column::new()
-            .gap(space::xs())
-            .align(Align::Stretch)
-            .child(line);
-        // The bar spans the answer's button, so button, bar and note share the card's right
-        // edge, and the note stands under the bar's end.
-        if poll.shows_counts() {
-            // Once the poll ended, only the winner's bar keeps the accent.
-            let lead = !poll.ended || winner;
-            block = block.child(share_bar(t, poll.percent(answer), lead));
-        }
-        if !notes.is_empty() {
-            let words = caption_line(t, notes.join(&ui.t("poll.note_joiner")));
-            block = block.child(
-                Row::new()
-                    .child(schnellui::widgets::Spacer::new())
-                    .child(words),
-            );
-        }
-        column = column.child(block);
+        column = column.child(answer_row(ui, t, item, poll, answer, can_vote, winner));
     }
     let mut foot = Row::new()
         .gap(space::s())
@@ -210,9 +117,7 @@ pub(super) fn poll(ui: &Ui, t: &Theme, item: &TimelineItem, poll: &Poll) -> AnyV
             t,
             ui.n("poll.votes", u64::from(poll.total_votes), &[]),
         ));
-    if poll.ended {
-        foot = foot.child(caption(t, ui.t("poll.ended")));
-    } else if poll.kind == PollKind::Undisclosed {
+    if !poll.ended && poll.kind == PollKind::Undisclosed {
         foot = foot.child(caption(t, ui.t("poll.hidden")));
     }
     let may_end = ui
@@ -234,6 +139,181 @@ pub(super) fn poll(ui: &Ui, t: &Theme, item: &TimelineItem, poll: &Poll) -> AnyV
             ),
         ),
     )
+}
+
+/// One answer of a poll, one line in every state: the user's check, the words, the winner's
+/// trophy and, where the results show, the votes at the line's end, with the share as a wash
+/// from the line's left edge. While the poll is open the whole line is the vote button. The
+/// line looks the same open and closed, so ending a poll does not move its answers: the
+/// centred buttons with a bar and a caption under each were three lines an answer and
+/// jumped to a list once the poll ended.
+fn answer_row(
+    ui: &Ui,
+    t: &Theme,
+    item: &TimelineItem,
+    poll: &Poll,
+    answer: &gacast_core::PollAnswer,
+    can_vote: bool,
+    winner: bool,
+) -> AnyView {
+    let width = crate::theme::poll_card();
+    let counts = poll.shows_counts();
+    let percent = poll.percent(answer);
+    // The share's wash: the accent's selection tint while the poll is open and on the winner,
+    // a neutral one on the answers that lost.
+    let lead = !poll.ended || winner;
+    let wash = if lead { t.selection } else { t.separator };
+    // The user's vote has the accent edge of a picked option; an answer to click has the
+    // field's edge, a closed one a hairline.
+    let edge = if answer.own {
+        t.accent
+    } else if can_vote {
+        t.outline
+    } else {
+        t.separator
+    };
+    let mut stack = Stack::new().width(width).min_height(size::field()).child(
+        Panel::new()
+            .padding(space::none())
+            .radius(size::ROW_RADIUS)
+            .outline(edge)
+            .surface(t.surface),
+    );
+    if counts {
+        let (filled, rest) = crate::theme::share_split(percent);
+        let mut fill = Row::new().fill().align(Align::Stretch);
+        if filled > space::none() {
+            fill = fill.child(
+                Flex::new().grow(filled).basis(space::none()).child(
+                    Panel::new()
+                        .padding(space::none())
+                        .no_outline()
+                        .radius(size::ROW_RADIUS)
+                        .surface(wash),
+                ),
+            );
+        }
+        if rest > space::none() {
+            fill = fill.child(
+                Flex::new()
+                    .grow(rest)
+                    .basis(space::none())
+                    .child(Column::new()),
+            );
+        }
+        // Inside the line's edge, so the wash does not cover it.
+        stack = stack.child(schnellui::widgets::Pad::all(size::HAIRLINE).child(fill));
+    }
+    let mut line = Row::new()
+        .gap(space::s())
+        .align(Align::Center)
+        .child(if answer.own {
+            boxed(
+                MdIcon::outlined("check_circle", outlined::ICON_CHECK_CIRCLE)
+                    .size(size::glyph_small())
+                    .color(t.accent),
+            )
+        } else {
+            // The other answers keep the check's room, so the words start at one edge.
+            boxed(Column::new().width(size::glyph_small()))
+        });
+    // The winner in bold, so it stands out before the eye finds the trophy.
+    let words = Text::new(answer.text.clone())
+        .size(text::body())
+        .wrap(WrapMode::Word);
+    line = line.child(
+        Flex::new()
+            .grow(GROW)
+            .shrink(SHRINK)
+            .basis(space::none())
+            .min_width(space::none())
+            .child(if winner && poll.ended {
+                words.bold()
+            } else {
+                words
+            }),
+    );
+    if winner {
+        line = line.child(
+            MdIcon::outlined("emoji_events", outlined::ICON_EMOJI_EVENTS)
+                .size(size::glyph_small())
+                .color(t.accent),
+        );
+    }
+    let mut heard = vec![answer.text.clone()];
+    if answer.own {
+        heard.push(ui.t("poll.own_vote"));
+    }
+    if winner {
+        heard.push(ui.t("poll.winner"));
+    }
+    if counts {
+        let votes = ui.n("poll.votes", u64::from(answer.votes), &[]);
+        let result = ui.f(
+            "poll.answer_result",
+            &[("votes", &votes), ("percent", &percent)],
+        );
+        heard.push(result.clone());
+        line = line.child(caption_line(t, result));
+    }
+    // The words in the middle of the line's height.
+    stack = stack.child(
+        Column::new()
+            .align(Align::Stretch)
+            .justify(schnellui::widgets::Justify::Center)
+            .child(
+                schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                    left: space::s(),
+                    right: space::s(),
+                    top: space::xs(),
+                    bottom: space::xs(),
+                })
+                .child(line),
+            ),
+    );
+    // The answer's words name its button, and the vote and the counts are its value, so a
+    // screen reader hears the answer first and then where it stands.
+    let state = heard[1..].join(&ui.t("poll.note_joiner"));
+    let heard = heard.join(&ui.t("poll.note_joiner"));
+    if can_vote {
+        let (vote_ui, id, answer_id) = (ui.clone(), item.id.clone(), answer.id.clone());
+        let vote = button(answer.text.clone())
+            .display(String::new())
+            .appearance(ButtonAppearance::Ghost)
+            .selected(answer.own)
+            .width(width)
+            .height(size::field())
+            .tooltip(ui.f("poll.vote_for", &[("answer", &answer.text)]))
+            .on_click(move || vote_ui.vote_poll(&id, &answer_id));
+        stack = stack.child(super::common::with_value(vote, state));
+        return boxed(stack);
+    }
+    boxed(super::common::with_label(stack, heard))
+}
+
+/// "Ended" in a quiet pill beside the question of a closed poll. A screen reader hears
+/// "Poll ended".
+fn ended_pill(ui: &Ui, t: &Theme) -> AnyView {
+    let muted = t.text_muted;
+    boxed(super::common::with_label(
+        Panel::new()
+            .insets(schnellui::layout::EdgeInsets {
+                left: space::s(),
+                right: space::s(),
+                top: space::none(),
+                bottom: space::none(),
+            })
+            .radius(size::ROUND)
+            .no_outline()
+            .surface(t.separator)
+            .child(
+                Text::new(ui.t("poll.ended_tag"))
+                    .size(text::caption())
+                    .bold()
+                    .reactive_attr(Attribute::Color, move || muted),
+            ),
+        ui.t("poll.ended"),
+    ))
 }
 
 /// End poll, and the question it asks before the poll ends: ending cannot be undone, so the
@@ -285,48 +365,6 @@ fn caption_line(t: &Theme, words: String) -> AnyView {
         Text::new(words)
             .size(text::caption())
             .reactive_attr(Attribute::Color, move || muted),
-    )
-}
-
-/// A thin bar as long as `percent` of its track, in the accent while the poll is open: the
-/// bars compare by length alone. Once it ended, a bar that did not win (`lead` false) is in
-/// the outline's neutral grey, so the winner's stands out: in the muted text's near black it
-/// read as a second highlight.
-fn share_bar(t: &Theme, percent: u32, lead: bool) -> AnyView {
-    let height = size::METER_HEIGHT;
-    let (filled, rest) = crate::theme::share_split(percent);
-    let fill_color = if lead { t.accent } else { t.outline };
-    let mut fill = Row::new().align(Align::Stretch);
-    if filled > space::none() {
-        fill = fill.child(
-            Flex::new().grow(filled).basis(space::none()).child(
-                Panel::new()
-                    .height(height)
-                    .no_outline()
-                    .radius(size::ROUND)
-                    .surface(fill_color),
-            ),
-        );
-    }
-    if rest > space::none() {
-        fill = fill.child(
-            Flex::new()
-                .grow(rest)
-                .basis(space::none())
-                .child(Column::new()),
-        );
-    }
-    boxed(
-        Stack::new()
-            .height(height)
-            .child(
-                Panel::new()
-                    .height(height)
-                    .no_outline()
-                    .radius(size::ROUND)
-                    .surface(t.separator),
-            )
-            .child(fill),
     )
 }
 
@@ -406,6 +444,56 @@ fn refused(all: &[gacast_core::PollProblem], field: PollField) -> bool {
 
 /// The create-poll dialog: the question, two to twenty answers, and whether the results show
 /// while the poll is open.
+/// The name over a group of the form after the first, with more air above it than under it,
+/// so the groups part: at one distance above and below, "Answers" read as much the last
+/// line of the question as the head of the answers.
+fn section_label(words: String) -> AnyView {
+    boxed(
+        schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+            top: space::s(),
+            ..schnellui::layout::EdgeInsets::default()
+        })
+        .child(label_line(words)),
+    )
+}
+
+/// The bin beside an answer, in the muted ink, and red while the pointer is on it: in the
+/// text's full ink three bins were the strongest marks of the form and pulled the eye from
+/// the fields.
+fn remove_button(t: &Theme, name: String, on_click: impl FnMut() + 'static) -> AnyView {
+    let hot = schnellui::signal::create_signal(false);
+    let (rest, danger) = (t.text_muted, t.attention);
+    boxed(
+        schnellui::widgets::HoverWithin::new(
+            Stack::new()
+                .size(size::ACTION, size::ACTION)
+                .child(
+                    schnellui::widgets::Pad::all(size::action_inset()).child(
+                        MdIcon::outlined("delete", outlined::ICON_DELETE)
+                            .size(size::glyph())
+                            .color(rest)
+                            .reactive_attr(
+                                Attribute::Color,
+                                move || {
+                                    if hot.get() { danger } else { rest }
+                                },
+                            ),
+                    ),
+                )
+                .child(
+                    button(name.clone())
+                        .icon_only()
+                        .tooltip(name)
+                        .appearance(ButtonAppearance::Ghost)
+                        .width(size::ACTION)
+                        .height(size::ACTION)
+                        .on_click(on_click),
+                ),
+        )
+        .on_change(move |inside| hot.set(inside)),
+    )
+}
+
 pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PollKey) -> AnyView {
     let (question, answers) = {
         let forms = ui.inner.forms.borrow();
@@ -446,7 +534,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PollKey) -> AnyView {
         form = form.child(line);
     }
     let removable = answers.len() > gacast_core::MIN_POLL_ANSWERS;
-    form = form.child(label_line(ui.t("poll.answers")));
+    form = form.child(section_label(ui.t("poll.answers")));
     for (index, answer) in answers.iter().enumerate() {
         let n = index + 1;
         let (input_ui, remove_ui) = (ui.clone(), ui.clone());
@@ -476,11 +564,9 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PollKey) -> AnyView {
                 )),
         );
         if removable {
-            row = row.child(super::common::icon_button_clear(
+            row = row.child(remove_button(
                 t,
                 ui.f("poll.remove_answer", &[("n", &n)]),
-                MdIcon::outlined("delete", outlined::ICON_DELETE),
-                space::s(),
                 move || remove_ui.remove_poll_answer(index),
             ));
         } else {
@@ -526,7 +612,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PollKey) -> AnyView {
         .gap(space::m())
         .width(dialog_form())
         .align(Align::Stretch)
-        .child(label_line(results.clone()))
+        .child(section_label(results.clone()))
         .child(radio_list_keyed(
             ui,
             t,

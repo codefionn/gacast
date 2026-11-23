@@ -204,9 +204,9 @@ fn below(left: f32, child: AnyView) -> AnyView {
     )
 }
 
-/// What failed, in red, then why in muted words on the same line, a jump's Try again, and an
-/// X that hides the line. One line: the two lines and a lone Dismiss link made the shut strip
-/// twice as tall for a passing failure.
+/// What failed, in red, over why in muted words, then a jump's Try again and Dismiss, which
+/// hides the line. Dismiss is a word, as on a failed reaction: an X there stood right under
+/// the pin's Unpin, and the two crossed glyphs looked alike.
 fn failure_line(ui: &Ui, t: &Theme, key: &PinsKey, why: &gacast_core::Message) -> AnyView {
     let (dismiss_ui, dismissed) = (ui.clone(), why.clone());
     let muted = t.text_muted;
@@ -245,16 +245,27 @@ fn failure_line(ui: &Ui, t: &Theme, key: &PinsKey, why: &gacast_core::Message) -
             super::common::inline_button(ui.t("pins.retry"))
                 .appearance(ButtonAppearance::Link)
                 .text_size(text::caption())
+                // A target as tall as a small button, not the caption's line.
+                .height(crate::theme::link_target())
                 .on_click(move || retry_ui.jump_to(&event)),
         );
     }
-    boxed(line.child(super::message::square_icon_button(
-        size::ACTION,
-        ui.t("message.dismiss"),
-        MdIcon::outlined("close", outlined::ICON_CLOSE),
-        t.text_muted,
-        move || dismiss_ui.dismiss_pin_error(dismissed.clone()),
-    )))
+    // In the muted ink, so Try again is the way on.
+    boxed(
+        line.child(schnellui::widgets::ThemeProvider::new(
+            Theme {
+                accent: t.text_muted,
+                ..*t
+            },
+            super::common::inline_button(ui.t("message.dismiss"))
+                .appearance(ButtonAppearance::Link)
+                .text_size(text::caption())
+                .height(crate::theme::link_target())
+                .on_click(move || dismiss_ui.dismiss_pin_error(dismissed.clone())),
+        ))
+        // Clear of the strip's right edge, where Unpin and the toggle stand.
+        .child(Column::new().width(space::s())),
+    )
 }
 
 /// Opens the bar to every pin, or shuts it to the newest.
@@ -289,6 +300,8 @@ fn pin_row(
     busy: bool,
 ) -> AnyView {
     let muted = t.text_muted;
+    // The shut strip's line has the count in it.
+    let shut = count.is_some();
     // The row's button is as wide as the row less its Unpin. A button does not stretch, so
     // the width comes from the column's.
     let width = (if unpin { width - size::ACTION } else { width }).max(size::ACTION);
@@ -402,8 +415,11 @@ fn pin_row(
         ));
     let mut row = Row::new().align(Align::Center).child(jump);
     // Unpin shows while the pointer or the keyboard is on its row: on every row at once, in
-    // reach of a stray click beside Load and Try again, it read as the row's main action.
-    let lit = schnellui::signal::create_signal(false);
+    // reach of a stray click beside Load and Try again, it read as the row's main action. The
+    // lone pin of the shut strip always shows it, at the strip's end where a toggle stands
+    // when there are more: hidden, it left a blank slot after the count.
+    let always = shut;
+    let lit = schnellui::signal::create_signal(always);
     if unpin {
         let (unpin_ui, event) = (ui.clone(), pin.event.clone());
         // The name says which pin, for a screen reader. The tooltip stands beside the row,
@@ -448,12 +464,12 @@ fn pin_row(
             schnellui::widgets::FocusWithin::new(
                 schnellui::widgets::HoverWithin::new(row).on_change(move |inside| {
                     hovered.set(inside);
-                    lit.set(inside || focused.peek(|f| *f));
+                    lit.set(always || inside || focused.peek(|f| *f));
                 }),
             )
             .on_change(move |inside| {
                 focused.set(inside);
-                lit.set(inside || hovered.peek(|h| *h));
+                lit.set(always || inside || hovered.peek(|h| *h));
             }),
         );
     }

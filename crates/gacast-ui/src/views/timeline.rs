@@ -678,9 +678,18 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
             // says so in words: a bare red shield on a later group said nothing. "Verified"
             // is said once per person and day, so the green shield is not a guess, and is
             // the icon alone after that, so the room is not a column of "Verified".
+            // A changed identity the banner over the room already names is said in words on
+            // the person's first group of the day too, and is the red shield alone after
+            // that, its words under the pointer: every group keeps the mark, and the room is
+            // not a column of "Identity changed" under a banner that says it once.
             let mark = match mark {
                 crate::ui::IdentityMark::Verified if said_today(&ui, key, &item) => {
                     Some(verified_icon(&ui, t, &item.sender))
+                }
+                crate::ui::IdentityMark::Changed
+                    if said_today(&ui, key, &item) && in_banner(&ui, &item.sender) =>
+                {
+                    Some(changed_icon(&ui, t, &item.sender))
                 }
                 mark => super::people::mark_view(&ui, t, mark),
             };
@@ -794,11 +803,9 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
             crate::theme::CLEAR
         };
         let hover_ui = ui.clone();
-        // The row the keyboard is in has a ring in the focus color around its fill, as well as
-        // the ring on the control in it: the fill and the actions alone looked the same as the
-        // pointer resting on the row. The ring's place is always there, clear when the
-        // keyboard is elsewhere, so the ring comes and goes without building the row again;
-        // it takes its width from the row's own air, so the words stay where they are.
+        // A clear margin around the fill, as wide as a focus ring, taken from the row's own
+        // air, so the focus bar below stands inside the row and the words stay where they
+        // were.
         let ring = crate::theme::row_focus_ring();
         // The fill reaches a little past the avatar and the words on both sides.
         let sides = schnellui::layout::EdgeInsets {
@@ -851,33 +858,43 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
                     ),
             ),
         );
-        // Inside the ring the page's ground, under the row's see-through hover fill, so the
-        // ring's color does not show through it.
-        let (ring_on, ring_ink, page) = (ui.inner.sig.message_ring, t.focus_color(), t.page);
-        let lit = move |on: schnellui::scene::Color| {
-            move || {
+        // The row the keyboard is in has a bar in the focus color down its left edge, beside
+        // the fill and the actions: those alone looked the same as the pointer resting on the
+        // row, and a ring around the row beside the ring on the control in it was two rings
+        // at once, with no telling which one Enter acts on. The bar's place is always there,
+        // clear when the keyboard is elsewhere, so it comes and goes without building the row
+        // again.
+        let (ring_on, ring_ink) = (ui.inner.sig.message_ring, t.focus_color());
+        // Left of the fill, in the margin a ring would take, as tall as the fill.
+        let bar = Panel::new()
+            .width(ring)
+            .padding(space::none())
+            .radius(size::ROUND.min(ring))
+            .no_outline()
+            .surface(crate::theme::CLEAR)
+            .reactive_attr(Attribute::Color, move || {
                 if ring_on.get() == Some(key) {
-                    on
+                    ring_ink
                 } else {
                     crate::theme::CLEAR
                 }
-            }
-        };
-        let row = Panel::new()
-            .padding(ring)
-            .radius(size::ROW_RADIUS)
-            .no_outline()
-            .surface(crate::theme::CLEAR)
-            .child(
-                Panel::new()
-                    .padding(space::none())
-                    .radius(size::ROW_RADIUS - ring)
-                    .no_outline()
-                    .surface(crate::theme::CLEAR)
-                    .child(row)
-                    .reactive_attr(Attribute::Color, lit(page)),
-            )
-            .reactive_attr(Attribute::Color, lit(ring_ink));
+            });
+        let row = Pad::insets(EdgeInsets {
+            top: ring,
+            bottom: ring,
+            right: ring,
+            ..EdgeInsets::default()
+        })
+        .child(
+            Row::new().align(Align::Stretch).child(bar).child(
+                Flex::new()
+                    .grow(GROW)
+                    .shrink(SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(row),
+            ),
+        );
         // The actions float over the row's top right corner. With the pointer elsewhere the
         // place holds the button that opens them, which shows nothing until the keyboard is
         // on it.
@@ -928,6 +945,7 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
             up,
             height,
             bottom: menu_up,
+            left: false,
             // Shown, they lie over the row before and take the pointer from it: the way from
             // this row up to them does not hand the actions to that row on the way. The
             // pointer on them counts as on this message. At rest the button that opens
@@ -1140,19 +1158,58 @@ fn notice_line(
 /// The mark of a verified person without the word: the icon in the color of the mark, named
 /// for a screen reader.
 fn verified_icon(ui: &Ui, t: &Theme, sender: &gacast_core::UserId) -> AnyView {
-    // "Verified" under the pointer, as the word says it on the first group of the day, and a
-    // click opens the person, where their sessions and the verification are.
+    mark_icon(
+        ui,
+        sender,
+        ui.t("people.verified_mark"),
+        MdIcon::outlined("verified_user", outlined::ICON_VERIFIED_USER),
+        t.positive,
+    )
+}
+
+/// The red shield of a changed identity without its words, for a later group of the day
+/// while the room's banner warns about the person.
+fn changed_icon(ui: &Ui, t: &Theme, sender: &gacast_core::UserId) -> AnyView {
+    mark_icon(
+        ui,
+        sender,
+        ui.t("people.changed_mark"),
+        MdIcon::outlined("gpp_maybe", outlined::ICON_GPP_MAYBE),
+        t.attention,
+    )
+}
+
+/// An identity mark's glyph alone: its word under the pointer, as the word says it on the
+/// first group of the day, and a click opens the person, where their sessions and the
+/// verification are.
+fn mark_icon(
+    ui: &Ui,
+    sender: &gacast_core::UserId,
+    word: String,
+    glyph: MdIcon,
+    color: schnellui::scene::Color,
+) -> AnyView {
     let (open_ui, user) = (ui.clone(), sender.clone());
     super::message::glyph_button(
         crate::theme::mark_target(),
         // The size it has beside its word, so a group with the word and one without look
         // alike.
         size::glyph_small(),
-        ui.t("people.verified_mark"),
-        MdIcon::outlined("verified_user", outlined::ICON_VERIFIED_USER),
-        t.positive,
+        word,
+        glyph,
+        color,
         move || open_ui.dispatch(Command::OpenUserPanel(user.clone())),
     )
+}
+
+/// Whether the banner over the room warns that `user`'s identity changed.
+fn in_banner(ui: &Ui, user: &gacast_core::UserId) -> bool {
+    ui.with_state(|s| {
+        s.trust
+            .identity_warnings
+            .iter()
+            .any(|warned| warned == user)
+    })
 }
 
 /// Where the messages start: the room's name and a quiet line under it.

@@ -90,10 +90,18 @@ pub(crate) fn recording_bar(ui: &Ui, t: &Theme, rec: &VoiceRecording) -> AnyView
                 .bold()
                 .reactive_attr(Attribute::Color, move || dot),
         )
-        // The meter follows the words, so the level stands by what is recording and not
-        // across an empty stretch of the bar. The room left goes before Send.
+        // The meter follows the words and spreads over the room up to Send, up to a width
+        // where its bars still read as one meter: a short meter at the start of a wide bar
+        // left most of it empty.
         .child(Column::new().width(space::s()))
-        .child(meter(ui, t))
+        .child(
+            Flex::new()
+                .grow(GROW)
+                .basis(space::none())
+                .min_width(space::none())
+                .max_width(crate::theme::record_meter_most())
+                .child(meter(ui, t)),
+        )
         .child(
             Flex::new()
                 .grow(GROW)
@@ -119,8 +127,12 @@ fn meter(ui: &Ui, t: &Theme) -> AnyView {
     let level = ui.inner.sig.record_level;
     // Unlit bars in the outline colour, so the meter reads as one even when it is quiet.
     let (lit, dark) = (t.accent, t.outline);
-    // As wide as the settings meters, with room between the bars to read them.
-    let mut bars = Row::new().gap(space::xs()).align(Align::Center);
+    // Spread over the width it is given, with room between the bars to read them.
+    let mut bars = Row::new()
+        .fill()
+        .gap(space::xs())
+        .align(Align::Center)
+        .justify(schnellui::widgets::Justify::SpaceBetween);
     for step in 0..MIC_FILL_STEPS {
         let share = f32::from(step + 1) / f32::from(MIC_FILL_STEPS);
         bars = bars.child(

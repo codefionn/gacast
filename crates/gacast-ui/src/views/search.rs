@@ -21,7 +21,7 @@ pub mod names {
     /// The button that sends the search.
     pub const GO: &str = "Search";
     /// The button that loads the next page of hits.
-    pub const MORE: &str = "More results";
+    pub const MORE: &str = "More messages";
     /// The button that closes the panel.
     pub const CLOSE: &str = "Close search";
 }
@@ -35,7 +35,7 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
         .fill()
         .gap(space::s())
         .align(Align::Stretch)
-        .child(field(ui, d));
+        .child(field(ui, t, d));
     let search = d.search.as_ref();
     if search.is_some_and(|s| s.local) {
         body = body.child(muted_wrapped(t, ui.t("search.local")));
@@ -58,7 +58,7 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
         Some(ui.f("search.none_for", &[("term", &term)]))
     } else {
         // With more pages on the server the count says it is of the first results, so it
-        // does not read as the total over a "More results" button.
+        // does not read as the total over a "More messages" button.
         let more = search.is_some_and(|s| s.next_batch.is_some());
         Some(ui.n(
             if more {
@@ -187,7 +187,8 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
 /// The field and Search. Enter in the field searches too. After the server refused the
 /// search, Search steps back to an outlined button: asking again gets the same answer, so it
 /// is no longer the way on.
-fn field(ui: &Ui, d: &SearchDock) -> AnyView {
+fn field(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
+    let muted = t.text_muted;
     let (input_ui, enter_ui, go_ui) = (ui.clone(), ui.clone(), ui.clone());
     let (pending, typed) = (d.pending, ui.inner.sig.search_typed);
     let refused = d.error.as_ref().is_some_and(|e| e.id() == "err.forbidden");
@@ -201,18 +202,38 @@ fn field(ui: &Ui, d: &SearchDock) -> AnyView {
                     .shrink(SHRINK)
                     .basis(space::none())
                     .min_width(space::none())
-                    .child(crate::ui::AnyViewRef::new(
-                        ui.kept_ref(SEARCH_INPUT),
-                        with_name(
-                            TextInput::new(ui.room_search_draft())
-                                .hint(ui.t("search.input"))
-                                .text_size(text::body())
-                                .height(size::field())
-                                .on_input(move |typed| input_ui.set_room_search_draft(typed))
-                                .on_submit(move || enter_ui.search_room()),
-                            ui.t("search.input"),
-                        ),
-                    )),
+                    // A magnifier at the field's end says what it is for at a glance, as in
+                    // the emoji picker's search; it lies over the field and takes no click.
+                    .child(
+                        schnellui::widgets::Stack::new()
+                            .min_height(size::field())
+                            .child(crate::ui::AnyViewRef::new(
+                                ui.kept_ref(SEARCH_INPUT),
+                                with_name(
+                                    TextInput::new(ui.room_search_draft())
+                                        .hint(ui.t("search.input"))
+                                        .text_size(text::body())
+                                        .height(size::field())
+                                        .on_input(move |typed| {
+                                            input_ui.set_room_search_draft(typed);
+                                        })
+                                        .on_submit(move || enter_ui.search_room()),
+                                    ui.t("search.input"),
+                                ),
+                            ))
+                            .child(
+                                Row::new()
+                                    .fill()
+                                    .align(Align::Center)
+                                    .justify(schnellui::widgets::Justify::End)
+                                    .child(
+                                        MdIcon::outlined("search", outlined::ICON_SEARCH)
+                                            .size(size::glyph_small())
+                                            .color(muted),
+                                    )
+                                    .child(Column::new().width(space::m())),
+                            ),
+                    ),
             )
             .child(
                 // Search waits for words, as every form's primary does.
@@ -273,20 +294,14 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
             let event = event.clone();
             move || row_ui.jump_to(&event)
         });
-    let (fill, ink) = (t.selection, t.text);
+    // A match is marked as a find in a page is: bold on a marker's amber, which stands out on
+    // the panel and on the picked card's selection fill alike. The selection's own blue
+    // vanished into the picked card.
+    let (fill, ink) = (crate::theme::search_mark(t), t.text);
     let spans: Vec<RichSpan> = runs
         .into_iter()
         .map(|(run, matched)| {
-            // A match is marked as a find in a page is: bold on the selection's fill. On the
-            // picked card, which has that fill already, it is underlined instead.
-            let style = if matched && picked {
-                SpanStyle {
-                    bold: true,
-                    underline: true,
-                    color: Some(ink),
-                    ..SpanStyle::PLAIN
-                }
-            } else if matched {
+            let style = if matched {
                 SpanStyle {
                     bold: true,
                     color: Some(ink),
@@ -309,13 +324,14 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         None
     } else {
         // Try again after the reason: the jump may find the message on a second try, and
-        // the line alone left the card with nowhere to go.
+        // the line alone left the card with nowhere to go. A small outlined button, a
+        // target to hit beside a reason that wraps, not a word to aim at.
         d.jump_error.as_ref().map(|error| {
             let (again_ui, again) = (ui.clone(), event.clone());
             boxed(
                 Row::new()
                     .gap(space::s())
-                    .align(Align::Start)
+                    .align(Align::Center)
                     .child(
                         Flex::new()
                             .grow(GROW)
@@ -325,9 +341,10 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
                             .child(error_line(t, &ui.why(error))),
                     )
                     .child(
-                        super::common::inline_button(ui.t("search.retry"))
-                            .appearance(schnellui::widgets::ButtonAppearance::Link)
+                        super::common::button(ui.t("search.retry"))
+                            .appearance(schnellui::widgets::ButtonAppearance::Outline)
                             .text_size(text::caption())
+                            .height(size::SMALL)
                             .on_click(move || again_ui.jump_to(&again)),
                     ),
             )
@@ -381,9 +398,10 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         t.selection,
         schnellui::widgets::wash_over(crate::theme::row_tint(t), t.surface),
     );
-    // A hit whose jump failed keeps a ring in the accent around its card, so it stays plain
-    // which hit the failure is about. On the selection's fill the red of the failure did not
-    // read; inside the ring the card has the panel's own ground.
+    // A hit whose jump failed keeps a ring in the attention red around its card, so it stays
+    // plain which hit the failure is about; in the accent it read as the keyboard's ring. On
+    // the selection's fill the red of the failure did not read; inside the ring the card has
+    // the panel's own ground.
     let panel_ground = t.surface;
     let ground = move || {
         if picked {
@@ -416,7 +434,7 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         .radius(size::ROW_RADIUS)
         .no_outline()
         .surface(if failed {
-            t.accent
+            t.attention
         } else {
             crate::theme::CLEAR
         })

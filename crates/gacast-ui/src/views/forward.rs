@@ -43,6 +43,21 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
         .width(dialog_body())
         .child(body_wrapped(ui.t("forward.about")));
     if !key.excerpt.trim().is_empty() {
+        // Whose words they are over the words, in the sender's color, as a reply's quote has
+        // them: the words alone did not say who the copy quotes.
+        let mut quote = Column::new().gap(space::xs()).align(Align::Stretch);
+        if let Some((name, seed)) = &key.sender {
+            quote = quote.child(
+                Text::new(name.clone())
+                    .size(text::caption())
+                    .bold()
+                    .ellipsis()
+                    .reactive_attr(Attribute::Color, {
+                        let ink = crate::theme::sender_ink(t, seed);
+                        move || ink
+                    }),
+            );
+        }
         body = body.child(
             Panel::new()
                 .padding(space::s())
@@ -50,9 +65,11 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
                 .no_outline()
                 .surface(t.surface_muted)
                 .child(
-                    Text::new(key.excerpt.clone())
-                        .size(text::body())
-                        .wrap(WrapMode::Word),
+                    quote.child(
+                        Text::new(key.excerpt.clone())
+                            .size(text::body())
+                            .wrap(WrapMode::Word),
+                    ),
                 ),
         );
     }
@@ -73,10 +90,12 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
                 // While the copy goes the room is chosen: the filter and the list wait.
                 .reactive_attr(Attribute::Disabled, move || sending),
         )
-        // As tall as the rooms the filter leaves, up to the list's height, then it scrolls:
-        // a fixed height left one match, or the line that none matched, over a blank box.
+        // One height whatever the filter leaves, so the status line and the buttons under it
+        // stay where they are while the user types: a list as tall as its matches moved
+        // Forward by a few rows with every letter. More rooms scroll.
         .child(super::common::scroll_frame(
             schnellui::widgets::Flex::new()
+                .min_height(crate::theme::forward_list(ui.inner.window.get().1))
                 .max_height(crate::theme::forward_list(ui.inner.window.get().1))
                 .child(
                     Scroll::new()
@@ -89,11 +108,12 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
         ));
     // One line under the list always says what Forward will do: nothing yet, which room the
     // copy goes to, that it is on its way, or what failed. A disabled Forward with nothing
-    // beside it did not say why, and a line that came only with a failure moved the buttons.
-    match &key.state {
+    // beside it did not say why. Its place is two lines tall in every state, so a failure's
+    // reason under its headline does not move the buttons either.
+    let status: AnyView = match &key.state {
         ForwardState::Picking => {
             let (status_ui, muted) = (ui.clone(), t.text_muted);
-            body = body.child(
+            boxed(
                 Row::new()
                     .min_height(size::status_line())
                     .align(Align::Center)
@@ -115,7 +135,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
                         .role(schnellui::a11y::Role::Status)
                         .reactive_attr(Attribute::Color, move || muted),
                     ),
-            );
+            )
         }
         ForwardState::Sending(room) => {
             let name = ui.with_state(|s| {
@@ -124,21 +144,38 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
                     .find(|r| r.id == *room)
                     .map_or_else(|| room.as_str().to_owned(), |r| r.name.clone())
             });
-            body = body.child(super::common::loading_line(
-                t,
-                ui.f("forward.sending", &[("room", &name)]),
-            ));
+            // Close stands where Cancel stood: the line under the spinner says that closing
+            // the dialog does not stop the copy, so Close is not read as Cancel.
+            let muted = t.text_muted;
+            boxed(
+                Column::new()
+                    .align(Align::Stretch)
+                    .child(super::common::loading_line(
+                        t,
+                        ui.f("forward.sending", &[("room", &name)]),
+                    ))
+                    .child(
+                        Text::new(ui.t("forward.sending_note"))
+                            .size(text::caption())
+                            .wrap(WrapMode::Word)
+                            .reactive_attr(Attribute::Color, move || muted),
+                    ),
+            )
         }
-        ForwardState::Failed(why) => {
-            // What failed and why as one block; the reason is a sentence of its own, as
-            // after every failed action.
-            body = body.child(super::common::error_with_cause(
-                t,
-                &ui.t("forward.failed"),
-                &super::message::sentence(&ui.m(why)),
-            ));
-        }
-    }
+        // What failed and why as one block; the reason is a sentence of its own, as after
+        // every failed action.
+        ForwardState::Failed(why) => super::common::error_with_cause(
+            t,
+            &ui.t("forward.failed"),
+            &super::message::sentence(&ui.m(why)),
+        ),
+    };
+    body = body.child(
+        Column::new()
+            .align(Align::Stretch)
+            .min_height(crate::theme::forward_status())
+            .child(status),
+    );
     let body = body.child(
         schnellui::widgets::Row::new()
             .gap(space::s())
@@ -184,12 +221,12 @@ pub(super) fn forward_rows(ui: &Ui, t: &Theme, key: &ForwardRowsKey) -> AnyView 
     // list's filter says it.
     if key.rooms.is_empty() {
         let ink = t.text_muted;
-        // As tall as a few rows, the words in its middle, so the dialog keeps most of its
-        // height while the filter matches nothing and the line has air above and under it.
+        // As tall as the list, the words in its middle, so the dialog keeps its height while
+        // the filter matches nothing and the line has air above and under it.
         return boxed(
             schnellui::widgets::Column::new()
                 .width(crate::theme::dialog_form())
-                .height(crate::theme::forward_empty())
+                .height(crate::theme::forward_list(ui.inner.window.get().1))
                 .gap(space::s())
                 .align(Align::Center)
                 .justify(schnellui::widgets::Justify::Center)

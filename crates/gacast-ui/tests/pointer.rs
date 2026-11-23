@@ -148,6 +148,15 @@ fn every_control_is_reachable() {
             if in_menu {
                 continue;
             }
+            // A popover the user opened, such as the mention suggestions over the timeline's
+            // end, lies over what is under it as a menu does.
+            let in_popover = hit_chain.iter().any(|&node| {
+                app.scene().overlay_level(node) >= gacast_ui::theme::POPOVER_LEVEL
+                    && !control_chain.contains(&node)
+            });
+            if in_popover {
+                continue;
+            }
             let kind = app.scene().node(hit).map(|n| n.kind);
             misses.push(format!(
                 "{} ({language:?}, {}): {:?} {:?} is covered by a {:?}",

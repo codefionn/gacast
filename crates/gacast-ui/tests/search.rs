@@ -1,5 +1,5 @@
 //! The search in a room: the header button opens the panel, Search sends the term, the hits
-//! show, More results asks for the next page, and a click on a hit jumps to the message.
+//! show, More messages asks for the next page, and a click on a hit jumps to the message.
 
 mod common;
 
@@ -97,7 +97,7 @@ fn search_sends_the_term_shows_the_hits_and_pages() {
 
     answer(&ui, &mut sim, None, Some("page-2"), false);
     // With a next page on the server the count says these are the first results.
-    assert!(mentions(&sim, "2 results so far"));
+    assert!(mentions(&sim, "2 messages so far"));
     assert!(hit_name(&sim, "Carol").is_some());
     assert!(hit_name(&sim, "Dave").is_some());
 

@@ -90,9 +90,18 @@ impl Ui {
                 _ => String::new(),
             })
             .unwrap_or_default();
+        let sender = self.message(&dialog.item).map(|(_, i)| {
+            let name = i
+                .sender_name
+                .clone()
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| i.sender.as_str().to_owned());
+            (name, i.sender.as_str().to_owned())
+        });
         Some(ForwardKey {
             item: dialog.item,
             excerpt,
+            sender,
             state: dialog.state,
         })
     }

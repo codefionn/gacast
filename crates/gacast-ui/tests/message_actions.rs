@@ -188,7 +188,7 @@ fn a_failed_reaction_says_why_and_can_be_dismissed() {
         error: Some(Message::new("err.rate_limited")),
     });
     settle(&ui, &mut sim);
-    assert!(mentions(&sim, "The reaction was not sent"));
+    assert!(mentions(&sim, "Reaction not sent"));
     assert!(mentions(&sim, "Too many attempts"));
     click(&ui, &mut sim, Role::Button, names::DISMISS);
     // Core drops the error itself: the server hears nothing of it.
@@ -197,7 +197,7 @@ fn a_failed_reaction_says_why_and_can_be_dismissed() {
         sink.commands().last(),
         Some(Command::ToggleReaction { .. })
     ));
-    assert!(!mentions(&sim, "The reaction was not sent"));
+    assert!(!mentions(&sim, "Reaction not sent"));
 }
 
 #[test]

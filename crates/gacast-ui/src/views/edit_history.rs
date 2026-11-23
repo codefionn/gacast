@@ -1,7 +1,7 @@
 //! The edit history of a message: every version its sender sent, newest first, each with
 //! the time it was sent and its words drawn the way the timeline draws them.
 
-use gacast_core::{EditHistoryState, Message, TimelineBody};
+use gacast_core::{EditHistoryState, TimelineBody};
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
     Align, AnyView, Attribute, Column, Justify, Panel, RichBlock, RichDoc, RichSpan, RichText, Row,
@@ -50,14 +50,12 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &EditHistoryKey) -> AnyView {
                 if index > 0 {
                     list = list.child(schnellui::widgets::Divider::new());
                 }
+                // When the version was sent. Every version of a message is its sender's, so
+                // the name over each said the same thing again and again.
                 let mut line = Row::new().gap(space::s()).align(Align::Center).child(
-                    Text::new(
-                        ui.m(&Message::new("edit_history.byline")
-                            .with("name", key.sender.clone())
-                            .with("time", ui.date_time(version.timestamp_ms))),
-                    )
-                    .size(text::caption())
-                    .reactive_attr(Attribute::Color, move || muted),
+                    Text::new(ui.date_time(version.timestamp_ms))
+                        .size(text::caption())
+                        .reactive_attr(Attribute::Color, move || muted),
                 );
                 // Which version this is, as a small badge after the time, so it does not run
                 // into it. The newest is what the room shows now.
@@ -277,6 +275,41 @@ fn word_diff(old: &str, new: &str) -> Vec<(Change, String)> {
             j += 1;
         }
     }
+    trim_edges(out)
+}
+
+/// `runs` with the spaces at the ends of every change, and the punctuation at the ends of an
+/// added run, handed to the unchanged runs beside it, so a mark starts and ends on a word:
+/// ", with the fix" marked from its comma read as a slip of the highlighter. A removed
+/// run keeps its punctuation, which the new version does not have.
+fn trim_edges(runs: Vec<(Change, String)>) -> Vec<(Change, String)> {
+    let mut out: Vec<(Change, String)> = Vec::new();
+    let mut push = |change: Change, words: &str| {
+        if words.is_empty() {
+            return;
+        }
+        match out.last_mut() {
+            Some((last, run)) if *last == change => run.push_str(words),
+            _ => out.push((change, words.to_owned())),
+        }
+    };
+    for (change, run) in runs {
+        if change == Change::Same {
+            push(change, &run);
+            continue;
+        }
+        let edge = |c: char| c.is_whitespace() || (change == Change::Added && !c.is_alphanumeric());
+        let core = run.trim_matches(edge);
+        if core.is_empty() {
+            push(change, &run);
+            continue;
+        }
+        let lead = run.len() - run.trim_start_matches(edge).len();
+        let tail = lead + core.len();
+        push(Change::Same, &run[..lead]);
+        push(change, core);
+        push(Change::Same, &run[tail..]);
+    }
     out
 }
 
@@ -346,8 +379,8 @@ mod tests {
         assert_eq!(
             diff,
             vec![
-                (Change::Same, "Changelog is up".to_owned()),
-                (Change::Added, ", with the fix".to_owned()),
+                (Change::Same, "Changelog is up, ".to_owned()),
+                (Change::Added, "with the fix".to_owned()),
                 (Change::Same, ".".to_owned()),
             ]
         );
@@ -365,8 +398,8 @@ mod tests {
             diff,
             vec![
                 (Change::Same, "a ".to_owned()),
-                (Change::Removed, "b ".to_owned()),
-                (Change::Same, "c".to_owned()),
+                (Change::Removed, "b".to_owned()),
+                (Change::Same, " c".to_owned()),
             ]
         );
     }

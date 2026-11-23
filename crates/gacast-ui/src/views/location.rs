@@ -316,7 +316,15 @@ fn field(ui: &Ui, t: &Theme, field: LocationField, name: String) -> AnyView {
     } else {
         dialog_body()
     };
-    let text_input = TextInput::new(ui.location_field(field))
+    // The empty paste field says what a paste does to the numbers under it, so the two ways
+    // to one answer do not read as two answers that compete.
+    let text_input = TextInput::new(ui.location_field(field));
+    let text_input = if field == LocationField::GeoUri {
+        text_input.hint(ui.t("location.geo_uri_hint"))
+    } else {
+        text_input
+    };
+    let text_input = text_input
         .text_size(text::body())
         .height(size::field())
         .width(wide)

@@ -542,13 +542,38 @@ fn more_threads(ui: &Ui, t: &Theme, paging: ThreadsPaging, first: bool, width: f
                     ui.t("thread.loading_more"),
                 )),
         ),
-        ThreadsPaging::End => muted_wrapped(t, ui.t("thread.list_end")),
+        // In the middle under the rows, where the next page's wait and its button stand, so
+        // the list's end is said in one place in every state.
+        ThreadsPaging::End => boxed(
+            Row::new()
+                .width(width)
+                .min_height(size::field())
+                .align(Align::Center)
+                .justify(schnellui::widgets::Justify::Center)
+                .child({
+                    let muted = t.text_muted;
+                    Flex::new()
+                        .grow(crate::theme::GROW)
+                        .basis(space::none())
+                        .min_width(space::none())
+                        .child(
+                            Text::new(ui.t("thread.list_end"))
+                                .size(text::body())
+                                .align(schnellui::widgets::TextAlign::Center)
+                                .wrap(WrapMode::Word)
+                                .reactive_attr(Attribute::Color, move || muted),
+                        )
+                }),
+        ),
         // Retry at the end of the error's line, as every status line has its quick link; it
-        // wraps under the words in a narrow panel.
+        // wraps under the words in a narrow panel. The line stands in the middle, as the wait
+        // for the page did.
         ThreadsPaging::Failed => boxed(
             Row::new()
+                .width(width)
                 .gap(space::s())
                 .align(Align::Center)
+                .justify(schnellui::widgets::Justify::Center)
                 .wrap()
                 .child(super::common::error_line(
                     t,

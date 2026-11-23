@@ -75,8 +75,7 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
             // Air between the rule and the field. Who is typing stands above the rule, in a
             // strip of the timeline's own (`typing_line`).
             .child(Column::new())
-            .child(Column::new())
-            .child(mentions);
+            .child(Column::new());
         // A replaced room takes no messages: the composer's place says so, and nothing in
         // it looks like it could be typed into.
         if key.block == ui.t("tombstone.composer") {
@@ -121,9 +120,11 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
                 };
                 let words = crate::views::recording::failed_words(&ui, why);
                 let dismiss_ui = ui.clone();
+                // A gap as wide as the field's frame between the notice and the field, so
+                // the notice does not sit on the frame.
                 boxed(
                     Column::new()
-                        .gap(space::xs())
+                        .gap(space::s())
                         .align(Align::Stretch)
                         .child(notice(
                             t,
@@ -140,10 +141,10 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
                                 )
                                 // As tall as a small button, so it is a target to hit and
                                 // not a word to aim at.
+                                // In the words' own size, not the caption's.
                                 .child(
                                     crate::views::common::inline_button(ui.t("message.dismiss"))
                                         .appearance(schnellui::widgets::ButtonAppearance::Link)
-                                        .text_size(text::caption())
                                         .height(size::SMALL)
                                         .on_click(move || dismiss_ui.cancel_recording()),
                                 )
@@ -155,6 +156,21 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
             Some(rec) => crate::views::recording::recording_bar(&ui, t, rec),
             None => field_row(&ui, t, draft, send),
         };
+        // The `@` and `#` suggestions lie over the end of the timeline, from the composer's
+        // left end, as the emoji picker lies over it from its right end: in the column they
+        // pushed the timeline up a row's height while the word was typed. The layer is as
+        // tall as the longest list and holds it at its bottom, a small gap above the field.
+        let tall = crate::theme::mention_layer();
+        let field = boxed(Column::new().align(Align::Stretch).child(field).child(
+            crate::views::message::Layer {
+                up: tall + space::xs(),
+                height: Some(tall),
+                bottom: true,
+                left: true,
+                level: Some(crate::theme::POPOVER_LEVEL),
+                child: boxed(mentions),
+            },
+        ));
         if let Some(grid) = grid {
             // The picker lies over the end of the timeline, above the composer's right
             // end where the Emoji button is. It takes no place, so the timeline keeps its
@@ -167,6 +183,7 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
                     up: tall + space::xs(),
                     height: Some(tall),
                     bottom: true,
+                    left: false,
                     // Over the actions of the row under the pointer, which lie at
                     // the timeline's floating level.
                     level: Some(crate::theme::POPOVER_LEVEL),
@@ -317,7 +334,8 @@ pub(crate) fn mention_list(ui: &Ui, field: MentionField) -> AnyView {
             ),
             ui.t("composer.mentions"),
         );
-        // In the composer column like the emoji picker: it takes space and covers nothing.
+        // The room's composer lays it over the end of the timeline; the thread panel's
+        // messages give up height to it.
         boxed(
             schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
                 bottom: space::xs(),
@@ -451,9 +469,12 @@ fn microphone(ui: &Ui, t: &Theme, off: bool) -> AnyView {
             .size(size::ACTION, size::ACTION)
             .child(
                 schnellui::widgets::Pad::all(size::action_inset()).child(
+                    // In the muted ink, not the pale one of a control that is off: at that
+                    // contrast the struck microphone did not read at all, and it is the mark
+                    // that says why there is no recording.
                     MdIcon::outlined("mic_off", outlined::ICON_MIC_OFF)
                         .size(size::glyph())
-                        .color(crate::theme::pale_ink(t)),
+                        .color(t.text_muted),
                 ),
             )
             .child(
