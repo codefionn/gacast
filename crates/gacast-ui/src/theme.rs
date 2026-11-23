@@ -883,9 +883,10 @@ macro_rules! tokens {
             pub const PREVIEW_IMAGE_MAX_H: f32 = 160.0;
             /// Edge of the place of a picture whose sender gave no size.
             pub const IMAGE_UNKNOWN: f32 = 160.0;
-            /// Width and height of the place of a video whose sender gave no size: 16 by 9.
-            pub const VIDEO_UNKNOWN_W: f32 = 320.0;
-            pub const VIDEO_UNKNOWN_H: f32 = 180.0;
+            /// Width and height of the place of a video whose sender gave no size: 16 by 9, as
+            /// wide as the widest video picture, so it lines up with a video that has a poster.
+            pub const VIDEO_UNKNOWN_W: f32 = 360.0;
+            pub const VIDEO_UNKNOWN_H: f32 = 203.0;
             /// Edge of the round Play button over a video's picture.
             pub const VIDEO_PLAY: f32 = 48.0;
             /// The most a sticker takes across and down: smaller than a picture.
@@ -2715,10 +2716,12 @@ pub fn picker_inset() -> f32 {
 }
 
 /// Height up to which the create-poll form's question and answers grow before they scroll:
-/// the dialog's list height less the results choice under them, its label and two radios.
+/// the dialog's list height less the results choice under them, its label and two radios,
+/// with room for the two error lines of a refused form, which otherwise cut "Add an answer"
+/// at the scroller's edge.
 #[must_use]
 pub fn poll_answers_tall() -> f32 {
-    size::dialog_list_tall() - 2.0 * space::xxl() - space::xl()
+    size::dialog_list_tall() - space::xxl() - space::xl()
 }
 
 // ---- end of the timeline block ----
@@ -2803,10 +2806,12 @@ pub fn clear_room_pill(t: &Theme) -> (Color, Color) {
 #[must_use]
 pub fn edit_added(t: &Theme) -> Color {
     let green = t.positive;
-    laid_over(
-        Color::rgba(green.r, green.g, green.b, MENTION_WASH),
-        t.surface,
-    )
+    let wash = if is_dark(t) {
+        EDIT_WASH_DARK
+    } else {
+        MENTION_WASH
+    };
+    laid_over(Color::rgba(green.r, green.g, green.b, wash), t.surface)
 }
 
 /// Width of the menu that More opens under a message's actions: room for "Copy text" and
@@ -4505,8 +4510,8 @@ const LONG_STROKE: char = '\u{0336}';
 /// its two-byte stroke.
 const STRUCK_GROWTH: usize = 3;
 
-/// `words` struck through: a combining long stroke after every letter, which the font
-/// draws as one line through the run. The toolkit's own strikethrough is thinner than a pixel
+/// `words` struck through: a combining long stroke after every letter but the last, which
+/// gets a short one, and the font draws them as one line through the run. The toolkit's own strikethrough is thinner than a pixel
 /// at the body's size and did not show at all.
 /// The spaces at either end stay clear, so the stroke ends with the struck words.
 #[must_use]
@@ -4515,10 +4520,15 @@ pub fn struck(words: &str) -> String {
     let start = words.len() - words.trim_start().len();
     let mut out = String::with_capacity(words.len() * STRUCK_GROWTH);
     out.push_str(&words[..start]);
-    for c in core.chars() {
+    let last = core.char_indices().next_back().map_or(0, |(at, _)| at);
+    for (at, c) in core.char_indices() {
         out.push(c);
         if !c.is_control() {
-            out.push(LONG_STROKE);
+            out.push(if at == last {
+                SHORT_STROKE
+            } else {
+                LONG_STROKE
+            });
         }
     }
     out.push_str(&words[start + core.len()..]);
@@ -4526,6 +4536,33 @@ pub fn struck(words: &str) -> String {
 }
 
 // ---- end lead r6 additions ----
+
+// ---- timeline r7 additions ----
+
+/// The combining short stroke [`struck`] lays over the last letter of a run: the long one
+/// reaches past its letter, and after the last one it ran on into the space after the words.
+const SHORT_STROKE: char = '\u{0335}';
+
+/// The wash behind words an edit added, in a dark layout. The light layouts' thin green sat at
+/// about 1.3:1 on the dark dialog, so the added words barely stood out.
+const EDIT_WASH_DARK: u8 = 0x70;
+
+/// Height of the edit history's place while it loads or after it failed: a status line, its
+/// reason and air around them. The whole list's height left a blank box around one line.
+#[must_use]
+pub fn edit_history_wait() -> f32 {
+    size::field() * 3.0
+}
+
+/// Width of a row of the Forward dialog's list while the list scrolls: the dialog's body less
+/// the scrollbar's strip and a gap, so the picked row's fill and a "Not encrypted" pill end
+/// before the bar instead of under it.
+#[must_use]
+pub fn forward_row_scrolling() -> f32 {
+    dialog_body() - size::SCROLLBAR - space::xs()
+}
+
+// ---- end timeline r7 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

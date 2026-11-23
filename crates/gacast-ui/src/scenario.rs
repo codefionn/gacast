@@ -1333,6 +1333,16 @@ fn bob_chat(ui: &Ui, app: &mut App) {
     settle(ui, app);
 }
 
+/// The messages of [`fixtures::formatted_messages`] at `picks`.
+fn formatted_only(picks: &[usize]) -> Vec<gacast_core::TimelineItem> {
+    fixtures::formatted_messages()
+        .into_iter()
+        .enumerate()
+        .filter(|(at, _)| picks.contains(at))
+        .map(|(_, item)| item)
+        .collect()
+}
+
 /// `items` after the talk of the evening and morning before, so the picture shows a room with
 /// history and not a few rows under an empty pane.
 fn after_history(items: Vec<gacast_core::TimelineItem>) -> Vec<gacast_core::TimelineItem> {
@@ -2421,11 +2431,13 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
             "no input device",
         ))),
         Scenario::RoomMessageActions => build_message_actions(),
-        Scenario::RoomFormatted | Scenario::RoomSpoiler | Scenario::RoomEmoteNotice => {
-            open_help(after_history(fixtures::formatted_messages()))
-        }
+        Scenario::RoomFormatted => open_help(after_history(fixtures::formatted_messages())),
+        // Each of these shows its own messages, so the three pictures differ: with the whole
+        // set each they were the same frame.
+        Scenario::RoomSpoiler => open_help(after_history(formatted_only(&[2]))),
+        Scenario::RoomEmoteNotice => open_help(after_history(formatted_only(&[1, 3]))),
         Scenario::RoomSpoilerRevealed => {
-            let mut built = open_help(after_history(fixtures::formatted_messages()))?;
+            let mut built = open_help(after_history(formatted_only(&[2])))?;
             click(
                 &built.ui,
                 &mut built.app,

@@ -118,7 +118,17 @@ pub(super) fn poll(ui: &Ui, t: &Theme, item: &TimelineItem, poll: &Poll) -> AnyV
             ui.n("poll.votes", u64::from(poll.total_votes), &[]),
         ));
     if !poll.ended && poll.kind == PollKind::Undisclosed {
-        foot = foot.child(caption(t, ui.t("poll.hidden")));
+        // With the results hidden, the user's vote shows only as a picked line: the foot says
+        // in words that it counted.
+        let voted = poll.answers.iter().any(|a| a.own);
+        foot = foot.child(caption(
+            t,
+            ui.t(if voted {
+                "poll.hidden_voted"
+            } else {
+                "poll.hidden"
+            }),
+        ));
     }
     let may_end = ui
         .open_room()
@@ -667,13 +677,25 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PollKey) -> AnyView {
                 .child(
                     Flex::new()
                         .max_height(crate::theme::poll_answers_tall())
-                        .child(
+                        // Fades at the edges where more of the form lies, and air under its last
+                        // row: a refused form cut "Add an answer" at the edge with nothing to
+                        // say the list scrolls but a thin bar.
+                        .child(super::common::scroll_edges(
+                            t.surface,
                             Scroll::new()
                                 .label(ui.t("poll.title"))
                                 .scrollbar(true)
                                 .fit_width()
-                                .child(super::common::top_air(form)),
-                        ),
+                                .child(
+                                    schnellui::widgets::Pad::insets(
+                                        schnellui::layout::EdgeInsets {
+                                            bottom: space::s(),
+                                            ..schnellui::layout::EdgeInsets::default()
+                                        },
+                                    )
+                                    .child(super::common::top_air(form)),
+                                ),
+                        )),
                 )
                 // Air under the last choice too, so it does not sit on the rule.
                 .child(

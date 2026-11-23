@@ -674,18 +674,13 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
         if !continues {
             let mark = ui.with_state(|s| crate::ui::identity_mark(s, &item.sender));
             // Every group of a marked person carries the same icon at the same size, so the
-            // time after the name never jumps. One rule for both marks: the words on the
-            // person's first group of the day, and the icon alone after that, its words under
-            // the pointer. Every group keeps the mark, so the warning never goes, and the
-            // room is not a column of "Identity changed" or "Verified". Two rules, one for
-            // each mark and one more under the room's banner, read as chance.
+            // time after the name never jumps. A verified person is the normal case: the
+            // icon alone, its word under the pointer, so the room is not a column of
+            // "Verified". A changed identity is a warning and always says so in words: words
+            // on the first group of the day and a bare shield after it hid the rule from the
+            // user, and the bare shield explained nothing.
             let mark = match mark {
-                crate::ui::IdentityMark::Verified if said_today(&ui, key, &item) => {
-                    Some(verified_icon(&ui, t, &item.sender))
-                }
-                crate::ui::IdentityMark::Changed if said_today(&ui, key, &item) => {
-                    Some(changed_icon(&ui, t, &item.sender))
-                }
+                crate::ui::IdentityMark::Verified => Some(verified_icon(&ui, t, &item.sender)),
                 mark => super::people::mark_view(&ui, t, mark),
             };
             column = column.child(sender_line(&ui, t, &item, &name, mark));
@@ -1152,7 +1147,7 @@ fn notice_line(
 
 /// The mark of a verified person without the word: the icon in the color of the mark, named
 /// for a screen reader.
-fn verified_icon(ui: &Ui, t: &Theme, sender: &gacast_core::UserId) -> AnyView {
+pub(super) fn verified_icon(ui: &Ui, t: &Theme, sender: &gacast_core::UserId) -> AnyView {
     mark_icon(
         ui,
         sender,
@@ -1162,20 +1157,8 @@ fn verified_icon(ui: &Ui, t: &Theme, sender: &gacast_core::UserId) -> AnyView {
     )
 }
 
-/// The red shield of a changed identity without its words, for a later group of the day.
-fn changed_icon(ui: &Ui, t: &Theme, sender: &gacast_core::UserId) -> AnyView {
-    mark_icon(
-        ui,
-        sender,
-        ui.t("people.changed_mark"),
-        MdIcon::outlined("gpp_maybe", outlined::ICON_GPP_MAYBE),
-        t.attention,
-    )
-}
-
-/// An identity mark's glyph alone: its word under the pointer, as the word says it on the
-/// first group of the day, and a click opens the person, where their sessions and the
-/// verification are.
+/// An identity mark's glyph alone: its word under the pointer, and a click opens the person,
+/// where their sessions and the verification are.
 fn mark_icon(
     ui: &Ui,
     sender: &gacast_core::UserId,
@@ -1244,23 +1227,6 @@ pub(super) fn ruled(words: impl View, color: Option<schnellui::scene::Color>) ->
             .child(words)
             .child(rule()),
     )
-}
-
-/// Whether an earlier message of the same day in the open timeline is from the sender of
-/// `item`: then the changed identity was already said on that one.
-fn said_today(ui: &Ui, key: u64, item: &TimelineItem) -> bool {
-    let keys = ui.inner.timeline.keys();
-    let Some(at) = keys.iter().position(|k| *k == key) else {
-        return false;
-    };
-    keys[..at]
-        .iter()
-        .rev()
-        .filter_map(|k| ui.inner.timeline.get(k))
-        .take_while(|earlier| crate::format::same_day(earlier.timestamp_ms, item.timestamp_ms))
-        .any(|earlier| {
-            earlier.sender == item.sender && !matches!(earlier.body, TimelineBody::Notice(_))
-        })
 }
 
 /// The message shown before `key`, when there is one.

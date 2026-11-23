@@ -64,7 +64,16 @@ pub(super) fn audio(ui: &Ui, t: &Theme, item: &TimelineItem, audio: &AudioAttach
                 .gap(space::xs())
                 .align(Align::Stretch)
                 .child(super::message::file(ui, t, item, &audio.file))
-                .child(line)
+                // No wider than the card it is about, as a video's has it.
+                .child(
+                    Row::new().child(
+                        Flex::new()
+                            .shrink(crate::theme::SHRINK)
+                            .min_width(space::none())
+                            .max_width(crate::theme::file_card())
+                            .child(line),
+                    ),
+                )
                 .child(super::create::collapsing(
                     boxed(
                         Text::dynamic(words)

@@ -38,6 +38,8 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &EditHistoryKey) -> AnyView {
             &ui.why(why),
         )),
         EditHistoryState::Loaded(versions) => {
+            // Which marks the versions use, so the key under the list names only those.
+            let (mut added, mut removed) = (false, false);
             let mut list = Column::new()
                 .align(Align::Stretch)
                 .gap(space::m())
@@ -69,15 +71,21 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &EditHistoryKey) -> AnyView {
                 // underlined on a green tint, removed ones struck through on a red one. The first version,
                 // and one whose words hide a spoiler, read as the timeline draws them.
                 let before = versions.get(index + 1).filter(|_| !version.original);
-                let words = before
-                    .and_then(|before| changes(t, &before.body, &version.body))
-                    .unwrap_or_else(|| super::timeline::plain_body(ui, t, &item));
+                let diff = before.and_then(|before| changes(t, &before.body, &version.body));
+                let words = match diff {
+                    Some((view, more, less)) => {
+                        added |= more;
+                        removed |= less;
+                        view
+                    }
+                    None => super::timeline::plain_body(ui, t, &item),
+                };
                 list = list.child(Column::new().gap(space::xs()).child(line).child(words));
             }
             // As tall as the versions, up to the list's height, then it scrolls: a fixed
             // height left a blank band under two short versions. The title's rule is over it
             // already: only the rule under it, as other dialog lists have.
-            super::common::scroll_under_title(
+            let list_view = super::common::scroll_under_title(
                 schnellui::widgets::Flex::new()
                     .max_height(size::dialog_list())
                     .child(
@@ -95,7 +103,26 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &EditHistoryKey) -> AnyView {
                                 .child(list),
                             ),
                     ),
-            )
+            );
+            let legend = match (added, removed) {
+                (false, false) => None,
+                (true, false) => Some("edit_history.legend_added"),
+                (false, true) => Some("edit_history.legend_removed"),
+                (true, true) => Some("edit_history.legend"),
+            };
+            if let Some(legend) = legend {
+                // What the marks mean, once, under the list: a green wash with no key read as
+                // a highlight of unknown purpose.
+                boxed(
+                    Column::new()
+                        .align(Align::Stretch)
+                        .gap(space::s())
+                        .child(list_view)
+                        .child(super::common::muted_wrapped(t, ui.t(legend))),
+                )
+            } else {
+                list_view
+            }
         }
     };
     // A failure the server may not repeat offers Try again before Close. A message the
@@ -134,15 +161,14 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &EditHistoryKey) -> AnyView {
     })
 }
 
-/// `content` in the place of the versions' list: as tall as the list and its rule under it,
-/// with the content in its middle, so a lone spinner or error does not hang over an empty
-/// box.
+/// `content` in the place of the versions' list, with the content in its middle: a few
+/// lines tall, not the whole list's height, which left a lone spinner or error in a blank box.
 fn list_place(content: AnyView) -> AnyView {
     // In the middle both ways: at the left edge of the box the line read as the first entry
     // of a list that failed to draw the rest.
     super::common::scroll_under_title(
         Column::new()
-            .height(size::dialog_list())
+            .height(crate::theme::edit_history_wait())
             .align(Align::Stretch)
             .justify(Justify::Center)
             .child(Row::new().justify(Justify::Center).child(content)),
@@ -178,13 +204,17 @@ fn badge(t: &Theme, words: String, current: bool) -> AnyView {
     )
 }
 
-/// The words of `now` with what changed from `before` marked, or `None` when either is no
-/// written message or hides a spoiler, which the marks would give away.
-fn changes(t: &Theme, before: &TimelineBody, now: &TimelineBody) -> Option<AnyView> {
+/// The words of `now` with what changed from `before` marked, and whether words were added
+/// and removed, or `None` when either is no written message or hides a spoiler, which the
+/// marks would give away.
+fn changes(t: &Theme, before: &TimelineBody, now: &TimelineBody) -> Option<(AnyView, bool, bool)> {
     let (old, new) = (plain_words(before)?, plain_words(now)?);
     let added = crate::theme::edit_added(t);
     let (removed_fill, removed_ink) = crate::theme::edit_removed(t);
-    let spans: Vec<RichSpan> = word_diff(&old, &new)
+    let diff = word_diff(&old, &new);
+    let added_any = diff.iter().any(|(change, _)| *change == Change::Added);
+    let removed_any = diff.iter().any(|(change, _)| *change == Change::Removed);
+    let spans: Vec<RichSpan> = diff
         .into_iter()
         .map(|(change, run)| {
             let style = match change {
@@ -211,8 +241,10 @@ fn changes(t: &Theme, before: &TimelineBody, now: &TimelineBody) -> Option<AnyVi
             RichSpan::new(run, style)
         })
         .collect();
-    Some(boxed(
-        RichText::new(RichDoc::new().block(RichBlock::Paragraph(spans))).size(text::body()),
+    Some((
+        boxed(RichText::new(RichDoc::new().block(RichBlock::Paragraph(spans))).size(text::body())),
+        added_any,
+        removed_any,
     ))
 }
 

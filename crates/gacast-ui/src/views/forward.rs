@@ -204,20 +204,22 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
                 .appearance(ButtonAppearance::Outline)
                 .on_click(move || close_ui.close_forward()),
             )
-            .child(
+            .child(if sending {
+                // While the copy goes Forward has done its work: a greyed Forward beside Close
+                // left it open whether it still runs. The line over the buttons says it does.
+                super::common::nothing()
+            } else {
                 // After a failure the same button sends again, and says so.
-                button(ui.t(if matches!(key.state, ForwardState::Failed(_)) {
-                    "forward.retry"
-                } else {
-                    "forward.send"
-                }))
-                .on_click(move || {
-                    if !sending {
-                        send_ui.forward_picked();
-                    }
-                })
-                .reactive_attr(Attribute::Disabled, move || sending || pick.get().is_none()),
-            ),
+                boxed(
+                    button(ui.t(if matches!(key.state, ForwardState::Failed(_)) {
+                        "forward.retry"
+                    } else {
+                        "forward.send"
+                    }))
+                    .on_click(move || send_ui.forward_picked())
+                    .reactive_attr(Attribute::Disabled, move || pick.get().is_none()),
+                )
+            }),
     );
     super::common::dialog_frame(ui, t, ui.t("forward.title"), body, move || {
         dismiss_ui.close_forward()
@@ -277,9 +279,11 @@ pub(super) fn forward_rows(ui: &Ui, t: &Theme, key: &ForwardRowsKey) -> AnyView 
     let dms = key.rooms.iter().filter(|(_, _, _, dm, _)| *dm).count();
     // A heading over the direct messages and one over the rooms when both are there.
     let groups = 1 + usize::from(dms > 0 && dms < key.rooms.len());
-    let tall = (key.rooms.len() + groups) as f32 * size::field();
+    // The air under the last row counts too: without it a list a little taller than its
+    // place scrolled with rows that still ran under the scrollbar.
+    let tall = (key.rooms.len() + groups) as f32 * size::field() + crate::theme::forward_list_air();
     let row_width = if tall > crate::theme::forward_list(ui.inner.window.get().1) {
-        dialog_body() - size::GUTTER
+        crate::theme::forward_row_scrolling()
     } else {
         dialog_body()
     };
@@ -336,9 +340,15 @@ pub(super) fn forward_rows(ui: &Ui, t: &Theme, key: &ForwardRowsKey) -> AnyView 
                 .trailing(ui.t("forward.not_encrypted"))
                 .trailing_pill_ink(fill, ink);
         }
-        // The picked room has the room list's selection fill, as every picked row has.
+        // The picked room has the room list's selection fill, as every picked row has. While
+        // the copy goes the rooms take no click, and their names are in the muted ink so the
+        // list reads as done with: in full ink it looked as open to a pick as before.
+        let mut look = crate::theme::rows(*t);
+        if busy {
+            look.text = look.text_muted;
+        }
         list = list.child(schnellui::widgets::ThemeProvider::new(
-            crate::theme::rows(*t),
+            look,
             row.on_click(move || {
                 if !busy {
                     pick_ui.pick_forward_room(&room);

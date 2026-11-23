@@ -286,10 +286,15 @@ pub(super) fn thread_rows(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
                     .size(text::caption())
                     .reactive_attr(Attribute::Color, move || muted),
             );
-        // Who the sender is stays visible here as in the room: a changed or verified
-        // identity carries its mark beside the name.
-        let mark = ui.with_state(|s| crate::ui::identity_mark(s, &item.sender));
-        if let Some(mark) = super::people::mark_view(ui, t, mark) {
+        // Who the sender is stays visible here as in the room, by the room's rule: a
+        // verified person has the icon alone, a changed identity its words.
+        let mark = match ui.with_state(|s| crate::ui::identity_mark(s, &item.sender)) {
+            crate::ui::IdentityMark::Verified => {
+                Some(super::timeline::verified_icon(ui, t, &item.sender))
+            }
+            mark => super::people::mark_view(ui, t, mark),
+        };
+        if let Some(mark) = mark {
             name_line = name_line.child(mark);
         }
         let mut words = Column::new()

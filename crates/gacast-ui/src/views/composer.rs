@@ -123,7 +123,8 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
                     unreachable!()
                 };
                 let words = crate::views::recording::failed_words(&ui, why);
-                let dismiss_ui = ui.clone();
+                let no_mic = why.id() == "err.no_microphone";
+                let (dismiss_ui, settings_ui) = (ui.clone(), ui.clone());
                 // A gap as wide as the field's frame between the notice and the field, so
                 // the notice does not sit on the frame.
                 boxed(
@@ -146,6 +147,25 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
                                 // As tall as a small button, so it is a target to hit and
                                 // not a word to aim at.
                                 // In the words' own size, not the caption's.
+                                // No microphone: the way to pick another input comes first.
+                                .child(if no_mic {
+                                    boxed(
+                                        crate::views::common::inline_button(
+                                            ui.t("composer.audio_settings"),
+                                        )
+                                        .appearance(schnellui::widgets::ButtonAppearance::Link)
+                                        .height(size::SMALL)
+                                        .on_click(
+                                            move || {
+                                                settings_ui.cancel_recording();
+                                                settings_ui
+                                                    .open_settings(crate::ui::SettingsTab::Audio);
+                                            },
+                                        ),
+                                    )
+                                } else {
+                                    crate::views::common::nothing()
+                                })
                                 .child(
                                     crate::views::common::inline_button(ui.t("message.dismiss"))
                                         .appearance(schnellui::widgets::ButtonAppearance::Link)
@@ -607,7 +627,9 @@ fn mode_bar(
                 bottom: space::none(),
             })
             .radius(size::ROW_RADIUS)
-            .no_outline()
+            // A hairline round the bar: its grey alone was close to the page's, and the bar
+            // did not read as a strip of its own over the field.
+            .outline(t.separator)
             .surface(t.surface_muted)
             .child(row),
     )

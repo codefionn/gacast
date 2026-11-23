@@ -80,7 +80,17 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
             .gap(space::xs())
             .align(Align::Stretch)
             .child(super::message::uncaptioned(ui, t, item, &video.file))
-            .child(line)
+            // No wider than the card it is about: across the timeline its Details stood far
+            // from the card.
+            .child(
+                Row::new().child(
+                    schnellui::widgets::Flex::new()
+                        .shrink(crate::theme::SHRINK)
+                        .min_width(space::none())
+                        .max_width(crate::theme::file_card())
+                        .child(line),
+                ),
+            )
             .child(super::create::collapsing(
                 boxed(
                     Text::dynamic(words)

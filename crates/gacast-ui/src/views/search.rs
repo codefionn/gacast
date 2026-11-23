@@ -366,7 +366,15 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         .gap(space::xs())
         .align(Align::Stretch)
         .child(ThemeProvider::new(
-            crate::theme::card_rows(*t),
+            {
+                // On the picked card's selection fill the muted time fell to 4:1: there it
+                // has the card's own ink, as the wait under it has.
+                let mut look = crate::theme::card_rows(*t);
+                if picked {
+                    look.text_muted = look.text;
+                }
+                look
+            },
             super::common::with_label(row, title.clone()),
         ))
         // The words start where the row's title does.
