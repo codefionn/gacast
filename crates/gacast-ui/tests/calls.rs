@@ -642,7 +642,7 @@ fn the_call_bar_stays_on_screens_without_a_list() {
         "{general:?} {leave:?}"
     );
     assert!(
-        general.width >= gacast_ui::theme::room_row() - 1.0,
+        general.width >= gacast_ui::theme::tab_in_list() - 1.0,
         "{general:?}"
     );
     sink.clear();
@@ -653,7 +653,10 @@ fn the_call_bar_stays_on_screens_without_a_list() {
     assert!(!has_button(&sim, calls::LEAVE));
     assert_eq!(tab_lists(&sim), 1);
     let general = tab_rect(&sim, gacast_ui::SettingsTab::General.label());
-    assert!(general.width < gacast_ui::theme::room_row(), "{general:?}");
+    assert!(
+        general.width < gacast_ui::theme::tab_in_list(),
+        "{general:?}"
+    );
 }
 
 fn tab_lists(sim: &Simulator) -> usize {

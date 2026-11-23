@@ -334,8 +334,8 @@ pub(crate) fn side_panel(t: &Theme, content: impl View, beside: bool) -> Row {
         )
 }
 
-/// A scroll area whose edges fade into `ground`, the color it lies on: a row that scrolls out
-/// goes pale there and is not cut through. An edge fades only while more content lies beyond
+/// A scroll area whose edges cast a soft shadow on `ground`, the color it lies on
+/// (`theme::edge_shadow`): a row that scrolls out goes under the edge and is not cut through. An edge fades only while more content lies beyond
 /// it, so a page at its top has a clear top and a page at its end a clear bottom. The toolkit
 /// draws the fade one pixel row at a time over the area, short of the scrollbar, and it is
 /// nothing to click on. Give the content `scroll_pad` so its first and last rows clear the
@@ -344,7 +344,7 @@ pub(crate) fn scroll_edges(
     ground: schnellui::scene::Color,
     scroll: schnellui::widgets::Scroll,
 ) -> AnyView {
-    boxed(scroll.edge_fade(crate::theme::edge_ground(ground), crate::theme::edge_fade()))
+    boxed(scroll.edge_fade(crate::theme::edge_shadow(ground), crate::theme::edge_fade()))
 }
 
 /// The content of a `scroll_edges` area with air above and below it, as tall as the fade.

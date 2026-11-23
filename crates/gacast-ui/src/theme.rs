@@ -1249,13 +1249,6 @@ pub(crate) const SHAPE: Shape = Shape {
     shadow: 0.0,
 };
 
-/// How much of the ink a row, tab or radio under the pointer gets on a light ground, of 255.
-/// Neutral, not the accent: the accent marks what is selected, and an accent wash under the
-/// pointer read as a second, weaker selection (reviewers took a hovered message for the open
-/// room). On white it steps about 1.15:1 from the ground, well under the selection's 1.49:1.
-const HOVER_TINT: u8 = 0x13;
-/// The same on a dark ground, where a tint that thin does not show.
-const HOVER_TINT_DARK: u8 = 0x14;
 /// How much accent an outline, ghost or link button gets under the pointer, of 255.
 const TINT_HOVER: u8 = 0x24;
 /// The same on a dark ground, where that tint steps less than 1.25:1 and a Join button on a
@@ -1282,18 +1275,15 @@ const FILLED_HOVER_DARK: u8 = 0x80;
 const FILLED_PRESSED_DARK: u8 = 0xB8;
 
 pub(crate) const fn interactions(accent: Color, text: Color, wash: Color) -> InteractionStates {
-    // Light text means a dark ground.
-    let tint = if text.r as u16 + text.g as u16 + text.b as u16 > 384 {
-        HOVER_TINT_DARK
-    } else {
-        HOVER_TINT
-    };
     InteractionStates {
-        // A thin wash of the ink and no border. It is neutral, so it never reads as the
-        // selection's accent, and a selected row under the pointer only deepens a little. A
-        // border around a hovered row or tab reads as keyboard focus.
+        // A thin wash of the ink and no border, the one a room row gets (`hover_wash`), so a
+        // row, a tab and a radio under the pointer take one step in each layout: the tabs and
+        // radios once had a fainter wash than the rows (1.17:1 against 1.25:1 in light, 1.2:1
+        // against 1.48:1 in dark). It is far weaker than the selection, so it never reads as
+        // a second one, and a selected row under the pointer only deepens a little. A border
+        // around a hovered row or tab reads as keyboard focus.
         hover: InteractionStyle {
-            background: Some(Color::rgba(text.r, text.g, text.b, tint)),
+            background: Some(hover_wash(accent, text)),
             foreground: Some(text),
             border: None,
         },
@@ -1683,11 +1673,12 @@ pub fn fade_height() -> f32 {
     space::l()
 }
 
-/// The fade at the cut of the rail's space list: twice the page's, about half a tile, so a
-/// tile cut in half reads as going on under the rule and not as clipped.
+/// The fade at the cut of the rail's space list: about a whole tile, so a tile cut in half
+/// thins out over its visible part and reads as going on under the rule. At half a tile the
+/// fade lay on the cut tile's last few pixels only, and a reviewer saw a hard clip.
 #[must_use]
 pub fn rail_fade() -> f32 {
-    fade_height() * 2.0
+    size::icon()
 }
 
 /// Height of one strip of the fade at the top of the timeline. Eight of them are as tall as
@@ -3321,8 +3312,8 @@ mod layout_tests {
         all
     }
 
-    /// A row, tab or radio under the pointer shows on its ground, is a neutral wash of the
-    /// ink and not the accent's tint, and is lighter than a selected one. A selected row still
+    /// A row, tab or radio under the pointer shows on its ground, is the one wash of the
+    /// layout (`hover_wash`) and not the accent's tint, and is lighter than a selected one. A selected row still
     /// reads as selected under the pointer.
     #[test]
     fn hover_is_a_neutral_wash_lighter_than_the_selection_in_every_layout() {
@@ -3344,8 +3335,8 @@ mod layout_tests {
                         "{name} hover on {on} ({step:.2}:1) is not lighter than the selection ({selected:.2}:1)"
                     ));
                 }
-                if (wash.r, wash.g, wash.b) != (t.text.r, t.text.g, t.text.b) {
-                    failures.push(format!("{name} hover on {on} is not a wash of the ink"));
+                if wash != hover_wash(t.accent, t.text) {
+                    failures.push(format!("{name} hover on {on} is not the layout's wash"));
                 }
             }
             // Under the pointer a selected row deepens a little and stays the selection.
@@ -4213,9 +4204,11 @@ pub fn selected_list_rows(base: Theme) -> Theme {
     };
     Theme {
         interactions: InteractionStates {
+            // No edge: a selected row under the pointer is a deeper fill only. A grey edge
+            // read as a weak copy of the keyboard's ring.
             hover: InteractionStyle {
                 background: Some(wash),
-                border: Some(base.outline),
+                border: None,
                 ..rows.interactions.hover
             },
             ..rows.interactions
@@ -4223,9 +4216,10 @@ pub fn selected_list_rows(base: Theme) -> Theme {
         ..rows
     }
 }
-/// How much of the ink lies over the open room's row under the pointer, of 255: half again
-/// the list's [`LIST_HOVER`], so the muted words keep 4.5:1 on it.
-const SELECTED_HOVER: u8 = 0x22;
+/// How much of the ink lies over the open room's row under the pointer, of 255: about 1.45:1
+/// from the selection, so with no edge the fill change alone is plain to see. Its words keep
+/// 7.5:1.
+const SELECTED_HOVER: u8 = 0x30;
 /// How much of the page lies over the open room's row under the pointer in a dark layout.
 const SELECTED_HOVER_DARK: u8 = 0x60;
 /// The fade at the timeline's edges while more messages lie beyond them: tall enough that the
@@ -4351,30 +4345,21 @@ pub fn dock_grown(window_w: f32) -> f32 {
 }
 /// See [`dock_grown`]: the panel takes one pixel of every this many.
 const DOCK_GROWTH: f32 = 5.0;
-/// The wash of a room, space or picker row under the pointer. On a light ground a little of the
-/// ink, about 1.27:1 from the list: at 1.18:1 it hardly showed on a dim screen, and at 1.3:1 it
-/// looked heavier than the selection. On a dark ground the ink mixed half way with the accent,
-/// so the wash has the layout's hue: the plain light ink gave a neutral grey that looked off
-/// next to the blue selection and the navy list. It stays far weaker than the selection.
+/// The wash of a room, space or picker row under the pointer, and of every tab and radio
+/// (`hover_wash`). On a light ground a little of the ink, about 1.23:1 from the list: at
+/// 1.18:1 it hardly showed on a dim screen, and at 1.3:1 it looked heavier than the selection.
+/// On a dark ground the ink mixed half way with the accent, so the wash has the layout's hue:
+/// the plain light ink gave a neutral grey that looked off next to the blue selection and the
+/// navy list. About 1.3:1 there, so it stays far weaker than the selection on the page too.
 #[must_use]
 pub const fn list_wash(base: Theme) -> Color {
-    let ink = base.text;
-    if ink.r as u16 + ink.g as u16 + ink.b as u16 > 384 {
-        let accent = base.accent;
-        Color::rgba(
-            ((ink.r as u16 + accent.r as u16) / 2) as u8,
-            ((ink.g as u16 + accent.g as u16) / 2) as u8,
-            ((ink.b as u16 + accent.b as u16) / 2) as u8,
-            LIST_WASH_DARK,
-        )
-    } else {
-        Color::rgba(ink.r, ink.g, ink.b, LIST_WASH)
-    }
+    hover_wash(base.accent, base.text)
 }
 /// See [`list_wash`]: how much of the ink lies over a light list, of 255.
-const LIST_WASH: u8 = 0x1C;
-/// The same of the hued ink on a dark list.
-const LIST_WASH_DARK: u8 = 0x2C;
+const LIST_WASH: u8 = 0x1A;
+/// The same of the hued ink on a dark list. At 0x2C it was 1.48:1 on the list and 1.45:1 on
+/// the page, as strong as the selection there; the tabs had a fainter wash of their own.
+const LIST_WASH_DARK: u8 = 0x1B;
 /// The most width of a settings page whose tab list stands in the list column: the page's
 /// column of cards, the strips of its scrollbar at its right and one as wide at its left, so the
 /// cards stand in the middle where a room's column does.
@@ -4742,25 +4727,11 @@ pub fn skeleton_count_bar() -> f32 {
 
 // ---- end onboarding r8 additions ----
 // ---- resp r8 additions ----
-/// How much of the ground an edge fade lays over the content at the very edge, of 255. The
-/// toolkit takes the fade's strength from the ground's alpha. At full strength a toggle or a
-/// radio cut by the edge came out pale, and a reviewer read it as switched off.
-const EDGE_GROUND: u8 = 0x99;
-
-/// `ground` as an edge fade lays it: a little over half at the edge, thinning to nothing.
-#[must_use]
-pub fn edge_ground(ground: Color) -> Color {
-    Color {
-        a: ((u16::from(ground.a) * u16::from(EDGE_GROUND)) / 255) as u8,
-        ..ground
-    }
-}
-
-/// Height of the fade at an edge of a scroll area: a short one, so a row half under it still
-/// reads as the row it is and not as a disabled one.
+/// Height of the shadow at an edge of a scroll area (`edge_shadow`): a short one, so a row
+/// half under it still reads as the row it is.
 #[must_use]
 pub fn edge_fade() -> f32 {
-    space::m()
+    fade_height()
 }
 // ---- end resp r8 additions ----
 // ---- calls r8 additions ----
@@ -4781,6 +4752,88 @@ pub fn stage_controls(base: Theme) -> Theme {
     }
 }
 // ---- end calls r8 additions ----
+// ---- resp r9 additions ----
+
+/// How far the Settings tab list in the list column stands in from the column's own padding:
+/// with it the tabs start where they do in the pane, at the pane's inset, and they no longer
+/// jump 8 pixels left and up when the window crosses `page_beside_list`.
+#[must_use]
+pub fn tabs_in_list_inset() -> f32 {
+    space::l() - space::s()
+}
+/// Width of a Settings tab in the list column: a room row less [`tabs_in_list_inset`] at
+/// both sides.
+#[must_use]
+pub fn tab_in_list() -> f32 {
+    room_row() - 2.0 * tabs_in_list_inset()
+}
+
+/// The wash under the pointer of a layout with `accent` and `text`: see [`list_wash`]. Every
+/// row, tab and radio takes it.
+#[must_use]
+pub const fn hover_wash(accent: Color, ink: Color) -> Color {
+    if ink.r as u16 + ink.g as u16 + ink.b as u16 > 384 {
+        Color::rgba(
+            ((ink.r as u16 + accent.r as u16) / 2) as u8,
+            ((ink.g as u16 + accent.g as u16) / 2) as u8,
+            ((ink.b as u16 + accent.b as u16) / 2) as u8,
+            LIST_WASH_DARK,
+        )
+    } else {
+        Color::rgba(ink.r, ink.g, ink.b, LIST_WASH)
+    }
+}
+
+/// The width Forward takes in the room's header: its button and the gap before it. A panel
+/// open beside the room folds Forward first and keeps Back (`HeaderKey::no_forward`).
+#[must_use]
+pub fn header_forward() -> f32 {
+    size::ACTION + space::xs()
+}
+/// How much of [`HEADER_TITLE_MIN`] the room's name gives up to keep Back while a panel is
+/// open beside the room: the panel is a passing state, and at 1100 the name still has about
+/// 90 pixels, more than a short name needs.
+#[must_use]
+pub fn header_docked_slack() -> f32 {
+    HEADER_TITLE_MIN / 4.0
+}
+
+/// What the edge of a scroll area lays over its content while more lies beyond that edge: a
+/// soft shadow, darkest at the edge, as if the bar or the footer stood over the content. A
+/// fade into the ground left a toggle or a radio cut by the edge pale, and reviewers read it as
+/// disabled; a fade light enough not to do that was not seen at all, and a dialog's form looked
+/// cut off hard above its buttons. A shadow darkens and never pales, so what it lies on keeps
+/// its look. `ground` is the color the area lies on: a light one takes the light layout's ink,
+/// a dark one black, stronger, since a shadow shows less there.
+#[must_use]
+pub fn edge_shadow(ground: Color) -> Color {
+    if is_dark_ground(ground) {
+        Color::rgba(0x00, 0x00, 0x00, EDGE_SHADOW_DARK)
+    } else {
+        Color::rgba(0x10, 0x15, 0x28, EDGE_SHADOW)
+    }
+}
+/// See [`edge_shadow`]: how much of the ink lies at the very edge on a light ground, of 255.
+const EDGE_SHADOW: u8 = 0x40;
+/// The same of black on a dark ground.
+const EDGE_SHADOW_DARK: u8 = 0x80;
+/// Whether `ground` is a dark color, by its channels' sum as the palettes tell their text.
+const fn is_dark_ground(ground: Color) -> bool {
+    (ground.r as u16 + ground.g as u16 + ground.b as u16) < 384
+}
+
+/// `rows` with the window's raised surface of `app`, for a list row whose menu would
+/// otherwise open on the list's ground: a menu takes the surface of the theme its row has,
+/// and on a dark list that was darker than the page, so the menu read as a hole in it. The
+/// row itself paints no surface.
+#[must_use]
+pub fn menu_on_raised(rows: Theme, app: &Theme) -> Theme {
+    Theme {
+        surface: app.surface,
+        ..rows
+    }
+}
+// ---- end resp r9 additions ----
 
 // ---- onboarding r9 additions ----
 /// The corner of a gate card (sign-in, lock, storage passphrase): the toolkit's dialog corner,

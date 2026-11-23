@@ -241,6 +241,10 @@ impl Ui {
     /// share one right edge.
     pub(crate) fn explore_name_width(&self) -> u32 {
         use crate::theme::{size, space};
+        // The row ends where the list's rows do, short of the scrollbar's strip and the air
+        // before it (`views::explore::beside_gutter`), in a wide pane as in a narrow one. A
+        // wide pane once gave the field the whole column, so Search wrapped under the fields
+        // from 1280 up.
         let column = crate::theme::page_column();
         // No window yet: the column's own width. The row ends where the list's rows do, short of the
         // scrollbar strip and the air before it, in a wide pane as in a narrow one: without the air in a wide pane the

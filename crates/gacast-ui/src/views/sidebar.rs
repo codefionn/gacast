@@ -853,11 +853,12 @@ pub(super) fn sidebar(
                         .child(schnellui::widgets::ThemeProvider::new(
                             *t,
                             // A short window cuts the list: it fades at the cut, as every scroll
-                            // area does, and shows a bar, so a half entry reads as more to
-                            // scroll to and not as clipped. The bar is there only then.
+                            // area does, so a half entry reads as more to scroll to and not as
+                            // clipped. No bar: the rail has no strip for one, and its thumb
+                            // stood on the seam between the rail and the list like a stray
+                            // line. The wheel scrolls the rail as it does any list.
                             VirtualList::new(ui.inner.servers.controller(), server_row(ui))
                                 .label(ui.t("rail.servers"))
-                                .scrollbar(true)
                                 .edge_fade(t.surface_muted, crate::theme::rail_fade()),
                         )),
                 )

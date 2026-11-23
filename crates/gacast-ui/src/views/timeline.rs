@@ -516,7 +516,9 @@ fn header_view(ui: &Ui, t: &Theme, key: &HeaderKey) -> AnyView {
     if key.list_folded {
         bar = bar.child(super::rooms::show_list_button(ui, t));
     }
-    if !key.no_nav {
+    if key.no_forward && !key.no_nav {
+        bar = bar.child(super::settings::back_button(ui, t, key.back));
+    } else if !key.no_nav {
         bar = bar.child(super::settings::nav_buttons(ui, t, key.back, key.forward));
     }
     let mut bar = bar.child(

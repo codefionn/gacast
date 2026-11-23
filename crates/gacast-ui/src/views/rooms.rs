@@ -474,10 +474,21 @@ fn settings_tabs(ui: &Ui, t: &Theme) -> AnyView {
                 Column::new()
                     .fill()
                     .align(Align::Start)
-                    .child(AnyViewRef::new(
-                        tabs_ref,
-                        super::settings::tabs(ui, tab, None),
-                    ))
+                    // The tabs stand at the pane's inset, as they do in the pane of a
+                    // narrower window, so they do not move as the window crosses
+                    // `theme::page_beside_list`.
+                    .child(
+                        Pad::insets(EdgeInsets {
+                            left: crate::theme::tabs_in_list_inset(),
+                            top: crate::theme::tabs_in_list_inset(),
+                            right: crate::theme::tabs_in_list_inset(),
+                            bottom: space::none(),
+                        })
+                        .child(AnyViewRef::new(
+                            tabs_ref,
+                            super::settings::tabs(ui, tab, None),
+                        )),
+                    )
                     .child(Flex::new().grow(GROW).child(Column::new()))
                     .child(call_bar(ui)),
             ),
@@ -709,8 +720,10 @@ fn space_rows(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
                 .end_room(size::glyph_small() + space::s());
         }
         let pinned = home.pinned;
-        let row =
-            row_gap(space::xs()).child(ThemeProvider::new(crate::theme::list_rows(ground), row));
+        let row = row_gap(space::xs()).child(ThemeProvider::new(
+            crate::theme::menu_on_raised(crate::theme::list_rows(ground), t),
+            row,
+        ));
         rows = if pinned {
             // A stack has no size of its own: the row's, with the gap under it.
             rows.child(
@@ -1145,6 +1158,14 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
             crate::theme::selected_list_rows(ground)
         } else {
             crate::theme::list_rows(ground)
+        };
+        // The row's menu opens on the window's raised surface, not on the list's ground: on
+        // a dark list it was darker than the page and read as a hole. A row whose dot needs
+        // the list's ground for the ring that parts it from the avatar keeps that ground.
+        let rows = if presence.is_some() {
+            rows
+        } else {
+            crate::theme::menu_on_raised(rows, t)
         };
         let row = ThemeProvider::new(rows, row);
         let row: AnyView = match edge {

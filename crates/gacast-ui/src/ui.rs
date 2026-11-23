@@ -1268,6 +1268,9 @@ pub(crate) struct HeaderKey {
     /// Even then the name would not keep its least width: Back and Forward give way too.
     /// The mouse's back and forward buttons still go through the history.
     pub no_nav: bool,
+    /// A panel open beside the room leaves room for Back but not for Forward: Forward alone
+    /// gives way, so the header keeps a way back while the panel is open.
+    pub no_forward: bool,
     /// The room list folded away in this window: the header has a button that shows it.
     pub list_folded: bool,
     /// Another room of that folded list has something new: the button carries a dot.
@@ -5992,6 +5995,7 @@ impl Ui {
                     folded: false,
                     crowded: false,
                     no_nav: false,
+                    no_forward: false,
                     list_folded: false,
                     list_news: false,
                     room: None,
@@ -6023,6 +6027,7 @@ impl Ui {
                 folded,
                 crowded: false,
                 no_nav: false,
+                no_forward: false,
                 list_folded,
                 list_news: list_folded && list_news(s, id),
                 room: Some(id.clone()),
@@ -6050,13 +6055,28 @@ impl Ui {
                 key.no_nav = bare < planned(&key);
             }
             // A panel open beside the room leaves the pane narrower than that plan: at 1100
-            // with the search open the name was cut to "gene...". Back and Forward give way
-            // first there, so the button that opened the panel stays under the pointer, then
-            // Members and Invite, unless their panel or a person's is the open one.
+            // with the search open the name was cut to "gene...". Forward gives way first
+            // there, then Back, so the button that opened the panel stays under the pointer,
+            // then Members and Invite, unless their panel or a person's is the open one. Back
+            // stays where it fits: with both arrows gone the name jumped 90 pixels left and
+            // the header lost its way back just because a panel opened.
             if let Some(pane) = pane.filter(|_| dock_open) {
-                key.no_nav |= pane < planned(&key);
+                if !key.no_nav && pane < planned(&key) {
+                    if pane
+                        >= planned(&key)
+                            - crate::theme::header_forward()
+                            - crate::theme::header_docked_slack()
+                    {
+                        key.no_forward = true;
+                    } else {
+                        key.no_nav = true;
+                    }
+                }
                 let nav = if key.no_nav {
                     crate::theme::header_nav()
+                } else if key.no_forward {
+                    // The name gives up its slack for Back, not for Members as well.
+                    crate::theme::header_forward() + crate::theme::header_docked_slack()
                 } else {
                     crate::theme::space::none()
                 };

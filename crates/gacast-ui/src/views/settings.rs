@@ -156,7 +156,7 @@ fn entry(
         Column::new()
             .align(Align::Stretch)
             .child(if in_list {
-                Row::new().child(width_of(crate::theme::room_row(), wide))
+                Row::new().child(width_of(crate::theme::tab_in_list(), wide))
             } else {
                 Row::new()
                     .child(width_of(size::settings_tabs(), wide))
@@ -1262,12 +1262,12 @@ pub(crate) fn page(ui: &Ui, tab: SettingsTab) -> AnyView {
                 .basis(space::none())
                 // The page takes the viewport's width, so its cards line up and rows that
                 // wrap have a width to wrap at. It ends before the scrollbar.
-                // A card that scrolls out fades at the edge and is not cut through. The fade is
-                // a list's: short and light, so a toggle or radio half under it still reads as
-                // on or off and not as disabled. The bar's rule says the page goes on under it.
+                // A card that scrolls out goes under a soft shadow at the edge and is not cut
+                // through. A shadow and not a fade, so a toggle or radio half under it still
+                // reads as on or off and not as disabled.
                 .child(boxed(
                     Scroll::new()
-                        .edge_fade(crate::theme::edge_ground(t.page), crate::theme::edge_fade())
+                        .edge_fade(crate::theme::edge_shadow(t.page), crate::theme::edge_fade())
                         .label(ui.t("settings.page"))
                         .scrollbar(true)
                         // The strip for the bar is always there, so the cards keep their right edge
@@ -1440,6 +1440,19 @@ pub(crate) fn nav_buttons(ui: &Ui, t: &Theme, back: bool, forward: bool) -> AnyV
                 forward,
                 move || forward_ui.go_forward_from_button(),
             )),
+    )
+}
+
+/// Back alone, for the room's header with a panel open beside it, where Forward gave way.
+pub(crate) fn back_button(ui: &Ui, t: &Theme, back: bool) -> AnyView {
+    let back_ui = ui.clone();
+    nav_button(
+        ui,
+        t,
+        (ui.t("settings.nav.back"), NAV_BACK),
+        MdIcon::outlined("arrow_back", outlined::ICON_ARROW_BACK),
+        back,
+        move || back_ui.go_back_from_button(),
     )
 }
 
