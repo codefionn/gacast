@@ -1599,7 +1599,8 @@ const SPOILER_TARGET: &str = "gacast-spoiler:";
 const SPOILER_HIDE: &str = "gacast-spoiler-hide:";
 
 /// A written message with its formatting: blocks, inline styles, links and spoilers. An emote
-/// starts with "* Alice" and is italic; a notice is in the muted color. Links open in the
+/// starts with "* Alice" and is italic; a notice is in the text color, with the Bot tag on its
+/// name line (see the timeline's `sender_line`). Links open in the
 /// system browser; a hidden spoiler is a link that shows its words.
 ///
 /// A paragraph with pills is a wrapping run of formatted pieces and chips, like
@@ -1616,9 +1617,9 @@ pub(super) fn rich(
     use schnellui::widgets::{
         ListMarker, RichBlock as Block, RichDoc, RichSpan as Span, RichText, SpanStyle,
     };
-    let muted = t.text_muted;
     let emote = body.kind == TextKind::Emote;
-    let color = (body.kind == TextKind::Notice).then_some(muted);
+    // A notice keeps the text color: in the muted grey of times and dates it read as a line
+    // of the app's, not as a message somebody's bot sent. Its name line says "Bot".
     let me = my_id(ui);
     let hidden = |span: &RichSpan| span.spoiler.filter(|i| !ui.spoiler_shown(&item.id, *i));
     let spans = |spans: &[RichSpan]| -> Vec<Span> {
@@ -1671,7 +1672,6 @@ pub(super) fn rich(
                 link: false,
                 color: pill
                     .map(|(_, ink)| ink)
-                    .or(color)
                     .or(code.map(|_| t.text))
                     .or(shown_spoiler.map(|_| t.text)),
                 background: pill
@@ -1706,7 +1706,6 @@ pub(super) fn rich(
             text,
             SpanStyle {
                 italic: true,
-                color,
                 ..SpanStyle::PLAIN
             },
         )

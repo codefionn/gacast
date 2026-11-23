@@ -152,8 +152,8 @@ pub(super) fn poll(ui: &Ui, t: &Theme, item: &TimelineItem, poll: &Poll) -> AnyV
 }
 
 /// One answer of a poll, one line in every state: the user's check, the words, the winner's
-/// trophy and, where the results show, the votes at the line's end, with the share as a wash
-/// from the line's left edge. While the poll is open the whole line is the vote button. The
+/// trophy and word and, where the results show, the votes at the line's end, with the share
+/// as a thin bar along the line's foot. While the poll is open the whole line is the vote button. The
 /// line looks the same open and closed, so ending a poll does not move its answers: the
 /// centred buttons with a bar and a caption under each were three lines an answer and
 /// jumped to a list once the poll ended.
@@ -169,14 +169,10 @@ fn answer_row(
     let width = crate::theme::poll_card();
     let counts = poll.shows_counts();
     let percent = poll.percent(answer);
-    // The share's wash: the accent's selection tint while the poll is open and on the winner,
-    // a neutral one on the answers that lost, dark enough to read as a share on the card.
+    // The share's bar: the accent while the poll is open and on the winner, the muted ink on
+    // the answers that lost, on a track in the separator's grey.
     let lead = !poll.ended || winner;
-    let wash = if lead {
-        t.selection
-    } else {
-        crate::theme::poll_lost_wash(t)
-    };
+    let share = if lead { t.accent } else { t.text_muted };
     // The user's vote has the accent edge of a picked option; an answer to click has the
     // field's edge, a closed one a hairline.
     let edge = if answer.own {
@@ -190,7 +186,14 @@ fn answer_row(
     // selection's tint and bold words, as a picked option does, so it is more than a small
     // check at the line's start.
     let picked = answer.own && !counts;
-    let mut stack = Stack::new().width(width).min_height(size::field()).child(
+    // With the results the line is a little taller, so the share's bar under the words
+    // stands clear of them.
+    let tall = if counts {
+        size::field() + space::s()
+    } else {
+        size::field()
+    };
+    let mut stack = Stack::new().width(width).min_height(tall).child(
         Panel::new()
             .padding(space::none())
             .radius(size::ROW_RADIUS)
@@ -198,29 +201,42 @@ fn answer_row(
             .surface(if picked { t.selection } else { t.surface }),
     );
     if counts {
+        // A bar under the words, from where they start to the line's end: a wash as tall as
+        // the line had its edge run through the words ("Thursday ev|ening").
         let (filled, rest) = crate::theme::share_split(percent);
-        let mut fill = Row::new().fill().align(Align::Stretch);
+        let mut bar = Row::new()
+            .height(crate::theme::poll_share_bar())
+            .align(Align::Stretch);
+        let piece = |grow: f32, color| {
+            Flex::new().grow(grow).basis(space::none()).child(
+                Panel::new()
+                    .padding(space::none())
+                    .no_outline()
+                    .radius(crate::theme::poll_share_bar())
+                    .surface(color),
+            )
+        };
         if filled > space::none() {
-            fill = fill.child(
-                Flex::new().grow(filled).basis(space::none()).child(
-                    Panel::new()
-                        .padding(space::none())
-                        .no_outline()
-                        .radius(size::ROW_RADIUS)
-                        .surface(wash),
-                ),
-            );
+            bar = bar.child(piece(filled, share));
         }
         if rest > space::none() {
-            fill = fill.child(
-                Flex::new()
-                    .grow(rest)
-                    .basis(space::none())
-                    .child(Column::new()),
-            );
+            bar = bar.child(piece(rest, t.separator));
         }
-        // Inside the line's edge, so the wash does not cover it.
-        stack = stack.child(schnellui::widgets::Pad::all(size::HAIRLINE).child(fill));
+        stack = stack.child(
+            Column::new()
+                .fill()
+                .align(Align::Stretch)
+                .justify(schnellui::widgets::Justify::End)
+                .child(
+                    schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                        left: crate::theme::poll_share_inset(),
+                        right: space::s(),
+                        bottom: space::xs(),
+                        top: space::none(),
+                    })
+                    .child(bar),
+                ),
+        );
     }
     let mut line = Row::new()
         .gap(space::s())
@@ -252,11 +268,25 @@ fn answer_row(
                 words
             }),
     );
+    // The trophy with its word, so it does not read as a second mark of the user's own vote
+    // beside the check.
     if winner {
+        let accent = t.accent;
         line = line.child(
-            MdIcon::outlined("emoji_events", outlined::ICON_EMOJI_EVENTS)
-                .size(size::glyph_small())
-                .color(t.accent),
+            Row::new()
+                .gap(space::xs())
+                .align(Align::Center)
+                .child(
+                    MdIcon::outlined("emoji_events", outlined::ICON_EMOJI_EVENTS)
+                        .size(size::glyph_small())
+                        .color(accent),
+                )
+                .child(
+                    Text::new(ui.t("poll.winner_tag"))
+                        .size(text::caption())
+                        .bold()
+                        .reactive_attr(Attribute::Color, move || accent),
+                ),
         );
     }
     let mut heard = vec![answer.text.clone()];
@@ -301,7 +331,7 @@ fn answer_row(
             .appearance(ButtonAppearance::Ghost)
             .selected(answer.own)
             .width(width)
-            .height(size::field())
+            .height(tall)
             .tooltip(ui.f("poll.vote_for", &[("answer", &answer.text)]))
             .on_click(move || vote_ui.vote_poll(&id, &answer_id));
         stack = stack.child(super::common::with_value(vote, state));

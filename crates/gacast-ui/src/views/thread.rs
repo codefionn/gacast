@@ -111,6 +111,18 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
         ui.inner.regions.thread_send.begin(off),
         send_button(ui, t, off),
     );
+    // Emoji, as in the room's composer: the picker opens over this field and its emoji goes
+    // into the reply. Without it a thread took no emoji but typed ones.
+    let emoji_ui = ui.clone();
+    let emoji = super::composer::lifted(crate::views::common::icon_button_clear_on(
+        t,
+        ui.t("composer.emoji"),
+        MdIcon::outlined("mood", outlined::ICON_MOOD),
+        // Past the frame's line above the button.
+        space::m(),
+        d.emoji,
+        move || emoji_ui.toggle_thread_emoji(),
+    ));
     let text = Flex::new()
         .grow(crate::theme::GROW)
         .min_width(space::none())
@@ -134,47 +146,68 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
     // two hairlines in the focus color, as thick as the room composer's focus edge.
     let (rest, lit, ground) = (t.outline, t.focus_color(), t.surface);
     let ring = move || if focus.get() { lit } else { ground };
-    body = body.child(
-        Panel::new()
-            .padding(size::HAIRLINE)
-            .radius(size::CARD_RADIUS)
-            .no_outline()
-            .surface(rest)
-            .child(
-                Panel::new()
-                    .padding(size::HAIRLINE)
-                    .radius(size::CARD_RADIUS - size::HAIRLINE)
-                    .no_outline()
-                    .surface(ground)
-                    .child(
-                        // The room composer's insets and lift, so the two fields are the same
-                        // height and their words and Send stand at the same places.
-                        Panel::new()
-                            .padding(space::xs())
-                            .radius(size::CARD_RADIUS - size::HAIRLINE - size::HAIRLINE)
-                            .no_outline()
-                            .surface(ground)
-                            // Send at the end of the last line, as in the room's composer.
-                            .child(
-                                Row::new()
-                                    .gap(space::xs())
-                                    .align(Align::End)
-                                    // No spacer before the words, as the field has no
-                                    // buttons there: in the narrow panel the words kept
-                                    // more room before they wrapped.
-                                    .child(text)
-                                    .child(Column::new().width(space::xs()))
-                                    .child(super::composer::lifted(send))
-                                    .child(Column::new().width(space::xs())),
-                            ),
-                    )
-                    .reactive_attr(Attribute::Color, ring),
-            )
-            .reactive_attr(
-                Attribute::Color,
-                move || if focus.get() { lit } else { rest },
-            ),
-    );
+    let frame = Panel::new()
+        .padding(size::HAIRLINE)
+        .radius(size::CARD_RADIUS)
+        .no_outline()
+        .surface(rest)
+        .child(
+            Panel::new()
+                .padding(size::HAIRLINE)
+                .radius(size::CARD_RADIUS - size::HAIRLINE)
+                .no_outline()
+                .surface(ground)
+                .child(
+                    // The room composer's insets and lift, so the two fields are the same
+                    // height and their words and Send stand at the same places.
+                    Panel::new()
+                        .padding(space::xs())
+                        .radius(size::CARD_RADIUS - size::HAIRLINE - size::HAIRLINE)
+                        .no_outline()
+                        .surface(ground)
+                        // Send at the end of the last line, as in the room's composer.
+                        .child(
+                            Row::new()
+                                .gap(space::xs())
+                                .align(Align::End)
+                                // No spacer before the words, as the field has no
+                                // buttons there: in the narrow panel the words kept
+                                // more room before they wrapped.
+                                .child(text)
+                                .child(emoji)
+                                .child(Column::new().width(space::xs()))
+                                .child(super::composer::lifted(send))
+                                .child(Column::new().width(space::xs())),
+                        ),
+                )
+                .reactive_attr(Attribute::Color, ring),
+        )
+        .reactive_attr(
+            Attribute::Color,
+            move || if focus.get() { lit } else { rest },
+        );
+    // The picker lies over the thread's messages, above the field's right end where its
+    // Emoji button is, as over the room's composer. It takes no place in the panel.
+    body =
+        if d.emoji {
+            let grid = AnyViewRef::new(
+                ui.inner.regions.emoji_grid.begin(ui.emoji_grid_key()),
+                super::composer::emoji_grid(ui),
+            );
+            let tall = size::emoji_grid_h(size::EMOJI_ROWS) + size::emoji_grid_h(size::EMOJI_ROWS);
+            body.child(Column::new().align(Align::Stretch).child(frame).child(
+                super::message::Layer {
+                    up: tall + space::xs(),
+                    height: Some(tall),
+                    bottom: true,
+                    left: false,
+                    level: Some(crate::theme::POPOVER_LEVEL),
+                    child: super::composer::picker(ui, t, grid, space::none()),
+                },
+            ))
+        } else {
+            body.child(frame)
+        };
     super::people::frame(
         t,
         d.place,
@@ -446,9 +479,11 @@ pub(super) fn thread_list(ui: &Ui, t: &Theme, d: &ThreadsDock) -> AnyView {
                     // The title tells threads apart: in a narrow panel it goes on to a
                     // second line before it is cut.
                     .title_wrap(true)
-                    // The last reply's words go on to a second line as well: on one line
-                    // after the time and the count they were cut to a name.
-                    .subtitle_wrap(true)
+                    // The last reply's words stay on one line, cut at its end: wrapped, they
+                    // left one or two words on a line of their own and the rows took uneven
+                    // heights. The time stands at the title's end, so the line has the room
+                    // for the count and the start of the reply.
+                    .subtitle_wrap(false)
                     .meta_size(text::caption())
                     // When it last moved stands at the title's end, as a room row has its
                     // time, and the second line starts with how many replies there are: three

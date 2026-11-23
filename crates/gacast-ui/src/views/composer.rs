@@ -213,7 +213,7 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
                     level: Some(crate::theme::POPOVER_LEVEL),
                     // Its right edge stands a little inside the composer's, off the
                     // timeline's scrollbar, which runs in a strip right of both.
-                    child: picker(&ui, t, grid),
+                    child: picker(&ui, t, grid, crate::theme::picker_inset()),
                 },
             ));
         } else {
@@ -321,14 +321,15 @@ pub(crate) fn mention_list(ui: &Ui, field: MentionField) -> AnyView {
             } else {
                 pick.label.clone()
             };
-            // @room is not a person: a plain "@" on a neutral disc, and what it does where a
-            // person's id would be.
+            // @room is not a person: a plain "@" on a disc in the accent, as the @room pill in
+            // a message is, and what it does where a person's id would be. On a neutral grey
+            // disc it looked like a row that was off.
             let everyone = pick.detail.is_empty();
             let (initial, tint, ink, detail) = if everyone {
                 (
                     "@".to_owned(),
-                    t.separator,
-                    t.text,
+                    t.accent,
+                    t.on_accent,
                     ui.t("composer.mention_everyone_detail"),
                 )
             } else {
@@ -677,13 +678,10 @@ fn closed_bar(t: &Theme, words: &str) -> AnyView {
 }
 
 /// Attach, Location and Poll, each a button; in a narrow pane one "+" menu that holds them.
-/// While a message is `editing` none of them shows: an edit changes the words and takes no
-/// file, place or poll. Their place goes too, so the words of the edit start at the field's
-/// left edge: an empty slot there read as an indent by mistake.
+/// While a message is `editing` they are off: an edit changes the words and takes no file,
+/// place or poll. They keep their place, so the words do not jump sideways when an edit
+/// starts or ends: with the buttons gone the text moved by their width and the caret with it.
 pub(super) fn tools(ui: &Ui, t: &Theme, (tight, editing, narrow): (bool, bool, bool)) -> AnyView {
-    if editing {
-        return crate::views::common::nothing();
-    }
     let (attach_ui, poll_ui, location_ui) = (ui.clone(), ui.clone(), ui.clone());
     if tight {
         // A narrow pane keeps the text wide: the three tools wait in one menu.
@@ -711,44 +709,93 @@ pub(super) fn tools(ui: &Ui, t: &Theme, (tight, editing, narrow): (bool, bool, b
         } else {
             menu
         };
-        lifted(tools_menu(t, ui.t("composer.tools"), menu))
+        lifted(tools_menu(t, ui.t("composer.tools"), menu, editing))
     } else {
         boxed(
             Row::new()
                 .gap(space::xs())
                 .align(Align::End)
-                .child(lifted(crate::views::common::icon_button_clear(
+                .child(tool(
+                    ui,
                     t,
                     ui.t("composer.attach"),
                     MdIcon::outlined("attach_file", outlined::ICON_ATTACH_FILE),
-                    // Past the frame's line above the button.
-                    space::m(),
+                    editing,
                     move || attach_ui.attach_file(),
-                )))
-                .child(lifted(crate::views::common::icon_button_clear(
+                ))
+                .child(tool(
+                    ui,
                     t,
                     ui.t("composer.location"),
                     MdIcon::outlined("add_location", outlined::ICON_ADD_LOCATION),
-                    space::m(),
+                    editing,
                     move || location_ui.open_location(),
-                )))
-                .child(lifted(crate::views::common::icon_button_clear(
+                ))
+                .child(tool(
+                    ui,
                     t,
                     ui.t("composer.poll"),
                     MdIcon::outlined("ballot", outlined::ICON_BALLOT),
-                    space::m(),
+                    editing,
                     move || poll_ui.open_poll_dialog(),
-                ))),
+                )),
         )
     }
 }
 
+/// One of the composer's tools. `off` while a message is edited: the glyph in the muted ink
+/// on a button that takes no click, and the tooltip says why.
+fn tool(
+    ui: &Ui,
+    t: &Theme,
+    name: String,
+    glyph: MdIcon,
+    off: bool,
+    on_click: impl FnMut() + 'static,
+) -> AnyView {
+    if !off {
+        return lifted(crate::views::common::icon_button_clear(
+            t,
+            name,
+            glyph,
+            // Past the frame's line above the button.
+            space::m(),
+            on_click,
+        ));
+    }
+    lifted(
+        Stack::new()
+            .size(size::ACTION, size::ACTION)
+            .child(
+                schnellui::widgets::Pad::all(size::action_inset())
+                    .child(glyph.size(size::glyph()).color(t.text_muted)),
+            )
+            .child(
+                crate::views::common::button(name)
+                    .icon_only()
+                    .tooltip(ui.t("composer.tools_editing"))
+                    .tooltip_gap(space::m())
+                    .appearance(ButtonAppearance::Ghost)
+                    .width(size::ACTION)
+                    .height(size::ACTION)
+                    .disabled(true),
+            ),
+    )
+}
+
 /// A "+" button in the composer that opens `menu`: Attach, Location and Poll in a narrow pane.
-fn tools_menu(t: &Theme, name: String, menu: schnellui::widgets::ContextMenu) -> AnyView {
+/// `off` while a message is edited, as the tools in it are.
+fn tools_menu(
+    t: &Theme,
+    name: String,
+    menu: schnellui::widgets::ContextMenu,
+    off: bool,
+) -> AnyView {
     // The words of the app's controls, not the toolkit's larger default, on full rows.
     let menu = menu
         .text_size(crate::theme::text::control())
         .row_height(crate::theme::menu_row());
+    let ink = if off { t.text_muted } else { t.text };
     boxed(
         Stack::new()
             .size(size::ACTION, size::ACTION)
@@ -756,7 +803,7 @@ fn tools_menu(t: &Theme, name: String, menu: schnellui::widgets::ContextMenu) ->
                 schnellui::widgets::Pad::all(size::action_inset()).child(
                     MdIcon::outlined("add_circle", outlined::ICON_ADD_CIRCLE)
                         .size(size::glyph())
-                        .color(t.text),
+                        .color(ink),
                 ),
             )
             .child(
@@ -767,13 +814,14 @@ fn tools_menu(t: &Theme, name: String, menu: schnellui::widgets::ContextMenu) ->
                     .appearance(schnellui::widgets::ButtonAppearance::Ghost)
                     .width(size::ACTION)
                     .height(size::ACTION)
+                    .disabled(off)
                     .menu(menu),
             ),
     )
 }
 
 /// The field: Attach, Location, Poll, the text, Emoji and Send inside one outlined, rounded
-/// box. While a message is edited, Attach, Location and Poll are gone: an edit changes the
+/// box. While a message is edited, Attach, Location and Poll are off: an edit changes the
 /// words and takes no file, place or poll.
 fn field_row(ui: &Ui, t: &Theme, draft: String, send: AnyViewRef) -> AnyView {
     let (input_ui, emoji_ui) = (ui.clone(), ui.clone());
@@ -977,14 +1025,16 @@ fn search_field(ui: &Ui, t: &Theme) -> AnyView {
     )
 }
 
-/// The emoji picker above the field: the search, and under it the grid with its tabs.
-fn picker(ui: &Ui, t: &Theme, grid: AnyViewRef) -> AnyView {
+/// The emoji picker above the field: the search, and under it the grid with its tabs. `inset`
+/// is how far its right edge stands in from the field's.
+pub(super) fn picker(ui: &Ui, t: &Theme, grid: AnyViewRef, inset: f32) -> AnyView {
     boxed(
         // Its foot is a small gap over the field (the layer's), so it reads as the Emoji
-        // button's popover. Its right edge stands in from the composer's, so its own scrollbar
-        // is not a second thumb right beside the timeline's, which runs in the strip past both.
+        // button's popover. Over the room's composer its right edge stands in from the
+        // composer's, so its own scrollbar is not a second thumb right beside the timeline's,
+        // which runs in the strip past both.
         schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
-            right: crate::theme::picker_inset(),
+            right: inset,
             ..schnellui::layout::EdgeInsets::default()
         })
         .child(super::common::with_label(
@@ -1029,19 +1079,21 @@ fn group_icon(id: &str) -> MdIcon {
 }
 
 /// The tabs of the picker: one line icon for each group, named by the group, on a rule that
-/// runs under all of them. The tab of the group that shows has its icon in the accent color
-/// and a bar in that color on the rule, thicker than the rule so it reads as a mark. The icons are drawn in one color, so the row reads
-/// as tabs and not as a first row of emoji.
+/// runs under all of them. The tab of the group that shows has the selection's fill under
+/// its icon, the icon in the ink of an open header button, and a bar in the accent on the
+/// rule: the accent icon and the bar alone were a thin mark beside seven icons of one color.
+/// The other icons are drawn in one color, so the row reads as tabs and not as a first row of
+/// emoji.
 fn tabs(ui: &Ui, t: &Theme, shown: usize) -> AnyView {
     let mut row = Row::new();
     for (at, group) in GROUPS.iter().enumerate() {
         let name = ui.t(&format!("picker.group.{}", group.id));
         let tab_ui = ui.clone();
         let picked = at == shown;
-        let (ink, bar) = if picked {
-            (t.accent, t.accent)
+        let (ink, bar, fill) = if picked {
+            (crate::theme::open_ink(t), t.accent, t.selection)
         } else {
-            (t.text_muted, crate::theme::CLEAR)
+            (t.text_muted, crate::theme::CLEAR, crate::theme::CLEAR)
         };
         row = row.child(
             Column::new()
@@ -1050,6 +1102,21 @@ fn tabs(ui: &Ui, t: &Theme, shown: usize) -> AnyView {
                 .child(
                     Stack::new()
                         .size(size::EMOJI_PICK, size::EMOJI_PICK)
+                        .child(
+                            Row::new()
+                                .fill()
+                                .align(Align::Center)
+                                .justify(Justify::Center)
+                                .child(
+                                    Panel::new()
+                                        .padding(space::none())
+                                        .width(crate::theme::picker_tab_fill())
+                                        .height(crate::theme::picker_tab_fill())
+                                        .radius(size::ROW_RADIUS)
+                                        .no_outline()
+                                        .surface(fill),
+                                ),
+                        )
                         .child(
                             Row::new()
                                 .fill()

@@ -685,6 +685,24 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
                 crate::ui::IdentityMark::Verified => Some(verified_icon(&ui, t, &item.sender)),
                 mark => super::people::mark_view(&ui, t, mark),
             };
+            // A notice (`m.notice`) is what a bot posts: a small tag on the name line says
+            // so, and its words keep the text color.
+            let bot = matches!(&item.body, TimelineBody::Rich(rich) if rich.kind == gacast_core::TextKind::Notice);
+            let mark = if bot {
+                let tag = super::explore::pill(t, t.text_muted, ui.t("timeline.bot"));
+                Some(match mark {
+                    Some(mark) => boxed(
+                        Row::new()
+                            .gap(space::s())
+                            .align(Align::Center)
+                            .child(tag)
+                            .child(mark),
+                    ),
+                    None => tag,
+                })
+            } else {
+                mark
+            };
             column = column.child(sender_line(&ui, t, &item, &name, mark));
         }
         // The message this one answers comes first, the way it was said first.
@@ -781,9 +799,20 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
         // light, which made the tint twice as strong on a dark page and half as strong on a
         // light one as a room row under the pointer.
         let mention = (!target && item.mentions_me).then(|| mention_ground(t));
+        // A message of the user's that did not go has a thin red ground and a rule in the
+        // attention red down its left edge: its muted words alone looked like one still on
+        // its way, and only the small "Not sent" under them told the two apart.
+        let failed = item.own && matches!(item.send_state, SendState::Failed(_));
         let ground = if target {
             schnellui::widgets::wash_over(crate::theme::target_tint(t), t.page)
         } else if let Some((tint, _)) = mention {
+            if shown {
+                schnellui::widgets::wash_over(crate::theme::row_tint(t), tint)
+            } else {
+                tint
+            }
+        } else if failed {
+            let tint = crate::theme::composer_notice(t);
             if shown {
                 schnellui::widgets::wash_over(crate::theme::row_tint(t), tint)
             } else {
@@ -799,12 +828,20 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
         // air, so the focus bar below stands inside the row and the words stay where they
         // were.
         let ring = crate::theme::row_focus_ring();
-        // The fill reaches a little past the avatar and the words on both sides.
+        // The fill reaches a little past the avatar and the words on both sides. A row with a
+        // ground that stays (a mention, a message that did not go) has as much under its
+        // words as over its name: with the hover's thin foot its ground ended right under the
+        // avatar and read as cut off, worst on the last row over the list's end.
+        let lasting = mention.is_some() || failed;
         let sides = schnellui::layout::EdgeInsets {
             left: space::s() - ring,
             right: space::s() - ring,
             top: inset - ring,
-            bottom: size::ROW_EDGE - ring,
+            bottom: if lasting {
+                size::ROW_TOP
+            } else {
+                size::ROW_EDGE
+            } - ring,
         };
         let mut row = Panel::new()
             .padding(space::none())
@@ -815,6 +852,8 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
             row = row.rail(t.accent).rail_width(size::QUOTE_RULE);
         } else if let Some((_, rule)) = mention {
             row = row.rail(rule).rail_width(size::QUOTE_RULE);
+        } else if failed {
+            row = row.rail(t.attention).rail_width(size::QUOTE_RULE);
         }
         let row = row.radius(size::ROW_RADIUS - ring).child(
             schnellui::widgets::Pad::insets(sides).child(
@@ -1181,26 +1220,67 @@ fn mark_icon(
     )
 }
 
-/// Where the messages start: the room's name and a quiet line under it.
+/// Where the messages start: the room's picture, its name and a quiet line under it, in the
+/// columns of a message's avatar and words. At the list's left edge with no picture, the two
+/// lines read as stray words left over the first message.
 fn started(ui: &Ui, t: &Theme) -> AnyView {
     let name = ui.header_key().name;
     let color = t.text_muted;
+    let room = ui.inner.timeline_room.borrow().clone();
+    // The seed and picture the room list draws the room with, so the two discs match.
+    let (seed, avatar) = ui
+        .with_state(|s| {
+            let id = room.as_ref()?;
+            let room = s.rooms.iter().find(|r| &r.id == id)?;
+            let seed = room
+                .dm_peer
+                .as_ref()
+                .map_or(room.id.as_str(), |peer| peer.as_str())
+                .to_owned();
+            Some((seed, room.avatar.clone()))
+        })
+        .unwrap_or_default();
+    let words = Column::new()
+        .gap(space::xs())
+        .align(Align::Start)
+        .child(
+            Text::new(name.clone())
+                .size(text::lead())
+                .bold()
+                .wrap(WrapMode::Word),
+        )
+        .child(
+            Text::new(ui.t("timeline.start"))
+                .size(text::caption())
+                .wrap(WrapMode::Word)
+                .reactive_attr(Attribute::Color, move || color),
+        );
     boxed(
-        Column::new()
-            .gap(space::xs())
-            .align(Align::Start)
-            .child(
-                Text::new(name)
-                    .size(text::lead())
-                    .bold()
-                    .wrap(WrapMode::Word),
-            )
-            .child(
-                Text::new(ui.t("timeline.start"))
-                    .size(text::caption())
-                    .wrap(WrapMode::Word)
-                    .reactive_attr(Attribute::Color, move || color),
-            ),
+        Pad::insets(EdgeInsets {
+            left: space::s(),
+            right: space::s(),
+            ..EdgeInsets::default()
+        })
+        .child(
+            Row::new()
+                .gap(space::m())
+                .align(Align::Center)
+                .child(super::common::face(
+                    t,
+                    ui.avatar_pixels(avatar.as_deref()).as_ref(),
+                    &seed,
+                    &name,
+                    size::message_avatar(),
+                ))
+                .child(
+                    Flex::new()
+                        .grow(GROW)
+                        .shrink(SHRINK)
+                        .basis(space::none())
+                        .min_width(space::none())
+                        .child(words),
+                ),
+        ),
     )
 }
 
@@ -1288,8 +1368,8 @@ fn sender_line(
     )
 }
 
-/// Icon and words for a message that is not plainly encrypted. Grey for
-/// unverified, red for a warning, and always with the words.
+/// Icon and words for a message that is not plainly encrypted. Grey for unverified, amber
+/// for a message sent in the clear, red for a warning, and always with the words.
 pub(super) fn trust_marker(ui: &Ui, t: &Theme, trust: &MessageTrust) -> Option<AnyView> {
     let (glyph, word, reason, color) = match trust {
         MessageTrust::Encrypted => return None,
@@ -1299,7 +1379,9 @@ pub(super) fn trust_marker(ui: &Ui, t: &Theme, trust: &MessageTrust) -> Option<A
             MdIcon::outlined("no_encryption", outlined::ICON_NO_ENCRYPTION),
             ui.t("timeline.not_encrypted"),
             String::new(),
-            t.text_muted,
+            // Amber, as the Forward dialog marks a room that gets a copy in the clear: in the
+            // grey of "not verified" it read as harmless, though the words went out unsealed.
+            crate::theme::caution(t),
         ),
         MessageTrust::Unverified(reason) => (
             MdIcon::outlined("shield", outlined::ICON_SHIELD),
@@ -1373,20 +1455,16 @@ pub(super) fn send_line(ui: &Ui, t: &Theme, item: &TimelineItem) -> Option<AnyVi
             let has_why = !why.trim().is_empty();
             if has_why {
                 let (details_ui, details_id) = (ui.clone(), item.id.clone());
-                // In the muted ink: Retry is the way on, and two links in one blue gave it
-                // no more weight than a look at the reason.
-                line = line.child(schnellui::widgets::ThemeProvider::new(
-                    Theme {
-                        accent: t.text_muted,
-                        ..*t
-                    },
+                // In the link ink, as Retry: in bold grey it looked like a disabled button.
+                // Retry comes first, so it is still the way on.
+                line = line.child(
                     crate::views::common::inline_button(ui.t("timeline.details"))
                         .appearance(ButtonAppearance::Link)
                         .text_size(text::caption())
                         // A target as tall as a small button, not the caption's line.
                         .height(crate::theme::link_target())
                         .on_click(move || details_ui.toggle_send_details(&details_id)),
-                ));
+                );
             }
             // Last, so a reach for Retry does not land on it: a message the user no longer
             // wants leaves the room and is never sent.
@@ -1506,56 +1584,57 @@ pub(super) fn plain_body(ui: &Ui, t: &Theme, item: &TimelineItem) -> AnyView {
         TimelineBody::Notice(words) => boxed(subdued(t, ui.m(words))),
         // A muted key in front of the words, and no second line under them that says
         // the same thing again: the words say what happened and that it may still change.
-        TimelineBody::Encrypted => boxed(
-            Row::new()
-                .gap(space::xs())
-                .align(Align::Center)
-                // A key that has not come yet is common and mostly fixes itself: a muted key,
-                // not the red triangle of a warning about a device.
-                .child(
-                    MdIcon::outlined("key", outlined::ICON_KEY)
-                        .size(size::glyph_small())
-                        .color(t.text_muted),
-                )
-                .child(
-                    Flex::new()
-                        .grow(GROW)
-                        .shrink(SHRINK)
-                        .basis(space::none())
-                        .min_width(space::none())
-                        .child(
-                            Text::new(ui.t("timeline.undecryptable"))
-                                .size(text::body())
-                                .wrap(WrapMode::Word)
-                                .reactive_attr(Attribute::Color, move || color),
-                        ),
-                ),
+        // A key that has not come yet is common and mostly fixes itself: a muted key, not the
+        // red triangle of a warning about a device.
+        TimelineBody::Encrypted => placeholder(
+            t,
+            MdIcon::outlined("key", outlined::ICON_KEY),
+            ui.t("timeline.undecryptable"),
         ),
         // Something the app cannot draw yet, a poll or a sticker: a muted line with a puzzle
         // mark, as the encrypted message has its key. A card like a file's read as a file
         // to open or save.
-        TimelineBody::Other(kind) => boxed(
-            Row::new()
-                .gap(space::xs())
-                .align(Align::Center)
-                .child(
-                    MdIcon::outlined("extension", outlined::ICON_EXTENSION)
-                        .size(size::glyph_small())
-                        .color(t.text_muted),
-                )
-                .child(
-                    Flex::new()
-                        .grow(GROW)
-                        .shrink(SHRINK)
-                        .basis(space::none())
-                        .min_width(space::none())
-                        .child(
-                            Text::new(super::message::other_words(ui, kind))
-                                .size(text::body())
-                                .wrap(WrapMode::Word)
-                                .reactive_attr(Attribute::Color, move || color),
-                        ),
-                ),
+        TimelineBody::Other(kind) => placeholder(
+            t,
+            MdIcon::outlined("extension", outlined::ICON_EXTENSION),
+            super::message::other_words(ui, kind),
         ),
     }
+}
+
+/// What stands in for a message the app cannot show: a muted mark and words on a chip of
+/// the muted surface, as wide as its words. Bare muted words read as a caption of the next
+/// message of the group under them.
+fn placeholder(t: &Theme, glyph: MdIcon, words: String) -> AnyView {
+    let color = t.text_muted;
+    boxed(
+        Row::new().child(
+            Flex::new().shrink(SHRINK).min_width(space::none()).child(
+                Panel::new()
+                    .insets(EdgeInsets {
+                        left: space::s(),
+                        right: space::s(),
+                        top: space::xs(),
+                        bottom: space::xs(),
+                    })
+                    .radius(size::ROW_RADIUS)
+                    .no_outline()
+                    .surface(t.surface_muted)
+                    .child(
+                        Row::new()
+                            .gap(space::xs())
+                            .align(Align::Center)
+                            .child(glyph.size(size::glyph_small()).color(color))
+                            .child(
+                                Flex::new().shrink(SHRINK).min_width(space::none()).child(
+                                    Text::new(words)
+                                        .size(text::body())
+                                        .wrap(WrapMode::Word)
+                                        .reactive_attr(Attribute::Color, move || color),
+                                ),
+                            ),
+                    ),
+            ),
+        ),
+    )
 }

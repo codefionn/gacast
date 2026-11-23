@@ -149,7 +149,7 @@ pub enum Scenario {
     /// The pinned bar with one pin: no count to open, and Unpin at the end of the line.
     RoomPinnedOne,
     /// A sticker, size-capped and named by its body, and two shared locations with their
-    /// coordinates and an Open in browser link.
+    /// coordinates and an Open in OpenStreetMap link.
     RoomStickerLocation,
     /// The Send location dialog with a description and coordinates typed in.
     RoomLocationDialog,
@@ -7632,11 +7632,11 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need_text(&tree, names::composer::EDITING)?;
             need(&tree, "button", names::composer::CANCEL_EDIT)?;
             need(&tree, "button", names::composer::SAVE)?;
-            // An edit takes no file, place, poll or voice message: none is offered.
-            for gone in [names::composer::ATTACH, names::recording::RECORD] {
-                if has_button(&tree, gone) {
-                    return Err(format!("{gone} shows while a message is edited"));
-                }
+            // An edit takes no file, place or poll: their buttons stay in place, greyed, so
+            // the field does not move. Save takes the voice message's square.
+            need_disabled_as(&tree, "button", names::composer::ATTACH)?;
+            if has_button(&tree, names::recording::RECORD) {
+                return Err("Record shows while a message is edited".to_owned());
             }
             if find_by_role_name(&tree, "button", Some(names::composer::SEND)).is_some() {
                 return Err("Send shows beside Save".to_owned());

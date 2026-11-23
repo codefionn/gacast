@@ -143,16 +143,20 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
             &ui.t("search.failed"),
             &why,
         ));
-        if !forbidden {
-            body = body.child(
-                // A button, not a link: it is the one way on from the failure.
-                schnellui::widgets::Row::new().child(
-                    super::common::button(ui.t("search.retry"))
-                        .appearance(schnellui::widgets::ButtonAppearance::Outline)
-                        .on_click(move || retry_ui.search_room()),
-                ),
-            );
-        }
+        // A refusal's way on is out of the panel: Search stays off, and the panel with a
+        // greyed button and nothing to do looked stuck.
+        body = body.child(
+            // A button, not a link: it is the one way on from the failure.
+            schnellui::widgets::Row::new().child(if forbidden {
+                super::common::button(ui.t("dialog.close"))
+                    .appearance(schnellui::widgets::ButtonAppearance::Outline)
+                    .on_click(move || retry_ui.toggle_room_search())
+            } else {
+                super::common::button(ui.t("search.retry"))
+                    .appearance(schnellui::widgets::ButtonAppearance::Outline)
+                    .on_click(move || retry_ui.search_room())
+            }),
+        );
     }
     // The wait for a jump and its failure stand in the card of the hit that was clicked,
     // so with several hits it is plain which one they are about.
@@ -280,20 +284,23 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
     // The hit that was clicked, while the timeline goes there and once it shows it. The whole
     // card has the fill: the row alone tinted read as half a selection.
     let failed = clicked && !d.jumping && d.jump_error.is_some();
-    // A hit whose jump failed stays the picked one, with the red ring around it: a white card
-    // in a red ring lost the cue of which hit the user had clicked.
-    let picked = clicked;
-    // The failed hit's ring takes its width from inside the card.
-    let ring = if failed {
-        crate::theme::row_focus_ring()
-    } else {
-        space::none()
-    };
-    // The sender in bold, the time muted at the row's end, as a message's own line has them.
-    let row = ListRow::new(name)
-        .width(d.room as f32 - ring - ring)
+    // A hit whose jump failed has the thin red ground and red rule of a failed message
+    // instead of the selection's fill: blue inside a red ring read as picked and wrong at
+    // once. The rule at its edge still says which hit the user clicked.
+    let picked = clicked && !failed;
+    // The sender's badge, the sender in bold and the time muted at the row's end, as a
+    // message's own line has them: a row of words alone did not read as a message to go to.
+    let mut row = ListRow::new(name.clone())
+        .width(d.room as f32)
         .height(crate::theme::row_title())
         .padding(space::s())
+        .leading_mark(
+            gacast_core::space_initials(&name),
+            crate::theme::avatar_tint(t, found.sender.as_str()),
+            crate::theme::avatar_ink(t, found.sender.as_str()),
+            size::mention_mark(),
+        )
+        .leading_mark_text(text::caption())
         .title_size(text::body())
         .title_bold(true)
         .meta_size(text::caption())
@@ -304,6 +311,10 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
             let event = event.clone();
             move || row_ui.jump_to(&event)
         });
+    if let Some(thumb) = ui.person_pixels(&found.sender) {
+        let (rgba, width, height) = crate::ui::avatars::round_face(&thumb, size::mention_mark());
+        row = row.leading_mark_picture(width, height, rgba);
+    }
     // A match is marked as a find in a page is: bold on a marker's amber, which stands out on
     // the panel and on the picked card's selection fill alike. The selection's own blue
     // vanished into the picked card.
@@ -347,11 +358,11 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         // Try again after the reason: the jump may find the message on a second try, and
         // the line alone left the card with nowhere to go. An outlined button of the panel's
         // own height, as Search and Retry above have it, not a small one to aim at.
-        // The reason is in the card's ink after the red mark: the red ring already says the
-        // card failed, and red words on the selection's fill fell under 4.5:1.
+        // The reason is in the attention red, as every failure's is, on the card's thin red
+        // ground.
         d.jump_error.as_ref().map(|error| {
             let (again_ui, again) = (ui.clone(), event.clone());
-            let ink = t.text;
+            let ink = t.attention;
             boxed(
                 Row::new()
                     .gap(space::s())
@@ -457,12 +468,13 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         t.selection,
         schnellui::widgets::wash_over(crate::theme::row_tint(t), t.surface),
     );
-    // A hit whose jump failed keeps a ring in the attention red around its card, so it stays
-    // plain which hit the failure is about; in the accent it read as the keyboard's ring. On
-    // the selection's fill the red of the failure did not read; inside the ring the card has
-    // the panel's own ground.
+    // A hit whose jump failed has a rule in the attention red down its left edge, on the thin
+    // red ground of a failed message, so it stays plain which hit the failure is about.
+    let failed_ground = crate::theme::composer_notice(t);
     let ground = move || {
-        if picked {
+        if failed {
+            failed_ground
+        } else if picked {
             selection
         } else if hovered.get() || focused.get() {
             wash
@@ -472,7 +484,7 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
     };
     let panel = Panel::new()
         .padding(space::none())
-        .radius(size::ROW_RADIUS - ring)
+        .radius(size::ROW_RADIUS)
         .no_outline()
         .surface(ground())
         .child(
@@ -481,20 +493,14 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
                 ..schnellui::layout::EdgeInsets::default()
             })
             .child(card),
-        )
-        .reactive_attr(Attribute::Color, ground);
-    // The ring is the accent ground of a panel around the card: a card's own outline lies
-    // under its opaque ground.
-    let panel = Panel::new()
-        .padding(ring)
-        .radius(size::ROW_RADIUS)
-        .no_outline()
-        .surface(if failed {
-            t.attention
-        } else {
-            crate::theme::CLEAR
-        })
-        .child(panel);
+        );
+    // The failed card keeps its ground under the pointer, and the repaint that follows the
+    // pointer draws no rule: it has none.
+    let panel: AnyView = if failed {
+        boxed(panel.rail(t.attention).rail_width(size::QUOTE_RULE))
+    } else {
+        boxed(panel.reactive_attr(Attribute::Color, ground))
+    };
     boxed(
         schnellui::widgets::DragSource::new(title)
             .on_click(move || card_ui.jump_to(&event))

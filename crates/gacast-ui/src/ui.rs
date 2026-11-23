@@ -1617,6 +1617,8 @@ pub(crate) struct ThreadDock {
     pub room: u32,
     /// The room was replaced: the thread takes no replies, as the room's composer.
     pub replaced: bool,
+    /// The emoji picker shows above the thread's composer.
+    pub emoji: bool,
     /// The room's name, while the panel has taken the room's place and its header with it.
     pub room_name: Option<String>,
 }
@@ -2272,6 +2274,11 @@ pub(crate) struct Inner {
     /// The message the picker's next emoji is a reaction to. None while it writes into the
     /// draft.
     pub emoji_for: RefCell<Option<TimelineId>>,
+    /// The picker was opened from the thread composer: it shows above that field and its
+    /// emoji goes into the thread's draft.
+    pub emoji_thread: Cell<bool>,
+    /// Where the caret of the thread composer's field was while the picker was closed.
+    pub thread_caret: Cell<Option<(usize, usize)>>,
     /// The words in the picker's search field.
     pub emoji_query: RefCell<String>,
     /// The cell of the picker's grid the arrow keys are on.
@@ -2610,6 +2617,8 @@ impl Ui {
             edit_stash: RefCell::new(None),
             emoji_open: Cell::new(false),
             emoji_for: RefCell::new(None),
+            emoji_thread: Cell::new(false),
+            thread_caret: Cell::new(None),
             emoji_query: RefCell::new(String::new()),
             emoji_cursor: Cell::new(None),
             emoji_group: Cell::new(0),
@@ -4882,7 +4891,7 @@ impl Ui {
         let thread_redrafted = matches!(
             (&*inner.regions.dock.key.borrow(), &dock),
             (Some(DockKey::Thread(old)), DockKey::Thread(new))
-                if old.root == new.root && old.serial != new.serial
+                if old.root == new.root && (old.serial != new.serial || old.emoji != new.emoji)
         );
         // The member list's rows follow its filter without the panel being built again, so
         // the field keeps the caret. A panel that is not the member list forgets the filter.
@@ -4996,9 +5005,15 @@ impl Ui {
                 } else if !was_open {
                     replacement = replacement.with_focus_after(reference);
                 } else if thread_redrafted {
-                    // A send or a picked pill built the thread composer again: the keyboard
-                    // stays in it.
-                    replacement = replacement.with_focus_after(self.kept_ref(THREAD_INPUT));
+                    // A send or a picked pill or emoji built the thread composer again: the
+                    // keyboard stays in it. An emoji picker that opened over it takes the
+                    // keyboard on its search.
+                    let field = if self.emoji_open() && inner.emoji_thread.get() {
+                        EMOJI_SEARCH
+                    } else {
+                        THREAD_INPUT
+                    };
+                    replacement = replacement.with_focus_after(self.kept_ref(field));
                 }
             }
             out.push(replacement);
@@ -7070,6 +7085,7 @@ impl Ui {
                     place: self.dock_place(),
                     room: self.dock_span(),
                     replaced: gacast_core::successor_of(s, room).is_some(),
+                    emoji: self.inner.emoji_open.get() && self.inner.emoji_thread.get(),
                     room_name: alone_name(),
                 })),
                 None => DockKey::Closed,

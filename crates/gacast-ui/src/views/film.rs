@@ -293,10 +293,12 @@ fn backdrop(ui: &Ui, t: &Theme, video: &VideoAttachment, (width, height): (f32, 
                             .child(
                                 MdIcon::outlined("movie", outlined::ICON_MOVIE)
                                     .size(size::glyph_small())
-                                    .color(t.text_muted),
+                                    .color(t.text),
                             )
+                            // In the text's own ink: the muted grey on the media grey was
+                            // about 4.5 to 1 at the caption's size.
                             .child({
-                                let ink = t.text_muted;
+                                let ink = t.text;
                                 Text::new(ui.t("message.video_no_preview"))
                                     .size(text::caption())
                                     .reactive_attr(Attribute::Color, move || ink)

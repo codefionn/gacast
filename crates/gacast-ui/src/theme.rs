@@ -2710,14 +2710,14 @@ pub fn level_ink(t: &Theme) -> Color {
 // ---- timeline additions ----
 
 /// Height of the Forward dialog's room list in a window `window_h` high: whole rows, up to
-/// about 320 pixels, so the list uses the room the window has under the dialog. The rest of
+/// about 360 pixels, so the list uses the room the window has under the dialog. The rest of
 /// the dialog (title, help, the message, the filter, a failure and the buttons) takes about
 /// ten rows; a short window or large text gives the list less, down to the usual list.
 #[must_use]
 pub fn forward_list(window_h: f32) -> f32 {
     let row = size::field();
     let room = dialog_window(window_h) - 2.0 * DIALOG_EDGE - 10.0 * row;
-    let tall = room.clamp(size::dialog_list(), 320.0_f32.max(size::dialog_list()));
+    let tall = room.clamp(size::dialog_list(), 360.0_f32.max(size::dialog_list()));
     (tall / row).floor() * row
 }
 
@@ -4095,13 +4095,6 @@ pub fn mention_layer() -> f32 {
     gacast_core::MAX_SUGGESTIONS as f32 * menu_row() + 3.0 * space::xs()
 }
 
-/// Height of the status place under the Forward dialog's list: two lines, as a failure's
-/// headline and its reason take, so the buttons under it keep their place in every state.
-#[must_use]
-pub fn forward_status() -> f32 {
-    2.0 * size::status_line() + space::xs()
-}
-
 /// The ground of a word a search matched: a marker's amber, light on a light panel and deep
 /// on a dark one, so it reads on the panel and on the picked hit's selection fill alike.
 #[must_use]
@@ -4124,12 +4117,6 @@ pub fn video_chip(chars: usize) -> (f32, f32) {
         wide.ceil(),
         (text::caption() * size::LINE).ceil() + space::xs(),
     )
-}
-
-/// The widest the level meter of a recording spreads to in the composer.
-#[must_use]
-pub fn record_meter_most() -> f32 {
-    size::dialog_list()
 }
 
 // ---- end timeline r5 additions ----
@@ -4325,12 +4312,6 @@ pub fn poll_form_w() -> f32 {
 #[must_use]
 pub fn poll_field_w() -> f32 {
     poll_form_w() - size::ACTION - space::s()
-}
-/// The share of an answer that lost a closed poll: a grey that stands off the card, where
-/// the separator's grey was nearly the card's own. The words over it stay near full ink.
-#[must_use]
-pub fn poll_lost_wash(t: &Theme) -> Color {
-    laid_over(Color::rgba(t.text.r, t.text.g, t.text.b, 0x1C), t.surface)
 }
 // ---- end timeline r6 additions ----
 // ---- resp r6 additions ----
@@ -4916,6 +4897,34 @@ pub fn scan_frame_inner(outer: f32) -> f32 {
     outer - 2.0 * SCAN_CORNER_WIDTH
 }
 // ---- end calls r9 additions ----
+// ---- timeline r9 additions ----
+/// How far a status line's second line stands in from the line's start: past a small spinner
+/// or mark and its gap, under the first line's words.
+#[must_use]
+pub fn forward_note_indent() -> f32 {
+    size::glyph_small() + space::s()
+}
+/// Edge of the fill under the picked tab of the emoji picker: the tab less a small margin, so
+/// the fill stands clear of the rule under the tabs.
+#[must_use]
+pub fn picker_tab_fill() -> f32 {
+    size::EMOJI_PICK - space::xs()
+}
+/// Thickness of the bar under a poll answer that shows its share of the votes.
+#[must_use]
+pub fn poll_share_bar() -> f32 {
+    space::xs()
+}
+/// Where the share's bar of a poll answer starts: under the answer's words, past the room of
+/// the user's check and its gap.
+#[must_use]
+pub fn poll_share_inset() -> f32 {
+    space::s() + size::glyph_small() + space::s()
+}
+/// How many bars of a recording's level meter stand for one step of the microphone's level:
+/// with one, the meter spread over the composer read as far-apart ticks.
+pub const METER_BARS_PER_STEP: u8 = 2;
+// ---- end timeline r9 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

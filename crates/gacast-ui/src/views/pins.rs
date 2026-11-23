@@ -206,10 +206,9 @@ fn below(left: f32, child: AnyView) -> AnyView {
 }
 
 /// What failed, in red, over why in muted words, then a jump's Try again and Dismiss, which
-/// hides the line. Dismiss is a word, as on a failed reaction: an X there stood right under
-/// the pin's Unpin, and the two crossed glyphs looked alike. Both are small buttons with a
-/// gap between them: as two bold words in the caption's size they were small targets that
-/// ran into each other.
+/// hides the line. Dismiss is a word, not an X: an X there stood right under the pin's
+/// Unpin, and the two crossed glyphs looked alike. Both are small outlined buttons with a
+/// gap between them.
 fn failure_line(ui: &Ui, t: &Theme, key: &PinsKey, why: &gacast_core::Message) -> AnyView {
     let (dismiss_ui, dismissed) = (ui.clone(), why.clone());
     let muted = t.text_muted;
@@ -251,18 +250,15 @@ fn failure_line(ui: &Ui, t: &Theme, key: &PinsKey, why: &gacast_core::Message) -
                 .on_click(move || retry_ui.jump_to(&event)),
         );
     }
-    // In the muted ink, so Try again is the way on.
+    // The same small outlined button as Try again: a bare word beside an outlined button
+    // looked unfinished, and alone it did not read as a button at all.
     boxed(
-        line.child(schnellui::widgets::ThemeProvider::new(
-            Theme {
-                accent: t.text_muted,
-                ..*t
-            },
+        line.child(
             button(ui.t("message.dismiss"))
-                .appearance(ButtonAppearance::Ghost)
+                .appearance(ButtonAppearance::Outline)
                 .height(size::SMALL)
                 .on_click(move || dismiss_ui.dismiss_pin_error(dismissed.clone())),
-        ))
+        )
         // Clear of the strip's right edge, where Unpin and the toggle stand.
         .child(Column::new().width(space::s())),
     )

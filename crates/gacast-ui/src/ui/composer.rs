@@ -69,7 +69,8 @@ impl Ui {
             serial: inner.composer_serial.get(),
             block: inner.sig.composer_block.get(),
             mode: self.composer_mode(),
-            emoji: inner.emoji_open.get(),
+            // A picker opened from the thread composer shows over that field instead.
+            emoji: inner.emoji_open.get() && !inner.emoji_thread.get(),
             narrow: self.composer_narrow(),
             recording: self.open_recording(),
             voice_error: self
@@ -499,9 +500,24 @@ impl Ui {
             let inner = &self.inner;
             inner.emoji_query.borrow_mut().clear();
             inner.emoji_cursor.set(None);
+            inner.emoji_thread.set(false);
             self.scroll_emoji_to(0.0);
             inner.emoji_open.set(true);
             self.refresh_rows_under_picker();
+        }
+    }
+
+    /// Opens the picker over the thread composer, whose draft its emoji goes into, or closes
+    /// it. A picker open over the room's composer moves to the thread's.
+    pub fn toggle_thread_emoji(&self) {
+        let was_thread = self.emoji_open() && self.inner.emoji_thread.get();
+        // The room's composer gives its picker up: it is built again without it.
+        if self.close_emoji() && !was_thread {
+            self.rebuild_composer();
+        }
+        if !was_thread {
+            self.toggle_emoji();
+            self.inner.emoji_thread.set(true);
         }
     }
 
@@ -537,6 +553,7 @@ impl Ui {
         inner.emoji_for.borrow_mut().take();
         inner.emoji_query.borrow_mut().clear();
         inner.emoji_cursor.set(None);
+        inner.emoji_thread.set(false);
         let was_open = inner.emoji_open.replace(false);
         if was_open {
             self.refresh_rows_under_picker();
@@ -570,6 +587,10 @@ impl Ui {
             .text_caret(self.kept_ref(COMPOSER_INPUT))
             .map(|c| (c.range().start, c.range().end));
         self.inner.composer_caret.set(caret);
+        let caret = app
+            .text_caret(self.kept_ref(super::THREAD_INPUT))
+            .map(|c| (c.range().start, c.range().end));
+        self.inner.thread_caret.set(caret);
     }
 
     /// Puts `glyph` where the caret of the field was, in place of what was selected there,
@@ -580,8 +601,27 @@ impl Ui {
         // Opened from a message's quick reactions, the picker reacts and leaves the draft
         // alone.
         let reacts_to = self.inner.emoji_for.borrow_mut().take();
+        let into_thread = self.inner.emoji_thread.get();
         if let Some(id) = &reacts_to {
             self.react(id, glyph);
+        } else if into_thread {
+            // Opened from the thread composer: into the thread's draft, and the panel builds
+            // its field again with the keyboard in it.
+            let mut forms = self.inner.forms.borrow_mut();
+            let draft = &mut forms.thread_composer;
+            let at = self.inner.thread_caret.get().filter(|(start, end)| {
+                start <= end && draft.is_char_boundary(*start) && draft.is_char_boundary(*end)
+            });
+            match at {
+                Some((start, end)) => {
+                    draft.replace_range(start..end, glyph);
+                    let after = start + glyph.len();
+                    self.inner.thread_caret.set(Some((after, after)));
+                }
+                None => draft.push_str(glyph),
+            }
+            forms.thread_serial += 1;
+            self.inner.sig.thread_empty.set(false);
         } else {
             let draft = &mut self.inner.forms.borrow_mut().composer;
             let at = self.inner.composer_caret.get().filter(|(start, end)| {
@@ -604,7 +644,10 @@ impl Ui {
             recent.truncate(crate::theme::size::EMOJI_RECENT);
         }
         self.close_emoji();
-        self.rebuild_composer();
+        // The thread's panel builds its own field again, with the keyboard in it.
+        if !into_thread {
+            self.rebuild_composer();
+        }
     }
 
     /// A key pressed in the picker's search field. The arrows move over the grid while the

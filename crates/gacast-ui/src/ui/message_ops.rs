@@ -250,6 +250,13 @@ impl Ui {
         } else {
             pointer.or(keyboard)
         };
+        // Under a dialog opened with the pointer, the pointer is on the dialog's scrim, not on
+        // a row: the tint and the actions of the row it rested on, or clicked in, stayed lit
+        // behind the scrim. A row the keyboard is in (it has the focus bar) stays lit, so the
+        // control the dialog hands the keyboard back to is there when it closes.
+        let now = now.filter(|_| {
+            inner.sig.message_ring.peek(|ring| ring.is_some()) || !self.message_scene().1
+        });
         if now == before {
             return;
         }

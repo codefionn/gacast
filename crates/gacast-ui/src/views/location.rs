@@ -15,7 +15,7 @@ use crate::ui::Ui;
 
 /// Names the tests look for.
 pub mod names {
-    pub const OPEN: &str = "Open in browser";
+    pub const OPEN: &str = "Open in OpenStreetMap";
     pub const SHARE: &str = "Share location";
     pub const TITLE: &str = "Share location";
     pub const LATITUDE: &str = "Latitude";

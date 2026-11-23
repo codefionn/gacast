@@ -117,10 +117,13 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
                         ),
                 ),
         ));
-    // One line under the list always says what Forward will do: nothing yet, which room the
-    // copy goes to, that it is on its way, or what failed. A disabled Forward with nothing
-    // beside it did not say why. Its place is two lines tall in every state, so a failure's
-    // reason under its headline does not move the buttons either.
+    // The words beside the buttons always say what Forward will do: nothing yet, which room
+    // the copy goes to, or that it is on its way. A disabled Forward with nothing beside it
+    // did not say why. They share the buttons' row: a band of their own over the buttons
+    // stood empty, or held one short line, in most states. A failure, a headline and its
+    // reason, takes the width over the buttons instead: beside them it wrapped to a column
+    // of short lines.
+    let mut failure = None;
     let status: AnyView = match &key.state {
         ForwardState::Picking => {
             let (status_ui, muted) = (ui.clone(), t.text_muted);
@@ -168,31 +171,36 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
                         t,
                         ui.f("forward.sending", &[("room", &name)]),
                     ))
+                    // Under the words, past the spinner and its gap, as a failure's reason
+                    // stands under its headline.
                     .child(
-                        Text::new(ui.t("forward.sending_note"))
-                            .size(text::caption())
-                            .wrap(WrapMode::Word)
-                            .reactive_attr(Attribute::Color, move || muted),
+                        schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                            left: crate::theme::forward_note_indent(),
+                            ..schnellui::layout::EdgeInsets::default()
+                        })
+                        .child(
+                            Text::new(ui.t("forward.sending_note"))
+                                .size(text::caption())
+                                .wrap(WrapMode::Word)
+                                .reactive_attr(Attribute::Color, move || muted),
+                        ),
                     ),
             )
         }
         // What failed and why as one block; the reason is a sentence of its own, as after
         // every failed action.
-        ForwardState::Failed(why) => super::common::error_with_cause(
-            t,
-            &ui.t("forward.failed"),
-            &super::message::sentence(&ui.m(why)),
-        ),
+        ForwardState::Failed(why) => {
+            failure = Some(super::common::error_with_cause(
+                t,
+                &ui.t("forward.failed"),
+                &super::message::sentence(&ui.m(why)),
+            ));
+            boxed(Spacer::new())
+        }
     };
-    // The line stands at the foot of its place, right over the buttons it is about: at the
-    // top of the place "Pick a room first." stood a blank line away from the greyed Forward.
-    body = body.child(
-        Column::new()
-            .align(Align::Stretch)
-            .justify(schnellui::widgets::Justify::End)
-            .min_height(crate::theme::forward_status())
-            .child(status),
-    );
+    if let Some(failure) = failure {
+        body = body.child(failure);
+    }
     // Forward and Try again take one width, the longer label's, so after a failure Cancel
     // stays where the pointer left it.
     let send_width = crate::theme::swapping_button(
@@ -206,7 +214,14 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
         schnellui::widgets::Row::new()
             .gap(space::s())
             .width(dialog_body())
-            .child(Spacer::new())
+            .align(Align::Center)
+            .child(
+                schnellui::widgets::Flex::new()
+                    .grow(crate::theme::GROW)
+                    .shrink(crate::theme::SHRINK)
+                    .min_width(space::none())
+                    .child(status),
+            )
             .child(
                 // While the copy goes, closing the dialog no longer stops it: the button says
                 // Close, not Cancel.

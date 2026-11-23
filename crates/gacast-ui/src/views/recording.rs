@@ -91,23 +91,15 @@ pub(crate) fn recording_bar(ui: &Ui, t: &Theme, rec: &VoiceRecording) -> AnyView
                 .bold()
                 .reactive_attr(Attribute::Color, move || dot),
         )
-        // The meter follows the words and spreads over the room up to Send, up to a width
-        // where its bars still read as one meter: a short meter at the start of a wide bar
-        // left most of it empty.
+        // The meter follows the words and spreads over all the room up to Send: capped, it
+        // left a gap of some 180 pixels between its last bar and Send.
         .child(Column::new().width(space::s()))
         .child(
             Flex::new()
                 .grow(GROW)
                 .basis(space::none())
                 .min_width(space::none())
-                .max_width(crate::theme::record_meter_most())
                 .child(meter(ui, t)),
-        )
-        .child(
-            Flex::new()
-                .grow(GROW)
-                .basis(space::none())
-                .min_width(space::none()),
         );
     let send_ui = ui.clone();
     // Air before Send, twice the bar's gap, so the meter's last bar does not run into it.
@@ -134,8 +126,13 @@ fn meter(ui: &Ui, t: &Theme) -> AnyView {
         .gap(space::xs())
         .align(Align::Center)
         .justify(schnellui::widgets::Justify::SpaceBetween);
-    for step in 0..MIC_FILL_STEPS {
-        let share = f32::from(step + 1) / f32::from(MIC_FILL_STEPS);
+    // Two bars to each step of the level, so the meter spread over the whole bar still reads
+    // as one row of bars and not as a ruler of far-apart ticks.
+    let per_step = crate::theme::METER_BARS_PER_STEP;
+    let count = MIC_FILL_STEPS * per_step;
+    for bar in 0..count {
+        let step = bar / per_step;
+        let share = f32::from(bar + 1) / f32::from(count);
         bars = bars.child(
             Panel::new()
                 .width(size::AUDIO_BAR_W)

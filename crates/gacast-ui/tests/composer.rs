@@ -154,22 +154,23 @@ fn the_microphone_stands_in_sends_place_while_the_field_is_empty() {
 }
 
 #[test]
-fn an_edit_offers_save_in_the_same_square_and_no_tools() {
+fn an_edit_offers_save_in_the_same_square_and_greys_the_tools() {
     let _guard = serial();
     let (ui, mut sim, _sink) = open_help();
     let slot = rect(&sim, RECORD);
     ui.begin_edit(&TimelineId::new(OWN));
     settle(&ui, &mut sim);
     assert_eq!(rect(&sim, names::SAVE), slot);
-    // An edit takes no file and no voice message: neither is offered, greyed or not.
-    assert!(!has_button(&sim, names::ATTACH));
+    // An edit takes no file: Attach stays in its place, greyed, so the field does not move
+    // when the edit starts. Save takes the voice message's square.
+    assert!(sim.has_state(Role::Button, Some(names::ATTACH), "disabled"));
     assert!(!has_button(&sim, RECORD));
     // With the words gone there is nothing to save.
     write(&ui, &mut sim, "");
     assert!(sim.has_state(Role::Button, Some(names::SAVE), "disabled"));
     assert!(!has_button(&sim, RECORD));
     press(&ui, &mut sim, UiKey::Escape);
-    assert!(has_button(&sim, names::ATTACH));
+    assert!(!sim.has_state(Role::Button, Some(names::ATTACH), "disabled"));
     assert!(has_button(&sim, RECORD));
 }
 
