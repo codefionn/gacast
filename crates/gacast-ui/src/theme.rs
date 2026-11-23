@@ -4799,6 +4799,23 @@ pub const ROOM_QUIET_DBFS: i16 = -50;
 pub const ROOM_NOISY_DBFS: i16 = -40;
 // ---- end calls r7 additions ----
 
+// ---- onboarding r8 additions ----
+
+/// Width of each of the lock screen's two call buttons: half the card's body less half the gap
+/// between them, so Mute and Hang up fill one row as Unlock fills its own.
+#[must_use]
+pub fn lock_call_button() -> f32 {
+    ((form_body() - space::m()) / 2.0).floor()
+}
+
+/// Length of the member count bar of a grey row in a space's room list: a count is short.
+#[must_use]
+pub fn skeleton_count_bar() -> f32 {
+    space::xxl() + space::xl()
+}
+
+// ---- end onboarding r8 additions ----
+
 #[cfg(test)]
 mod gate_scale_tests {
     use super::gate_scale;

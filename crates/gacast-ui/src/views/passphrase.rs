@@ -5,11 +5,12 @@
 use gacast_core::Message;
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, Column, Form, Pad, PasswordInput, Text, Theme, View as _, WrapMode,
+    Align, AnyView, Attribute, Column, Form, Pad, PasswordInput, Row, Text, Theme, View as _,
+    WrapMode,
 };
 
-use super::common::{boxed, error_dynamic, label_line, titled};
-use crate::theme::{dialog_body, size, space, text};
+use super::common::{boxed, error_dynamic, heading, label_line, titled};
+use crate::theme::{dialog_body, form_body, size, space, text};
 use crate::ui::{PassphraseAnswer, PassphraseMode, RootKey, Ui};
 use zeroize::Zeroizing;
 
@@ -37,6 +38,11 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
         None => return boxed(Column::new()),
     };
     let creating = mode == PassphraseMode::Create;
+    // Over the empty sign-in page the prompt is the gate into the app, as the sign-in and lock
+    // cards are, and looks like them: as narrow, the app's mark over the title and no rule
+    // under it, the buttons stacked as wide as the fields. Over the app it stays a dialog.
+    let veiled = ui.root_key() == RootKey::Veiled;
+    let width = if veiled { form_body() } else { dialog_body() };
     let legacy = matches!(mode, PassphraseMode::Legacy | PassphraseMode::LegacyRetry);
     let start_over = matches!(
         mode,
@@ -83,7 +89,7 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
     let mut body = Form::new()
         .label(title.clone())
         .gap(space::m())
-        .width(dialog_body())
+        .width(width)
         .on_submit(move || submit_passphrase(&submit_ui, creating));
     if let Some(account) = account.filter(|_| legacy) {
         body = body.child(label_line(ui.m(&account)));
@@ -96,7 +102,7 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
                 ui.kept_ref(PASSPHRASE_FOCUS),
                 PasswordInput::new(String::new())
                     .text_size(text::body())
-                    .width(dialog_body())
+                    .width(width)
                     .height(size::field())
                     .on_input(move |v| {
                         one_ui.inner.forms.borrow_mut().pass1 = v.to_owned();
@@ -112,7 +118,7 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
             ui.t("passphrase.confirm"),
             PasswordInput::new(String::new())
                 .text_size(text::body())
-                .width(dialog_body())
+                .width(width)
                 .height(size::field())
                 .on_input(move |v| {
                     two_ui.inner.forms.borrow_mut().pass2 = v.to_owned();
@@ -159,7 +165,7 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
     let mut tail = Column::new()
         .gap(space::none())
         .align(Align::Stretch)
-        .width(dialog_body())
+        .width(width)
         .child(super::create::collapsing(
             boxed(
                 Pad::insets(EdgeInsets {
@@ -178,6 +184,58 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
             ui.t("passphrase.skip_hint"),
         ));
     }
+    if veiled {
+        // The one filled button first, Not now under it, and the quiet third choice as a
+        // link at the card's foot, where the sign-in card has Change server.
+        let mut stack = Column::new()
+            .gap(space::m())
+            .width(width)
+            .align(Align::Stretch)
+            .child(
+                crate::views::common::button(submit)
+                    .submit()
+                    .width(width)
+                    .reactive_attr(Attribute::Disabled, move || !ready.get()),
+            );
+        if !creating {
+            stack = stack.child(
+                crate::views::common::cancel_button(ui.t("passphrase.not_now"))
+                    .width(width)
+                    .on_click(move || cancel_ui.answer_passphrase(PassphraseAnswer::Cancel)),
+            );
+        }
+        if let Some(aside) = aside {
+            stack = stack.child(super::login::link_row(aside));
+        }
+        // In the block of the refusal, so no refusal leaves no second gap over the button. The
+        // line about no passphrase keeps the form's gap to it.
+        let top = if creating { space::m() } else { space::none() };
+        body = body.child(
+            tail.child(
+                Pad::insets(EdgeInsets {
+                    top,
+                    ..EdgeInsets::default()
+                })
+                .child(stack),
+            ),
+        );
+        let card = Column::new()
+            .gap(space::m())
+            .align(Align::Stretch)
+            .child(Row::new().child(super::login::app_mark(t)))
+            .child(heading(title.clone()))
+            .child(body);
+        return boxed(
+            super::common::dialog_shell(ui, t, title)
+                .width(size::form())
+                .position(schnellui::widgets::DialogPosition::Center)
+                .backdrop(t.page)
+                .persistent()
+                .dismiss_on_escape(creating)
+                .child(card)
+                .on_dismiss(move || dismiss_ui.answer_passphrase(PassphraseAnswer::Cancel)),
+        );
+    }
     body = body.child(tail);
     let mut buttons = Vec::new();
     // Unlocking cannot be called off, only put off: the accounts stay locked and the window
@@ -195,22 +253,12 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
             .submit()
             .reactive_attr(Attribute::Disabled, move || !ready.get()),
     ));
-    body = body.child(crate::views::common::dialog_footer(
-        dialog_body(),
-        aside,
-        buttons,
-    ));
-    // The sign-in page under the prompt is empty (`RootKey::Veiled`). Over it the scrim
-    // dimmed nothing into a flat grey, as if the window had failed to draw: the prompt stands
-    // on the page's own ground there, as the sign-in cards do.
-    let backdrop = if ui.root_key() == RootKey::Veiled {
-        t.page
-    } else {
-        crate::theme::scrim(t)
-    };
+    body = body.child(crate::views::common::dialog_footer(width, aside, buttons));
+    // The sign-in page under the gate is empty (`RootKey::Veiled`): there the gate stands on
+    // the page's own ground (above). Over the app the scrim dims it.
     boxed(
         super::common::dialog_shell(ui, t, title.clone())
-            .backdrop(backdrop)
+            .backdrop(crate::theme::scrim(t))
             .persistent()
             // Without a Cancel button the Create dialog still has a way out: Escape.
             .dismiss_on_escape(creating)

@@ -342,26 +342,35 @@ pub(super) fn call_controls(ui: &Ui, call: Option<bool>) -> AnyView {
                     boxed(row)
                 })
             })
-            // The two call buttons stand together under the state they change, a wider gap
-            // apart than a pair of buttons: at the row's two ends the second was a long reach.
+            // The two call buttons share the card's width under the state they change, each
+            // half of it, as Unlock and the passphrase button above fill theirs: two small
+            // buttons at the left under two full-width ones looked left over.
             .child(
                 Row::new()
                     .gap(space::m())
-                    .wrap()
                     .child(AnyViewRef::new(
                         ui.kept_ref(FOCUS_MUTE),
+                        // Half the card is narrow for the call bar's long German words, so it
+                        // shows the short ones; the name stays the call bar's.
                         crate::views::common::button(ui.t(if muted {
                             "call.unmute"
                         } else {
                             "call.mute"
                         }))
+                        .display(ui.t(if muted {
+                            "lock.unmute_short"
+                        } else {
+                            "lock.mute_short"
+                        }))
                         // Outlined either way: Unlock is the screen's one filled button.
                         .appearance(ButtonAppearance::Outline)
+                        .width(crate::theme::lock_call_button())
                         .on_click(move || mute_ui.dispatch(Command::SetMuted(!muted))),
                     ))
                     // Hang up ends something: its red outline sets it apart from Mute.
                     .child({
                         let hang_up = crate::views::common::button(ui.t("lock.hang_up"))
+                            .width(crate::theme::lock_call_button())
                             .on_click(move || leave_ui.dispatch(Command::LeaveCall));
                         crate::views::common::themed(move |t| {
                             crate::views::common::boxed(crate::views::common::danger(t, hang_up))

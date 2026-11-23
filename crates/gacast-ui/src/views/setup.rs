@@ -160,16 +160,26 @@ pub(super) fn screen(ui: &Ui, t: &Theme, key: &RootKey) -> AnyView {
                                 top: space::s(),
                                 ..EdgeInsets::default()
                             })
-                            // The buttons span the step on every step, sign-in included, so the
-                            // way forward (Next, Sign in later, Finish) stands at the one place
-                            // at the column's right edge.
-                            .child(buttons(
-                                ui,
-                                step,
-                                *again,
-                                account.is_some(),
-                                auth.is_some(),
-                            )),
+                            // The buttons span the step, so the way forward (Next, Finish)
+                            // stands at the column's right edge. Under a sign-in form they
+                            // are as wide as the form: across the column Back and Sign in
+                            // later stood far off the fields they belong to.
+                            .child({
+                                let row =
+                                    buttons(ui, step, *again, account.is_some(), auth.is_some());
+                                if step == SetupStep::SignIn && auth.is_some() {
+                                    boxed(
+                                        Row::new().align(Align::Start).child(
+                                            Column::new()
+                                                .width(crate::theme::form_body())
+                                                .align(Align::Stretch)
+                                                .child(row),
+                                        ),
+                                    )
+                                } else {
+                                    row
+                                }
+                            }),
                         )
                         .child(room()),
                 ),
@@ -579,13 +589,14 @@ fn layout_card(
                             )
                             .child(radio),
                     )
-                    // In the middle of the room under the name: a smaller preview in a row of
-                    // cards as tall as the tallest one has as much air above as below.
+                    // Right under the name on every card, so the previews of a row start on
+                    // one line: centered, a smaller one stood lower than its neighbours. A
+                    // smaller preview leaves its air at the card's foot.
                     .child(
                         Flex::new().grow(GROW).basis(space::none()).child(
                             Column::new()
                                 .fill()
-                                .justify(Justify::Center)
+                                .justify(Justify::Start)
                                 .align(Align::Stretch)
                                 .child(Scoped {
                                     layout,

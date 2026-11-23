@@ -741,8 +741,6 @@ fn the_english_names_of_the_remaining_views_are_what_en_toml_says() {
         ("create.room.create", names::new_room::CREATE),
         ("create.room.space_name", names::new_room::SPACE_NAME),
         ("create.room.topic", names::new_room::TOPIC),
-        ("create.room.kind_room", names::new_room::KIND_ROOM),
-        ("create.room.kind_space", names::new_room::KIND_SPACE),
         ("create.room.access_private", names::new_room::PRIVATE),
         ("create.room.access_space", names::new_room::SPACE_MEMBERS),
         ("create.room.access_knock", names::new_room::KNOCK),

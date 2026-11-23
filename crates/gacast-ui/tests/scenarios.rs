@@ -272,6 +272,7 @@ fn spec_scenario_names_exist() {
             "space-leave",
             "space-settings",
             "space-settings-edited",
+            "space-settings-saved",
             "room-invite",
             "room-invite-results",
             "room-invite-preview",

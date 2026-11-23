@@ -101,12 +101,13 @@ fn view(ui: &Ui, t: &Theme, url: &str, preview: &LinkPreview) -> AnyView {
                 .min_width(space::none())
                 .child(
                     // A bar of the accent down the card's left edge marks it as the link's
-                    // card, apart from the message's own words: the faint outline alone
-                    // barely set it off the timeline.
+                    // card, apart from the message's own words. Its edge is the outline every
+                    // field has: the separator's faint line left a card with no picture
+                    // reading as a quote with no frame.
                     Panel::new()
                         .padding(space::none())
                         .radius(size::ROW_RADIUS)
-                        .outline(t.separator)
+                        .outline(t.outline)
                         .surface(t.surface_muted)
                         .child(
                             Row::new()

@@ -72,11 +72,13 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
             // A room's last admin gets the way to the member list right in the warning, so
             // handing the room over is one click and not a hunt. A space has no member list
             // of its own to open.
+            // An outlined button and not a link: it is the way out of the warning, and a
+            // link's small words were easy to pass over for the red Leave.
             let hand_over = (rights.last_admin && !d.space).then(|| {
                 let (open_ui, room) = (ui.clone(), d.room.clone());
                 boxed(
-                    super::common::link_action(button(ui.t("leave.open_members")))
-                        .side_pad(space::none())
+                    button(ui.t("leave.open_members"))
+                        .appearance(ButtonAppearance::Outline)
                         .on_click(move || {
                             open_ui.close_leave_room();
                             open_ui.dispatch(gacast_core::Command::SelectRoom(room.clone()));
@@ -84,7 +86,12 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
                         }),
                 )
             });
-            if !lines.is_empty() {
+            // Only that coming back needs an invite: a plain note on the muted ground. In
+            // the amber of the last-admin warning it weighed as much as losing the room.
+            if lines.len() == 1 && !rights.last_admin {
+                let (lead, line) = lines.remove(0);
+                body = body.child(note(t, lead, line));
+            } else if !lines.is_empty() {
                 body = body.child(warnings(t, lines, hand_over));
             }
         }
@@ -102,6 +109,22 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
     // Leave waits for the check: a warning that the user is the last admin, or that coming
     // back needs an invite, has to be read before the click.
     let leaving = d.leaving || d.rights.is_none();
+    let last_admin = d.rights.is_some_and(|r| r.last_admin);
+    let leave = button(ui.t("leave.confirm"))
+        .disabled(leaving)
+        .on_click(move || leave_ui.confirm_leave_room());
+    // The last admin's Leave is outlined in red, not filled: leaving strands the room, and
+    // the filled button was the strongest thing in a dialog that asks to hand it over first.
+    let leave = if last_admin {
+        boxed(super::common::danger(
+            t,
+            leave.appearance(ButtonAppearance::Outline),
+        ))
+    } else {
+        // The last step of a question about taking something away: the one filled red
+        // button, so it does not weigh the same as Cancel beside it.
+        confirm_red(t, leave)
+    };
     let body = body.child(
         Row::new()
             .width(dialog_body())
@@ -116,14 +139,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
                         .on_click(move || cancel_ui.close_leave_room()),
                 ),
             ))
-            // The last step of a question about taking something away: the one filled red
-            // button, so it does not weigh the same as Cancel beside it.
-            .child(confirm_red(
-                t,
-                button(ui.t("leave.confirm"))
-                    .disabled(leaving)
-                    .on_click(move || leave_ui.confirm_leave_room()),
-            )),
+            .child(leave),
     );
     super::common::dialog_frame(ui, t, title, body, move || dismiss_ui.close_leave_room())
 }
@@ -186,6 +202,52 @@ fn warnings(t: &Theme, lines: Vec<(String, String)>, mut action: Option<AnyView>
                             .basis(space::none())
                             .min_width(space::none())
                             .child(words),
+                    ),
+            ),
+    )
+}
+
+/// A note that needs no warning: a bold lead and a line under it on the muted ground, with the
+/// info mark where the warning has its triangle.
+fn note(t: &Theme, lead: String, line: String) -> AnyView {
+    let (ink, muted) = (t.text, t.text_muted);
+    boxed(
+        super::common::inset_panel(t)
+            .padding(space::s())
+            .radius(size::CARD_RADIUS)
+            .child(
+                Row::new()
+                    .gap(space::s())
+                    .align(Align::Start)
+                    .child(
+                        MdIcon::outlined("info", outlined::ICON_INFO)
+                            .size(size::glyph())
+                            .color(muted),
+                    )
+                    .child(
+                        Flex::new()
+                            .grow(crate::theme::GROW)
+                            .shrink(crate::theme::SHRINK)
+                            .basis(space::none())
+                            .min_width(space::none())
+                            .child(
+                                Column::new()
+                                    .gap(space::none())
+                                    .align(Align::Stretch)
+                                    .child(
+                                        Text::new(lead)
+                                            .size(text::body())
+                                            .bold()
+                                            .wrap(WrapMode::Word)
+                                            .reactive_attr(Attribute::Color, move || ink),
+                                    )
+                                    .child(
+                                        Text::new(line)
+                                            .size(text::body())
+                                            .wrap(WrapMode::Word)
+                                            .reactive_attr(Attribute::Color, move || ink),
+                                    ),
+                            ),
                     ),
             ),
     )

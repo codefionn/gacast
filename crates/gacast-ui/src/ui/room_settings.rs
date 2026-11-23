@@ -1,7 +1,7 @@
 //! The room settings dialog of the open room: opening and closing it, what it shows, and the
 //! changes its controls send.
 
-use gacast_core::{Command, RoomId, RoomSettingsPanel, SettingChange};
+use gacast_core::{Command, RoomId, RoomSettingsPanel, SettingChange, SettingsField};
 
 use super::Ui;
 
@@ -25,6 +25,11 @@ pub(crate) struct RoomSettingsDrafts {
     /// The name (`true`) or the topic field has the keyboard, so the dialog built again
     /// gives it back.
     pub editing: Option<bool>,
+    /// The fields that had a change on its way when the dialog was last looked at.
+    pub was_saving: Vec<SettingsField>,
+    /// The fields whose last change went through, so their section says Saved until the
+    /// next change starts or fails.
+    pub saved: Vec<SettingsField>,
 }
 
 /// The room settings dialog: the settings, the per-field state, and what the join rule
@@ -46,6 +51,8 @@ pub(crate) struct RoomSettingsKey {
     pub notify_mode: Option<gacast_core::NotificationMode>,
     /// The pixels of the room's picture are in, so the dialog shows it once they come.
     pub avatar_ready: bool,
+    /// The fields whose last change went through (see [`RoomSettingsDrafts::saved`]).
+    pub saved: Vec<SettingsField>,
 }
 
 impl Ui {
@@ -287,7 +294,29 @@ impl Ui {
                 ))
             })?;
         let space = self.settings_space(&panel, &spaces);
+        // A field that was saving and no longer is, with no refusal, went through. Core
+        // keeps no record of that, so the dialog notes it here as it watches the fields.
+        let saved = {
+            let mut drafts = self.inner.room_settings_drafts.borrow_mut();
+            let done: Vec<SettingsField> = drafts
+                .was_saving
+                .iter()
+                .copied()
+                .filter(|f| !panel.saving.contains(f) && !panel.errors.contains_key(f))
+                .collect();
+            drafts
+                .saved
+                .retain(|f| !panel.saving.contains(f) && !panel.errors.contains_key(f));
+            for field in done {
+                if !drafts.saved.contains(&field) {
+                    drafts.saved.push(field);
+                }
+            }
+            drafts.was_saving = panel.saving.iter().copied().collect();
+            drafts.saved.clone()
+        };
         Some(RoomSettingsKey {
+            saved,
             space,
             spaces_open: self.inner.room_settings_drafts.borrow().spaces_open,
             undone: self.inner.room_settings_drafts.borrow().undone,

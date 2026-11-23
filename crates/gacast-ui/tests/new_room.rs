@@ -1,10 +1,10 @@
-//! The New room dialog: type, name, topic, access, address, space, founders and the switches,
+//! The New room dialog: name, topic, access, address, space, founders and the switches,
 //! by pointer and by keyboard, and what core says about a form that cannot be sent.
 
 mod common;
 
 use common::{click, flatten, mentions, serial, settle, start, type_into};
-use gacast_core::{Access, Command, Event, NewRoom, PendingOp, RoomKind};
+use gacast_core::{Access, Command, Event, NewRoom, PendingOp};
 use gacast_ui::{RecordingSink, Ui, fixtures};
 use schnellui::UiKey;
 use schnellui::a11y::Role;
@@ -57,7 +57,6 @@ fn opening_the_dialog_asks_the_server_for_its_room_versions_again() {
 fn a_room_in_a_space_starts_as_space_members_and_encrypted() {
     let _guard = serial();
     let (ui, mut sim, sink) = open_in_space();
-    assert!(checked(&sim, "radio", "Room"));
     assert!(checked(&sim, "radio", "Space members"));
     assert!(!exists(&sim, Role::TextInput, "Address"));
     type_into(&ui, &mut sim, "Room name", "release-notes");
@@ -205,40 +204,16 @@ fn a_space_has_no_encryption_switch() {
     let (ui, mut sim, _sink) = open_in_space();
     click(&ui, &mut sim, Role::Button, "Advanced options");
     assert!(exists(&sim, Role::Switch, "End-to-end encryption"));
-    click(&ui, &mut sim, Role::Radio, "Space");
+    click(&ui, &mut sim, Role::Button, "Cancel");
+    click(&ui, &mut sim, Role::Button, "Add");
+    click(&ui, &mut sim, Role::Button, "Create space");
+    click(&ui, &mut sim, Role::Button, "Advanced options");
     assert!(!exists(&sim, Role::Switch, "End-to-end encryption"));
     assert!(exists(
         &sim,
         Role::Switch,
         "Allow people on other servers to join"
     ));
-    click(&ui, &mut sim, Role::Radio, "Room");
-    // The choice made before is back: encrypted by default.
-    assert!(checked(&sim, "switch", "End-to-end encryption"));
-}
-
-#[test]
-fn the_encryption_choice_survives_a_round_trip_through_space() {
-    let _guard = serial();
-    let (ui, mut sim, sink) = open_in_space();
-    click(&ui, &mut sim, Role::Button, "Advanced options");
-    // Off and on again: the user made a choice, and it is on.
-    click(&ui, &mut sim, Role::Switch, "End-to-end encryption");
-    click(&ui, &mut sim, Role::Switch, "End-to-end encryption");
-    assert!(checked(&sim, "switch", "End-to-end encryption"));
-    click(&ui, &mut sim, Role::Radio, "Space");
-    click(&ui, &mut sim, Role::Radio, "Room");
-    assert!(checked(&sim, "switch", "End-to-end encryption"));
-    // A space is never encrypted, whatever the switch held.
-    click(&ui, &mut sim, Role::Radio, "Space");
-    type_into(&ui, &mut sim, "Space name", "Hikers");
-    click(&ui, &mut sim, Role::Button, "Create");
-    let mut want = NewRoom::space("Hikers");
-    want.parent = Some(fixtures::room_id("rust"));
-    want.access = Access::SpaceMembers;
-    assert!(!want.encrypted);
-    assert_eq!(common::sent(&sink), vec![Command::CreateRoom(want)]);
-    click(&ui, &mut sim, Role::Button, "Cancel");
 }
 
 #[test]
@@ -390,15 +365,12 @@ fn opening_the_dialog_again_starts_clean() {
 
 /// The kinds a form can build, so a new one needs a test here.
 #[test]
-fn every_kind_and_access_has_a_radio() {
+fn every_access_has_a_radio_and_no_kind_does() {
     let _guard = serial();
     let (_ui, sim, _sink) = open_in_space();
-    for kind in [RoomKind::Room, RoomKind::Space] {
-        let name = match kind {
-            RoomKind::Room => "Room",
-            RoomKind::Space => "Space",
-        };
-        assert!(exists(&sim, Role::Radio, name));
+    // The form makes what it was opened as, so it has no Room or Space radio.
+    for name in ["Room", "Space"] {
+        assert!(!exists(&sim, Role::Radio, name));
     }
     for name in ["Private", "Space members", "Ask to join", "Public"] {
         assert!(exists(&sim, Role::Radio, name));
@@ -459,7 +431,8 @@ fn tab_order_follows_the_form() {
         .expect("focus");
     sim.key(UiKey::Enter);
     settle(&ui, &mut sim);
-    sim.focus(Role::Radio, Some("Room")).expect("focus");
+    sim.focus(Role::TextInput, Some("Room name"))
+        .expect("focus");
     let mut seen = vec![focus_name(&sim).unwrap()];
     for _ in 0..14 {
         sim.key(UiKey::Tab { shift: false });
@@ -467,7 +440,6 @@ fn tab_order_follows_the_form() {
     }
     let at = |name: &str| seen.iter().position(|n| n == name);
     let order = [
-        "Room",
         "Room name",
         "Topic",
         "In space",
@@ -494,36 +466,23 @@ fn tab(ui: &Ui, sim: &mut Simulator) {
     key(ui, sim, UiKey::Tab { shift: false });
 }
 
-/// Every control of the form by keyboard: type, name, access, address, space, the advanced
+/// Every control of the form by keyboard: name, access, address, space, the advanced
 /// options with founders, both switches and Create.
 #[test]
 fn keyboard_reaches_every_control_of_the_form() {
     let _guard = serial();
     let (ui, mut sim, sink) = open_in_space();
 
-    // Type: arrows move without picking, Space picks. Space, then Room again.
-    sim.focus(Role::Radio, Some("Room")).expect("focus");
-    key(&ui, &mut sim, UiKey::Down { shift: false });
-    assert_eq!(focus_name(&sim).as_deref(), Some("Space"));
-    assert!(checked(&sim, "radio", "Room"));
-    key(&ui, &mut sim, UiKey::Space { shift: false });
-    assert!(checked(&sim, "radio", "Space"));
-    assert!(exists(&sim, Role::TextInput, "Space name"));
-    assert_eq!(focus_name(&sim).as_deref(), Some("Space"));
-    key(&ui, &mut sim, UiKey::Up { shift: false });
-    key(&ui, &mut sim, UiKey::Space { shift: false });
-    assert!(checked(&sim, "radio", "Room"));
-    assert_eq!(focus_name(&sim).as_deref(), Some("Room"));
-
-    // Tab reaches the name, Shift+Tab goes back, and typing keeps the focus.
-    tab(&ui, &mut sim);
+    // The keyboard starts in the name, and typing keeps the focus.
     assert_eq!(focus_name(&sim).as_deref(), Some("Room name"));
     sim.type_text("kbd");
     settle(&ui, &mut sim);
     assert_eq!(focus_name(&sim).as_deref(), Some("Room name"));
-    key(&ui, &mut sim, UiKey::Tab { shift: true });
-    assert_eq!(focus_name(&sim).as_deref(), Some("Room"));
     tab(&ui, &mut sim);
+    assert_eq!(focus_name(&sim).as_deref(), Some("Topic"));
+    // Shift+Tab goes back to the name.
+    key(&ui, &mut sim, UiKey::Tab { shift: true });
+    assert_eq!(focus_name(&sim).as_deref(), Some("Room name"));
     tab(&ui, &mut sim);
     assert_eq!(focus_name(&sim).as_deref(), Some("Topic"));
     // The space comes right after the topic, before who can join.

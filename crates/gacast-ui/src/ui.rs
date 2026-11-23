@@ -163,8 +163,6 @@ pub(crate) struct RoomShape {
     pub founders: Vec<UserId>,
     /// The In space dropdown's list shows.
     pub spaces_open: bool,
-    /// The dialog was opened to make a space: the Type choice is settled and not shown.
-    pub kind_fixed: bool,
 }
 
 /// The New room form: its shape and what the user has settled, so a default follows a choice
@@ -197,7 +195,6 @@ impl RoomForm {
                 federate: true,
                 founders: Vec::new(),
                 spaces_open: false,
-                kind_fixed: kind == RoomKind::Space,
             },
             access_set: false,
             encrypted_set: false,
@@ -3849,10 +3846,6 @@ impl Ui {
     /// The user may add rooms to the space `id`.
     fn may_add_children(&self, id: &RoomId) -> bool {
         self.with_state(|s| s.spaces.iter().any(|x| &x.id == id && x.can_add_children))
-    }
-
-    pub(crate) fn set_room_kind(&self, kind: RoomKind) {
-        self.edit_room_form(|f| f.shape.kind = kind);
     }
 
     pub(crate) fn set_room_access(&self, access: Access) {

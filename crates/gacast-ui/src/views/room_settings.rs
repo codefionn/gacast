@@ -53,6 +53,7 @@ pub mod names {
     pub const ENCRYPT_CONFIRM: &str = "Turn on";
     pub const PUBLISH: &str = "Publish to the room directory";
     pub const SAVING: &str = "Saving";
+    pub const SAVED: &str = "Saved";
     pub const NO_RIGHTS: &str = "Only moderators and admins can change this room's settings.";
     pub const DONE: &str = "Done";
     /// The entry of a space's menu, and the title of the dialog it opens.
@@ -218,11 +219,14 @@ pub(super) fn encryption_dialog(ui: &Ui, t: &Theme) -> AnyView {
                     cancel_button(ui.t("dialog.cancel"))
                         .on_click(move || no_ui.ask_room_encryption(false)),
                 ),
-                boxed(
+                // In the caution's amber, as the warning over it: the step cannot be taken
+                // back, and the accent's blue said it was one more everyday choice.
+                boxed(caution_confirm(
+                    t,
                     button(ui.t("room_settings.encrypt_confirm")).on_click(move || {
                         yes_ui.change_room_setting(SettingChange::EnableEncryption)
                     }),
-                ),
+                )),
             ],
         ));
     super::common::dialog_frame(
@@ -232,6 +236,20 @@ pub(super) fn encryption_dialog(ui: &Ui, t: &Theme) -> AnyView {
         body,
         move || dismiss_ui.ask_room_encryption(false),
     )
+}
+
+/// `button` filled with the caution's amber, for a step that cannot be undone but takes
+/// nothing away.
+fn caution_confirm(t: &Theme, button: impl schnellui::widgets::View) -> AnyView {
+    let (fill, ink) = crate::theme::strong_fill(crate::theme::caution(t));
+    boxed(schnellui::widgets::ThemeProvider::new(
+        Theme {
+            accent: fill,
+            on_accent: ink,
+            ..*t
+        },
+        boxed(button),
+    ))
 }
 
 /// A section: its name, its controls, and the saving or error line of its field.
@@ -245,25 +263,51 @@ fn section(
 ) -> AnyView {
     // Saving stands on the caption's line, at its right end, so it takes no line of its own:
     // under the field it pushed every section below down while the user moved on to the
-    // next field, and the field they aimed at moved under the pointer.
-    let head: AnyView = if panel.saving.contains(&field) {
-        boxed(
+    // next field, and the field they aimed at moved under the pointer. The line is as tall as
+    // Saving on every section, so the field under it does not move when it comes. Once the
+    // change went through, Saved with a check takes its place.
+    let saved = ui
+        .inner
+        .room_settings_drafts
+        .borrow()
+        .saved
+        .contains(&field);
+    let mut head = Row::new()
+        .gap(space::s())
+        .align(Align::Center)
+        .min_height(size::status_line())
+        .child(
+            Flex::new()
+                .grow(GROW)
+                .shrink(SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(label_line(label)),
+        );
+    if panel.saving.contains(&field) {
+        head = head.child(super::common::loading_line(t, ui.t("room_settings.saving")));
+    } else if saved && !panel.errors.contains_key(&field) {
+        let muted = t.text_muted;
+        head = head.child(
             Row::new()
-                .gap(space::s())
+                .gap(space::xs())
                 .align(Align::Center)
                 .child(
-                    Flex::new()
-                        .grow(GROW)
-                        .shrink(SHRINK)
-                        .basis(space::none())
-                        .min_width(space::none())
-                        .child(label_line(label)),
+                    schnellui_icons_md::MdIcon::outlined(
+                        "check",
+                        schnellui_icons_md::outlined::ICON_CHECK,
+                    )
+                    .size(size::glyph_small())
+                    .color(t.positive),
                 )
-                .child(super::common::loading_line(t, ui.t("room_settings.saving"))),
-        )
-    } else {
-        boxed(label_line(label))
-    };
+                .child(
+                    Text::new(ui.t("room_settings.saved"))
+                        .size(text::body())
+                        .role(schnellui::a11y::Role::Status)
+                        .reactive_attr(Attribute::Color, move || muted),
+                ),
+        );
+    }
     let mut column = Column::new()
         .gap(space::xs())
         .align(Align::Stretch)
@@ -344,12 +388,14 @@ pub(super) fn forbidden(message: &gacast_core::Message) -> bool {
 }
 
 /// The line over a dialog the user may only read: a lock and why nothing can be changed. It
-/// stands on the muted ground, so it reads as the state of the whole dialog and not as one
-/// more hint under a field.
+/// stands on the muted ground inside the outline every field has, so it reads as the state of
+/// the whole dialog and not as one more hint under a field: the pale ground alone barely
+/// stood off the dialog's white.
 fn read_only_note(t: &Theme, words: String) -> AnyView {
     let (muted, ink) = (t.text_muted, t.text);
     boxed(
         super::common::inset_panel(t)
+            .outline(t.outline)
             .radius(size::ROW_RADIUS)
             .padding(space::s())
             .child(
@@ -409,9 +455,22 @@ fn text_field(
         };
         return boxed(with_label(super::common::body_wrapped(shown), label));
     }
+    // A refused value keeps the error edge of the field, so the red line under it reads as
+    // about this field and not the section's.
+    let setting = if name {
+        SettingsField::Name
+    } else {
+        SettingsField::Topic
+    };
+    let refused = ui.with_state(|s| {
+        s.room_settings
+            .as_ref()
+            .is_some_and(|p| p.errors.contains_key(&setting))
+    });
     let submit_ui = ui.clone();
     let field = with_label(
         TextInput::new(value)
+            .invalid(refused)
             .width(dialog_form())
             .text_size(text::body())
             .height(size::field())

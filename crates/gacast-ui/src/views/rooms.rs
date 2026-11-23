@@ -140,11 +140,7 @@ pub(super) fn room_list(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
         ui.t("rooms.none_outside"),
         ui.t("rooms.none_in_space"),
     );
-    let (no_match_help, no_dms_help, none_help) = (
-        ui.t("rooms.no_match_help"),
-        ui.t("rooms.no_dms_help"),
-        ui.t("rooms.none_help"),
-    );
+    let (no_match_help, none_help) = (ui.t("rooms.no_match_help"), ui.t("rooms.none_help"));
     with_edge(
         t,
         Panel::new()
@@ -238,7 +234,10 @@ pub(super) fn room_list(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
                                             } else if filtered.get() {
                                                 no_match_help.clone()
                                             } else if is_dms {
-                                                no_dms_help.clone()
+                                                // The pane beside the list has Start a
+                                                // direct message as its button: a line here
+                                                // pointing at the + said it a second time.
+                                                String::new()
                                             } else {
                                                 none_help.clone()
                                             }

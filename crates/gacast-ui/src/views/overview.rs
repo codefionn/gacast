@@ -50,27 +50,16 @@ pub(super) fn overview(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
         }
         body = body.child(section(t, ui.t("spaces.rooms_heading"), count, boxed(rows)));
     } else if !key.filter.is_empty() && key.all_rooms > 0 {
-        // The same words and the same way back to every room as the list beside it has, so
-        // the two empty states read as one.
-        // Centered under the caption, as the list says it: one left and one centered read
-        // as two different states.
-        let line = Column::new()
-            .gap(space::xs())
-            .align(Align::Center)
-            .child(Text::new(ui.t("rooms.no_match")).size(text::body()))
-            .child(super::common::muted(t, ui.t("rooms.no_match_help")))
-            .child({
-                let clear_ui = ui.clone();
-                // The size the list's link has, which draws it in the same weight.
-                super::common::link_action(button(ui.t("rooms.show_all")))
-                    .side_pad(space::none())
-                    .text_size(text::control())
-                    .on_click(move || {
-                        clear_ui.clear_room_filter();
-                    })
-            });
+        // The list beside the page says that nothing matches, with its way back to every
+        // room, under the filter it is about. Here one muted line at the caption's edge says
+        // why the section is empty: the same empty state again, centered under a caption at
+        // the left, read as a second, different state.
+        let line = super::common::muted_wrapped(
+            t,
+            ui.n("overview.filter_hides", key.all_rooms as u64, &[]),
+        );
         // "0 of 3" beside the caption only repeated the line under it.
-        body = body.child(section(t, ui.t("spaces.rooms_heading"), None, boxed(line)));
+        body = body.child(section(t, ui.t("spaces.rooms_heading"), None, line));
     } else if key.spaces.is_empty() {
         body = body.child(super::common::muted(t, ui.t("rooms.none_in_space")));
     }

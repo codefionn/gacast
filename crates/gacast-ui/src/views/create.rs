@@ -4,7 +4,7 @@ use gacast_core::{Access, RoomField, RoomKind};
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
     Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Dropdown, DropdownOption, Flex,
-    Pad, Radio, Row, Scroll, Stack, Switch, Text, TextArea, TextInput, Theme, View as _, WrapMode,
+    Pad, Row, Scroll, Switch, Text, TextArea, TextInput, Theme, View as _, WrapMode,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -34,8 +34,6 @@ pub mod room_names {
     pub const CREATE: &str = "Create";
     pub const CANCEL: &str = "Cancel";
     pub const TOPIC: &str = "Topic";
-    pub const KIND_ROOM: &str = "Room";
-    pub const KIND_SPACE: &str = "Space";
     pub const PRIVATE: &str = "Private";
     pub const SPACE_MEMBERS: &str = "Space members";
     pub const KNOCK: &str = "Ask to join";
@@ -231,94 +229,6 @@ fn switch_row(
     )
 }
 
-fn type_radios(ui: &Ui, key: &RoomKey) -> AnyView {
-    let choice = |name: &str, kind: RoomKind| {
-        let pick_ui = ui.clone();
-        Choice {
-            swatch: None,
-            split: false,
-            name: name.to_owned(),
-            label: ui.t(if kind == RoomKind::Room {
-                "create.room.kind_room"
-            } else {
-                "create.room.kind_space"
-            }),
-            detail: None,
-            on: key.shape.kind == kind,
-            pick: Box::new(move || pick_ui.set_room_kind(kind)),
-        }
-    };
-    let (room, space) = (
-        ui.t("create.room.kind_room"),
-        ui.t("create.room.kind_space"),
-    );
-    // Two short choices side by side, close as one pair: one under the other they took a third of
-    // the form's height at 700 px and pushed Advanced options under the fade. The radios are
-    // children of one row, so the arrows move between them as in every radio group, and each
-    // lies over its label, so a click on the words picks it too. Each is as wide as a radio
-    // and a short word, so the two read as a pair: across half the form, Space stood far
-    // from Room.
-    let cell = crate::theme::kind_choice();
-    let mut marks = Row::new().gap(space::m()).align(Align::Center);
-    let mut labels = Row::new().gap(space::m()).align(Align::Center);
-    for choice in [
-        choice(&room, RoomKind::Room),
-        choice(&space, RoomKind::Space),
-    ] {
-        let (mut pick, on) = (choice.pick, choice.on);
-        marks = marks.child(AnyViewRef::new(
-            ui.kept_ref(&format!("new-room-type/{}", choice.name)),
-            Radio::new(on)
-                .name(choice.name)
-                .arrows_select(false)
-                .row(size::radio_row())
-                .on_select(move || {
-                    // A click on the checked one changes nothing.
-                    if !on {
-                        pick();
-                    }
-                })
-                .reactive_attr(Attribute::Width, move || cell),
-        ));
-        labels = labels.child(
-            Row::new()
-                .width(cell)
-                .height(size::radio_row())
-                .align(Align::Center)
-                .child(Column::new().width(size::RADIO + space::s()))
-                .child(Text::new(choice.label).size(text::body())),
-        );
-    }
-    // In by the room a radio list leaves before its marks, so these line up with Who can join.
-    let inset = || EdgeInsets {
-        left: space::s(),
-        ..EdgeInsets::default()
-    };
-    let row = Stack::new()
-        .size(crate::theme::kind_choices(), size::radio_row())
-        .child(Pad::insets(inset()).child(labels))
-        .child(Pad::insets(inset()).child(marks));
-    let group = super::common::with_role(
-        super::common::with_label(row, ui.t("create.room.kind")),
-        schnellui::a11y::Role::Group,
-    );
-    // The caption stands before the pair, on its line: over it, the pair took one more line,
-    // and at 700 pixels the public form scrolled and cut the caption under the title's rule.
-    boxed(
-        Pad::insets(EdgeInsets {
-            top: space::xs(),
-            ..EdgeInsets::default()
-        })
-        .child(
-            Row::new()
-                .gap(space::m())
-                .align(Align::Center)
-                .child(caption(ui.t("create.room.kind")))
-                .child(group),
-        ),
-    )
-}
-
 fn access_radios(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
     let mut options = vec![(Access::Private, "private")];
     if key.shape.parent.is_some() && key.restricted {
@@ -401,15 +311,15 @@ fn space_dropdown(ui: &Ui, key: &RoomKey) -> AnyView {
 
 fn founders(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
     let mut list = Column::new().gap(space::none()).align(Align::Stretch);
-    // The founders are one list on the muted ground, as the sessions are in the settings,
-    // with a hairline between the rows. A box round each row made them look like fields,
-    // and a muted box each like disabled ones.
+    // The founders are a plain list with a hairline between the rows and at its ends. A box
+    // round each row made them look like fields, and the muted ground under rows as tall as
+    // a field still read as a stack of disabled fields.
+    // With no ground under them the rows start at the form's edge, as the captions do.
     let plate = |row: Row| {
         Pad::insets(EdgeInsets {
-            left: space::s(),
-            right: space::s(),
             top: space::xs(),
             bottom: space::xs(),
+            ..EdgeInsets::default()
         })
         .child(row)
     };
@@ -487,10 +397,12 @@ fn founders(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
             .child(caption(ui.t("create.room.founders")))
             .child(muted_wrapped(t, ui.t("create.room.founders_about")))
             .child(
-                super::common::inset_panel(t)
-                    .radius(size::ROW_RADIUS)
-                    .padding(space::none())
-                    .child(list),
+                Column::new()
+                    .gap(space::none())
+                    .align(Align::Stretch)
+                    .child(Divider::new())
+                    .child(list)
+                    .child(Divider::new()),
             )
             .child(
                 // The field is as wide as the room's name, since a user id can be long, and the
@@ -645,11 +557,9 @@ fn room_fields(ui: &Ui, t: &Theme, key: &RoomKey, gap: f32) -> AnyView {
         .gap(gap)
         .width(dialog_body())
         .align(Align::Stretch);
-    // Opened as New space, the dialog's title says what it makes and there is nothing to
-    // choose. Opened as New room, the Type choice shows and stays while it is on Space.
-    if !shape.kind_fixed {
-        column = column.child(type_radios(ui, key));
-    }
+    // The form makes what it was opened as: a room from New room, a space from New space. A
+    // Type choice here made a second way to a new space beside the Add dialog's, and its
+    // caption stood inline where every other caption stands over its field.
     column = column
         .child(boxed(
             Column::new()

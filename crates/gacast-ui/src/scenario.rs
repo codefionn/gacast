@@ -621,6 +621,8 @@ pub enum Scenario {
     SpaceSettings,
     /// The same settings with another name typed: Save name shows beside the field.
     SpaceSettingsEdited,
+    /// The same settings once the new name went through: Saved stands where Saving stood.
+    SpaceSettingsSaved,
     /// The Invite dialog with nothing typed.
     RoomInvite,
     /// The Invite dialog with the people the user directory found.
@@ -949,6 +951,7 @@ impl Scenario {
             Scenario::SpaceLeave => "space-leave",
             Scenario::SpaceSettings => "space-settings",
             Scenario::SpaceSettingsEdited => "space-settings-edited",
+            Scenario::SpaceSettingsSaved => "space-settings-saved",
             Scenario::RoomInvite => "room-invite",
             Scenario::RoomInviteResults => "room-invite-results",
             Scenario::RoomInvitePreview => "room-invite-preview",
@@ -3290,9 +3293,14 @@ fn setup_scenario(scenario: Scenario) -> Result<Built, String> {
             let (ui, app, sink) = fresh(Core::new());
             (gacast_core::SetupStep::Appearance, Built { ui, app, sink })
         }
+        // A server that takes new accounts, as most test servers do, so the step shows the
+        // Create account way of the sign-in card too.
         Scenario::SetupSignIn => (
             gacast_core::SetupStep::SignIn,
-            discovered(vec![LoginMethod::Password])?,
+            discovered(vec![
+                LoginMethod::Password,
+                LoginMethod::Register(open_signup()),
+            ])?,
         ),
         _ => {
             let (ui, app, sink) = fresh(fixtures::signed_in_empty());
@@ -8026,7 +8034,6 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             if field.value.as_deref() != Some("release-notes") {
                 return Err(format!("room name field holds {:?}", field.value));
             }
-            need_radio(&tree, names::new_room::KIND_ROOM, true)?;
             need_radio(&tree, names::new_room::SPACE_MEMBERS, true)?;
             need_radio(&tree, names::new_room::PRIVATE, false)?;
             need_radio(&tree, names::new_room::KNOCK, false)?;
@@ -8059,9 +8066,6 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::NewSpace => {
             need(&tree, "dialog", names::new_room::TITLE)?;
-            // Opened as New space, the Type choice is settled and not shown.
-            no_node(&tree, "radio", names::new_room::KIND_SPACE)?;
-            no_node(&tree, "radio", names::new_room::KIND_ROOM)?;
             // A new space starts at the top level, so there is no Space members choice.
             need_radio(&tree, names::new_room::PRIVATE, true)?;
             no_node(&tree, "radio", names::new_room::SPACE_MEMBERS)?;
@@ -9466,6 +9470,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         | Scenario::SpaceLeave
         | Scenario::SpaceSettings
         | Scenario::SpaceSettingsEdited
+        | Scenario::SpaceSettingsSaved
         | Scenario::RoomInvite
         | Scenario::RoomInviteResults
         | Scenario::RoomInvitePreview
@@ -10329,6 +10334,10 @@ fn build_leave_invite(scenario: Scenario) -> Option<Result<Built, String>> {
     // The menu of the Rust Lang entry in the sidebar, and the question its last row asks.
     let space = |then: Option<&str>| -> Result<Built, String> {
         let (ui, mut app, sink) = fresh(fixtures::signed_in_with_spaces());
+        // The space is open behind its menu, as when the user works in it, so the page
+        // behind the menu is the one the menu is about.
+        ui.dispatch(Command::SelectSpace(fixtures::room_id("rust")));
+        settle(&ui, &mut app);
         let id = find(&app, Role::Group, "Rust Lang")?;
         app.dispatch_action(&ActionRequest {
             action: Action::ShowContextMenu,
@@ -10433,9 +10442,9 @@ fn build_leave_invite(scenario: Scenario) -> Option<Result<Built, String>> {
         Scenario::SpaceMenu => space(None),
         Scenario::SpaceLeave => space(Some(names::leave::SPACE_MENU)),
         Scenario::SpaceSettings => space(Some(names::room_settings::SPACE_OPEN)),
-        Scenario::SpaceSettingsEdited => {
+        Scenario::SpaceSettingsEdited | Scenario::SpaceSettingsSaved => {
             // A new name typed and sent with Enter: the field keeps the keyboard and says
-            // Saving under it.
+            // Saving under it. Saved: the server took it.
             space(Some(names::room_settings::SPACE_OPEN)).and_then(|mut built| {
                 let field = find(
                     &built.app,
@@ -10451,6 +10460,14 @@ fn build_leave_invite(scenario: Scenario) -> Option<Result<Built, String>> {
                 )?;
                 built.app.dispatch_key(schnellui::UiKey::Enter);
                 settle(&built.ui, &mut built.app);
+                if scenario == Scenario::SpaceSettingsSaved {
+                    built.ui.apply_event(Event::RoomSettingSaved {
+                        room: fixtures::room_id("rust"),
+                        field: gacast_core::SettingsField::Name,
+                        error: None,
+                    });
+                    settle(&built.ui, &mut built.app);
+                }
                 Ok(built)
             })
         }
@@ -10506,6 +10523,16 @@ fn check_leave_invite(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Option<R
             .and_then(|()| need_text(tree, names::room_settings::SAVING))
             .and_then(|()| need(tree, "button", names::room_settings::DONE))
             .and_then(|()| only_done(tree)),
+        // The name went through: Saved stands on its caption's line, and Saving is gone.
+        Scenario::SpaceSettingsSaved => need(tree, "dialog", names::room_settings::SPACE_OPEN)
+            .and_then(|()| need_text(tree, names::room_settings::SAVED))
+            .and_then(|()| {
+                if has_text(tree, names::room_settings::SAVING) {
+                    Err("Saving still shows".to_owned())
+                } else {
+                    Ok(())
+                }
+            }),
         // Public is chosen: the space whose members may join asks nothing then, so its
         // dropdown and the line under it wait for Space members.
         Scenario::SpaceSettings => need(tree, "dialog", names::room_settings::SPACE_OPEN)

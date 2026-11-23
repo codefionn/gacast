@@ -624,13 +624,18 @@ pub(super) fn methods(
             } => {
                 any = true;
                 let (ui_a, srv) = (ui.clone(), server.to_owned());
-                // The button says what happens, the line under it where: the issuer's host
-                // on the button made a long, technical label of the one main action. The
-                // line keeps a small step off the button, so it reads as the button's note.
+                // The button says what happens, the line over it where: the issuer's host
+                // on the button made a long, technical label of the one main action. Under
+                // the button the line stood between it and Create account, and the two
+                // buttons no longer read as a pair.
                 form = form.child(
                     Column::new()
                         .gap(space::s())
                         .align(Align::Stretch)
+                        .child(muted_wrapped(
+                            t,
+                            ui.f("login.browser_at", &[("host", &host(issuer))]),
+                        ))
                         .child(
                             crate::views::common::button(ui.t("login.continue_browser"))
                                 .width(form_body())
@@ -642,11 +647,7 @@ pub(super) fn methods(
                                     });
                                 })
                                 .reactive_attr(Attribute::Disabled, move || pending.get()),
-                        )
-                        .child(muted_wrapped(
-                            t,
-                            ui.f("login.browser_at", &[("host", &host(issuer))]),
-                        )),
+                        ),
                 );
                 if *can_register {
                     let (ui_b, srv) = (ui.clone(), server.to_owned());
@@ -866,21 +867,12 @@ fn password_fields(
     // own, and a homeserver's admins can set a new one.
     let refused = ui.t("err.bad_credentials");
     if !message.is_empty() && message.trim_end_matches('.') == refused.trim_end_matches('.') {
-        // Small print under the error's words, past its mark, so it reads as help for that
-        // error and not as one more paragraph of the form.
-        let muted = t.text_muted;
-        form = form.child(
-            schnellui::widgets::Pad::insets(EdgeInsets {
-                left: size::glyph_small() + space::xs(),
-                ..EdgeInsets::default()
-            })
-            .child(
-                Text::new(ui.f("login.forgot", &[("host", &host(server))]))
-                    .size(text::caption())
-                    .wrap(WrapMode::Word)
-                    .reactive_attr(Attribute::Color, move || muted),
-            ),
-        );
+        // A muted line at the fields' edge, as every hint of the form has it: in under the
+        // error's mark it read as more of the error, not as what to do about it.
+        form = form.child(muted_wrapped(
+            t,
+            ui.f("login.forgot", &[("host", &host(server))]),
+        ));
     }
     // What is under way stands under the fields and over Sign in, where the eye is after
     // the click, as the server step has its check over Continue.
@@ -1496,6 +1488,32 @@ fn signup_form(
 
 /// The server's policies as links, and the box that accepts them.
 fn terms_block(ui: &Ui, t: &Theme, signup: &Signup, accepted: bool) -> AnyView {
+    let toggle_ui = ui.clone();
+    let label = ui.t("signup.accept_terms");
+    let check = Checkbox::new(accepted)
+        .name(label.clone())
+        .on_toggle(move |on| {
+            toggle_ui.inner.forms.borrow_mut().signup_terms = on;
+        });
+    // One policy is the common case: the box and its link make one line, "I accept the Terms
+    // of Service". On a line of its own between a lead line and the box, the link read as a
+    // third thing to do.
+    if let [policy] = signup.policies.as_slice() {
+        let (open_ui, url) = (ui.clone(), policy.url.clone());
+        return boxed(
+            Row::new()
+                .gap(space::s())
+                .align(Align::Center)
+                .width(form_body())
+                .child(check)
+                .child(Text::new(ui.t("signup.accept_the")).size(text::body()))
+                .child(crate::views::common::link_action(
+                    crate::views::common::button(policy.name.clone())
+                        .side_pad(space::none())
+                        .on_click(move || (open_ui.inner.opener.borrow())(&url)),
+                )),
+        );
+    }
     let mut col = Column::new()
         .gap(space::xs())
         .width(form_body())
@@ -1509,20 +1527,12 @@ fn terms_block(ui: &Ui, t: &Theme, signup: &Signup, accepted: bool) -> AnyView {
                 .on_click(move || (open_ui.inner.opener.borrow())(&url)),
         )));
     }
-    let toggle_ui = ui.clone();
-    let label = ui.t("signup.accept_terms");
     col = col.child(
         Row::new()
             .gap(space::s())
             .align(Align::Center)
             .width(form_body())
-            .child(
-                Checkbox::new(accepted)
-                    .name(label.clone())
-                    .on_toggle(move |on| {
-                        toggle_ui.inner.forms.borrow_mut().signup_terms = on;
-                    }),
-            )
+            .child(check)
             .child(
                 Flex::new()
                     .grow(GROW)

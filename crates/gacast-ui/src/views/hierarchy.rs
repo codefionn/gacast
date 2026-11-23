@@ -563,8 +563,10 @@ fn row(ui: &Ui, t: &Theme, key: &HierarchyKey, room: &SpaceChild) -> AnyView {
 }
 
 /// A grey row in the shape of a room's row while the first page is on its way: a disc where the
-/// picture goes and bars where the name and the topic go. It is only drawn. Each row's bars
-/// have their own lengths, so the rows read as a list and not as one block.
+/// picture goes, bars where the name, the member count and the topic go, and an outline where
+/// the row's button goes, so the page does not change its shape when the rooms come. It is
+/// only drawn. Each row's bars have their own lengths, so the rows read as a list and not as
+/// one block.
 fn skeleton_row(t: &Theme, index: usize) -> AnyView {
     let fill = crate::theme::skeleton(t);
     let bar = |width: f32| {
@@ -589,9 +591,10 @@ fn skeleton_row(t: &Theme, index: usize) -> AnyView {
                     ..EdgeInsets::default()
                 })
                 .child(
+                    // Centered down the row, as the loaded rows have their picture and button.
                     Row::new()
                         .gap(space::m())
-                        .align(Align::Start)
+                        .align(Align::Center)
                         .child(
                             Panel::new()
                                 .width(edge)
@@ -601,11 +604,23 @@ fn skeleton_row(t: &Theme, index: usize) -> AnyView {
                                 .surface(fill),
                         )
                         .child(
-                            Column::new()
-                                .gap(space::s())
-                                .align(Align::Start)
-                                .child(bar(name))
-                                .child(bar(topic)),
+                            Flex::new().grow(GROW).basis(space::none()).child(
+                                Column::new()
+                                    .gap(space::s())
+                                    .align(Align::Start)
+                                    .child(bar(name))
+                                    .child(bar(crate::theme::skeleton_count_bar()))
+                                    .child(bar(topic)),
+                            ),
+                        )
+                        // The outline of the Join button each loaded row has at its end.
+                        .child(
+                            Panel::new()
+                                .width(crate::theme::button_min())
+                                .height(size::field())
+                                .radius(size::ROW_RADIUS)
+                                .outline(fill)
+                                .surface(t.page),
                         ),
                 ),
             )
