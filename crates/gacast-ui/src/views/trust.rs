@@ -145,11 +145,6 @@ pub(crate) fn alert_warning(t: &Theme, title: String, body: String) -> AnyView {
     boxed(alert(t, alert_lines(t, title, body)))
 }
 
-/// `alert_note` at `width`, for a dialog's body.
-pub(crate) fn alert_note_at(t: &Theme, width: f32, title: String, body: String) -> AnyView {
-    alert_at(&crate::theme::cautioned(t), width, title, body)
-}
-
 /// A warning with a title in the red of `t`, at `width`, for a dialog's body.
 pub(crate) fn alert_at(t: &Theme, width: f32, title: String, body: String) -> AnyView {
     boxed(alert(t, alert_lines(t, title, body)).width(width))

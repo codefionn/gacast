@@ -38,6 +38,8 @@ pub(crate) struct RoomSettingsKey {
     pub restricted: bool,
     /// The room's own notification mode, `None` when it follows the account default.
     pub notify_mode: Option<gacast_core::NotificationMode>,
+    /// The pixels of the room's picture are in, so the dialog shows it once they come.
+    pub avatar_ready: bool,
 }
 
 impl Ui {
@@ -188,18 +190,33 @@ impl Ui {
 
     /// The settings dialog that shows.
     pub(crate) fn room_settings_key(&self) -> Option<RoomSettingsKey> {
-        let (panel, spaces, knock, restricted, notify_mode) = self.with_state(|s| {
-            let panel = s.room_settings.clone().filter(|p| p.open)?;
-            let spaces = s
-                .spaces
-                .iter()
-                // A space cannot let in the members of itself.
-                .filter(|sp| sp.id != panel.room)
-                .map(|sp| (sp.id.clone(), sp.name.clone()))
-                .collect::<Vec<_>>();
-            let mode = gacast_core::room_mode(s, &panel.room);
-            Some((panel, spaces, s.server_knock, s.server_restricted, mode))
-        })?;
+        let (panel, spaces, knock, restricted, notify_mode, avatar_ready) =
+            self.with_state(|s| {
+                let panel = s.room_settings.clone().filter(|p| p.open)?;
+                let spaces = s
+                    .spaces
+                    .iter()
+                    // A space cannot let in the members of itself.
+                    .filter(|sp| sp.id != panel.room)
+                    .map(|sp| (sp.id.clone(), sp.name.clone()))
+                    .collect::<Vec<_>>();
+                let mode = gacast_core::room_mode(s, &panel.room);
+                let ready = panel
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.avatar.as_ref())
+                    .is_some_and(|mxc| {
+                        matches!(s.avatars.get(mxc), Some(gacast_core::MediaState::Ready(_)))
+                    });
+                Some((
+                    panel,
+                    spaces,
+                    s.server_knock,
+                    s.server_restricted,
+                    mode,
+                    ready,
+                ))
+            })?;
         let space = self.settings_space(&panel, &spaces);
         Some(RoomSettingsKey {
             space,
@@ -210,6 +227,7 @@ impl Ui {
             knock,
             restricted,
             notify_mode,
+            avatar_ready,
         })
     }
 }

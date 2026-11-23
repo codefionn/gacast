@@ -395,9 +395,11 @@ fn text_row(
         Row::new()
             .align(Align::Center)
             .child(AnyViewRef::new(ui.kept_ref(kept), field))
-            // The one thing to do next in the row, so it is the filled button.
+            // Outlined: it sends the field now, and Done sends it too. Filled, it stood beside
+            // the filled Done as a second thing that had to be clicked.
             .child(boxed(
                 button(save_label)
+                    .appearance(ButtonAppearance::Outline)
                     .width(crate::theme::dialog_form_save())
                     // Its bold label fits the width every Save of the form has.
                     .side_pad(space::s())
@@ -511,21 +513,33 @@ fn topic_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings
 fn avatar_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings) -> AnyView {
     let on = panel.can_change(SettingsField::Avatar);
     let (pick_ui, remove_ui) = (ui.clone(), ui.clone());
-    let state = if s.avatar.is_some() {
-        words(
-            ui,
-            panel,
-            "room_settings.avatar_set",
-            "room_settings.avatar_set_space",
+    // The picture itself, as the room list shows it, not words that say there is one. Until
+    // its pixels are in, the initials on the room's color stand in.
+    // A space's picture is the one its rail entry has, which is loaded already.
+    let face = s.avatar.as_ref().map(|mxc| {
+        let pixels = ui
+            .with_state(|st| {
+                st.spaces
+                    .iter()
+                    .find(|space| space.id == panel.room)
+                    .and_then(|space| space.avatar.as_ref())
+                    .and_then(|picture| picture.thumbnail.clone())
+            })
+            .or_else(|| ui.avatar_pixels(Some(mxc)));
+        super::common::face(
+            t,
+            pixels.as_ref(),
+            panel.room.as_str(),
+            &s.name,
+            size::message_avatar(),
         )
-    } else {
-        words(
-            ui,
-            panel,
-            "room_settings.avatar_none",
-            "room_settings.avatar_none_space",
-        )
-    };
+    });
+    let none = words(
+        ui,
+        panel,
+        "room_settings.avatar_none",
+        "room_settings.avatar_none_space",
+    );
     let row = Row::new()
         .gap(space::s())
         .align(Align::Center)
@@ -549,21 +563,35 @@ fn avatar_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSetting
                 }),
             on && s.avatar.is_some(),
         ));
-    // Only a user who may change the picture gets the buttons.
-    let mut body = Column::new()
-        .gap(space::xs())
-        .align(Align::Start)
-        .child(muted(t, state));
-    if on {
-        body = body.child(row);
-    }
+    // Only a user who may change the picture gets the buttons, beside the picture.
+    let mut body = Row::new().gap(space::m()).align(Align::Center);
+    body = match face {
+        Some(face) => body.child(face),
+        None => body.child(muted(t, none)),
+    };
+    let body: AnyView = if on {
+        if s.avatar.is_some() {
+            boxed(body.child(row))
+        } else {
+            // No picture: the words over the buttons, as a picture would stand beside them.
+            boxed(
+                Column::new()
+                    .gap(space::xs())
+                    .align(Align::Start)
+                    .child(body)
+                    .child(row),
+            )
+        }
+    } else {
+        boxed(body)
+    };
     section(
         ui,
         t,
         panel,
         SettingsField::Avatar,
         ui.t("room_settings.avatar"),
-        boxed(body),
+        body,
     )
 }
 
@@ -886,16 +914,23 @@ fn alias_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings
                         .wrap(WrapMode::Word),
                 ),
         );
-        // A member who may not change the addresses reads them, with no buttons.
+        // A member who may not change the addresses reads them, with no buttons. The main
+        // one has a pill, a state and not an action: as muted words beside Remove, the two
+        // could not be told apart.
         if main {
-            row = row.child(muted(t, ui.t("room_settings.main_alias")));
+            row = row.child(super::explore::pill(
+                t,
+                t.accent,
+                ui.t("room_settings.main_alias"),
+            ));
         } else if on {
             // The row names the address: the button says what it does, and its accessible
             // name says to which address.
             row = row.child(with_label(
+                // Links, so they read as things to click beside the pill and the address.
                 enabled_if(
-                    button(ui.t("room_settings.make_main_short"))
-                        .appearance(ButtonAppearance::Ghost)
+                    super::common::link_action(button(ui.t("room_settings.make_main_short")))
+                        .side_pad(space::none())
                         .on_click(move || {
                             if on {
                                 main_ui.change_room_setting(SettingChange::SetCanonical(Some(
@@ -914,8 +949,8 @@ fn alias_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings
         }
         row = row.child(with_label(
             enabled_if(
-                button(ui.t("room_settings.remove_short"))
-                    .appearance(ButtonAppearance::Ghost)
+                super::common::link_action(button(ui.t("room_settings.remove_short")))
+                    .side_pad(space::none())
                     .on_click(move || {
                         if on {
                             remove_ui.change_room_setting(SettingChange::RemoveAlias(b.clone()));

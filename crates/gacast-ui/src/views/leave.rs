@@ -8,7 +8,7 @@ use schnellui::widgets::{
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
-use super::common::{body_wrapped, boxed, button, error_with_cause, warning_panel};
+use super::common::{body_wrapped, boxed, button, error_with_cause};
 use crate::theme::{dialog_body, size, space, text};
 use crate::ui::Ui;
 
@@ -18,17 +18,16 @@ pub mod names {
     pub const MENU: &str = "Leave room";
     pub const BUTTON: &str = "Leave room";
     pub const CONFIRM: &str = "Leave";
-    pub const LAST_ADMIN: &str = "You are the last admin. Once you leave, nobody can change this room's settings or give admin to anyone.";
-    pub const PRIVATE: &str = "This room is not public. To come back, someone has to invite you.";
+    pub const LAST_ADMIN: &str = "After you leave, nobody can change this room's settings. To hand it over, make someone an admin in the member list first.";
+    pub const PRIVATE: &str = "This room is not public.";
     pub const CHECKING: &str = "Checking room…";
     pub const FAILED: &str = "Could not leave the room";
     /// The entry of a space's menu.
     pub const SPACE_MENU: &str = "Leave space";
     pub const ABOUT_SPACE: &str =
         "You will leave the space. You stay in its rooms until you leave them too.";
-    pub const LAST_ADMIN_SPACE: &str = "You are the last admin. Once you leave, nobody can change this space's settings or give admin to anyone.";
-    pub const PRIVATE_SPACE: &str =
-        "This space is not public. To come back, someone has to invite you.";
+    pub const LAST_ADMIN_SPACE: &str = "After you leave, nobody can change this space's settings. To hand it over, make someone an admin in its member list first.";
+    pub const PRIVATE_SPACE: &str = "This space is not public.";
 
     pub fn title(room: &str) -> String {
         format!("Leave {room}?")
@@ -55,20 +54,23 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
         Some(rights) => {
             // A card in the body color, not a thin amber line: it has to be read before the
             // red button under it. Both warnings share one card: two amber cards stacked
-            // weighed more than the question.
+            // weighed more than the question. Each leads with what it means in bold, then one
+            // short line of why and what to do: paragraphs of plain text took long to read.
             let mut lines = Vec::new();
             if rights.last_admin {
-                lines.push(words("leave.last_admin", "leave.last_admin_space"));
-                // The safer way, where to find it.
-                lines.push(words("leave.last_admin_way", "leave.last_admin_way_space"));
+                lines.push((
+                    ui.t("leave.last_admin_title"),
+                    words("leave.last_admin", "leave.last_admin_space"),
+                ));
             }
             if !rights.public {
-                lines.push(words("leave.private", "leave.private_space"));
+                lines.push((
+                    ui.t("leave.private_title"),
+                    words("leave.private", "leave.private_space"),
+                ));
             }
-            match lines.len() {
-                0 => {}
-                1 => body = body.child(warning_panel(t, lines.remove(0))),
-                _ => body = body.child(warnings(t, lines)),
+            if !lines.is_empty() {
+                body = body.child(warnings(t, lines));
             }
         }
     }
@@ -111,18 +113,30 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
     super::common::dialog_frame(ui, t, title, body, move || dismiss_ui.close_leave_room())
 }
 
-/// One warning card with several paragraphs, built as `common::warning_panel` is: the mark
-/// once at the top and each paragraph a text of its own.
-fn warnings(t: &Theme, lines: Vec<String>) -> AnyView {
+/// One warning card with a short bold lead and a line under it per warning, built as
+/// `common::warning_panel` is: the mark once at the top.
+fn warnings(t: &Theme, lines: Vec<(String, String)>) -> AnyView {
     let mark = crate::theme::caution(t);
     let ink = t.text;
     let mut words = Column::new().gap(space::s()).align(Align::Stretch);
-    for line in lines {
+    for (lead, line) in lines {
         words = words.child(
-            Text::new(line)
-                .size(text::body())
-                .wrap(WrapMode::Word)
-                .reactive_attr(Attribute::Color, move || ink),
+            Column::new()
+                .gap(space::none())
+                .align(Align::Stretch)
+                .child(
+                    Text::new(lead)
+                        .size(text::body())
+                        .bold()
+                        .wrap(WrapMode::Word)
+                        .reactive_attr(Attribute::Color, move || ink),
+                )
+                .child(
+                    Text::new(line)
+                        .size(text::body())
+                        .wrap(WrapMode::Word)
+                        .reactive_attr(Attribute::Color, move || ink),
+                ),
         );
     }
     boxed(

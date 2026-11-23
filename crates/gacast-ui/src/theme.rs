@@ -3605,6 +3605,16 @@ pub fn bare_slider(t: &Theme, ground: Color) -> Theme {
 }
 
 // ---- end calls r2 additions ----
+// ---- onboarding r2 additions ----
+
+/// The width of one choice in a row of two radios side by side, as New room's Type has them:
+/// half the dialog's form, less half the gap between them.
+#[must_use]
+pub fn choice_half() -> f32 {
+    (dialog_form() - space::m()) / 2.0
+}
+
+// ---- end onboarding r2 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

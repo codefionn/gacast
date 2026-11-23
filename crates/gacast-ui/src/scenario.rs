@@ -7160,7 +7160,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "button", names::passphrase::SET)?;
             need(&tree, "button", names::passphrase::CANCEL)?;
             need(&tree, "button", names::passphrase::SKIP)?;
-            let warning = "Anyone who can read this computer's files can read your messages.";
+            let warning = "Without a passphrase, anyone who can read this computer's files can read your messages.";
             need_text(&tree, warning)?;
             // The warning wraps inside the dialog's column: on one line it ran out of the
             // dialog and lost its end.

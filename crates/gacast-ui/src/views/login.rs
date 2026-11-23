@@ -80,13 +80,13 @@ impl Place {
     /// `body` in a card centered in the whole window, or, as a step of the wizard, in a card
     /// as wide as the step's column, so its edges are the edges of the wizard's buttons under
     /// it. A card as wide as the form left those buttons standing out past its right edge. The
-    /// form starts at the card's padding, on the line of the step's words: centred, its edges
-    /// lined up with nothing else on the step.
+    /// form stands in the card's middle: at its left edge it left most of the card empty on
+    /// the right.
     pub(super) fn wrap(self, t: &Theme, body: impl View) -> AnyView {
         match self {
             Place::Window => screen(t, body),
             Place::Step => {
-                super::common::card_grow(t, Column::new().align(Align::Start).child(body))
+                super::common::card_grow(t, Column::new().align(Align::Center).child(body))
             }
         }
     }

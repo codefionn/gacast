@@ -4,7 +4,7 @@ use gacast_core::{Access, RoomField, RoomKind};
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
     Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Dropdown, DropdownOption, Flex,
-    Pad, Row, Scroll, Switch, Text, TextArea, TextInput, Theme, View as _, WrapMode,
+    Pad, Radio, Row, Scroll, Stack, Switch, Text, TextArea, TextInput, Theme, View as _, WrapMode,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -231,7 +231,7 @@ fn switch_row(
     )
 }
 
-fn type_radios(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
+fn type_radios(ui: &Ui, key: &RoomKey) -> AnyView {
     let choice = |name: &str, kind: RoomKind| {
         let pick_ui = ui.clone();
         Choice {
@@ -252,17 +252,54 @@ fn type_radios(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
         ui.t("create.room.kind_room"),
         ui.t("create.room.kind_space"),
     );
-    radio_list_keyed(
-        ui,
-        t,
-        "new-room-type",
-        &ui.t("create.room.kind"),
-        true,
-        vec![
-            choice(&room, RoomKind::Room),
-            choice(&space, RoomKind::Space),
-        ],
-    )
+    // Two short choices side by side, in one row: one under the other they took a third of
+    // the form's height at 700 px and pushed Advanced options under the fade. The radios are
+    // children of one row, so the arrows move between them as in every radio group, and each
+    // lies over its label, so a click on the words picks it too.
+    let cell = crate::theme::choice_half() - space::s();
+    let mut marks = Row::new().gap(space::m()).align(Align::Center);
+    let mut labels = Row::new().gap(space::m()).align(Align::Center);
+    for choice in [
+        choice(&room, RoomKind::Room),
+        choice(&space, RoomKind::Space),
+    ] {
+        let (mut pick, on) = (choice.pick, choice.on);
+        marks = marks.child(AnyViewRef::new(
+            ui.kept_ref(&format!("new-room-type/{}", choice.name)),
+            Radio::new(on)
+                .name(choice.name)
+                .arrows_select(false)
+                .row(size::radio_row())
+                .on_select(move || {
+                    // A click on the checked one changes nothing.
+                    if !on {
+                        pick();
+                    }
+                })
+                .reactive_attr(Attribute::Width, move || cell),
+        ));
+        labels = labels.child(
+            Row::new()
+                .width(cell)
+                .height(size::radio_row())
+                .align(Align::Center)
+                .child(Column::new().width(size::RADIO + space::s()))
+                .child(Text::new(choice.label).size(text::body())),
+        );
+    }
+    // In by the room a radio list leaves before its marks, so these line up with Who can join.
+    let inset = || EdgeInsets {
+        left: space::s(),
+        ..EdgeInsets::default()
+    };
+    let row = Stack::new()
+        .size(dialog_form(), size::radio_row())
+        .child(Pad::insets(inset()).child(labels))
+        .child(Pad::insets(inset()).child(marks));
+    boxed(super::common::with_role(
+        super::common::with_label(row, ui.t("create.room.kind")),
+        schnellui::a11y::Role::Group,
+    ))
 }
 
 fn access_radios(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
@@ -568,7 +605,7 @@ fn room_fields(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
     // Opened as New space, the dialog's title says what it makes and there is nothing to
     // choose. Opened as New room, the Type choice shows and stays while it is on Space.
     if !shape.kind_fixed {
-        column = column.child(labelled(ui.t("create.room.kind"), type_radios(ui, t, key)));
+        column = column.child(labelled(ui.t("create.room.kind"), type_radios(ui, key)));
     }
     column = column
         .child(boxed(

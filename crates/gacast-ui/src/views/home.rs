@@ -264,50 +264,59 @@ fn accounts(ui: &Ui, t: &Theme, list: &[HomeAccount]) -> AnyView {
         } else {
             boxed(button)
         };
+        // What acts on the active account stands in its row, under its name: in a row of its
+        // own under every account it was unclear which account Sign out would leave. Sign out
+        // is outlined in the attention color, as every action that takes something away is,
+        // a wider gap away from Account settings.
+        if account.active {
+            let (settings_ui, out_ui) = (ui.clone(), ui.clone());
+            words = words.child(
+                Pad::insets(EdgeInsets {
+                    top: space::s(),
+                    ..EdgeInsets::default()
+                })
+                .child(
+                    Row::new()
+                        .gap(space::s())
+                        .align(Align::Center)
+                        .wrap()
+                        .child(
+                            crate::views::common::button(ui.t("home.settings"))
+                                .appearance(ButtonAppearance::Outline)
+                                .on_click(move || settings_ui.open_settings(SettingsTab::Account)),
+                        )
+                        .child(Column::new().width(space::xs()))
+                        .child(crate::views::common::danger(
+                            t,
+                            crate::views::common::button(ui.t("home.sign_out"))
+                                .tooltip(
+                                    ui.f("home.sign_out_of", &[("user", &account.id.as_str())]),
+                                )
+                                .on_click(move || out_ui.dispatch(Command::SignOut)),
+                        )),
+                ),
+            );
+        }
         // The row's own action (Go to chats, Switch) stands at the right edge on every row,
         // so the rows line up.
         let row = Row::new()
             .gap(space::m())
-            .align(Align::Center)
+            // The mark and the row's button stand at the top, by the name, in a row that also
+            // holds the active account's actions.
+            .align(Align::Start)
             .child(mark)
             .child(Flex::new().grow(GROW).child(words))
             .child(button);
         column = column.child(row);
     }
-    let (add_ui, settings_ui, out_ui) = (ui.clone(), ui.clone(), ui.clone());
-    // Sign out is outlined in the attention color, as every action that takes something
-    // away is, at the far end of the row under the accounts, apart from the rest. It stood
-    // a gap away from Go to chats, where a slip off the one landed on the other. Its tooltip
-    // names the account it signs out of, which is the active one.
-    let active = list
-        .iter()
-        .find(|account| account.active)
-        .map(|account| account.id.as_str().to_owned());
-    let sign_out: AnyView = match active {
-        Some(user) => boxed(crate::views::common::danger(
-            t,
-            crate::views::common::button(ui.t("home.sign_out"))
-                .tooltip(ui.f("home.sign_out_of", &[("user", &user)]))
-                .on_click(move || out_ui.dispatch(Command::SignOut)),
-        )),
-        None => super::common::nothing(),
-    };
+    let add_ui = ui.clone();
+    // Adding one is about all the accounts, so it stands under them, apart from any row.
     column = column.child(Divider::new()).child(
-        Row::new()
-            .gap(space::s())
-            .align(Align::Center)
-            .child(
-                crate::views::common::button(ui.t("home.add_account"))
-                    .appearance(ButtonAppearance::Outline)
-                    .on_click(move || add_ui.dispatch(Command::AddAccount)),
-            )
-            .child(
-                crate::views::common::button(ui.t("home.settings"))
-                    .appearance(ButtonAppearance::Outline)
-                    .on_click(move || settings_ui.open_settings(SettingsTab::Account)),
-            )
-            .child(Flex::new().grow(GROW).child(Column::new()))
-            .child(sign_out),
+        Row::new().align(Align::Center).child(
+            crate::views::common::button(ui.t("home.add_account"))
+                .appearance(ButtonAppearance::Outline)
+                .on_click(move || add_ui.dispatch(Command::AddAccount)),
+        ),
     );
     boxed(card_grow(t, column))
 }

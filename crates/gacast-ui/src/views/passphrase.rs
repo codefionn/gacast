@@ -104,35 +104,25 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
             ),
         ));
     if creating {
-        body = body
-            .child(crate::views::common::named_caption(
-                ui.t("passphrase.confirm"),
-                PasswordInput::new(String::new())
-                    .text_size(text::body())
-                    .width(dialog_body())
-                    .height(size::field())
-                    .on_input(move |v| {
-                        two_ui.inner.forms.borrow_mut().pass2 = v.to_owned();
-                        mark_ready(&two_ui, creating);
-                    }),
-            ))
-            // A caution about what no passphrase leaves open: amber, as every warning where
-            // nothing is lost yet. Red stays on Start over, which deletes.
-            // A bold title line, as the other amber boxes have.
-            .child(super::trust::alert_note_at(
-                t,
-                dialog_body(),
-                ui.t("passphrase.skip_title"),
-                ui.t("passphrase.skip_note"),
-            ));
+        body = body.child(crate::views::common::named_caption(
+            ui.t("passphrase.confirm"),
+            PasswordInput::new(String::new())
+                .text_size(text::body())
+                .width(dialog_body())
+                .height(size::field())
+                .on_input(move |v| {
+                    two_ui.inner.forms.borrow_mut().pass2 = v.to_owned();
+                    mark_ready(&two_ui, creating);
+                }),
+        ));
     }
     if start_over {
-        // A warning, not one more line of the form: what it says decides what to do next.
-        body = body.child(super::trust::alert_at(
+        // What went wrong and what is left to do, as every refused form says it: the error
+        // mark and the headline, the cause under it. The warning triangle is for risks.
+        body = body.child(super::common::error_with_cause(
             t,
-            dialog_body(),
-            ui.t("passphrase.start_over_title"),
-            ui.t("passphrase.start_over_note"),
+            &ui.t("passphrase.start_over_title"),
+            &ui.t("passphrase.start_over_note"),
         ));
     }
     // The third choice stands at the left of the footer, away from Cancel and the button that
@@ -141,7 +131,7 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
     // their level and was easy to hit for one of them.
     let mut aside = None;
     if creating {
-        // The amber box right over it says what goes without a passphrase.
+        // The line under the footer says what goes without a passphrase.
         aside = Some(boxed(crate::views::common::link_action(
             crate::views::common::button(ui.t("passphrase.skip"))
                 .side_pad(space::none())
@@ -184,6 +174,15 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
                 ),
             ],
         ));
+    if creating {
+        // What no passphrase leaves open, under the link that chooses it. An amber box
+        // between the fields and the buttons stood there while the user typed a passphrase,
+        // and read as a warning about what they typed.
+        body = body.child(super::common::muted_wrapped(
+            t,
+            ui.t("passphrase.skip_hint"),
+        ));
+    }
     boxed(
         super::common::dialog_shell(ui, t, title.clone())
             .persistent()

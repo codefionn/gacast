@@ -753,8 +753,8 @@ pub(crate) fn leave_add_account(ui: &Ui) {
 fn sign_in_step(ui: &Ui, t: &Theme, account: Option<&str>, auth: Option<&RootKey>) -> AnyView {
     let about = ui.t("setup.sign_in.about");
     match (auth, account) {
-        // The card is as wide as the column, as the Language step's is, with the form at its
-        // left: a card as narrow as its form left the wizard's buttons under empty space.
+        // The card is as wide as the column, as the Language step's is, with the form in its
+        // middle: a card as narrow as its form left the wizard's buttons under empty space.
         (Some(page), _) => step_body(t, about, super::sign_in_page(ui, page.clone(), Place::Step)),
         (None, Some(name)) => {
             let add_ui = ui.clone();

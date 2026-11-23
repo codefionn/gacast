@@ -22,10 +22,21 @@ pub mod names {
     pub const SCAN_HINT: &str = "Scan this with the new device.";
 }
 
-/// The buttons of a step at the card's left edge, under what they act on, the main one
-/// first, as every other settings form has them.
+/// The buttons that start a link, at the card's left edge, as every other settings form has
+/// them.
 fn actions(buttons: impl IntoIterator<Item = AnyView>) -> AnyView {
     let mut row = Row::new().gap(space::s()).justify(Justify::Start);
+    for b in buttons {
+        row = row.child(b);
+    }
+    boxed(row)
+}
+
+/// The buttons of a step once a link runs, as the sign-in card has them on the new device:
+/// at the right edge, Cancel first and the main one last. The two devices walk through the
+/// same steps, so the same step has its buttons in the same places on both.
+fn footer(buttons: impl IntoIterator<Item = AnyView>) -> AnyView {
+    let mut row = Row::new().gap(space::s()).justify(Justify::End);
     for b in buttons {
         row = row.child(b);
     }
@@ -55,7 +66,7 @@ pub(super) fn link_section(ui: &Ui, t: &Theme, key: &LinkKey) -> AnyView {
             Some(scan) => {
                 column = column
                     .child(video::scan_view(ui, t, scan))
-                    .child(actions([button(
+                    .child(footer([button(
                         ui,
                         ui.t("login.qr_stop_scan"),
                         true,
@@ -97,24 +108,24 @@ pub(super) fn link_section(ui: &Ui, t: &Theme, key: &LinkKey) -> AnyView {
                     t,
                     &ui.t("login.qr_waiting"),
                 ))
-                .child(actions([cancel()]));
+                .child(footer([cancel()]));
         }
         Some(LinkDeviceState::EnterCheckCode) => {
             column = column
                 .child(muted_wrapped(t, ui.t("link.check_enter")))
                 .child(boxed(check_code_form(ui, &key.message, t, true)))
-                .child(actions([check_code_continue(ui, true), cancel()]));
+                .child(footer([cancel(), check_code_continue(ui, true)]));
         }
         Some(LinkDeviceState::ShowCheckCode { code }) => {
             column = column
                 .child(muted_wrapped(t, ui.t("link.check_show")))
                 .child(user_code_view(ui, t, &format!("{code:02}")))
-                .child(actions([cancel()]));
+                .child(footer([cancel()]));
         }
         Some(LinkDeviceState::Waiting) => {
             column = column
                 .child(super::common::loading_line(t, ui.t("link.waiting")))
-                .child(actions([cancel()]));
+                .child(footer([cancel()]));
         }
         Some(LinkDeviceState::ConfirmInBrowser { url }) => {
             let (open_ui, link) = (ui.clone(), url.clone());
@@ -122,19 +133,19 @@ pub(super) fn link_section(ui: &Ui, t: &Theme, key: &LinkKey) -> AnyView {
                 .child(label_line(ui.t("link.confirm_title")))
                 .child(muted_wrapped(t, ui.t("link.confirm_hint")))
                 .child(muted(t, url.clone()))
-                .child(actions([
+                .child(footer([
+                    cancel(),
                     boxed(
                         crate::views::common::button(ui.t("link.open")).on_click(move || {
                             (open_ui.inner.opener.borrow())(&link);
                         }),
                     ),
-                    cancel(),
                 ]));
         }
         Some(LinkDeviceState::Done) => {
             column = column
                 .child(status_line(t, &ui.t("link.done")))
-                .child(actions([button(
+                .child(footer([button(
                     ui,
                     ui.t("dialog.close"),
                     false,
@@ -144,7 +155,7 @@ pub(super) fn link_section(ui: &Ui, t: &Theme, key: &LinkKey) -> AnyView {
         Some(LinkDeviceState::Failed(why)) => {
             column = column
                 .child(error_line(t, &ui.why(why)))
-                .child(actions([button(
+                .child(footer([button(
                     ui,
                     ui.t("dialog.close"),
                     false,

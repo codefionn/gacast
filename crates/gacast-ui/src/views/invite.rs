@@ -64,10 +64,10 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &InviteKey) -> AnyView {
             } else {
                 ui.why(why)
             };
-            step = step.child(super::common::error_with_cause(
+            step = step.child(centered_error(
                 t,
-                &ui.t("invite.failed"),
-                &cause,
+                ui.t("invite.failed"),
+                super::common::full_stop(&cause),
             ));
         }
         body = body.child(step);
@@ -120,6 +120,46 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &InviteKey) -> AnyView {
     }
     let body = body.child(buttons);
     super::common::dialog_frame(ui, t, title, body, move || dismiss_ui.close_invite())
+}
+
+/// What failed and why, centred under the person as their name is: the error mark and the
+/// headline in the attention color, the cause under it in the text color. The left-aligned
+/// block of other dialogs stood off the person's middle here.
+fn centered_error(t: &Theme, headline: String, cause: String) -> AnyView {
+    let (red, ink) = (t.attention, t.text);
+    boxed(
+        Column::new()
+            .gap(space::xs())
+            .align(Align::Center)
+            .width(dialog_body())
+            .child(
+                Row::new()
+                    .gap(space::xs())
+                    .align(Align::Center)
+                    .child(
+                        schnellui_icons_md::MdIcon::outlined(
+                            "error",
+                            schnellui_icons_md::outlined::ICON_ERROR,
+                        )
+                        .size(size::glyph())
+                        .color(red),
+                    )
+                    .child(
+                        Text::new(headline)
+                            .size(text::body())
+                            .bold()
+                            .role(schnellui::a11y::Role::Status)
+                            .reactive_attr(schnellui::widgets::Attribute::Color, move || red),
+                    ),
+            )
+            .child(
+                Text::new(cause)
+                    .size(text::body())
+                    .wrap(WrapMode::Word)
+                    .align(TextAlign::Center)
+                    .reactive_attr(schnellui::widgets::Attribute::Color, move || ink),
+            ),
+    )
 }
 
 /// The picked person: picture, display name and user id, so the user sees who gets the

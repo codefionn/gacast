@@ -469,8 +469,10 @@ fn public_row(ui: &Ui, id: &RoomId) -> AnyView {
                             )
                             .display(ui.t("home.join"))
                             .width(crate::theme::button_min())
-                            // Join is what the page is for: filled, so it is told from Open
-                            // at a glance. Outlined, the two looked the same.
+                            // Outlined, as Join is in a space's list of rooms: a filled Join
+                            // on every row competed with Search, the page's one filled
+                            // button. The Joined pill tells an Open row from a Join row.
+                            .appearance(schnellui::widgets::ButtonAppearance::Outline)
                             .on_click(move || {
                                 join_ui.dispatch(Command::Join {
                                     address: address.clone(),
@@ -541,16 +543,17 @@ fn knock_button(ui: &Ui, room: &PublicRoom, name: &str) -> AnyView {
         )
     };
     let (open_ui, room) = (ui.clone(), room.clone());
-    // Ask to join is this room's Join, filled as Join is. Once asked, the button only opens
-    // the preview that says the request waits: outlined, as Open is.
+    // Ask to join is this room's Join, outlined as Join is. Once asked there is nothing to
+    // do but wait: the button turns into plain words, which still open the preview that says
+    // the request waits. Outlined, it read as one more thing to click.
     boxed(
         crate::views::common::button(label)
             .display(shown)
             .width(crate::theme::button_min())
             .appearance(if asked {
-                schnellui::widgets::ButtonAppearance::Outline
+                schnellui::widgets::ButtonAppearance::Ghost
             } else {
-                schnellui::widgets::ButtonAppearance::Solid
+                schnellui::widgets::ButtonAppearance::Outline
             })
             .on_click(move || open_ui.open_knock(room.clone())),
     )

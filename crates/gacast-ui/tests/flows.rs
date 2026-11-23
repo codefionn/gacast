@@ -284,7 +284,7 @@ fn the_create_dialog_names_no_account_says_what_skip_means_and_skip_answers() {
     assert!(mentions(&sim, "Protects every account on this computer."));
     assert!(mentions(
         &sim,
-        "Anyone who can read this computer's files can read your messages."
+        "Without a passphrase, anyone who can read this computer's files can read your messages."
     ));
     assert!(!mentions(&sim, "@alice"));
     click(&ui, &mut sim, Role::Button, "Use no passphrase");
@@ -358,10 +358,7 @@ fn only_the_start_over_dialogs_have_start_over_and_it_answers() {
     let answer = ask(&ui, PassphraseMode::RetryStartOver, None);
     settle(&ui, &mut sim);
     assert!(mentions(&sim, "Incorrect passphrase. Please try again."));
-    assert!(mentions(
-        &sim,
-        "No account on this computer uses this passphrase anymore"
-    ));
+    assert!(mentions(&sim, "No account uses this passphrase"));
     click(&ui, &mut sim, Role::Button, "Start over");
     assert_eq!(answer.borrow().as_deref(), Some("start over"));
 }
