@@ -412,6 +412,9 @@ pub(crate) struct Sig {
     pub thread_empty: Signal<bool>,
     /// The room picked in the Forward dialog; Forward sends there.
     pub forward_pick: Signal<Option<RoomId>>,
+    /// Whether the Forward dialog's filter leaves any room: with none there is nothing to
+    /// pick, and "Pick a room first" would ask the impossible.
+    pub forward_matches: Signal<bool>,
     /// Whether the room search field holds words, so Search has something to look for.
     pub search_typed: Signal<bool>,
     /// How many rooms the "Add existing rooms" picker has ticked: Add has work above none.
@@ -1467,6 +1470,8 @@ pub(crate) struct PollKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ForwardKey {
     pub item: TimelineId,
+    /// [`Inner::forward_filter_serial`]: the field is built again empty after a clear.
+    pub filter_serial: u64,
     pub excerpt: String,
     /// Who sent the message, and what their name's color comes from.
     pub sender: Option<(String, String)>,
@@ -2197,6 +2202,9 @@ pub(crate) struct Inner {
     pub delete_ask: RefCell<Option<TimelineId>>,
     /// What the filter of the Forward dialog holds.
     pub forward_filter: RefCell<String>,
+    /// Counts the times the Forward dialog's filter was emptied by its button, so the dialog
+    /// is built again with an empty field.
+    pub forward_filter_serial: Cell<u64>,
     /// What the user typed into the Send location dialog.
     pub location_form: RefCell<crate::views::LocationForm>,
     /// What the user typed into the room key dialog. Zeroized when it closes or sends.
@@ -2462,6 +2470,7 @@ impl Ui {
             knock_denying: create_signal(None),
             thread_empty: create_signal(true),
             forward_pick: create_signal(None),
+            forward_matches: create_signal(true),
             search_typed: create_signal(false),
             space_chosen: create_signal(0),
             space_row_hover: create_signal(0),
@@ -2555,6 +2564,7 @@ impl Ui {
             spoilers_shown: RefCell::new(std::collections::HashSet::new()),
             delete_ask: RefCell::new(None),
             forward_filter: RefCell::new(String::new()),
+            forward_filter_serial: Cell::new(0),
             location_form: RefCell::default(),
             key_form: RefCell::default(),
             moderation_reason: RefCell::default(),

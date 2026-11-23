@@ -8,7 +8,7 @@ use schnellui::widgets::{
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
-use super::common::{boxed, icon_button, muted, status_line, themed};
+use super::common::{boxed, muted, status_line, themed};
 use crate::emoji::{Emoji, GROUPS};
 use crate::theme::{GROW, SHRINK, size, space, text};
 use crate::ui::{AnyViewRef, COMPOSER_INPUT, ComposerMode, EMOJI_SEARCH, MentionField, Ui};
@@ -97,6 +97,7 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
                     ui.f("composer.replying", &[("name", name)]),
                     excerpt.clone(),
                     ui.t("composer.cancel_reply"),
+                    None,
                 ));
             }
             ComposerMode::Edit => {
@@ -107,6 +108,9 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
                     ui.t("composer.editing"),
                     String::new(),
                     ui.t("composer.cancel_edit"),
+                    // The Save check at the field's end was the only sign of how an edit
+                    // ends: the bar says that Enter saves it.
+                    Some(ui.t("composer.edit_hint")),
                 ));
             }
         }
@@ -220,7 +224,7 @@ fn notice(t: &Theme, child: impl schnellui::widgets::View) -> AnyView {
 /// The member or room suggestions for the word after `@` or `#`, above the field of `field`:
 /// the room composer's or the thread composer's. Takes no room while nothing matches.
 pub(crate) fn mention_list(ui: &Ui, field: MentionField) -> AnyView {
-    let Some((shown, at)) = ui.mention_key_in(field) else {
+    let Some((shown, at, loading)) = ui.mention_key_in(field) else {
         return super::common::nothing();
     };
     let ui = ui.clone();
@@ -234,7 +238,21 @@ pub(crate) fn mention_list(ui: &Ui, field: MentionField) -> AnyView {
         .is_some_and(|(r, _)| *r);
     boxed(themed(move |t| {
         let mut rows = Column::new().gap(space::none()).align(Align::Stretch);
-        if shown.is_empty() {
+        // The room's members are still on their way and the people who wrote in the loaded
+        // messages match nobody: the list says it is looking, not that nobody matches.
+        if shown.is_empty() && loading && !rooms {
+            rows = rows.child(
+                Row::new()
+                    .width(width)
+                    .height(crate::theme::menu_row())
+                    .align(Align::Center)
+                    .child(Column::new().width(space::s()))
+                    .child(super::common::loading_line(
+                        t,
+                        ui.t("composer.mention_loading"),
+                    )),
+            );
+        } else if shown.is_empty() {
             let ink = t.text_muted;
             rows = rows.child(
                 Row::new()
@@ -316,6 +334,13 @@ pub(crate) fn mention_list(ui: &Ui, field: MentionField) -> AnyView {
                 .trailing(detail)
                 .selected(index == at)
                 .on_click(move || click_ui.pick_mention(index));
+            // The arrow keys' row also has the room list's bar at its left edge: the
+            // selection's fill alone was faint on the list's white.
+            let row = if index == at {
+                row.accent_bar(t.accent)
+            } else {
+                row
+            };
             rows = rows.child(ThemeProvider::new(
                 crate::theme::rows(*t),
                 super::common::with_label(row, name),
@@ -491,7 +516,10 @@ fn microphone(ui: &Ui, t: &Theme, off: bool) -> AnyView {
 }
 
 /// What a send will do, above the field: an icon, the words, the first words of the answered
-/// message, and an X that goes back to plain typing.
+/// message, the keys that end it (`hint`) and an X that goes back to plain typing. The X's
+/// tooltip names Escape: a reply's bar also spelt out "Esc to cancel" beside the X, two
+/// cancels side by side, and it took the room of the answered message's words.
+#[allow(clippy::too_many_arguments)]
 fn mode_bar(
     ui: &Ui,
     t: &Theme,
@@ -499,9 +527,11 @@ fn mode_bar(
     title: String,
     excerpt: String,
     cancel: String,
+    hint: Option<String>,
 ) -> AnyView {
     let cancel_ui = ui.clone();
-    let (ink, quiet) = (t.accent, t.text_muted);
+    // The answered words in the text's ink: muted on the bar's grey they were faint.
+    let (ink, quiet) = (t.accent, t.text);
     let mut words = Row::new().gap(space::s()).align(Align::Center).child(
         Text::new(title)
             .size(text::caption())
@@ -524,6 +554,50 @@ fn mode_bar(
                 ),
         );
     }
+    let mut row = Row::new()
+        .gap(space::s())
+        .align(Align::Center)
+        .child(glyph.size(size::glyph_small()).color(ink))
+        .child(
+            Flex::new()
+                .grow(GROW)
+                .shrink(SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(words),
+        );
+    if let Some(hint) = hint {
+        // In the text's ink, not the muted one: on the bar's grey the muted words were faint.
+        let plain = t.text;
+        row = row.child(
+            Text::new(hint)
+                .size(text::caption())
+                .reactive_attr(Attribute::Color, move || plain),
+        );
+    }
+    let tip = ui.f("composer.cancel_tip", &[("action", &cancel)]);
+    let row = row.child(
+        Stack::new()
+            .size(size::ACTION, size::ACTION)
+            .child(
+                schnellui::widgets::Pad::all(size::action_inset()).child(
+                    MdIcon::outlined("close", outlined::ICON_CLOSE)
+                        .size(size::glyph())
+                        .color(t.text),
+                ),
+            )
+            .child(
+                crate::views::common::button(cancel)
+                    .icon_only()
+                    .tooltip(tip)
+                    .appearance(ButtonAppearance::Ghost)
+                    .width(size::ACTION)
+                    .height(size::ACTION)
+                    .on_click(move || {
+                        cancel_ui.cancel_composing();
+                    }),
+            ),
+    );
     boxed(
         Panel::new()
             .insets(schnellui::layout::EdgeInsets {
@@ -535,35 +609,7 @@ fn mode_bar(
             .radius(size::ROW_RADIUS)
             .no_outline()
             .surface(t.surface_muted)
-            .child(
-                Row::new()
-                    .gap(space::s())
-                    .align(Align::Center)
-                    .child(glyph.size(size::glyph_small()).color(ink))
-                    .child(
-                        Flex::new()
-                            .grow(GROW)
-                            .shrink(SHRINK)
-                            .basis(space::none())
-                            .min_width(space::none())
-                            .child(words),
-                    )
-                    // That Escape leaves it too, before the X: nothing said so, and the X
-                    // alone read as closing the bar, not as dropping the edit.
-                    .child(
-                        Text::new(ui.t("composer.cancel_hint"))
-                            .size(text::caption())
-                            .reactive_attr(Attribute::Color, move || quiet),
-                    )
-                    .child(icon_button(
-                        t,
-                        cancel,
-                        MdIcon::outlined("close", outlined::ICON_CLOSE),
-                        move || {
-                            cancel_ui.cancel_composing();
-                        },
-                    )),
-            ),
+            .child(row),
     )
 }
 

@@ -25,6 +25,8 @@ impl Ui {
                 room,
                 item: id.clone(),
             });
+            let any = !self.forward_rows_key().rooms.is_empty();
+            self.inner.sig.forward_matches.set(any);
         }
         self.close_message_actions();
     }
@@ -68,12 +70,24 @@ impl Ui {
     /// the case. A filter that leaves one room picks it, so Enter forwards there.
     pub fn set_forward_filter(&self, text: &str) {
         text.clone_into(&mut self.inner.forward_filter.borrow_mut());
-        if let [(only, ..)] = self.forward_rows_key().rooms.as_slice() {
+        let rows = self.forward_rows_key().rooms;
+        if let [(only, ..)] = rows.as_slice() {
             let pick = self.inner.sig.forward_pick;
             if pick.peek(|p| p.as_ref() != Some(only)) {
                 pick.set(Some(only.clone()));
             }
         }
+        let matches = self.inner.sig.forward_matches;
+        if matches.peek(|m| *m) == rows.is_empty() {
+            matches.set(!rows.is_empty());
+        }
+    }
+
+    /// Empties the Forward dialog's filter and its field, so every room shows again.
+    pub fn clear_forward_filter(&self) {
+        self.set_forward_filter("");
+        let serial = &self.inner.forward_filter_serial;
+        serial.set(serial.get() + 1);
     }
 
     /// The Forward dialog that shows.
@@ -100,6 +114,7 @@ impl Ui {
         });
         Some(ForwardKey {
             item: dialog.item,
+            filter_serial: self.inner.forward_filter_serial.get(),
             excerpt,
             sender,
             state: dialog.state,

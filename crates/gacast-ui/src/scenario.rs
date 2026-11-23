@@ -3720,15 +3720,7 @@ fn check_search(
     let note = "This room is encrypted. Search only finds messages loaded on this device.";
     match scenario {
         Scenario::RoomSearchResults | Scenario::RoomSearchEncrypted => {
-            // With a next page on the server the count says these are the first results.
-            need_text(
-                tree,
-                if has_button(tree, names::search::MORE) {
-                    "2 messages so far"
-                } else {
-                    "2 messages"
-                },
-            )?;
+            need_text(tree, "2 messages found")?;
             need_hit(tree, "Carol")?;
             need_hit(tree, "Dave")?;
             need_text(tree, "Sync stalls on Conduit")?;
@@ -5769,6 +5761,17 @@ fn build_read_state(scenario: Scenario) -> Result<Built, String> {
             ui.apply_event(Event::FullyRead {
                 room: fixtures::room_id("help"),
                 event: marker,
+            });
+            // The header the core sends for the room, as the other pictures of it have it:
+            // without it the member count was missing and the header's icons stood apart.
+            ui.apply_event(Event::RoomHeaderChanged {
+                room: fixtures::room_id("help"),
+                header: gacast_core::RoomHeader {
+                    name: "help".to_owned(),
+                    topic: None,
+                    encrypted: true,
+                    members: 5,
+                },
             });
             ui.apply_event(Event::TimelineChanged {
                 room: fixtures::room_id("help"),
@@ -7828,11 +7831,11 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::RoomVideoIdle => {
             need_text(&tree, "harbour-walk.mp4")?;
-            need_text(&tree, "0:00 / 0:32")?;
             need_text(&tree, "The ferry at dusk")?;
             need_text(&tree, "screen-recording.webm")?;
+            // A video not started has its one Play over the picture; the bar with the
+            // slider and the times comes with the first Play.
             need(&tree, "button", names::film::PLAY_VIDEO)?;
-            need(&tree, "slider", names::audio::SEEK)?;
             need(&tree, "button", &names::message::save("harbour-walk.mp4"))?;
             if has_button(&tree, names::audio::PAUSE) {
                 return Err("a video plays".to_owned());

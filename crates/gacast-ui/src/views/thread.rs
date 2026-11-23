@@ -159,7 +159,9 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
                                 Row::new()
                                     .gap(space::xs())
                                     .align(Align::End)
-                                    .child(Column::new().width(space::xs()))
+                                    // No spacer before the words, as the field has no
+                                    // buttons there: in the narrow panel the words kept
+                                    // more room before they wrapped.
                                     .child(text)
                                     .child(Column::new().width(space::xs()))
                                     .child(super::composer::lifted(send))
@@ -445,7 +447,22 @@ pub(super) fn thread_list(ui: &Ui, t: &Theme, d: &ThreadsDock) -> AnyView {
                     super::common::with_label(row, heard),
                 ));
             }
-            rows = rows.child(more_threads(ui, t, d.paging, false, width));
+            // Air between the last thread and the list's end, and one height for every state
+            // of it (the button, the wait, the end, a failure), so nothing above moves when
+            // the next page is asked for.
+            rows = rows.child(
+                Pad::insets(schnellui::layout::EdgeInsets {
+                    top: space::s(),
+                    ..schnellui::layout::EdgeInsets::default()
+                })
+                .child(
+                    Column::new()
+                        .min_height(size::field())
+                        .align(Align::Stretch)
+                        .justify(schnellui::widgets::Justify::Center)
+                        .child(more_threads(ui, t, d.paging, false, width)),
+                ),
+            );
         }
     }
     let scroll = Scroll::new()

@@ -52,9 +52,10 @@ pub(crate) struct ComposerKey {
 /// the group that shows and how often the keys have moved the view.
 pub(crate) type EmojiGridKey = (String, Option<usize>, usize, u64);
 
-/// What the mention list above the field is built from: the suggestions and the row the arrow
-/// keys are on. `None` while it is closed or nothing matches.
-pub(crate) type MentionKey = Option<(Vec<MentionSuggestion>, usize)>;
+/// What the mention list above the field is built from: the suggestions, the row the arrow
+/// keys are on and whether the room's members are still on their way. `None` while it is
+/// closed.
+pub(crate) type MentionKey = Option<(Vec<MentionSuggestion>, usize, bool)>;
 
 impl Ui {
     pub(crate) fn composer_key(&self) -> ComposerKey {
@@ -781,11 +782,26 @@ impl Ui {
 
     /// The mention list above `field`: `None` while it is closed or above the other field.
     pub(crate) fn mention_key_in(&self, field: MentionField) -> MentionKey {
-        if self.inner.mention_field.get() == field {
-            self.mention_key()
-        } else {
-            None
+        if self.inner.mention_field.get() != field {
+            return None;
         }
+        let (shown, at) = self.mention_key()?;
+        Some((shown, at, self.mention_members_loading()))
+    }
+
+    /// Whether an `@` list waits on the room's member list: until it comes, only the people
+    /// who wrote in the loaded messages are offered, and "No matching people" would be wrong.
+    fn mention_members_loading(&self) -> bool {
+        let rooms = self
+            .inner
+            .mention_query
+            .borrow()
+            .as_ref()
+            .is_none_or(|(rooms, _)| *rooms);
+        let Some(room) = self.mention_room(self.inner.mention_field.get()) else {
+            return false;
+        };
+        !rooms && self.with_state(|s| !matches!(&s.members, Some((open, _)) if *open == room))
     }
 
     /// Whether the mention list shows above a field.
@@ -841,7 +857,8 @@ impl Ui {
     /// Moves over the mention list above `field`, or takes the row the keys are on. Returns
     /// false while no list shows there.
     fn mention_step(&self, field: MentionField, step: MentionStep) -> bool {
-        let Some((shown, at)) = self.mention_key_in(field).filter(|(s, _)| !s.is_empty()) else {
+        let Some((shown, at, _)) = self.mention_key_in(field).filter(|(s, ..)| !s.is_empty())
+        else {
             return false;
         };
         match step {
@@ -866,7 +883,7 @@ impl Ui {
         use schnellui::raw_keyboard::{Key, NamedKey};
         if self
             .mention_key_in(field)
-            .is_none_or(|(shown, _)| shown.is_empty())
+            .is_none_or(|(shown, ..)| shown.is_empty())
         {
             return false;
         }

@@ -21,7 +21,7 @@ pub mod names {
     /// The button that sends the search.
     pub const GO: &str = "Search";
     /// The button that loads the next page of hits.
-    pub const MORE: &str = "More messages";
+    pub const MORE: &str = "Load older results";
     /// The button that closes the panel.
     pub const CLOSE: &str = "Close search";
 }
@@ -35,7 +35,7 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
         .fill()
         .gap(space::s())
         .align(Align::Stretch)
-        .child(field(ui, t, d));
+        .child(field(ui, d));
     let search = d.search.as_ref();
     if search.is_some_and(|s| s.local) {
         body = body.child(muted_wrapped(t, ui.t("search.local")));
@@ -58,7 +58,7 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
         Some(ui.f("search.none_for", &[("term", &term)]))
     } else {
         // With more pages on the server the count says it is of the first results, so it
-        // does not read as the total over a "More messages" button.
+        // does not read as the total over a "Load older results" button.
         let more = search.is_some_and(|s| s.next_batch.is_some());
         Some(ui.n(
             if more {
@@ -78,21 +78,41 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
         } else if !term.is_empty() && hits.is_empty() {
             // At the left under the field, where the count, the wait and a failure stand:
             // a centred line read as a different kind of thing.
+            // A muted glass before the words, so the block reads as the search's state and
+            // not as words left over in an empty panel.
             boxed(
-                Column::new()
-                    .gap(space::xs())
+                Row::new()
+                    .gap(space::s())
                     .align(Align::Start)
                     .child(
-                        Text::new(status)
-                            .size(text::body())
-                            .role(schnellui::a11y::Role::Status),
+                        MdIcon::outlined("search_off", outlined::ICON_SEARCH_OFF)
+                            .size(size::glyph())
+                            .color(t.text_muted),
                     )
-                    .child({
-                        let ink = t.text_muted;
-                        Text::new(ui.t("search.none_hint"))
-                            .size(text::caption())
-                            .reactive_attr(Attribute::Color, move || ink)
-                    }),
+                    .child(
+                        Flex::new()
+                            .grow(GROW)
+                            .shrink(SHRINK)
+                            .basis(space::none())
+                            .min_width(space::none())
+                            .child(
+                                Column::new()
+                                    .gap(space::xs())
+                                    .align(Align::Start)
+                                    .child(
+                                        Text::new(status)
+                                            .size(text::body())
+                                            .wrap(schnellui::widgets::WrapMode::Word)
+                                            .role(schnellui::a11y::Role::Status),
+                                    )
+                                    .child({
+                                        let ink = t.text_muted;
+                                        Text::new(ui.t("search.none_hint"))
+                                            .size(text::caption())
+                                            .reactive_attr(Attribute::Color, move || ink)
+                                    }),
+                            ),
+                    ),
             )
         } else {
             status_line(t, &status)
@@ -185,10 +205,8 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
 }
 
 /// The field and Search. Enter in the field searches too. After the server refused the
-/// search, Search steps back to an outlined button: asking again gets the same answer, so it
-/// is no longer the way on.
-fn field(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
-    let muted = t.text_muted;
+/// search, Search is off: asking again gets the same answer.
+fn field(ui: &Ui, d: &SearchDock) -> AnyView {
     let (input_ui, enter_ui, go_ui) = (ui.clone(), ui.clone(), ui.clone());
     let (pending, typed) = (d.pending, ui.inner.sig.search_typed);
     let refused = d.error.as_ref().is_some_and(|e| e.id() == "err.forbidden");
@@ -202,49 +220,32 @@ fn field(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
                     .shrink(SHRINK)
                     .basis(space::none())
                     .min_width(space::none())
-                    // A magnifier at the field's end says what it is for at a glance, as in
-                    // the emoji picker's search; it lies over the field and takes no click.
-                    .child(
-                        schnellui::widgets::Stack::new()
-                            .min_height(size::field())
-                            .child(crate::ui::AnyViewRef::new(
-                                ui.kept_ref(SEARCH_INPUT),
-                                with_name(
-                                    TextInput::new(ui.room_search_draft())
-                                        .hint(ui.t("search.input"))
-                                        .text_size(text::body())
-                                        .height(size::field())
-                                        .on_input(move |typed| {
-                                            input_ui.set_room_search_draft(typed);
-                                        })
-                                        .on_submit(move || enter_ui.search_room()),
-                                    ui.t("search.input"),
-                                ),
-                            ))
-                            .child(
-                                Row::new()
-                                    .fill()
-                                    .align(Align::Center)
-                                    .justify(schnellui::widgets::Justify::End)
-                                    .child(
-                                        MdIcon::outlined("search", outlined::ICON_SEARCH)
-                                            .size(size::glyph_small())
-                                            .color(muted),
-                                    )
-                                    .child(Column::new().width(space::m())),
-                            ),
-                    ),
+                    // No magnifier in the field: Search beside it does the work, and a glass
+                    // inside read as a second button that did nothing.
+                    .child(crate::ui::AnyViewRef::new(
+                        ui.kept_ref(SEARCH_INPUT),
+                        with_name(
+                            TextInput::new(ui.room_search_draft())
+                                .hint(ui.t("search.input"))
+                                .text_size(text::body())
+                                .height(size::field())
+                                .on_input(move |typed| {
+                                    input_ui.set_room_search_draft(typed);
+                                })
+                                .on_submit(move || enter_ui.search_room()),
+                            ui.t("search.input"),
+                        ),
+                    )),
             )
             .child(
-                // Search waits for words, as every form's primary does.
+                // Search waits for words, as every form's primary does. After the server
+                // refused to search the room it stays off, in its place and shape: asking
+                // again gets the same answer, and the failure under it says why.
                 super::common::button(ui.t("search.go"))
-                    .appearance(if refused {
-                        schnellui::widgets::ButtonAppearance::Outline
-                    } else {
-                        schnellui::widgets::ButtonAppearance::Solid
-                    })
                     .on_click(move || go_ui.search_room())
-                    .reactive_attr(Attribute::Disabled, move || pending || !typed.get()),
+                    .reactive_attr(Attribute::Disabled, move || {
+                        refused || pending || !typed.get()
+                    }),
             ),
     )
 }
@@ -297,7 +298,10 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
     // A match is marked as a find in a page is: bold on a marker's amber, which stands out on
     // the panel and on the picked card's selection fill alike. The selection's own blue
     // vanished into the picked card.
-    let (fill, ink) = (crate::theme::search_mark(t), t.text);
+    let (fill, ink) = (
+        crate::theme::search_mark(t),
+        crate::theme::search_mark_ink(t),
+    );
     let spans: Vec<RichSpan> = runs
         .into_iter()
         .map(|(run, matched)| {
@@ -319,7 +323,15 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
     // While the message loads, the wait stands under the words in the card, in words and
     // with a spinner: a bare spinner in the row's corner was easy to miss.
     let status: Option<AnyView> = if busy {
-        Some(super::common::loading_line(t, ui.t("search.jumping")))
+        // On the picked card's selection fill the muted words were faint: the wait has the
+        // card's own ink.
+        Some(boxed(ThemeProvider::new(
+            Theme {
+                text_muted: t.text,
+                ..*t
+            },
+            super::common::loading_line(t, ui.t("search.jumping")),
+        )))
     } else if !clicked || d.jumping {
         None
     } else {

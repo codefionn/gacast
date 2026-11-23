@@ -4226,8 +4226,10 @@ pub fn forward_status() -> f32 {
 /// on a dark one, so it reads on the panel and on the picked hit's selection fill alike.
 #[must_use]
 pub fn search_mark(t: &Theme) -> Color {
+    // A clear amber in the dark theme too, under dark words (`search_mark_ink`): a deep
+    // amber under light words read as a muddy brown.
     if is_dark(t) {
-        laid_over(Color::rgba(0xFF, 0xAA, 0x00, 0x60), t.surface)
+        Color::rgb(0xF2, 0xC2, 0x5C)
     } else {
         Color::rgb(0xFF, 0xE0, 0x8A)
     }
@@ -4421,6 +4423,48 @@ pub fn welcome_mark() -> f32 {
     2.0 * size::glyph()
 }
 // ---- end onboarding r6 additions ----
+// ---- timeline r6 additions ----
+/// Air under the last row of the Forward dialog's list, so a list that ends there does not
+/// end on the rule under it.
+#[must_use]
+pub fn forward_list_air() -> f32 {
+    space::s()
+}
+/// The light see-through ring around a video's round Play disc, so the dark disc stands clear
+/// of a dark poster and of the dark theme's empty video place.
+#[must_use]
+pub fn video_play_ring() -> Color {
+    Color::rgba(0xFF, 0xFF, 0xFF, 0x8C)
+}
+/// How wide the ring around a video's Play disc is, across: the disc and a rim of two
+/// pixels on each side.
+#[must_use]
+pub fn video_play_ring_edge() -> f32 {
+    size::VIDEO_PLAY + 2.0 * 2.0
+}
+/// The ink of a word a search matched, on [`search_mark`]'s amber: dark in both themes.
+#[must_use]
+pub fn search_mark_ink(t: &Theme) -> Color {
+    if is_dark(t) { t.page } else { t.text }
+}
+/// Width of the poll dialog's form: the dialog's body less the strip of its scrollbar.
+#[must_use]
+pub fn poll_form_w() -> f32 {
+    dialog_body() - size::GUTTER
+}
+/// Width of a field of the poll dialog: the form's width less the bin beside each answer, so
+/// the fields end where the bins start and the bins stand at the form's right edge.
+#[must_use]
+pub fn poll_field_w() -> f32 {
+    poll_form_w() - size::ACTION - space::s()
+}
+/// The share of an answer that lost a closed poll: a grey that stands off the card, where
+/// the separator's grey was nearly the card's own. The words over it stay near full ink.
+#[must_use]
+pub fn poll_lost_wash(t: &Theme) -> Color {
+    laid_over(Color::rgba(t.text.r, t.text.g, t.text.b, 0x1C), t.surface)
+}
+// ---- end timeline r6 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

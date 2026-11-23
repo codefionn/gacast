@@ -74,29 +74,37 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
                     .text_size(text::caption())
                     .on_click(move || shown.set(!shown.peek(|s| *s))),
             );
-        return boxed(
-            Column::new()
-                .gap(space::xs())
-                .align(Align::Stretch)
-                .child(super::message::file(ui, t, item, &video.file))
-                .child(line)
-                .child(super::create::collapsing(
-                    boxed(
-                        Text::dynamic(words)
-                            .size(text::caption())
-                            .wrap(schnellui::widgets::WrapMode::Word)
-                            .reactive_attr(Attribute::Color, move || ink),
-                    ),
-                    move || !shown.get(),
-                )),
-        );
+        // Why it does not play right under the card, as an audio clip has it, and the
+        // sender's words after that: under the words the line read as being about them.
+        let mut column = Column::new()
+            .gap(space::xs())
+            .align(Align::Stretch)
+            .child(super::message::uncaptioned(ui, t, item, &video.file))
+            .child(line)
+            .child(super::create::collapsing(
+                boxed(
+                    Text::dynamic(words)
+                        .size(text::caption())
+                        .wrap(schnellui::widgets::WrapMode::Word)
+                        .reactive_attr(Attribute::Color, move || ink),
+                ),
+                move || !shown.get(),
+            ));
+        if let Some(words) = caption(&video.file) {
+            column = column.child(words);
+        }
+        return boxed(column);
     }
     let (width, height) = place(video.file.width, video.file.height);
     let clip = ui.audio_clip(&item.id);
-    let mut picture = Stack::new()
-        .size(width, height)
-        .child(backdrop(ui, t, video, (width, height)))
-        .child(live_image(
+    let mut picture =
+        Stack::new()
+            .size(width, height)
+            .child(backdrop(ui, t, video, (width, height)));
+    // The live picture once the video has started. Before that it has no frame, and its empty
+    // box drew a second frame inside the card's around the place of a video with no poster.
+    if clip.is_some() {
+        picture = picture.child(live_image(
             ui,
             PictureSpot::Clip(media.clone()),
             false,
@@ -105,6 +113,7 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
             height,
             true,
         ));
+    }
     // The round Play over the picture until the video first starts. Then the controls under
     // it have Play and Pause: two Play buttons, one over the other, asked which to press.
     if clip.is_none() {
@@ -117,31 +126,29 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
     }
     let muted = t.text_muted;
     let (share, times) = timing(ui, clip.as_ref(), video.duration_ms);
-    // The controls start with Play or Pause, before the first start too, as a player's bar
-    // does: the seek bar moved over by the button's width the moment the video started.
-    let controls = Row::new()
-        .width(width)
-        .gap(space::s())
-        .align(Align::Center)
-        .child(play_button(ui, t, item, clip.as_ref()));
-    let mut controls = controls.child(
-        Flex::new()
-            .grow(GROW)
-            .shrink(SHRINK)
-            .basis(space::none())
-            .min_width(space::none())
-            .child(seek(ui, t, item, share, clip.is_some())),
-    );
-    // A video whose sender gave no length says nothing of it until it plays: "0:00 / --:--"
-    // under a still picture read as a broken clock.
-    if clip.is_some() || video.duration_ms.is_some() {
-        controls = controls.child(
-            Text::dynamic(times)
-                .size(text::caption())
-                .reactive_attr(Attribute::Color, move || muted),
-        );
-    }
-    let controls = controls.child(save_button(ui, t, item, &video.file));
+    // Until the video first starts, the round Play over the picture and the length in its
+    // corner are all it shows: a bar of controls under them had a second Play and the length
+    // a second time. Once it started, the bar has Play and Pause, the seek bar and the time.
+    let controls = clip.as_ref().map(|clip| {
+        Row::new()
+            .width(width)
+            .gap(space::s())
+            .align(Align::Center)
+            .child(play_button(ui, t, item, Some(clip)))
+            .child(
+                Flex::new()
+                    .grow(GROW)
+                    .shrink(SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(seek(ui, t, item, share, true)),
+            )
+            .child(
+                Text::dynamic(times)
+                    .size(text::caption())
+                    .reactive_attr(Attribute::Color, move || muted),
+            )
+    });
     let detail = match video.file.size {
         Some(bytes) => ui.f(
             "message.detail",
@@ -151,36 +158,44 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
     };
     // The picture and its controls in one card, as an audio clip's are: a play button, a thin
     // slider and a save icon loose under the picture did not read as the film's own bar.
+    let mut inside = Column::new()
+        .gap(space::xs())
+        .align(Align::Start)
+        .child(picture);
+    if let Some(controls) = controls {
+        inside = inside.child(controls);
+    }
     let card = Panel::new()
         .padding(space::xs())
         .radius(size::ROW_RADIUS)
         .outline(t.separator)
         .surface(t.surface_muted)
-        .child(
-            Column::new()
-                .gap(space::xs())
-                .align(Align::Start)
-                .child(picture)
-                .child(controls),
-        );
+        .child(inside);
+    // The name and size under the card with the save button at its right edge, as a
+    // picture has them.
     let mut column = Column::new()
         .gap(space::xs())
         .align(Align::Start)
         .child(card)
         .child(
-            Row::new().width(width).child(
-                Flex::new()
-                    .grow(GROW)
-                    .shrink(SHRINK)
-                    .basis(space::none())
-                    .min_width(space::none())
-                    .child(
-                        Text::new(detail)
-                            .size(text::caption())
-                            .ellipsis()
-                            .reactive_attr(Attribute::Color, move || muted),
-                    ),
-            ),
+            Row::new()
+                .width(width + space::xs() + space::xs())
+                .gap(space::xs())
+                .align(Align::Center)
+                .child(
+                    Flex::new()
+                        .grow(GROW)
+                        .shrink(SHRINK)
+                        .basis(space::none())
+                        .min_width(space::none())
+                        .child(
+                            Text::new(detail)
+                                .size(text::caption())
+                                .ellipsis()
+                                .reactive_attr(Attribute::Color, move || muted),
+                        ),
+                )
+                .child(save_button(ui, t, item, &video.file)),
         );
     if let Some(line) = save_note(ui, t, item) {
         column = column.child(line);
@@ -290,6 +305,10 @@ fn play_over(ui: &Ui, item: &TimelineItem) -> AnyView {
     // one and the empty place alike.
     let (ground, ink) = crate::theme::video_play_disc();
     let (rgba, across, down) = disc(ground, size::VIDEO_PLAY);
+    // A light see-through ring around the disc, so it stands clear of a dark poster and of
+    // the dark place of a video with no poster in the dark theme.
+    let ring_edge = crate::theme::video_play_ring_edge();
+    let (ring, ring_across, ring_down) = disc(crate::theme::video_play_ring(), ring_edge);
     boxed(
         Row::new()
             .fill()
@@ -297,19 +316,37 @@ fn play_over(ui: &Ui, item: &TimelineItem) -> AnyView {
             .justify(Justify::Center)
             .child(
                 Stack::new()
-                    .size(size::VIDEO_PLAY, size::VIDEO_PLAY)
+                    .size(ring_edge, ring_edge)
                     .child(
-                        Image::from_rgba(across, down, rgba)
-                            .size(size::VIDEO_PLAY, size::VIDEO_PLAY),
+                        Image::from_rgba(ring_across, ring_down, ring).size(ring_edge, ring_edge),
                     )
-                    .child(glyph_button(
-                        size::VIDEO_PLAY,
-                        size::glyph(),
-                        ui.t("message.video_play"),
-                        MdIcon::outlined_filled("play_arrow", outlined::filled::ICON_PLAY_ARROW),
-                        ink,
-                        move || play_ui.play_audio(&id),
-                    )),
+                    .child(
+                        Row::new()
+                            .fill()
+                            .align(Align::Center)
+                            .justify(Justify::Center)
+                            .child(
+                                Image::from_rgba(across, down, rgba)
+                                    .size(size::VIDEO_PLAY, size::VIDEO_PLAY),
+                            ),
+                    )
+                    .child(
+                        Row::new()
+                            .fill()
+                            .align(Align::Center)
+                            .justify(Justify::Center)
+                            .child(glyph_button(
+                                size::VIDEO_PLAY,
+                                size::glyph(),
+                                ui.t("message.video_play"),
+                                MdIcon::outlined_filled(
+                                    "play_arrow",
+                                    outlined::filled::ICON_PLAY_ARROW,
+                                ),
+                                ink,
+                                move || play_ui.play_audio(&id),
+                            )),
+                    ),
             ),
     )
 }

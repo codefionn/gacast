@@ -787,6 +787,8 @@ pub(super) fn quote(ui: &Ui, t: &Theme, reply: &ReplyTo) -> AnyView {
                         .tooltip(ui.t("message.quote_show"))
                         .appearance(ButtonAppearance::Link)
                         .text_size(text::caption())
+                        // A target as tall as a small button, not the caption's line.
+                        .height(crate::theme::link_target())
                         .on_click(move || jump_ui.jump_to(&event)),
                 ),
         )
@@ -1014,11 +1016,11 @@ pub(super) fn receipts(ui: &Ui, t: &Theme, item: &TimelineItem) -> Option<AnyVie
         );
     }
     let label = ui.f("receipts.read_by", &[("names", &names)]);
-    // A little air before the scrollbar's strip, so the faces do not touch it.
+    // Air before the scrollbar's strip, so the faces do not read as marks on it.
     Some(boxed(with_label(
         with_role(
             Pad::insets(schnellui::layout::EdgeInsets {
-                right: space::xs(),
+                right: space::s(),
                 ..schnellui::layout::EdgeInsets::default()
             })
             .child(row),
@@ -1255,7 +1257,36 @@ pub(super) fn file(ui: &Ui, t: &Theme, item: &TimelineItem, file: &Attachment) -
     if file.media.is_some() {
         row = row.child(save_button(ui, t, item, file));
     }
-    let mut column = Column::new().gap(space::xs()).align(Align::Stretch).child(
+    let mut column = Column::new()
+        .gap(space::xs())
+        .align(Align::Stretch)
+        .child(file_card(t, row));
+    if let Some(line) = save_note(ui, t, item) {
+        column = column.child(line);
+    }
+    if let Some(words) = caption(file) {
+        column = column.child(words);
+    }
+    boxed(column)
+}
+
+/// A file card without the sender's words under it: a video that cannot play puts why right
+/// under the card, above the words.
+pub(super) fn uncaptioned(ui: &Ui, t: &Theme, item: &TimelineItem, file: &Attachment) -> AnyView {
+    self::file(
+        ui,
+        t,
+        item,
+        &Attachment {
+            caption: None,
+            ..file.clone()
+        },
+    )
+}
+
+/// The frame of a file card around `row`.
+fn file_card(t: &Theme, row: Row) -> AnyView {
+    boxed(
         // The card has its width and gives way in a pane that is narrower.
         Row::new().child(
             Flex::new()
@@ -1271,14 +1302,7 @@ pub(super) fn file(ui: &Ui, t: &Theme, item: &TimelineItem, file: &Attachment) -
                         .child(row),
                 ),
         ),
-    );
-    if let Some(line) = save_note(ui, t, item) {
-        column = column.child(line);
-    }
-    if let Some(words) = caption(file) {
-        column = column.child(words);
-    }
-    boxed(column)
+    )
 }
 
 /// The size a picture of `width` by `height` pixels is drawn at: its own shape, no larger
@@ -1640,7 +1664,9 @@ pub(super) fn rich(
                 bold: span.style.bold || pill.is_some(),
                 italic: span.style.italic || emote,
                 code: span.style.code,
-                strike: span.style.strike,
+                // The words carry their own stroke (`struck`): the toolkit's line is thinner than
+                // a pixel at the body's size and fell between the pixel rows.
+                strike: false,
                 underline: span.style.underline,
                 link: false,
                 color: pill
@@ -1655,6 +1681,8 @@ pub(super) fn rich(
             };
             let words = if let Some(target) = span.mention.as_ref() {
                 pill_words(pill_label(&span.text, target, me.as_ref()))
+            } else if span.style.strike {
+                struck(&span.text)
             } else {
                 span.text.clone()
             };
@@ -1751,6 +1779,25 @@ pub(super) fn rich(
         column = column.child(part);
     }
     boxed(column)
+}
+
+/// `words` struck through: a combining long stroke after every letter, which the font
+/// draws as one line through the run. The toolkit's own strikethrough is thinner than a pixel
+/// at the body's size and did not show at all.
+/// The spaces at either end stay clear, so the stroke ends with the struck words.
+pub(super) fn struck(words: &str) -> String {
+    let core = words.trim();
+    let start = words.len() - words.trim_start().len();
+    let mut out = String::with_capacity(words.len() * 3);
+    out.push_str(&words[..start]);
+    for c in core.chars() {
+        out.push(c);
+        if !c.is_control() {
+            out.push('\u{0336}');
+        }
+    }
+    out.push_str(&words[start + core.len()..]);
+    out
 }
 
 /// The signed-in user.

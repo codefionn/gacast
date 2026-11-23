@@ -160,9 +160,13 @@ fn answer_row(
     let counts = poll.shows_counts();
     let percent = poll.percent(answer);
     // The share's wash: the accent's selection tint while the poll is open and on the winner,
-    // a neutral one on the answers that lost.
+    // a neutral one on the answers that lost, dark enough to read as a share on the card.
     let lead = !poll.ended || winner;
-    let wash = if lead { t.selection } else { t.separator };
+    let wash = if lead {
+        t.selection
+    } else {
+        crate::theme::poll_lost_wash(t)
+    };
     // The user's vote has the accent edge of a picked option; an answer to click has the
     // field's edge, a closed one a hairline.
     let edge = if answer.own {
@@ -172,12 +176,16 @@ fn answer_row(
     } else {
         t.separator
     };
+    // While the results are hidden there is no share's wash: the user's vote has the
+    // selection's tint and bold words, as a picked option does, so it is more than a small
+    // check at the line's start.
+    let picked = answer.own && !counts;
     let mut stack = Stack::new().width(width).min_height(size::field()).child(
         Panel::new()
             .padding(space::none())
             .radius(size::ROW_RADIUS)
             .outline(edge)
-            .surface(t.surface),
+            .surface(if picked { t.selection } else { t.surface }),
     );
     if counts {
         let (filled, rest) = crate::theme::share_split(percent);
@@ -227,7 +235,7 @@ fn answer_row(
             .shrink(SHRINK)
             .basis(space::none())
             .min_width(space::none())
-            .child(if winner && poll.ended {
+            .child(if (winner && poll.ended) || picked {
                 words.bold()
             } else {
                 words
@@ -346,15 +354,18 @@ fn end_controls(ui: &Ui, t: &Theme, item: &TimelineItem) -> AnyView {
                     .wrap(schnellui::widgets::WrapMode::Word)
                     .reactive_attr(Attribute::Color, move || muted),
             )
-            .child(super::common::danger_confirm(
-                t,
-                small(ui.t("poll.end")).on_click(move || end_ui.end_poll(&id)),
-            ))
+            // Keep open first and End poll last, as Cancel and the red Delete stand in the
+            // question before a message is deleted: the way out comes before the step that
+            // cannot be undone.
             .child(
                 small(ui.t("poll.keep_open"))
                     .appearance(ButtonAppearance::Outline)
                     .on_click(move || keep_ui.ask_end_poll(&keep_id, false)),
-            ),
+            )
+            .child(super::common::danger_confirm(
+                t,
+                small(ui.t("poll.end")).on_click(move || end_ui.end_poll(&id)),
+            )),
     )
 }
 
@@ -429,7 +440,7 @@ fn poll_field(
         schnellui::widgets::TextInput::new(value)
             .hint(hint)
             .invalid(refused)
-            .width(dialog_form())
+            .width(crate::theme::poll_field_w())
             .text_size(text::body())
             .height(size::field())
             .on_input(on_input),
@@ -502,9 +513,11 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PollKey) -> AnyView {
     let busy = key.state == PollDialogState::Sending;
     let all = problems(ui, key);
     let question_ui = ui.clone();
+    // As wide as the dialog less its scrollbar's strip: at the narrower form's width the
+    // fields and their bins left a dead column at the right.
     let mut form = Column::new()
         .gap(space::m())
-        .width(dialog_form())
+        .width(crate::theme::poll_form_w())
         .align(Align::Stretch)
         .child(label_line(ui.t("poll.question")))
         // In a row with the answers' remove column, so all the fields end at one edge.
@@ -582,15 +595,30 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PollKey) -> AnyView {
     if let Some(line) = problem(ui, t, &all, PollField::Answers) {
         form = form.child(line);
     }
+    // How many answers a poll may have, beside the button that adds one: nothing said there
+    // was a most until the button went away.
+    let most = caption(
+        t,
+        ui.f(
+            "poll.most_answers",
+            &[("n", &gacast_core::MAX_POLL_ANSWERS)],
+        ),
+    );
     if answers.len() < gacast_core::MAX_POLL_ANSWERS {
         let add_ui = ui.clone();
         form = form.child(
-            Row::new().child(
-                button(ui.t("poll.add_answer"))
-                    .appearance(ButtonAppearance::Outline)
-                    .on_click(move || add_ui.add_poll_answer()),
-            ),
+            Row::new()
+                .gap(space::m())
+                .align(Align::Center)
+                .child(
+                    button(ui.t("poll.add_answer"))
+                        .appearance(ButtonAppearance::Outline)
+                        .on_click(move || add_ui.add_poll_answer()),
+                )
+                .child(most),
         );
+    } else {
+        form = form.child(most);
     }
     let kind_choice = |kind: PollKind, id: &str| {
         let pick_ui = ui.clone();

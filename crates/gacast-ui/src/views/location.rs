@@ -188,9 +188,11 @@ pub(super) fn body(ui: &Ui, t: &Theme, _item: &TimelineItem, location: &Location
                                 .min_width(space::none())
                                 .child(numbers),
                         )
+                        // The glyph at the size of the message's own action icons: at the
+                        // caption's size it was a speck beside the numbers.
                         .child(super::message::glyph_button(
                             size::MESSAGE_ACTION,
-                            size::glyph_small(),
+                            size::glyph_nav(),
                             ui.t("location.copy"),
                             MdIcon::outlined("content_copy", outlined::ICON_CONTENT_COPY),
                             t.text,

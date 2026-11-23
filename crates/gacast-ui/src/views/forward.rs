@@ -94,6 +94,9 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
         // stay where they are while the user types: a list as tall as its matches moved
         // Forward by a few rows with every letter. More rooms scroll.
         .child(super::common::scroll_frame(
+            // Air under the last row inside the scroll, so a list scrolled to its end does not
+            // end on the rule: rows flush against it read as cut off, with more under the
+            // rule. The list keeps its height, so the dialog still fits a short window.
             schnellui::widgets::Flex::new()
                 .min_height(crate::theme::forward_list(ui.inner.window.get().1))
                 .max_height(crate::theme::forward_list(ui.inner.window.get().1))
@@ -103,7 +106,13 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
                         .scrollbar(true)
                         .fit_width()
                         .min_width(dialog_body())
-                        .child(AnyViewRef::new(rows, forward_rows(ui, t, &rows_key))),
+                        .child(
+                            schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                                bottom: crate::theme::forward_list_air(),
+                                ..schnellui::layout::EdgeInsets::default()
+                            })
+                            .child(AnyViewRef::new(rows, forward_rows(ui, t, &rows_key))),
+                        ),
                 ),
         ));
     // One line under the list always says what Forward will do: nothing yet, which room the
@@ -113,12 +122,15 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
     let status: AnyView = match &key.state {
         ForwardState::Picking => {
             let (status_ui, muted) = (ui.clone(), t.text_muted);
+            let matches = ui.inner.sig.forward_matches;
             boxed(
                 Row::new()
                     .min_height(size::status_line())
                     .align(Align::Center)
                     .child(
                         Text::dynamic(move || match pick.get() {
+                            // Nothing to pick in an empty list: the list says why.
+                            None if !matches.get() => String::new(),
                             None => status_ui.t("forward.pick_first"),
                             Some(room) => {
                                 let name = status_ui.with_state(|s| {
@@ -218,31 +230,46 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
 pub(super) fn forward_rows(ui: &Ui, t: &Theme, key: &ForwardRowsKey) -> AnyView {
     let mut list = Column::new().align(Align::Start);
     // Nothing left: said in the middle of the list, with what to try next, as the room
-    // list's filter says it.
+    // list's filter says it. A filter that matches nothing has a button that empties it; an
+    // account with no other room says that instead, since no filter is to blame.
     if key.rooms.is_empty() {
         let ink = t.text_muted;
+        let filter = ui.forward_filter();
+        let typed = !filter.trim().is_empty();
+        let (line, hint) = if typed {
+            (
+                ui.f("forward.no_rooms", &[("term", &filter.trim())]),
+                ui.t("forward.no_rooms_hint"),
+            )
+        } else {
+            (ui.t("forward.none"), ui.t("forward.none_hint"))
+        };
         // As tall as the list, the words in its middle, so the dialog keeps its height while
         // the filter matches nothing and the line has air above and under it.
-        return boxed(
-            schnellui::widgets::Column::new()
-                .width(crate::theme::dialog_form())
-                .height(crate::theme::forward_list(ui.inner.window.get().1))
-                .gap(space::s())
-                .align(Align::Center)
-                .justify(schnellui::widgets::Justify::Center)
-                .child(
-                    schnellui::widgets::Text::new(
-                        ui.f("forward.no_rooms", &[("term", &ui.forward_filter().trim())]),
-                    )
+        let mut column = schnellui::widgets::Column::new()
+            .width(crate::theme::dialog_form())
+            .height(crate::theme::forward_list(ui.inner.window.get().1))
+            .gap(space::s())
+            .align(Align::Center)
+            .justify(schnellui::widgets::Justify::Center)
+            .child(
+                schnellui::widgets::Text::new(line)
                     .size(text::body())
                     .role(schnellui::a11y::Role::Status),
-                )
-                .child(
-                    schnellui::widgets::Text::new(ui.t("forward.no_rooms_hint"))
-                        .size(text::caption())
-                        .reactive_attr(schnellui::widgets::Attribute::Color, move || ink),
-                ),
-        );
+            )
+            .child(
+                schnellui::widgets::Text::new(hint)
+                    .size(text::caption())
+                    .reactive_attr(schnellui::widgets::Attribute::Color, move || ink),
+            );
+        if typed {
+            let clear_ui = ui.clone();
+            column = column.child(super::common::link_action(
+                super::common::button(ui.t("forward.clear_filter"))
+                    .on_click(move || clear_ui.clear_forward_filter()),
+            ));
+        }
+        return boxed(column);
     }
     // The rows end before the strip of the list's scrollbar only when the list scrolls, so a
     // tag at their right edge stays whole. A list that fits has no scrollbar, and its picked

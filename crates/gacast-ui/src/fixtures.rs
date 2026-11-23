@@ -291,12 +291,16 @@ pub fn messages() -> Vec<TimelineItem> {
             "Morning. Did the new Synapse image come up for you?",
             2,
         ),
-        message(
-            "alice",
-            "Alice",
-            "Yes, pulled it an hour ago. Sliding sync works.",
-            5,
-        ),
+        // The user's own text on the server: core lets her edit it, so the fixture does too.
+        TimelineItem {
+            can_edit: true,
+            ..message(
+                "alice",
+                "Alice",
+                "Yes, pulled it an hour ago. Sliding sync works.",
+                5,
+            )
+        },
         TimelineItem {
             body: TimelineBody::Encrypted,
             // The adapter marks an undecryptable event as a red warning.

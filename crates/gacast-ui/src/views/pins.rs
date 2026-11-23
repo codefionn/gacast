@@ -168,8 +168,9 @@ pub(super) fn bar(ui: &Ui, t: &Theme, key: &PinsKey) -> AnyView {
             super::common::loading_line(t, ui.t("pins.loading")),
         ));
     }
+    // A rule over a failure of the whole strip, so it does not read as one more pin row.
     if let Some(line) = failure {
-        column = column.child(below(inset, line));
+        column = column.child(Divider::new()).child(below(inset, line));
     }
     // The strip stands on the card's ground, so its lines do not read as the first messages
     // of the timeline under it.

@@ -674,21 +674,16 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
         if !continues {
             let mark = ui.with_state(|s| crate::ui::identity_mark(s, &item.sender));
             // Every group of a marked person carries the same icon at the same size, so the
-            // time after the name never jumps. A changed identity is a warning and always
-            // says so in words: a bare red shield on a later group said nothing. "Verified"
-            // is said once per person and day, so the green shield is not a guess, and is
-            // the icon alone after that, so the room is not a column of "Verified".
-            // A changed identity the banner over the room already names is said in words on
-            // the person's first group of the day too, and is the red shield alone after
-            // that, its words under the pointer: every group keeps the mark, and the room is
-            // not a column of "Identity changed" under a banner that says it once.
+            // time after the name never jumps. One rule for both marks: the words on the
+            // person's first group of the day, and the icon alone after that, its words under
+            // the pointer. Every group keeps the mark, so the warning never goes, and the
+            // room is not a column of "Identity changed" or "Verified". Two rules, one for
+            // each mark and one more under the room's banner, read as chance.
             let mark = match mark {
                 crate::ui::IdentityMark::Verified if said_today(&ui, key, &item) => {
                     Some(verified_icon(&ui, t, &item.sender))
                 }
-                crate::ui::IdentityMark::Changed
-                    if said_today(&ui, key, &item) && in_banner(&ui, &item.sender) =>
-                {
+                crate::ui::IdentityMark::Changed if said_today(&ui, key, &item) => {
                     Some(changed_icon(&ui, t, &item.sender))
                 }
                 mark => super::people::mark_view(&ui, t, mark),
@@ -1167,8 +1162,7 @@ fn verified_icon(ui: &Ui, t: &Theme, sender: &gacast_core::UserId) -> AnyView {
     )
 }
 
-/// The red shield of a changed identity without its words, for a later group of the day
-/// while the room's banner warns about the person.
+/// The red shield of a changed identity without its words, for a later group of the day.
 fn changed_icon(ui: &Ui, t: &Theme, sender: &gacast_core::UserId) -> AnyView {
     mark_icon(
         ui,
@@ -1200,16 +1194,6 @@ fn mark_icon(
         color,
         move || open_ui.dispatch(Command::OpenUserPanel(user.clone())),
     )
-}
-
-/// Whether the banner over the room warns that `user`'s identity changed.
-fn in_banner(ui: &Ui, user: &gacast_core::UserId) -> bool {
-    ui.with_state(|s| {
-        s.trust
-            .identity_warnings
-            .iter()
-            .any(|warned| warned == user)
-    })
 }
 
 /// Where the messages start: the room's name and a quiet line under it.
