@@ -1237,11 +1237,11 @@ pub(crate) fn page(ui: &Ui, tab: SettingsTab) -> AnyView {
                 // The page takes the viewport's width, so its cards line up and rows that
                 // wrap have a width to wrap at. It ends before the scrollbar.
                 // A card that scrolls out fades at the edge and is not cut through. The fade is
-                // a step taller than a list's, so a card title under the bar thins out over
-                // more than the height of its letters instead of reading as cut off.
+                // a list's: short and light, so a toggle or radio half under it still reads as
+                // on or off and not as disabled. The bar's rule says the page goes on under it.
                 .child(boxed(
                     Scroll::new()
-                        .edge_fade(t.page, crate::theme::settings_fade())
+                        .edge_fade(crate::theme::edge_ground(t.page), crate::theme::edge_fade())
                         .label(ui.t("settings.page"))
                         .scrollbar(true)
                         // The strip for the bar is always there, so the cards keep their right edge

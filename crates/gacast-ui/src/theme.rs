@@ -1264,10 +1264,11 @@ const TINT_HOVER_DARK: u8 = 0x30;
 /// The wash of a rail entry under the pointer: about a quarter of the rail's light ink over
 /// the entry's dark disc. Neutral, not the accent: an accent wash of two fifths read stronger
 /// than the selected entry's bar and frame. A sixth was under 10 L* steps on the disc, and
-/// only the tooltip showed the entry was under the pointer.
-const TINT_HOVER_RAIL: u8 = 0x3C;
+/// only the tooltip showed the entry was under the pointer; at a quarter (1.6:1 on the disc)
+/// a reviewer still called it barely visible, so it is near a third, about 2:1.
+const TINT_HOVER_RAIL: u8 = 0x4C;
 /// A pressed rail entry: a clear step past its hover.
-const TINT_PRESSED_RAIL: u8 = 0x5C;
+const TINT_PRESSED_RAIL: u8 = 0x6C;
 /// The same while pressed.
 const TINT_PRESSED: u8 = 0x47;
 /// How much of the page's ink a filled button gets under the pointer, of 255. The fill
@@ -4835,6 +4836,28 @@ pub fn skeleton_count_bar() -> f32 {
 }
 
 // ---- end onboarding r8 additions ----
+// ---- resp r8 additions ----
+/// How much of the ground an edge fade lays over the content at the very edge, of 255. The
+/// toolkit takes the fade's strength from the ground's alpha. At full strength a toggle or a
+/// radio cut by the edge came out pale, and a reviewer read it as switched off.
+const EDGE_GROUND: u8 = 0x99;
+
+/// `ground` as an edge fade lays it: a little over half at the edge, thinning to nothing.
+#[must_use]
+pub fn edge_ground(ground: Color) -> Color {
+    Color {
+        a: ((u16::from(ground.a) * u16::from(EDGE_GROUND)) / 255) as u8,
+        ..ground
+    }
+}
+
+/// Height of the fade at an edge of a scroll area: a short one, so a row half under it still
+/// reads as the row it is and not as a disabled one.
+#[must_use]
+pub fn edge_fade() -> f32 {
+    space::m()
+}
+// ---- end resp r8 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

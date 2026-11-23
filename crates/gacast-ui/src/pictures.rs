@@ -247,11 +247,29 @@ pub fn rounded(
 /// A round disc of `color`, `edge` logical pixels across, as straight-alpha pixels at twice
 /// that resolution with their width and height. A panel's fill is drawn under pictures, so a
 /// mark that must lie over a picture is a picture itself.
+///
+/// The outermost pixels of the picture stay clear: the disc is one picture pixel short of
+/// each edge. The toolkit packs pictures and icons edge to edge, and an icon whose box starts
+/// half a pixel in (a column centred in an odd width) picks its first column from the picture
+/// packed left of it. Beside the rail's unread dot that drew a blue bar left of the header's
+/// back arrow in the dark layout.
 #[must_use]
 pub fn disc(color: schnellui::scene::Color, edge: f32) -> (Vec<u8>, u32, u32) {
-    let side = (edge * 2.0).round().max(1.0) as u32;
-    let solid: Vec<u8> = [color.r, color.g, color.b, color.a].repeat((side * side) as usize);
-    rounded(&solid, (side, side), (edge, edge), edge / 2.0)
+    let side = (edge * 2.0).round().max(3.0) as usize;
+    let inner = side - 2;
+    let solid: Vec<u8> = [color.r, color.g, color.b, color.a].repeat(inner * inner);
+    let (round, _, _) = rounded(
+        &solid,
+        (inner as u32, inner as u32),
+        (inner as f32, inner as f32),
+        inner as f32 / 2.0,
+    );
+    let mut out = vec![0u8; side * side * 4];
+    for row in 0..inner {
+        let at = ((row + 1) * side + 1) * 4;
+        out[at..at + inner * 4].copy_from_slice(&round[row * inner * 4..(row + 1) * inner * 4]);
+    }
+    (out, side as u32, side as u32)
 }
 
 /// `rgba` of `from` pixels scaled up to `to` pixels, each new pixel a blend of the four

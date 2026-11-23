@@ -344,7 +344,7 @@ pub(crate) fn scroll_edges(
     ground: schnellui::scene::Color,
     scroll: schnellui::widgets::Scroll,
 ) -> AnyView {
-    boxed(scroll.edge_fade(ground, crate::theme::fade_height()))
+    boxed(scroll.edge_fade(crate::theme::edge_ground(ground), crate::theme::edge_fade()))
 }
 
 /// The content of a `scroll_edges` area with air above and below it, as tall as the fade.

@@ -580,8 +580,15 @@ fn public_row(ui: &Ui, id: &RoomId) -> AnyView {
             )
             .child(Divider::new());
         // The list keeps a strip free for its scrollbar, so the row and the rule under it end
-        // before it: Join ends where the rule ends.
-        boxed(row)
+        // before it: Join ends where the rule ends. Air before that strip too: at 628 pixels
+        // Join and Open ran up to the bar, which then read as part of the button.
+        boxed(
+            Pad::insets(EdgeInsets {
+                right: space::s(),
+                ..EdgeInsets::default()
+            })
+            .child(row),
+        )
     }))
 }
 
@@ -652,11 +659,11 @@ fn knock_button(ui: &Ui, room: &PublicRoom, name: &str) -> AnyView {
 }
 
 /// `view` ending where the rows of the list end: short of the strip the list keeps free for
-/// its scrollbar.
+/// its scrollbar and the air the rows keep before it (`Ui::explore_name_width` takes both off).
 fn beside_gutter(view: impl schnellui::widgets::View) -> AnyView {
     boxed(
         Pad::insets(EdgeInsets {
-            right: size::GUTTER,
+            right: size::GUTTER + space::s(),
             ..EdgeInsets::default()
         })
         .child(view),

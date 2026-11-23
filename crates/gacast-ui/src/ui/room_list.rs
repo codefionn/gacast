@@ -244,7 +244,7 @@ impl Ui {
         let column = crate::theme::page_column();
         // No window yet: the column's own width.
         let column = if self.inner.window.get().0 > 0.0 {
-            column.min(self.main_pane_width() - size::GUTTER - 2.0 * space::l())
+            column.min(self.main_pane_width() - size::GUTTER - space::s() - 2.0 * space::l())
         } else {
             column
         };
