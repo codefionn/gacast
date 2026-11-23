@@ -2326,11 +2326,12 @@ pub fn form_body() -> f32 {
 pub fn preview_inner() -> f32 {
     size::icon() + space::s() * size::PREVIEW_INSETS + room_row()
 }
-/// Width of the layout editor's preview column: the preview's card and nothing more, so no
-/// blank strip stands at its right before the page's edge.
+/// Width of the layout editor's preview column: the preview's frame (a small gap round what it
+/// shows) in its card and nothing more, so no blank strip stands at its right before the
+/// page's edge.
 #[must_use]
 pub fn preview_column() -> f32 {
-    preview_inner() + 2.0 * space::m() + 2.0 * size::HAIRLINE
+    preview_inner() + 2.0 * space::s() + 2.0 * size::HAIRLINE + 2.0 * space::m()
 }
 /// Width of the card of a file in a message: `size::FILE_CARD` at the base text size, and
 /// wider as the text grows, so a file name in the Large layout breaks no sooner.
@@ -4647,6 +4648,136 @@ pub fn dock_grows_from() -> f32 {
 const ROOM_BEFORE_DOCK_GROWS: f32 = 480.0;
 
 // ---- end resp r7 additions ----
+// ---- settings r7 additions ----
+
+/// The share of the outline in the edge of a disabled outlined button, over the divider
+/// color. It is the toolkit's (`button_colors`), so the danger theme can land on the edge
+/// every other disabled button has.
+const DISABLED_EDGE_SHARE: f32 = 0.3;
+
+/// The theme of an outlined button that takes something away (`views::common::danger`):
+/// label and outline in the attention color. A disabled button draws its edge a share of the
+/// way from the divider color to the outline, so with a red outline a disabled Remove had a
+/// pale pink edge and grey words, and read as a broken button and not as one that waits. The
+/// divider of this theme is moved the other way by as much, so the edge of a disabled one
+/// comes out the grey of every disabled button. The words fade to the same grey as theirs.
+#[must_use]
+pub fn danger_outline(t: &Theme) -> Theme {
+    let back = |divider: u8, outline: u8, red: u8| {
+        let moved = f32::from(divider)
+            + (f32::from(outline) - f32::from(red)) * DISABLED_EDGE_SHARE
+                / (1.0 - DISABLED_EDGE_SHARE);
+        moved.round().clamp(0.0, 255.0) as u8
+    };
+    let (divider, outline, red) = (t.separator, t.outline, t.attention);
+    Theme {
+        text: red,
+        outline: red,
+        separator: Color::rgb(
+            back(divider.r, outline.r, red.r),
+            back(divider.g, outline.g, red.g),
+            back(divider.b, outline.b, red.b),
+        ),
+        ..*t
+    }
+}
+
+/// The fill of a caution box (advice in amber, not an alarm in red). On a light page it is a
+/// thin tint of a clear amber: a tint of the dark brown the words have came out a grey beige
+/// beside the pink of the red alert, a mud color rather than a warning. A dark page keeps the
+/// tint of its own amber, which reads there.
+#[must_use]
+pub fn caution_surface(t: &Theme) -> Color {
+    if is_dark(t) {
+        return attention_surface(&cautioned(t));
+    }
+    let mix = |amber: u8, ground: u8| {
+        ((u16::from(amber) * CAUTION_TINT_SHARE + u16::from(ground) * (100 - CAUTION_TINT_SHARE))
+            / 100) as u8
+    };
+    Color::rgb(
+        mix(CAUTION_TINT.r, t.surface.r),
+        mix(CAUTION_TINT.g, t.surface.g),
+        mix(CAUTION_TINT.b, t.surface.b),
+    )
+}
+
+/// The amber a light caution box is tinted with.
+const CAUTION_TINT: Color = Color::rgb(0xF2, 0xA9, 0x00);
+/// How much of it, in percent, the box's fill has.
+const CAUTION_TINT_SHARE: u16 = 12;
+
+/// How far a small spinner stands under the top of a lead-size heading beside it, so it sits
+/// on the middle of the heading's first line.
+#[must_use]
+pub fn lead_spinner_drop() -> f32 {
+    ((text::lead() * LINE_EMS - size::glyph_small()) / 2.0).max(0.0)
+}
+
+#[cfg(test)]
+mod settings_r7_tests {
+    use super::*;
+    use schnellui::widgets::contrast_ratio;
+    use strum::IntoEnumIterator as _;
+
+    fn every_theme() -> Vec<(String, Theme)> {
+        let mut all = Vec::new();
+        for id in LayoutId::iter() {
+            for (n, t) in Layout::of(id).themes().into_iter().enumerate() {
+                all.push((format!("{} #{n}", id.code()), t));
+            }
+        }
+        all
+    }
+
+    fn mix(a: Color, b: Color, share: f32) -> Color {
+        let ch = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * share) as u8;
+        Color::rgb(ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b))
+    }
+
+    /// A disabled danger button has the edge of any disabled outlined button, near enough
+    /// that it reads grey and not pink.
+    #[test]
+    fn a_disabled_danger_button_has_the_plain_disabled_edge() {
+        let mut failures = Vec::new();
+        for (name, t) in every_theme() {
+            let plain = mix(t.separator, t.outline, DISABLED_EDGE_SHARE);
+            let d = danger_outline(&t);
+            let red = mix(d.separator, d.outline, DISABLED_EDGE_SHARE);
+            let off = |a: u8, b: u8| a.abs_diff(b);
+            let worst = off(plain.r, red.r)
+                .max(off(plain.g, red.g))
+                .max(off(plain.b, red.b));
+            if worst > DANGER_EDGE_SLACK {
+                failures.push(format!("{name}: {plain:?} against {red:?}"));
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// How far, per channel, the disabled danger edge may stray from the plain one where the
+    /// divider cannot move far enough.
+    const DANGER_EDGE_SLACK: u8 = 24;
+
+    /// The caution's words read on its box in every layout.
+    #[test]
+    fn caution_words_read_on_the_caution_box() {
+        let mut failures = Vec::new();
+        for (name, t) in every_theme() {
+            let ratio = contrast_ratio(caution(&t), caution_surface(&t));
+            if ratio < 4.5 {
+                failures.push(format!("{name}: {ratio:.2}:1"));
+            }
+            let body = contrast_ratio(t.text, caution_surface(&t));
+            if body < 4.5 {
+                failures.push(format!("{name} body: {body:.2}:1"));
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+}
+
+// ---- end settings r7 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

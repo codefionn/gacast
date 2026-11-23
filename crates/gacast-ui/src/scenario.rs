@@ -2067,6 +2067,9 @@ pub fn build_with(
         if scenario == Scenario::LayoutEditorNarrow {
             scroll_to_bottom(&mut built);
         }
+        if scenario == Scenario::SettingsAppearance {
+            frame_appearance(&mut built)?;
+        }
     }
     if language != Language::En {
         built.ui.set_language(language, None);
@@ -2075,9 +2078,14 @@ pub fn build_with(
         // has to scroll on.
         match scenario {
             Scenario::SettingsSecurityStorage => reveal_storage_card(&mut built, true)?,
+            Scenario::SettingsAppearance => frame_appearance(&mut built)?,
             Scenario::SettingsSecurityStorageNone => reveal_storage_card(&mut built, false)?,
             Scenario::SettingsLicensesEnd
             | Scenario::LayoutEditorNarrow
+            | Scenario::DehydrationOff
+            | Scenario::DehydrationOn
+            | Scenario::DehydrationStale
+            | Scenario::DehydrationUnavailable
             | Scenario::SettingsUpdates
             | Scenario::SettingsUpdatesUnsupported => {
                 scroll_to_bottom(&mut built);
@@ -2648,17 +2656,10 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
                 gacast_core::TrustPart::DehydrationRotating(scenario == Scenario::DehydrationOn),
             ));
             let mut built = open_settings(core, SettingsTab::Security)?;
-            scroll_until(&mut built, &[(Role::Switch, names::trust::DEHYDRATION)])?;
-            let title = built.ui.t("trust.recovery_title");
-            scroll_card_to_top(&mut built, &title)?;
-            // The page ends before Recovery reaches the top, so the pane's edge would cut
-            // through a session tile: it falls in the air over the tile of Alice's phone
-            // instead, and that tile shows whole.
-            frame_label(
-                &mut built,
-                "Alice's phone",
-                crate::theme::space::m() + crate::theme::space::m(),
-            )?;
+            // The end of the page: Recovery with the switch and Room keys under it, whole.
+            // Framed by a session tile, the pane's foot cut through Room keys, and its
+            // buttons under the fade read as disabled.
+            scroll_to_bottom(&mut built);
             Ok(built)
         }
         Scenario::VerificationIncoming => {
@@ -3181,6 +3182,9 @@ fn build_rest(scenario: Scenario) -> Result<Built, String> {
             click(&built.ui, &mut built.app, Role::Radio, &own)?;
             let large = crate::views::size_name(&built.ui, crate::theme::SizeId::Large);
             click(&built.ui, &mut built.app, Role::Radio, &large)?;
+            // The whole card in the picture, from its title to Customize and Import layout:
+            // the click left those buttons under the pane's fade at its foot.
+            frame_appearance(&mut built)?;
             Ok(built)
         }
         Scenario::LayoutEditor | Scenario::LayoutEditorNarrow => layout_editor_scenario(scenario),
@@ -4462,7 +4466,9 @@ fn ignore_scenario(scenario: Scenario) -> Result<Built, String> {
                     (Role::Label, names::ignore::HOW_TO_IGNORE),
                 ],
             )?;
-            let title = built.ui.t("ignore.list");
+            // The card a card down the pane, under Privacy, so the picture shows where it
+            // stands on the page; at the pane's top it read as cut out of its context.
+            let title = built.ui.t("settings.privacy");
             scroll_card_to_top(&mut built, &title)?;
             Ok(built)
         }
@@ -5081,6 +5087,12 @@ fn frame_label(built: &mut Built, label: &str, inset: f32) -> Result<(), String>
     Ok(())
 }
 
+/// Scrolls General so the Appearance card shows from its title to its last buttons.
+fn frame_appearance(built: &mut Built) -> Result<(), String> {
+    let title = built.ui.t("settings.appearance.title");
+    scroll_card_to_top(built, &title)
+}
+
 /// The most turns `frame_label` takes.
 const FRAME_TURNS: usize = 6;
 
@@ -5289,17 +5301,20 @@ fn layout_editor_scenario(scenario: Scenario) -> Result<Built, String> {
     click(&ui, &mut app, Role::Button, names::sidebar::PROFILE)?;
     click(&ui, &mut app, Role::Tab, SettingsTab::General.label())?;
     click(&ui, &mut app, Role::Button, &ui.t("layout.customize"))?;
-    // A muted text color that is readable, but under the 4.5 to 1 that body text should have.
-    // It is a warm brown, so nobody takes it for the grey that Light ships with: that one
-    // has 6.4 to 1 on the muted surface.
-    ui.editor_set_color(
-        "text_muted",
-        crate::layouts::parse_hex("#8a5516").unwrap_or_default(),
-    );
     ui.editor_set_color(
         "accent",
         crate::layouts::parse_hex("#0b7a75").unwrap_or_default(),
     );
+    // A muted text color that is readable, but under the 4.5 to 1 that body text should have.
+    // It is a warm brown, so nobody takes it for the grey that Light ships with: that one
+    // has 6.4 to 1 on the muted surface. Its row is the selected one, with its warning under
+    // it: the Accent row lies at the foot of the pane, under its fade, and its selection
+    // read as greyed out there.
+    ui.editor_set_color(
+        "text_muted",
+        crate::layouts::parse_hex("#8a5516").unwrap_or_default(),
+    );
+    ui.editor_select_color("text_muted");
     settle(&ui, &mut app);
     let mut built = Built { ui, app, sink };
     if scenario == Scenario::LayoutEditorNarrow {

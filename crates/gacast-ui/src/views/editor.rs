@@ -627,33 +627,49 @@ pub(super) fn preview(ui: &Ui, _narrow: bool) -> AnyView {
     let layout = ui.preview_layout();
     let colors = layout.theme(false);
     let pui = ui.preview_ui();
-    let heading = ui.t("layout.preview.title");
+    let (heading, about) = (ui.t("layout.preview.title"), ui.t("layout.preview.about"));
     let make = Box::new(move || preview_body(&pui, &colors, &layout));
-    // The preview's card is as wide as what it shows, not as its column: a wider card left a
-    // blank strip down its right side.
-    // The heading is a card title's size and stands as far down as the titles inside the
-    // cards beside it: a small bold line over the card's top edge read as a stray label.
-    boxed(
-        Column::new()
-            .gap(space::s())
-            .align(Align::Start)
-            .child(
-                Pad::insets(EdgeInsets {
-                    top: space::l(),
-                    ..EdgeInsets::default()
-                })
+    // A card of the page, as the Layout card beside it is, so the two columns start on one
+    // line and their titles stand level: a heading over a bare frame started a step lower
+    // than the cards beside it. The card is as wide as what it shows, not as its column: a
+    // wider card left a blank strip down its right side.
+    // Its padding is a step less than a settings card's, so the controls beside it keep the
+    // width the row of presets needs; the title still stands as far down as theirs.
+    boxed(super::common::themed(move |t| {
+        boxed(
+            Panel::new()
+                .padding(space::m())
+                .radius(size::CARD_RADIUS)
+                .surface(t.surface)
                 .child(
-                    Text::new(heading)
-                        .size(crate::theme::settings_card_title())
-                        .bold(),
+                    Column::new()
+                        .gap(space::m())
+                        .align(Align::Stretch)
+                        .child(
+                            Pad::insets(EdgeInsets {
+                                top: space::l() - space::m(),
+                                ..EdgeInsets::default()
+                            })
+                            .child(
+                                Column::new()
+                                    .gap(space::xs())
+                                    .align(Align::Stretch)
+                                    .child(
+                                        Text::new(heading)
+                                            .size(crate::theme::settings_card_title())
+                                            .bold(),
+                                    )
+                                    .child(super::common::muted_wrapped(t, about)),
+                            ),
+                        )
+                        .child(Scoped {
+                            layout,
+                            theme: colors,
+                            make,
+                        }),
                 ),
-            )
-            .child(Scoped {
-                layout,
-                theme: colors,
-                make,
-            }),
-    )
+        )
+    }))
 }
 
 fn preview_body(pui: &Ui, t: &Theme, layout: &Layout) -> AnyView {
@@ -731,7 +747,7 @@ fn preview_body(pui: &Ui, t: &Theme, layout: &Layout) -> AnyView {
         ));
     boxed(
         Panel::new()
-            .padding(space::m())
+            .padding(space::s())
             .radius(size::CARD_RADIUS)
             .surface(t.page)
             .child(

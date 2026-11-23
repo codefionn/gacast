@@ -69,11 +69,7 @@ fn remove_part(
         // The red outline of `danger`, around a button whose greying follows the field.
         .child(
             Row::new().child(schnellui::widgets::ThemeProvider::new(
-                schnellui::widgets::Theme {
-                    text: t.attention,
-                    outline: t.attention,
-                    ..*t
-                },
+                crate::theme::danger_outline(t),
                 crate::views::common::button(ui.t("storage.remove"))
                     .appearance(schnellui::widgets::ButtonAppearance::Outline)
                     .on_click(move || {

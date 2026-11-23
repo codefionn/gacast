@@ -40,12 +40,9 @@ pub(crate) fn button(label: impl Into<std::borrow::Cow<'static, str>>) -> Button
 /// label and outline have the attention color, so it stands apart from the neutral outlined
 /// buttons beside it. The words still say what it does.
 pub(crate) fn danger(t: &Theme, button: Button) -> impl View + use<> {
+    // Off, it has the grey edge and words of every disabled button (`danger_outline`).
     schnellui::widgets::ThemeProvider::new(
-        Theme {
-            text: t.attention,
-            outline: t.attention,
-            ..*t
-        },
+        crate::theme::danger_outline(t),
         button.appearance(schnellui::widgets::ButtonAppearance::Outline),
     )
 }
@@ -623,7 +620,7 @@ pub(crate) fn warning_panel(
             .padding(space::s())
             .radius(size::CARD_RADIUS)
             .outline(mark)
-            .surface(crate::theme::attention_surface(&crate::theme::cautioned(t)))
+            .surface(crate::theme::caution_surface(t))
             .child(
                 Row::new()
                     .gap(space::s())

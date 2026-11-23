@@ -20,7 +20,7 @@ pub mod names {
     pub const HOW_TO_IGNORE: &str = "To ignore someone, open their profile and choose Ignore.";
     /// The note in the person panel of an ignored person.
     pub const IGNORED_NOTE: &str =
-        "You are ignoring this person. Their messages and invites are hidden.";
+        "You are ignoring this person. You will not see new messages or invites from them.";
 
     /// The dialog's confirm buttons.
     pub const CONFIRM_IGNORE: &str = "Ignore";

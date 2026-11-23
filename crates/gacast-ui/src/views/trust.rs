@@ -135,8 +135,9 @@ pub(super) fn alert(t: &Theme, lines: Column) -> Panel {
 /// A caution with no buttons, for a page of another module: advice in the amber box, not a
 /// failure or a trust alarm in red.
 pub(crate) fn alert_note(t: &Theme, title: String, body: String) -> AnyView {
+    let fill = crate::theme::caution_surface(t);
     let t = &crate::theme::cautioned(t);
-    boxed(alert(t, alert_lines(t, title, body)))
+    boxed(alert(t, alert_lines(t, title, body)).surface(fill))
 }
 
 /// A warning with no buttons in the red of `t`, for a page of another module: a real
@@ -973,7 +974,20 @@ pub(super) fn recovery_key_dialog(ui: &Ui, t: &Theme) -> AnyView {
         .gap(space::m())
         .width(dialog_body())
         .align(Align::Stretch)
-        .child(body_wrapped(ui.t("trust.key_hint")))
+        // That the key is shown once is what the user must not miss: it leads, bold, and the
+        // rest of the advice follows in body text.
+        .child(
+            Column::new()
+                .gap(space::xs())
+                .align(Align::Stretch)
+                .child(
+                    Text::new(ui.t("trust.key_once"))
+                        .size(text::body())
+                        .bold()
+                        .wrap(WrapMode::Word),
+                )
+                .child(body_wrapped(ui.t("trust.key_hint"))),
+        )
         .child(
             // The key is a block that is read and copied, not a field to type in: no caret,
             // and the keyboard starts on Copy. It is set in the mono face, in the groups of
@@ -1168,6 +1182,8 @@ pub(super) fn verification_panel(
     // The answer that ends the verification as failed: outlined in the attention color, as
     // every action that takes something away is.
     let mut refusal: Option<usize> = None;
+    // A way back to the choice of methods, at the left of Cancel's line.
+    let mut aside: Option<AnyView> = None;
     // The bar names the panel on every step, as the bars of the other side panels do. A
     // step's question is the body's heading.
     let title = ui.t("trust.verification");
@@ -1202,7 +1218,7 @@ pub(super) fn verification_panel(
         let cancel = crate::views::common::cancel_button(ui.t("trust.cancel_flow"))
             .display(ui.t("dialog.cancel"))
             .on_click(move || cancel_ui.dispatch(Command::CloseSidePanel));
-        return dock_panel(ui, t, head, body, None, Some(cancel));
+        return dock_panel(ui, t, head, body, None, None, Some(cancel));
     };
     let who = ui.with_state(|s| who(ui, s, v));
     match &v.phase {
@@ -1227,6 +1243,10 @@ pub(super) fn verification_panel(
             match (payload, show_qr, scan) {
                 (Some(payload), true, _) => {
                     let back_ui = ui.clone();
+                    aside = Some(other_ways(
+                        crate::views::common::button(ui.t("trust.other_ways"))
+                            .on_click(move || back_ui.show_verification_qr(false)),
+                    ));
                     body = body
                         // Who is being verified, over the code: the panel beside an unrelated
                         // page did not say which device or person the code was for.
@@ -1234,8 +1254,12 @@ pub(super) fn verification_panel(
                             ui.f("trust.verifying", &[("who", &who.plain)]),
                         ))
                         .child(muted_wrapped(t, ui.t("trust.scan_this")))
-                        .child(boxed(Row::new().justify(Justify::Center).child(qr_plate(
+                        // The plate is as wide as the camera's picture of the scan step, the
+                        // panel's width, with the code in its middle: the two steps of one
+                        // flow had frames of two widths.
+                        .child(qr_plate_across(
                             t,
+                            room,
                             qr_image_within(
                                 ui,
                                 t,
@@ -1243,41 +1267,29 @@ pub(super) fn verification_panel(
                                 ui.t("trust.qr_code"),
                                 room - space::s(),
                             ),
-                        ))))
+                        ))
                         // The app waits for the other device, as every sign-in code says.
                         .child(super::login::progress_line(
                             ui,
                             t,
                             &ui.t("login.qr_waiting"),
-                        ))
-                        // The other ways are a link under the code, at the text's edge: an
-                        // outlined button over Cancel made two equal ways out of the step.
-                        .child(
-                            Row::new().child(crate::views::common::link_action(
-                                crate::views::common::button(ui.t("trust.other_ways"))
-                                    .side_pad(space::none())
-                                    .on_click(move || back_ui.show_verification_qr(false)),
-                            )),
-                        );
+                        ));
                 }
                 (_, _, Some(scan)) => {
                     let stop_ui = ui.clone();
+                    // The QR code's way back, in the same place: it goes back to the ways to
+                    // verify, which Cancel does not.
+                    aside = Some(other_ways(
+                        crate::views::common::button(ui.t("login.qr_stop_scan"))
+                            .display(ui.t("trust.other_ways"))
+                            .on_click(move || stop_ui.dispatch(Command::StopQrScan)),
+                    ));
                     body = body
                         // Who is being verified, over the camera's picture, as over the code.
                         .child(body_wrapped(
                             ui.f("trust.verifying", &[("who", &who.plain)]),
                         ))
-                        .child(video::scan_view_within(ui, t, scan, room))
-                        // It reads as the QR code's way back does, a link under the step: it
-                        // goes back to the ways to verify, which Cancel does not.
-                        .child(
-                            Row::new().child(crate::views::common::link_action(
-                                crate::views::common::button(ui.t("login.qr_stop_scan"))
-                                    .display(ui.t("trust.other_ways"))
-                                    .side_pad(space::none())
-                                    .on_click(move || stop_ui.dispatch(Command::StopQrScan)),
-                            )),
-                        );
+                        .child(video::scan_view_within(ui, t, scan, room));
                 }
                 _ => {
                     let (show_ui, scan_ui, sas_ui) = (ui.clone(), ui.clone(), ui.clone());
@@ -1381,16 +1393,18 @@ pub(super) fn verification_panel(
                             .size(size::VERIFY_DONE)
                             .color(positive),
                     )
+                    // In the title size: the word is what the whole flow came to, and in the
+                    // size of a step's question it stood smaller than the check over it.
                     .child(
                         Text::new(ui.t("trust.verified"))
-                            .size(text::lead())
+                            .size(crate::theme::settings_card_title())
                             .bold()
                             .reactive_attr(Attribute::Color, move || positive),
                     ),
             );
-            // Centered under the check and the word it explains, then in muted words what
-            // the verification changes from now on, so the step does not end on a bare "done".
-            let muted = t.text_muted;
+            // Centered under the check and the word it explains, then what the verification
+            // changes from now on, so the step does not end on a bare "done". Both in the
+            // text color: a second paragraph in grey read as a weaker afterthought.
             body = body
                 .child(boxed(
                     Text::new(if v.self_verification {
@@ -1410,8 +1424,7 @@ pub(super) fn verification_panel(
                     }))
                     .size(text::body())
                     .wrap(WrapMode::Word)
-                    .align(schnellui::widgets::TextAlign::Center)
-                    .reactive_attr(Attribute::Color, move || muted),
+                    .align(schnellui::widgets::TextAlign::Center),
                 ));
             answers.push(
                 crate::views::common::button(ui.t("trust.done_button"))
@@ -1464,20 +1477,55 @@ pub(super) fn verification_panel(
             },
         )
     });
-    dock_panel(ui, t, head, body, buttons, cancel)
+    dock_panel(ui, t, head, body, buttons, aside, cancel)
+}
+
+/// "Other ways to verify" as a link at the start of Cancel's line: a way back to the choice of
+/// methods, which ends nothing.
+fn other_ways(button: Button) -> AnyView {
+    boxed(crate::views::common::link_action(
+        button.side_pad(space::none()),
+    ))
+}
+
+/// `qr_plate` `width` wide with the code in its middle, so the plate of the code to scan is as
+/// wide as the camera's picture of the step that scans one.
+fn qr_plate_across(t: &Theme, width: f32, code: AnyView) -> AnyView {
+    boxed(
+        Panel::new()
+            .width(width)
+            .padding(space::xs())
+            .radius(size::CARD_RADIUS)
+            .surface(crate::theme::QR_PAPER)
+            .outline(t.outline)
+            .child(
+                Row::new()
+                    .width(width - space::xs() - space::xs())
+                    .justify(Justify::Center)
+                    .child(code),
+            ),
+    )
 }
 
 /// A step that waits for the other side: a spinner and what it waits for. The words are the
-/// step's headline, in the text color: muted, the panel read as empty under a grey hint.
+/// step's heading, bold in the size of the emoji step's question: in body text the step had
+/// no heading, and the line under it read as much as it did.
 fn waiting(ui: &Ui, words: String) -> AnyView {
     boxed(
         Row::new()
             .gap(space::s())
             .align(Align::Start)
             .child(
-                LoadingSpinner::new()
-                    .size(size::glyph_small())
-                    .name(ui.t("login.busy")),
+                // On the middle of the heading's first line.
+                Pad::insets(EdgeInsets {
+                    top: crate::theme::lead_spinner_drop(),
+                    ..EdgeInsets::default()
+                })
+                .child(
+                    LoadingSpinner::new()
+                        .size(size::glyph_small())
+                        .name(ui.t("login.busy")),
+                ),
             )
             .child(
                 Flex::new()
@@ -1485,20 +1533,26 @@ fn waiting(ui: &Ui, words: String) -> AnyView {
                     .shrink(crate::theme::SHRINK)
                     .basis(space::none())
                     .min_width(space::none())
-                    .child(body_wrapped(words)),
+                    .child(
+                        Text::new(words)
+                            .size(text::lead())
+                            .bold()
+                            .wrap(WrapMode::Word),
+                    ),
             ),
     )
 }
 
 /// The panel's frame: the header, the body, the buttons of the step stacked as wide as the
-/// panel, and under them Cancel as a word in the middle. It is a labelled group, so a screen
-/// reader announces where the flow is.
+/// panel, and under them one line with `aside` at its start and Cancel at its end. It is a
+/// labelled group, so a screen reader announces where the flow is.
 fn dock_panel(
     ui: &Ui,
     t: &Theme,
     head: Row,
     body: Column,
     buttons: Option<Column>,
+    aside: Option<AnyView>,
     cancel: Option<Button>,
 ) -> AnyView {
     let mut column = Column::new()
@@ -1511,15 +1565,28 @@ fn dock_panel(
     if let Some(buttons) = buttons {
         column = column.child(buttons);
     }
-    // Cancel is the way out of every step: a link centred under the answers. As an outlined
-    // button as wide as they are, it sat right under "They don't match" with nearly its
-    // weight, and the two ways out of the emoji step read as one choice.
-    if let Some(cancel) = cancel {
-        column = column.child(
-            Row::new()
-                .justify(Justify::Center)
-                .child(crate::views::common::link_action(cancel)),
-        );
+    // Cancel is the way out of every step: an outlined button as wide as its word at the end
+    // of the line under the answers, where a dialog has it. As wide as the answers it read as
+    // one more answer under "They don't match", and as a blue word in the middle it read as a
+    // link to somewhere else. A way back to the methods is a link at the line's start.
+    // Where the two do not fit on one line (the German words are longer), Cancel goes under.
+    if aside.is_some() || cancel.is_some() {
+        let mut line = Row::new()
+            .gap(space::s())
+            .wrap()
+            .align(Align::Center)
+            .justify(if aside.is_some() {
+                Justify::SpaceBetween
+            } else {
+                Justify::End
+            });
+        if let Some(aside) = aside {
+            line = line.child(aside);
+        }
+        if let Some(cancel) = cancel {
+            line = line.child(cancel);
+        }
+        column = column.child(line);
     }
     // One rule on the side that meets the room sets the panel apart from it.
     let panel = crate::views::common::side_panel(

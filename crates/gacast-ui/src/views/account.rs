@@ -31,7 +31,7 @@ pub mod names {
     pub const THREEPIDS: &str = "Email and phone";
     pub const NONE: &str = "No email address or phone number is linked to this account.";
     pub const EMAIL_FIELD: &str = "Email address";
-    pub const SEND_LINK: &str = "Send link";
+    pub const SEND_LINK: &str = "Add email";
     pub const CLICKED: &str = "Confirm email";
     pub const EMAIL_PASSWORD: &str = "Your password";
 
@@ -107,8 +107,9 @@ pub(super) fn deactivate_dialog(ui: &Ui, t: &Theme, key: &DeactivateKey) -> AnyV
             }
             let open_ui = ui.clone();
             // It leads to the end of the account: the red outline every such action has.
-            // Once the page is open, the button only opens it again, a plain outline: the
-            // step that ends the account is on that page.
+            // Once the page is open, the button only opens it again and is the dialog's next
+            // step, filled beside the outlined Close: two outlines left no way forward in
+            // sight. The step that ends the account is on that page.
             let go = button(ui.t("deactivate.open_page_name"))
                 .display(ui.t(if opened {
                     "deactivate.open_again"
@@ -118,7 +119,7 @@ pub(super) fn deactivate_dialog(ui: &Ui, t: &Theme, key: &DeactivateKey) -> AnyV
                 .disabled(key.pending)
                 .on_click(move || open_ui.dispatch(gacast_core::Command::ManageDeactivate));
             if opened {
-                boxed(go.appearance(ButtonAppearance::Outline))
+                boxed(go)
             } else {
                 boxed(super::common::danger(t, go))
             }
@@ -364,7 +365,8 @@ fn remove_buttons(
     ))
 }
 
-/// Add email: the address and Send link, then Confirm email with the password.
+/// Add email: the address and Add email, which sends the link, then Confirm email with the
+/// password. The button says what it is for: "Send link" did not say the address is added.
 fn add_email(ui: &Ui, t: &Theme, key: &ThreePidKey, mut column: Column) -> Column {
     // A rule sets the form apart from the addresses above it. The field's caption says what
     // to add: a heading over it said the same thing twice.

@@ -551,11 +551,10 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
     let user = d.user.as_str();
     // Every action is as wide as the panel, so the stack has one left and one right edge.
     let wide = panel_column(d);
-    // The buttons keep one order in every state: verifying, Message and Change role, then,
-    // a gap apart, Ignore or Unignore and Withdraw verification. A slip lands on the gap,
-    // not on an action that takes something away, and Unignore no longer jumps to the top
-    // and pushes Verify down.
-    let mut last = None;
+    // The buttons keep one order in every state: verifying (with Withdraw verification after
+    // Verify again), Message and Change role, then, a gap apart, Ignore. A slip lands on the
+    // gap, not on an action that takes something away, and Unignore no longer jumps to the
+    // top and pushes Verify down.
     // An ignored person's panel says so first, as the state under the name does.
     if d.ignored {
         actions = actions.child(ignored_note(ui, t, d));
@@ -580,9 +579,15 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
                         move || busy
                     }),
             );
+            // Only a request under way or refused has a line here, under the button it is
+            // about: an empty one doubled the gap under it.
+            if d.verify.busy.is_some() || d.verify.error.is_some() {
+                actions = actions.child(action_lines(ui, t, Column::new(), &d.verify));
+            }
             // Outlined in the plain ink: it only takes back a verification that no longer
-            // holds, and in red under the red Ignore the two read as one pair of equally
-            // dangerous actions. It comes last, in the group under the gap.
+            // holds. It stands right under Verify again, the other answer to the changed
+            // identity: under the red Ignore the two read as one pair of equally dangerous
+            // actions, and Ignore stands alone under the gap.
             let mut taken = Column::new().gap(space::s()).align(Align::Start).child(
                 crate::views::common::button(ui.f("home.withdraw_named", &[("user", &user)]))
                     .display(ui.t("home.withdraw"))
@@ -597,7 +602,7 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
             if let Some(error) = &d.withdraw_error {
                 taken = taken.child(error_line(t, &ui.why(error)));
             }
-            last = Some(taken);
+            actions = actions.child(taken);
         }
         Some(false) => {
             let (ok_ui, ok_user) = (ui.clone(), d.user.clone());
@@ -642,11 +647,6 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
             }
         }
     }
-    // Only a request under way or refused has a line here: an empty one doubled the gap
-    // above Message.
-    if d.violation == Some(true) && (d.verify.busy.is_some() || d.verify.error.is_some()) {
-        actions = actions.child(action_lines(ui, t, Column::new(), &d.verify));
-    }
     let (message_ui, message_user) = (ui.clone(), d.user.clone());
     // Message and Change role share one line, half the column each: stacked, with the
     // verify button and the gap before Ignore, the panel ran past a short window and its
@@ -666,15 +666,13 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
     );
     // What takes something away stands apart under a gap. Unignore gives something back and
     // stands in the note that says the person is ignored.
-    let mut apart = Column::new().gap(space::s()).align(Align::Stretch);
-    if !d.ignored {
-        apart = apart.child(ignore_button(ui, t, d));
+    if d.ignored {
+        return actions;
     }
-    match last {
-        Some(last) => apart = apart.child(last),
-        None if d.ignored => return actions,
-        None => {}
-    }
+    let apart = Column::new()
+        .gap(space::s())
+        .align(Align::Stretch)
+        .child(ignore_button(ui, t, d));
     actions.child(
         Pad::insets(EdgeInsets {
             top: space::s(),

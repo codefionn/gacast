@@ -211,8 +211,10 @@ fn group_view(
             list = list.child(muted(t, library.member_name()));
         }
         column = column.child(
+            // A step in from the license's own words, so the libraries read as its children
+            // and not as rows of the list beside it.
             Pad::insets(EdgeInsets {
-                left: size::glyph() + space::s(),
+                left: size::glyph() + space::s() + space::l(),
                 bottom: space::s(),
                 ..EdgeInsets::default()
             })

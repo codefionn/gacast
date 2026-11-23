@@ -128,15 +128,17 @@ fn fixed_row(ui: &Ui, t: &Theme, field: PowerField, label: String, locked: bool)
                 .child(words),
         )
         .child(
-            // Where a field's number starts, so the read-only and the editable dialog
-            // share one grid and the number stands near its label.
+            // In the column of the fields, at its right end as a figure in a table: the
+            // numbers line up down the list and the column's edge is the edge of the role
+            // list above. Left in the column they floated midway between the words and the
+            // edge, and read as stray text.
             Column::new()
                 .width(crate::theme::level_field())
                 .min_width(crate::theme::level_field())
-                .align(schnellui::widgets::Align::Start)
+                .align(schnellui::widgets::Align::End)
                 .child(
                     schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
-                        left: space::s(),
+                        right: space::s(),
                         ..schnellui::layout::EdgeInsets::default()
                     })
                     .child(

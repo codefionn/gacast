@@ -320,9 +320,9 @@ fn password_about(ui: &Ui, sign_in: SignIn) -> String {
     })
 }
 
-/// The address of a page the browser shows, and two buttons for it, both outlined since they
-/// are fallbacks while the card waits: Open again, and Copy link. Copy stands beside Open
-/// again, where the next try is, and not across the card at the end of the line.
+/// The address of a page the browser shows, and two buttons for it: Open again, filled as the
+/// card's next step, and Copy link, outlined as the fallback. Copy stands beside Open again,
+/// where the next try is, and not across the card at the end of the line.
 fn page_link(ui: &Ui, t: &Theme, url: &str) -> (AnyView, AnyView) {
     let (open_ui, link) = (ui.clone(), url.to_owned());
     let (copy_ui, copied, slot) = (ui.clone(), url.to_owned(), super::login::copy_slot());
@@ -331,7 +331,6 @@ fn page_link(ui: &Ui, t: &Theme, url: &str) -> (AnyView, AnyView) {
         .gap(space::s())
         .child(
             crate::views::common::button(ui.t("password.open_again"))
-                .appearance(ButtonAppearance::Outline)
                 .on_click(move || (open_ui.inner.opener.borrow())(&link)),
         )
         .child(
@@ -355,8 +354,10 @@ fn page_link(ui: &Ui, t: &Theme, url: &str) -> (AnyView, AnyView) {
                         .gap(space::s())
                         .align(Align::Center)
                         .child(
+                            // The small glyph of a line of text: at the rail's size it stood
+                            // over the address it marks.
                             MdIcon::outlined("link", outlined::ICON_LINK)
-                                .size(size::glyph())
+                                .size(size::glyph_small())
                                 .color(t.text_muted),
                         )
                         .child(
@@ -743,13 +744,18 @@ pub(super) fn identity_card(ui: &Ui, t: &Theme, key: &IdentityKey) -> AnyView {
                     ui.t("identity.saving_picture"),
                 ));
     }
-    let mut picture = Column::new()
+    let picture = Column::new()
         .gap(space::s())
         .align(Align::Stretch)
         .child(buttons);
-    if let Some(error) = key.avatar_error.as_ref().filter(|_| !key.avatar_pending) {
-        picture = picture.child(error_line(t, &ui.why(error)));
-    }
+    // The picture's refusal stands under the picture, at the card's edge where the name's
+    // refusal under its field starts: beside the picture, past the buttons' edge, the two
+    // errors of one card started at two places.
+    let picture_error = key
+        .avatar_error
+        .as_ref()
+        .filter(|_| !key.avatar_pending)
+        .map(|error| error_line(t, &ui.why(error)));
     let name_busy = key.name_pending;
     // A refusal that saving again cannot change (the server has profile changes off) turns
     // Save name off: a second click could only fail the same way.
@@ -825,33 +831,33 @@ pub(super) fn identity_card(ui: &Ui, t: &Theme, key: &IdentityKey) -> AnyView {
                 boxed(Column::new())
             }),
     );
-    let body = Column::new()
-        .gap(space::m())
-        .align(Align::Stretch)
-        .child(
-            // The buttons stand on the picture's middle and stay there when an error line
-            // comes under them: centred as a block, they jumped up.
-            Row::new()
-                .gap(space::m())
-                .align(Align::Start)
-                .child(face)
-                .child(
-                    // It takes the rest of the line and wraps a long refusal in it, clear of
-                    // the picture: shrunk from its own width, it slid over the row's gap.
-                    Flex::new()
-                        .grow(crate::theme::GROW)
-                        .shrink(crate::theme::SHRINK)
-                        .basis(space::none())
-                        .min_width(space::none())
-                        .child(
-                            schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
-                                top: crate::theme::beside_avatar_drop(),
-                                ..schnellui::layout::EdgeInsets::default()
-                            })
-                            .child(picture),
-                        ),
-                ),
-        )
-        .child(form);
+    let body = Column::new().gap(space::m()).align(Align::Stretch).child(
+        // The buttons stand on the picture's middle.
+        Row::new()
+            .gap(space::m())
+            .align(Align::Start)
+            .child(face)
+            .child(
+                // It takes the rest of the line and wraps a long refusal in it, clear of
+                // the picture: shrunk from its own width, it slid over the row's gap.
+                Flex::new()
+                    .grow(crate::theme::GROW)
+                    .shrink(crate::theme::SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(
+                        schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                            top: crate::theme::beside_avatar_drop(),
+                            ..schnellui::layout::EdgeInsets::default()
+                        })
+                        .child(picture),
+                    ),
+            ),
+    );
+    let body = match picture_error {
+        Some(error) => body.child(error),
+        None => body,
+    };
+    let body = body.child(form);
     settings_card(t, ui.t("identity.title"), ui.t("identity.about"), body)
 }
