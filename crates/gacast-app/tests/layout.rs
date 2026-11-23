@@ -13,7 +13,7 @@ use gacast_app::{AppConfig, SETTING_UI_LAYOUT, SETTING_UI_LAYOUTS, SecretStoreCh
 use gacast_platform::MemorySecretStore;
 use gacast_store::Bootstrap;
 use gacast_testbed::{ServerKind, Testbed};
-use gacast_ui::LayoutId;
+use gacast_ui::{LayoutId, SizeId};
 use schnellui::a11y::Role;
 use schnellui::testing::Simulator;
 
@@ -279,7 +279,9 @@ fn a_config_that_fixes_language_and_layout_still_lists_the_stored_layouts() {
     config.layout = Some(LayoutId::Large);
     let (app, handle) = gacast_app::build(config);
     let _sim = Simulator::new(app);
-    assert_eq!(handle.ui().layout_id(), LayoutId::Large);
+    // Large is a size: it keeps Light colors.
+    assert_eq!(handle.ui().layout_id(), LayoutId::Light);
+    assert_eq!(handle.ui().size(), SizeId::Large);
     let names: Vec<String> = handle
         .ui()
         .custom_layouts()
@@ -304,5 +306,7 @@ fn a_config_layout_is_not_read_from_the_store() {
     config.layout = Some(LayoutId::Large);
     let (app, handle) = gacast_app::build(config);
     let _sim = Simulator::new(app);
-    assert_eq!(handle.ui().layout_id(), LayoutId::Large);
+    // Not the stored Night: the config's Large, which is Light colors at the large size.
+    assert_eq!(handle.ui().layout_id(), LayoutId::Light);
+    assert_eq!(handle.ui().size(), SizeId::Large);
 }

@@ -244,6 +244,9 @@ async fn the_mirror_comes_first_and_github_takes_over_when_it_fails() {
     ));
 }
 
+// AppImages exist only on Linux, and Windows refuses to rename over the read-only file this
+// test uses to tell the permissions apart.
+#[cfg(unix)]
 #[tokio::test]
 async fn an_appimage_release_replaces_the_appimage_with_its_permissions() {
     let dir = tempfile::tempdir().unwrap();
