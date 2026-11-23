@@ -430,8 +430,14 @@ fn the_emoji_picker_covers_the_actions_of_a_row_under_it() {
         .expect("the emoji picker");
     let panel = sim.app().scene().composited_rect(picker);
 
-    // The pointer on the words of the last row, left of the picker, shows its actions.
+    // The pointer on the words of the last row, left of the picker, shows its actions. The
+    // picker's right edge lines up with the Emoji button, so it reaches over the middle of the
+    // words: the pointer rests on their start.
     let words = middle_of(&sim, "Thanks. I will tag it tonight.");
+    let words = schnellui::scene::Point {
+        x: words.x.min(panel.x - 24.0),
+        ..words
+    };
     assert!(!panel.contains(words), "{words:?} is under {panel:?}");
     point_at(&ui, &mut sim, words);
     let group = sim

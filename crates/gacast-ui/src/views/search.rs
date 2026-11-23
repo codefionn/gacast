@@ -57,9 +57,18 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
     } else if hits.is_empty() {
         Some(ui.f("search.none_for", &[("term", &term)]))
     } else {
-        // With more pages on the server the count is of those shown, and "More results"
-        // under the list says there are more: "so far" beside it said it twice, and vaguely.
-        Some(ui.n("search.count", hits.len() as u64, &[]))
+        // With more pages on the server the count says it is of the first results, so it
+        // does not read as the total over a "More results" button.
+        let more = search.is_some_and(|s| s.next_batch.is_some());
+        Some(ui.n(
+            if more {
+                "search.count_first"
+            } else {
+                "search.count"
+            },
+            hits.len() as u64,
+            &[],
+        ))
     };
     if let Some(status) = status {
         // While the server searches, the line has the spinner every loading line has. A search
@@ -175,10 +184,13 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
     )
 }
 
-/// The field and Search. Enter in the field searches too.
+/// The field and Search. Enter in the field searches too. After the server refused the
+/// search, Search steps back to an outlined button: asking again gets the same answer, so it
+/// is no longer the way on.
 fn field(ui: &Ui, d: &SearchDock) -> AnyView {
     let (input_ui, enter_ui, go_ui) = (ui.clone(), ui.clone(), ui.clone());
     let (pending, typed) = (d.pending, ui.inner.sig.search_typed);
+    let refused = d.error.as_ref().is_some_and(|e| e.id() == "err.forbidden");
     boxed(
         Row::new()
             .gap(space::s())
@@ -205,6 +217,11 @@ fn field(ui: &Ui, d: &SearchDock) -> AnyView {
             .child(
                 // Search waits for words, as every form's primary does.
                 super::common::button(ui.t("search.go"))
+                    .appearance(if refused {
+                        schnellui::widgets::ButtonAppearance::Outline
+                    } else {
+                        schnellui::widgets::ButtonAppearance::Solid
+                    })
                     .on_click(move || go_ui.search_room())
                     .reactive_attr(Attribute::Disabled, move || pending || !typed.get()),
             ),
@@ -233,10 +250,17 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
     let busy = clicked && d.jumping;
     // The hit that was clicked, while the timeline goes there and once it shows it. The whole
     // card has the fill: the row alone tinted read as half a selection.
-    let picked = clicked && d.jump_error.is_none();
+    let failed = clicked && !d.jumping && d.jump_error.is_some();
+    let picked = clicked && !failed;
+    // The failed hit's ring takes its width from inside the card.
+    let ring = if failed {
+        crate::theme::row_focus_ring()
+    } else {
+        space::none()
+    };
     // The sender in bold, the time muted at the row's end, as a message's own line has them.
     let row = ListRow::new(name)
-        .width(d.room as f32)
+        .width(d.room as f32 - ring - ring)
         .height(crate::theme::row_title())
         .padding(space::s())
         .title_size(text::body())
@@ -357,9 +381,15 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         t.selection,
         schnellui::widgets::wash_over(crate::theme::row_tint(t), t.surface),
     );
+    // A hit whose jump failed keeps a ring in the accent around its card, so it stays plain
+    // which hit the failure is about. On the selection's fill the red of the failure did not
+    // read; inside the ring the card has the panel's own ground.
+    let panel_ground = t.surface;
     let ground = move || {
         if picked {
             selection
+        } else if failed {
+            panel_ground
         } else if hovered.get() || focused.get() {
             wash
         } else {
@@ -368,7 +398,7 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
     };
     let panel = Panel::new()
         .padding(space::none())
-        .radius(size::ROW_RADIUS)
+        .radius(size::ROW_RADIUS - ring)
         .no_outline()
         .surface(ground())
         .child(
@@ -379,6 +409,18 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
             .child(card),
         )
         .reactive_attr(Attribute::Color, ground);
+    // The ring is the accent ground of a panel around the card: a card's own outline lies
+    // under its opaque ground.
+    let panel = Panel::new()
+        .padding(ring)
+        .radius(size::ROW_RADIUS)
+        .no_outline()
+        .surface(if failed {
+            t.accent
+        } else {
+            crate::theme::CLEAR
+        })
+        .child(panel);
     boxed(
         schnellui::widgets::DragSource::new(title)
             .on_click(move || card_ui.jump_to(&event))

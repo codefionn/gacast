@@ -1198,25 +1198,6 @@ pub(crate) fn field_input(
     )
 }
 
-/// [`field_input`] whose value was refused: the field wears the error outline.
-pub(crate) fn field_input_refused(
-    label: impl Into<String>,
-    width: f32,
-    value: &str,
-    refused: bool,
-    on_input: impl FnMut(&str) + 'static,
-) -> WithLabel {
-    with_label(
-        TextInput::new(value)
-            .invalid(refused)
-            .width(width)
-            .text_size(text::body())
-            .height(size::field())
-            .on_input(on_input),
-        label,
-    )
-}
-
 /// A one-line text field under the caption that names it.
 pub(crate) fn field(
     label: impl Into<String>,

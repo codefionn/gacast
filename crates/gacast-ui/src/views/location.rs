@@ -369,6 +369,11 @@ fn field(ui: &Ui, t: &Theme, field: LocationField, name: String) -> AnyView {
         Some(line) => column.child(line),
         None => column,
     };
+    // The reason for a refused latitude or longitude stands under the pair, across both
+    // halves (`pair_error`): in a half's width it wrapped after a few words.
+    if pair {
+        return boxed(column);
+    }
     boxed(column.child(super::create::collapsing(
         error_dynamic(t, move || {
             let said = local.get();
@@ -379,6 +384,30 @@ fn field(ui: &Ui, t: &Theme, field: LocationField, name: String) -> AnyView {
         }),
         move || !refused(),
     )))
+}
+
+/// Why the latitude or the longitude was refused, under the two fields and as wide as both.
+fn pair_error(ui: &Ui, t: &Theme) -> AnyView {
+    let (local, said_ui) = (ui.inner.sig.dialog_local, ui.clone());
+    let refused = move || {
+        local.get().is_some_and(|m| {
+            matches!(
+                refused_field(m.id()),
+                Some(LocationField::Latitude | LocationField::Longitude)
+            )
+        })
+    };
+    let shown = refused;
+    boxed(super::create::collapsing(
+        error_dynamic(t, move || {
+            if shown() {
+                said_ui.said(local.get().as_ref())
+            } else {
+                String::new()
+            }
+        }),
+        move || !refused(),
+    ))
 }
 
 /// The number a pasted place gives a latitude or longitude field, where the field stands
@@ -558,22 +587,29 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &LocationKey) -> AnyView {
         // The two numbers side by side, as a pair is written: each is a few digits, and two
         // full-width fields made the form a field taller than it needs to be.
         .child(
-            Row::new()
-                .gap(space::s())
-                .align(Align::Start)
+            Column::new()
+                .gap(space::xs())
+                .align(Align::Stretch)
                 .width(dialog_body())
-                .child(field(
-                    ui,
-                    t,
-                    LocationField::Latitude,
-                    ui.t("location.latitude"),
-                ))
-                .child(field(
-                    ui,
-                    t,
-                    LocationField::Longitude,
-                    ui.t("location.longitude"),
-                )),
+                .child(
+                    Row::new()
+                        .gap(space::s())
+                        .align(Align::Start)
+                        .width(dialog_body())
+                        .child(field(
+                            ui,
+                            t,
+                            LocationField::Latitude,
+                            ui.t("location.latitude"),
+                        ))
+                        .child(field(
+                            ui,
+                            t,
+                            LocationField::Longitude,
+                            ui.t("location.longitude"),
+                        )),
+                )
+                .child(pair_error(ui, t)),
         );
     // A refusal no field owns stands above the buttons. No refusal, no line: an empty one
     // reads as a hole between the fields and the buttons. It lies in the description's

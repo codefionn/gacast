@@ -69,7 +69,9 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
                     if !sending {
                         submit_ui.forward_picked();
                     }
-                }),
+                })
+                // While the copy goes the room is chosen: the filter and the list wait.
+                .reactive_attr(Attribute::Disabled, move || sending),
         )
         // As tall as the rooms the filter leaves, up to the list's height, then it scrolls:
         // a fixed height left one match, or the line that none matched, over a blank box.
@@ -143,18 +145,29 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
             .width(dialog_body())
             .child(Spacer::new())
             .child(
-                button(ui.t("dialog.cancel"))
-                    .appearance(ButtonAppearance::Outline)
-                    .on_click(move || close_ui.close_forward()),
+                // While the copy goes, closing the dialog no longer stops it: the button says
+                // Close, not Cancel.
+                button(ui.t(if sending {
+                    "dialog.close"
+                } else {
+                    "dialog.cancel"
+                }))
+                .appearance(ButtonAppearance::Outline)
+                .on_click(move || close_ui.close_forward()),
             )
             .child(
-                button(ui.t("forward.send"))
-                    .on_click(move || {
-                        if !sending {
-                            send_ui.forward_picked();
-                        }
-                    })
-                    .reactive_attr(Attribute::Disabled, move || sending || pick.get().is_none()),
+                // After a failure the same button sends again, and says so.
+                button(ui.t(if matches!(key.state, ForwardState::Failed(_)) {
+                    "forward.retry"
+                } else {
+                    "forward.send"
+                }))
+                .on_click(move || {
+                    if !sending {
+                        send_ui.forward_picked();
+                    }
+                })
+                .reactive_attr(Attribute::Disabled, move || sending || pick.get().is_none()),
             ),
     );
     super::common::dialog_frame(ui, t, ui.t("forward.title"), body, move || {
@@ -171,12 +184,15 @@ pub(super) fn forward_rows(ui: &Ui, t: &Theme, key: &ForwardRowsKey) -> AnyView 
     // list's filter says it.
     if key.rooms.is_empty() {
         let ink = t.text_muted;
+        // As tall as a few rows, the words in its middle, so the dialog keeps most of its
+        // height while the filter matches nothing and the line has air above and under it.
         return boxed(
             schnellui::widgets::Column::new()
                 .width(crate::theme::dialog_form())
-                .gap(space::xs())
+                .height(crate::theme::forward_empty())
+                .gap(space::s())
                 .align(Align::Center)
-                .child(schnellui::widgets::Column::new().height(space::l()))
+                .justify(schnellui::widgets::Justify::Center)
                 .child(
                     schnellui::widgets::Text::new(
                         ui.f("forward.no_rooms", &[("term", &ui.forward_filter().trim())]),

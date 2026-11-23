@@ -666,7 +666,7 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
             // the icon alone after that, so the room is not a column of "Verified".
             let mark = match mark {
                 crate::ui::IdentityMark::Verified if said_today(&ui, key, &item) => {
-                    Some(verified_icon(&ui, t))
+                    Some(verified_icon(&ui, t, &item.sender))
                 }
                 mark => super::people::mark_view(&ui, t, mark),
             };
@@ -780,12 +780,18 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
             crate::theme::CLEAR
         };
         let hover_ui = ui.clone();
+        // The row the keyboard is in has a ring in the focus color around its fill, as well as
+        // the ring on the control in it: the fill and the actions alone looked the same as the
+        // pointer resting on the row. The ring's place is always there, clear when the
+        // keyboard is elsewhere, so the ring comes and goes without building the row again;
+        // it takes its width from the row's own air, so the words stay where they are.
+        let ring = crate::theme::row_focus_ring();
         // The fill reaches a little past the avatar and the words on both sides.
         let sides = schnellui::layout::EdgeInsets {
-            left: space::s(),
-            right: space::s(),
-            top: inset,
-            bottom: size::ROW_EDGE,
+            left: space::s() - ring,
+            right: space::s() - ring,
+            top: inset - ring,
+            bottom: size::ROW_EDGE - ring,
         };
         let mut row = Panel::new()
             .padding(space::none())
@@ -797,7 +803,7 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
         } else if let Some((_, rule)) = mention {
             row = row.rail(rule).rail_width(size::QUOTE_RULE);
         }
-        let row = row.child(
+        let row = row.radius(size::ROW_RADIUS - ring).child(
             schnellui::widgets::Pad::insets(sides).child(
                 Row::new()
                     .gap(space::m())
@@ -831,6 +837,33 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
                     ),
             ),
         );
+        // Inside the ring the page's ground, under the row's see-through hover fill, so the
+        // ring's color does not show through it.
+        let (ring_on, ring_ink, page) = (ui.inner.sig.message_ring, t.focus_color(), t.page);
+        let lit = move |on: schnellui::scene::Color| {
+            move || {
+                if ring_on.get() == Some(key) {
+                    on
+                } else {
+                    crate::theme::CLEAR
+                }
+            }
+        };
+        let row = Panel::new()
+            .padding(ring)
+            .radius(size::ROW_RADIUS)
+            .no_outline()
+            .surface(crate::theme::CLEAR)
+            .child(
+                Panel::new()
+                    .padding(space::none())
+                    .radius(size::ROW_RADIUS - ring)
+                    .no_outline()
+                    .surface(crate::theme::CLEAR)
+                    .child(row)
+                    .reactive_attr(Attribute::Color, lit(page)),
+            )
+            .reactive_attr(Attribute::Color, lit(ring_ink));
         // The actions float over the row's top right corner. With the pointer elsewhere the
         // place holds the button that opens them, which shows nothing until the keyboard is
         // on it.
@@ -1092,15 +1125,20 @@ fn notice_line(
 
 /// The mark of a verified person without the word: the icon in the color of the mark, named
 /// for a screen reader.
-fn verified_icon(ui: &Ui, t: &Theme) -> AnyView {
-    boxed(super::common::with_label(
-        MdIcon::outlined("verified_user", outlined::ICON_VERIFIED_USER)
-            // The size it has beside its word, so a group with the word and one without
-            // look alike.
-            .size(size::glyph_small())
-            .color(t.positive),
+fn verified_icon(ui: &Ui, t: &Theme, sender: &gacast_core::UserId) -> AnyView {
+    // "Verified" under the pointer, as the word says it on the first group of the day, and a
+    // click opens the person, where their sessions and the verification are.
+    let (open_ui, user) = (ui.clone(), sender.clone());
+    super::message::glyph_button(
+        crate::theme::mark_target(),
+        // The size it has beside its word, so a group with the word and one without look
+        // alike.
+        size::glyph_small(),
         ui.t("people.verified_mark"),
-    ))
+        MdIcon::outlined("verified_user", outlined::ICON_VERIFIED_USER),
+        t.positive,
+        move || open_ui.dispatch(Command::OpenUserPanel(user.clone())),
+    )
 }
 
 /// Where the messages start: the room's name and a quiet line under it.
@@ -1300,6 +1338,8 @@ pub(super) fn send_line(ui: &Ui, t: &Theme, item: &TimelineItem) -> Option<AnyVi
                     crate::views::common::inline_button(ui.t("timeline.retry"))
                         .appearance(ButtonAppearance::Link)
                         .text_size(text::caption())
+                        // A target as tall as a small button, not the caption's line.
+                        .height(crate::theme::link_target())
                         .on_click(move || {
                             retry_ui.dispatch(Command::RetrySend {
                                 room: room.clone(),
@@ -1320,6 +1360,8 @@ pub(super) fn send_line(ui: &Ui, t: &Theme, item: &TimelineItem) -> Option<AnyVi
                     crate::views::common::inline_button(ui.t("timeline.details"))
                         .appearance(ButtonAppearance::Link)
                         .text_size(text::caption())
+                        // A target as tall as a small button, not the caption's line.
+                        .height(crate::theme::link_target())
                         .on_click(move || details_ui.toggle_send_details(&details_id)),
                 ));
             }
@@ -1341,6 +1383,8 @@ pub(super) fn send_line(ui: &Ui, t: &Theme, item: &TimelineItem) -> Option<AnyVi
                     crate::views::common::inline_button(ui.t("timeline.discard"))
                         .appearance(ButtonAppearance::Link)
                         .text_size(text::caption())
+                        // A target as tall as a small button, not the caption's line.
+                        .height(crate::theme::link_target())
                         .on_click(move || {
                             discard_ui.dispatch(Command::DiscardSend {
                                 room: discard_room.clone(),

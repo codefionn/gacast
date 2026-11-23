@@ -2720,11 +2720,13 @@ pub fn composer_tools_w(tight: bool) -> f32 {
     }
 }
 
-/// How far the emoji picker stands in from the composer's right end: past the Send button,
-/// so the picker's scrollbar and the timeline's do not stand side by side.
+/// How far the emoji picker stands in from the composer's right end: its right edge is the
+/// Emoji button's, so it reads as that button's popover, and its scrollbar stands well clear
+/// of the timeline's. What lies right of the button: the gap and the spacer before Send, Send,
+/// the gap and the spacer after it, the field's padding and the frame's two lines.
 #[must_use]
 pub fn picker_inset() -> f32 {
-    space::xxl()
+    6.0 * space::xs() + size::ACTION + 2.0 * size::HAIRLINE
 }
 
 /// Height up to which the create-poll form's question and answers grow before they scroll:
@@ -4120,6 +4122,51 @@ pub fn window_key(window: (f32, f32)) -> (u32, u32) {
     )
 }
 // ---- end resp r4 additions ----
+
+// ---- timeline r4 additions ----
+
+/// The width of the ring around the message row the keyboard is in: the focus ring's own.
+#[must_use]
+pub fn row_focus_ring() -> f32 {
+    schnellui::widgets::FOCUS_RING_W
+}
+
+/// The height of the Forward dialog's list when the filter matches no room: a few rows, so
+/// the dialog keeps most of its height and the line saying so has air around it.
+#[must_use]
+pub fn forward_empty() -> f32 {
+    3.0 * size::field()
+}
+
+/// The air between the typing line and the rule above the composer: more than above it, so
+/// the words do not sit on the rule.
+#[must_use]
+pub fn typing_under() -> f32 {
+    space::s()
+}
+
+/// The height of a link on a status line under a message (Retry, Details, Delete): a small
+/// button's target, not the caption's line.
+#[must_use]
+pub fn link_target() -> f32 {
+    size::MESSAGE_ACTION - space::xs()
+}
+
+/// Where the words of a pin start in the opened pinned list: the row's padding, the sender's
+/// badge and the gap after it. A failure under a pin starts there too.
+#[must_use]
+pub fn pin_words_inset() -> f32 {
+    space::s() + size::mention_mark() + space::s()
+}
+
+/// The square of the bare verified shield after a sender's name: its glyph with a little air,
+/// as tall as the name's line, so the shield takes the pointer and shows its tooltip.
+#[must_use]
+pub fn mark_target() -> f32 {
+    size::glyph_small() + space::xs()
+}
+
+// ---- end timeline r4 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

@@ -1361,6 +1361,10 @@ fn build_attachments() -> Result<Built, String> {
         result: Ok(SAVED_PATH.to_owned()),
     });
     settle(&built.ui, &mut built.app);
+    // The pointer moves on after the click: the shot shows the saved file at rest, the same
+    // in every language, not whatever kept the focus when the row was built again.
+    built.app.pointer_focus(None);
+    settle(&built.ui, &mut built.app);
     Ok(built)
 }
 
@@ -2424,6 +2428,10 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
                 names::message::SPOILER,
             )?;
             settle(&built.ui, &mut built.app);
+            // The pointer moves on after the click, so the shot is the same in every
+            // language and not whatever kept the focus when the row was built again.
+            built.app.pointer_focus(None);
+            settle(&built.ui, &mut built.app);
             Ok(built)
         }
         Scenario::RoomReadReceipts
@@ -3196,6 +3204,9 @@ fn build_rest(scenario: Scenario) -> Result<Built, String> {
             let mut built = build_poll(gacast_core::PollKind::Disclosed, false)?;
             click(&built.ui, &mut built.app, Role::Button, names::poll::END)?;
             settle(&built.ui, &mut built.app);
+            // As after the spoiler's click: the pointer moves on.
+            built.app.pointer_focus(None);
+            settle(&built.ui, &mut built.app);
             Ok(built)
         }
         Scenario::PollOpenUndisclosed => build_poll(gacast_core::PollKind::Undisclosed, false),
@@ -3678,7 +3689,15 @@ fn check_search(
     let note = "This room is encrypted. Search only finds messages loaded on this device.";
     match scenario {
         Scenario::RoomSearchResults | Scenario::RoomSearchEncrypted => {
-            need_text(tree, "2 messages")?;
+            // With a next page on the server the count says these are the first results.
+            need_text(
+                tree,
+                if has_button(tree, names::search::MORE) {
+                    "2 results so far"
+                } else {
+                    "2 messages"
+                },
+            )?;
             need_hit(tree, "Carol")?;
             need_hit(tree, "Dave")?;
             need_text(tree, "Sync stalls on Conduit")?;
@@ -5680,7 +5699,8 @@ fn build_read_state(scenario: Scenario) -> Result<Built, String> {
             };
             let n = items.len();
             items[n - 1].read_by = vec![reader("bob", "Bob")];
-            items[n - 2].read_by = vec![reader("carol", "Carol")];
+            // Carol wrote that one: her own receipt on it says nothing and does not show.
+            items[n - 2].read_by = vec![reader("dave", "Dave"), reader("carol", "Carol")];
             open_help(items)
         }
         Scenario::RoomUnreadMarker => {
@@ -6026,7 +6046,7 @@ fn check_read_state(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(),
     match scenario {
         Scenario::RoomReadReceipts => {
             need_named(tree, &names::message::read_by("Bob"))?;
-            need_named(tree, &names::message::read_by("Carol"))?;
+            need_named(tree, &names::message::read_by("Dave"))?;
             Ok(())
         }
         Scenario::RoomUnreadMarker => {

@@ -184,6 +184,12 @@ pub(crate) fn member_rows(ui: &Ui, members: &crate::ui::MembersDock) -> AnyView 
     boxed(themed(move |t| people::member_rows(&ui, t, &members)))
 }
 
+/// The thread composer's Send, off or not, as a replacement view.
+pub(crate) fn thread_send(ui: &Ui, off: bool) -> AnyView {
+    let ui = ui.clone();
+    boxed(themed(move |t| thread::send_button(&ui, t, off)))
+}
+
 /// The messages of the open thread, as a replacement view.
 pub(crate) fn thread_rows(ui: &Ui, thread: &crate::ui::ThreadDock) -> AnyView {
     let (ui, thread) = (ui.clone(), thread.clone());

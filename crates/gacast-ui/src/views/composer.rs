@@ -362,7 +362,7 @@ pub(crate) fn typing_line(ui: &Ui) -> AnyView {
             schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
                 left: crate::theme::typing_indent(),
                 top: crate::theme::typing_pad(),
-                bottom: crate::theme::typing_pad(),
+                bottom: crate::theme::typing_under(),
                 ..schnellui::layout::EdgeInsets::default()
             })
             .child(row),
@@ -527,6 +527,13 @@ fn mode_bar(
                             .min_width(space::none())
                             .child(words),
                     )
+                    // That Escape leaves it too, before the X: nothing said so, and the X
+                    // alone read as closing the bar, not as dropping the edit.
+                    .child(
+                        Text::new(ui.t("composer.cancel_hint"))
+                            .size(text::caption())
+                            .reactive_attr(Attribute::Color, move || quiet),
+                    )
                     .child(icon_button(
                         t,
                         cancel,
@@ -541,7 +548,7 @@ fn mode_bar(
 
 /// A button of the composer, lifted off the field's bottom so it sits on the middle of the
 /// first line of text. With more lines it stays at the bottom, by the last one.
-fn lifted(button: impl schnellui::widgets::View) -> AnyView {
+pub(super) fn lifted(button: impl schnellui::widgets::View) -> AnyView {
     boxed(
         schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
             bottom: size::composer_lift(),

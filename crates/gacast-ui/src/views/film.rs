@@ -112,20 +112,20 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
     }
     let muted = t.text_muted;
     let (share, times) = timing(ui, clip.as_ref(), video.duration_ms);
-    // Once it has started, the controls start with Play or Pause. Before, the Play over the
-    // picture is the one way to start it, and the seek bar starts at the card's left edge,
-    // so no empty slot opens there.
-    let mut controls = Row::new().width(width).gap(space::s()).align(Align::Center);
-    if clip.is_some() {
-        controls = controls.child(play_button(ui, t, item, clip.as_ref()));
-    }
+    // The controls start with Play or Pause, before the first start too, as a player's bar
+    // does: the seek bar moved over by the button's width the moment the video started.
+    let controls = Row::new()
+        .width(width)
+        .gap(space::s())
+        .align(Align::Center)
+        .child(play_button(ui, t, item, clip.as_ref()));
     let mut controls = controls.child(
         Flex::new()
             .grow(GROW)
             .shrink(SHRINK)
             .basis(space::none())
             .min_width(space::none())
-            .child(seek(ui, item, share)),
+            .child(seek(ui, t, item, share, clip.is_some())),
     );
     // A video whose sender gave no length says nothing of it until it plays: "0:00 / --:--"
     // under a still picture read as a broken clock.
@@ -191,8 +191,8 @@ fn backdrop(ui: &Ui, t: &Theme, video: &VideoAttachment, (width, height): (f32, 
             Some(MediaState::Loading | MediaState::Failed(_)) => {}
         }
     }
-    // With no poster, a film mark in the corner says what the place holds, so the grey box
-    // does not read as a picture that failed to load.
+    // With no poster, a film mark and "No preview" in the corner say what the place holds,
+    // so the grey box does not read as a picture that failed to load.
     boxed(
         Stack::new()
             .size(width, height)
@@ -207,9 +207,20 @@ fn backdrop(ui: &Ui, t: &Theme, video: &VideoAttachment, (width, height): (f32, 
             .child(
                 Row::new().fill().align(Align::Start).child(
                     schnellui::widgets::Pad::all(space::s()).child(
-                        MdIcon::outlined("movie", outlined::ICON_MOVIE)
-                            .size(size::glyph_small())
-                            .color(t.text_muted),
+                        Row::new()
+                            .gap(space::xs())
+                            .align(Align::Center)
+                            .child(
+                                MdIcon::outlined("movie", outlined::ICON_MOVIE)
+                                    .size(size::glyph_small())
+                                    .color(t.text_muted),
+                            )
+                            .child({
+                                let ink = t.text_muted;
+                                Text::new(ui.t("message.video_no_preview"))
+                                    .size(text::caption())
+                                    .reactive_attr(Attribute::Color, move || ink)
+                            }),
                     ),
                 ),
             ),
@@ -250,15 +261,34 @@ fn play_over(ui: &Ui, item: &TimelineItem) -> AnyView {
 
 /// A slider over the share played, as wide as the controls leave. Moving it on a video that
 /// does not play starts it there.
-fn seek(ui: &Ui, item: &TimelineItem, share: impl Fn() -> f32 + Clone + 'static) -> AnyView {
+/// Until the video first plays its thumb is in the outline's grey: in the accent at 0:00 it
+/// looked as if it were playing.
+fn seek(
+    ui: &Ui,
+    t: &Theme,
+    item: &TimelineItem,
+    share: impl Fn() -> f32 + Clone + 'static,
+    started: bool,
+) -> AnyView {
     let (seek_ui, id) = (ui.clone(), item.id.clone());
     let now = share();
-    boxed(ReactiveAttr::new(
-        Slider::new(now, SEEK_START, SEEK_END)
-            .fill()
-            .name(ui.t("message.audio_seek"))
-            .on_change(move |v| seek_ui.seek_audio(&id, v)),
-        share,
-        Attribute::Value,
+    let theme = if started {
+        *t
+    } else {
+        Theme {
+            accent: t.outline,
+            ..*t
+        }
+    };
+    boxed(schnellui::widgets::ThemeProvider::new(
+        theme,
+        ReactiveAttr::new(
+            Slider::new(now, SEEK_START, SEEK_END)
+                .fill()
+                .name(ui.t("message.audio_seek"))
+                .on_change(move |v| seek_ui.seek_audio(&id, v)),
+            share,
+            Attribute::Value,
+        ),
     ))
 }

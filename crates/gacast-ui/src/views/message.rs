@@ -765,8 +765,26 @@ pub(super) fn quote(ui: &Ui, t: &Theme, reply: &ReplyTo) -> AnyView {
         )
     } else {
         // No words to show: the reply mark and a quiet line say that this answers a message
-        // which is not on this device, so the card does not read as an empty box.
-        note(MdIcon::outlined("reply", outlined::ICON_REPLY), words, ink)
+        // which is not on this device, so the card does not read as an empty box. A link
+        // after it fetches the message and scrolls there.
+        let (jump_ui, event) = (ui.clone(), reply.event_id.clone());
+        boxed(
+            Row::new()
+                .gap(space::s())
+                .align(Align::Center)
+                .child(note(
+                    MdIcon::outlined("reply", outlined::ICON_REPLY),
+                    words,
+                    ink,
+                ))
+                .child(
+                    crate::views::common::inline_button(ui.t("message.quote_load"))
+                        .tooltip(ui.t("message.quote_show"))
+                        .appearance(ButtonAppearance::Link)
+                        .text_size(text::caption())
+                        .on_click(move || jump_ui.jump_to(&event)),
+                ),
+        )
     });
     // The card is as wide as its words and gives way in a narrow pane.
     let card = Panel::new()
@@ -956,6 +974,8 @@ pub(super) fn receipts(ui: &Ui, t: &Theme, item: &TimelineItem) -> Option<AnyVie
         .read_by
         .iter()
         .filter(|r| Some(r.user.as_str()) != me.as_deref())
+        // The sender has read their own message: a face that says so tells nobody anything.
+        .filter(|r| r.user != item.sender)
         .collect();
     if readers.is_empty() {
         return None;

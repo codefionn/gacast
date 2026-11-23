@@ -64,7 +64,7 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
         // under the suggestions reads as scrolled away, not cut off.
         .edge_fade(t.surface, crate::theme::fade_height())
         .child(AnyViewRef::new(rows, thread_rows(ui, t, d)));
-    let (input_ui, send_ui, focus_ui) = (ui.clone(), ui.clone(), ui.clone());
+    let (input_ui, focus_ui) = (ui.clone(), ui.clone());
     let replaced = d.replaced;
     // A text area like the room's composer: it grows with the words up to a few rows and
     // then scrolls. Enter sends, Shift+Enter starts a new line.
@@ -102,49 +102,15 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
     if replaced {
         body = body.child(super::common::status_line(t, &ui.t("tombstone.composer")));
     }
-    let empty = ui.inner.sig.thread_empty;
     let focus = ui.inner.sig.thread_focus;
     // Send is the room composer's square at the field's end, filled once there are words: a
     // worded button made the field two lines tall in a narrow panel, and the two composers
     // looked like two kinds of thing.
-    let off = move || replaced || empty.get();
-    let (fill, ink, rest_fill, rest_ink) = (t.accent, t.on_accent, t.disabled, t.text_muted);
-    let name = ui.t("thread.send");
-    let send = Stack::new()
-        .size(size::ACTION, size::ACTION)
-        .child(
-            Panel::new()
-                .width(size::ACTION)
-                .height(size::ACTION)
-                .no_outline()
-                .radius(size::ROW_RADIUS)
-                .surface(fill)
-                .reactive_attr(
-                    Attribute::Color,
-                    move || {
-                        if off() { rest_fill } else { fill }
-                    },
-                ),
-        )
-        .child(
-            Pad::all(size::action_inset()).child(
-                MdIcon::outlined("send", outlined::ICON_SEND)
-                    .size(size::glyph())
-                    .color(ink)
-                    .reactive_attr(Attribute::Color, move || if off() { rest_ink } else { ink }),
-            ),
-        )
-        .child(ThemeProvider::new(
-            crate::theme::on_fill(*t),
-            super::common::button(name.clone())
-                .icon_only()
-                .tooltip(ui.t("timeline.send"))
-                .appearance(ButtonAppearance::Ghost)
-                .width(size::ACTION)
-                .height(size::ACTION)
-                .on_click(move || send_ui.send_thread_reply())
-                .reactive_attr(Attribute::Disabled, off),
-        ));
+    let off = replaced || ui.inner.sig.thread_empty.peek(|empty| *empty);
+    let send = AnyViewRef::new(
+        ui.inner.regions.thread_send.begin(off),
+        send_button(ui, t, off),
+    );
     let text = Flex::new()
         .grow(crate::theme::GROW)
         .min_width(space::none())
@@ -181,19 +147,23 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
                     .no_outline()
                     .surface(ground)
                     .child(
-                        // Send keeps the same inset from the frame as in the room's composer.
+                        // The room composer's insets and lift, so the two fields are the same
+                        // height and their words and Send stand at the same places.
                         Panel::new()
-                            .padding(space::s() - size::HAIRLINE)
+                            .padding(space::xs())
                             .radius(size::CARD_RADIUS - size::HAIRLINE - size::HAIRLINE)
                             .no_outline()
                             .surface(ground)
                             // Send at the end of the last line, as in the room's composer.
                             .child(
                                 Row::new()
-                                    .gap(space::s())
+                                    .gap(space::xs())
                                     .align(Align::End)
+                                    .child(Column::new().width(space::xs()))
                                     .child(text)
-                                    .child(send),
+                                    .child(Column::new().width(space::xs()))
+                                    .child(super::composer::lifted(send))
+                                    .child(Column::new().width(space::xs())),
                             ),
                     )
                     .reactive_attr(Attribute::Color, ring),
@@ -226,6 +196,49 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
         ),
         space::m(),
         Flex::new().grow(crate::theme::GROW).child(body),
+    )
+}
+
+/// The Send of the thread composer: the room composer's square, filled once there are words,
+/// and off in the disabled fill while the draft is empty or the room takes no messages.
+pub(super) fn send_button(ui: &Ui, t: &Theme, off: bool) -> AnyView {
+    let send_ui = ui.clone();
+    let (fill, ink) = if off {
+        (t.disabled, t.text_muted)
+    } else {
+        (t.accent, t.on_accent)
+    };
+    boxed(
+        Stack::new()
+            .size(size::ACTION, size::ACTION)
+            .child(
+                Panel::new()
+                    .width(size::ACTION)
+                    .height(size::ACTION)
+                    .no_outline()
+                    .radius(size::ROW_RADIUS)
+                    .surface(fill),
+            )
+            .child(
+                Pad::all(size::action_inset()).child(
+                    MdIcon::outlined("send", outlined::ICON_SEND)
+                        .size(size::glyph())
+                        .color(ink),
+                ),
+            )
+            .child(ThemeProvider::new(
+                crate::theme::on_fill(*t),
+                super::common::button(ui.t("thread.send"))
+                    .icon_only()
+                    .tooltip(ui.t("timeline.send"))
+                    // Past the frame's line above the button, as in the room's composer.
+                    .tooltip_gap(space::m())
+                    .appearance(ButtonAppearance::Ghost)
+                    .width(size::ACTION)
+                    .height(size::ACTION)
+                    .disabled(off)
+                    .on_click(move || send_ui.send_thread_reply()),
+            )),
     )
 }
 
@@ -353,18 +366,16 @@ pub(super) fn thread_rows(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
 
 /// The threads of the open room, newest activity first. A click opens one.
 pub(super) fn thread_list(ui: &Ui, t: &Theme, d: &ThreadsDock) -> AnyView {
+    let width = d.room as f32;
     let mut rows = Column::new().gap(space::xs()).align(Align::Stretch);
     match &d.rows {
         None => rows = rows.child(super::common::loading_line(t, ui.t("thread.list_loading"))),
         Some(list) if list.is_empty() => {
             rows = match d.paging {
-                // No list to stand under: the failure and its Retry in the middle of the
-                // panel, the one error block of the list with its parts stacked.
-                // The failure and its Retry where the next page's would stand, at the left
-                // under the head: one place and one look for every state of the list's end.
-                ThreadsPaging::Failed | ThreadsPaging::Loading => {
-                    rows.child(more_threads(ui, t, d.paging, true))
-                }
+                ThreadsPaging::Loading => rows.child(more_threads(ui, t, d.paging, true, width)),
+                // No list to stand under: the failure, what to do and its Retry stand in the
+                // middle of the panel, not at its top over an empty page.
+                ThreadsPaging::Failed => return list_frame(ui, t, d, first_failed(ui, t)),
                 _ => rows.child(muted_wrapped(t, ui.t("thread.none"))),
             };
         }
@@ -434,13 +445,18 @@ pub(super) fn thread_list(ui: &Ui, t: &Theme, d: &ThreadsDock) -> AnyView {
                     super::common::with_label(row, heard),
                 ));
             }
-            rows = rows.child(more_threads(ui, t, d.paging, false));
+            rows = rows.child(more_threads(ui, t, d.paging, false, width));
         }
     }
     let scroll = Scroll::new()
         .label(ui.t("thread.list"))
         .scrollbar(true)
         .child(rows);
+    list_frame(ui, t, d, boxed(scroll))
+}
+
+/// The thread list's panel with its head over `body`.
+fn list_frame(ui: &Ui, t: &Theme, d: &ThreadsDock, body: AnyView) -> AnyView {
     super::people::frame(
         t,
         d.place,
@@ -451,7 +467,34 @@ pub(super) fn thread_list(ui: &Ui, t: &Theme, d: &ThreadsDock) -> AnyView {
             ui,
         ),
         space::m(),
-        Flex::new().grow(crate::theme::GROW).child(scroll),
+        Flex::new().grow(crate::theme::GROW).child(body),
+    )
+}
+
+/// The first page failed: the error, a sentence on what to do and Retry, in the middle of the
+/// panel.
+fn first_failed(ui: &Ui, t: &Theme) -> AnyView {
+    let (retry_ui, muted) = (ui.clone(), t.text_muted);
+    boxed(
+        Column::new()
+            .fill()
+            .gap(space::s())
+            .align(Align::Center)
+            .justify(schnellui::widgets::Justify::Center)
+            .child(super::common::error_line(t, &ui.t("thread.first_failed")))
+            .child(
+                Text::new(ui.t("thread.first_failed_hint"))
+                    .size(text::caption())
+                    .align(schnellui::widgets::TextAlign::Center)
+                    .wrap(schnellui::widgets::WrapMode::Word)
+                    .reactive_attr(Attribute::Color, move || muted),
+            )
+            .child(Column::new().height(space::xs()))
+            .child(
+                super::common::button(ui.t("thread.retry_more"))
+                    .appearance(ButtonAppearance::Outline)
+                    .on_click(move || retry_ui.load_more_threads()),
+            ),
     )
 }
 
@@ -459,7 +502,7 @@ pub(super) fn thread_list(ui: &Ui, t: &Theme, d: &ThreadsDock) -> AnyView {
 /// failed page with a button to try it again. The list scrolls without telling where it
 /// ends, so the next page waits for the button.
 /// `first` says no page came in yet, so a failure is not about the "next" threads.
-fn more_threads(ui: &Ui, t: &Theme, paging: ThreadsPaging, first: bool) -> AnyView {
+fn more_threads(ui: &Ui, t: &Theme, paging: ThreadsPaging, first: bool, width: f32) -> AnyView {
     // The next page and Try again after a failure are the same outlined button: a bare link
     // for one and a button for the other looked like two kinds of thing.
     let more = |label: &'static str| {
@@ -471,11 +514,34 @@ fn more_threads(ui: &Ui, t: &Theme, paging: ThreadsPaging, first: bool) -> AnyVi
         )
     };
     match paging {
-        ThreadsPaging::More => more("thread.load_more"),
+        // As wide as the rows above it, so the next page reads as the list's own end and not
+        // as a small control stuck at its left.
+        ThreadsPaging::More => {
+            let ui2 = ui.clone();
+            boxed(
+                super::common::button(ui.t("thread.load_more"))
+                    .appearance(ButtonAppearance::Outline)
+                    .width(width)
+                    .on_click(move || ui2.load_more_threads()),
+            )
+        }
         ThreadsPaging::Loading if first => {
             super::common::loading_line(t, ui.t("thread.list_loading"))
         }
-        ThreadsPaging::Loading => super::common::loading_line(t, ui.t("thread.loading_more")),
+        // The next page loading stands where its button stood, in the middle and in the
+        // text's own ink: in the rows' grey under the rows it read as one more line of detail.
+        ThreadsPaging::Loading => boxed(
+            Row::new()
+                .width(width)
+                .justify(schnellui::widgets::Justify::Center)
+                .child(super::common::loading_line(
+                    &Theme {
+                        text_muted: t.text,
+                        ..*t
+                    },
+                    ui.t("thread.loading_more"),
+                )),
+        ),
         ThreadsPaging::End => muted_wrapped(t, ui.t("thread.list_end")),
         // Retry at the end of the error's line, as every status line has its quick link; it
         // wraps under the words in a narrow panel.

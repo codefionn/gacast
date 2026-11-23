@@ -96,7 +96,8 @@ fn search_sends_the_term_shows_the_hits_and_pages() {
     ));
 
     answer(&ui, &mut sim, None, Some("page-2"), false);
-    assert!(mentions(&sim, "2 messages"));
+    // With a next page on the server the count says these are the first results.
+    assert!(mentions(&sim, "2 results so far"));
     assert!(hit_name(&sim, "Carol").is_some());
     assert!(hit_name(&sim, "Dave").is_some());
 

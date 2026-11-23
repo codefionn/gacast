@@ -97,10 +97,12 @@ pub(super) fn bar(ui: &Ui, t: &Theme, key: &PinsKey) -> AnyView {
                     key.can_pin,
                     busy,
                 ));
+                // The failure starts where the pin's words do, past its badge, so it reads
+                // as that pin's and not as the row above's.
                 if failed_pin == Some(&pin.target)
                     && let Some(line) = failure.take()
                 {
-                    rows = rows.child(below(space::s(), line));
+                    rows = rows.child(below(crate::theme::pin_words_inset(), line));
                 }
             }
             // Many pins scroll inside the strip, which takes at most a part of the window's
@@ -182,8 +184,9 @@ pub(super) fn bar(ui: &Ui, t: &Theme, key: &PinsKey) -> AnyView {
                     .padding(space::xs())
                     .child(column),
             )
-            // Air under the card instead of a rule: the card's own ground ends the strip.
-            .child(Column::new().height(space::xs())),
+            // Air under the card instead of a rule: the card's own ground ends the strip, and
+            // the first message under it stands clear of its edge.
+            .child(Column::new().height(space::s())),
         ui.t("pins.bar"),
     ))
 }

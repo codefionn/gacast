@@ -391,6 +391,9 @@ pub(crate) struct Sig {
     pub composer_focus: Signal<bool>,
     /// The keyboard is in the thread composer: Enter sends the thread reply.
     pub thread_focus: Signal<bool>,
+    /// The list key of the message row the keyboard is in, with the pointer elsewhere: that
+    /// row has a ring in the focus color, so it reads apart from a row under the pointer.
+    pub message_ring: Signal<Option<u64>>,
     /// Counts the edits to the permission fields, so the role beside each number follows.
     pub power_typed: Signal<u64>,
     /// A refusal the dialogs found before sending anything.
@@ -1873,6 +1876,8 @@ pub(crate) struct Region<K> {
     key: RefCell<Option<K>>,
     /// The next `update` replaces the region whatever its key says.
     stale: Cell<bool>,
+    /// The ref the next `begin` attaches, handed out before the build by `reserve`.
+    next: Cell<Option<ComponentRef>>,
 }
 
 impl<K: PartialEq + Clone> Region<K> {
@@ -1881,7 +1886,16 @@ impl<K: PartialEq + Clone> Region<K> {
             cref: Cell::new(None),
             key: RefCell::new(None),
             stale: Cell::new(false),
+            next: Cell::new(None),
         }
+    }
+
+    /// The ref the region's next build will carry, for a replacement that puts the keyboard
+    /// in it once it is mounted: a view built lazily calls `begin` only then.
+    pub(crate) fn reserve(&self) -> ComponentRef {
+        let reference = self.next.get().unwrap_or_default();
+        self.next.set(Some(reference));
+        reference
     }
 
     /// Makes the next `update` replace the region, for a change the key does not hold, as
@@ -1892,7 +1906,7 @@ impl<K: PartialEq + Clone> Region<K> {
 
     /// Starts a build for `key`. Returns the ref to attach to the new view.
     pub(crate) fn begin(&self, key: K) -> ComponentRef {
-        let reference = ComponentRef::new();
+        let reference = self.next.take().unwrap_or_default();
         self.cref.set(Some(reference));
         *self.key.borrow_mut() = Some(key);
         // This build is already in the current language.
@@ -1987,6 +2001,10 @@ pub(crate) struct Regions {
     pub thread_rows: Region<(Vec<TimelineItem>, u64)>,
     /// The mention list above the thread composer, keyed like the room composer's.
     pub thread_mentions: Region<composer::MentionKey>,
+    /// The thread composer's Send, keyed by whether it is off: built again when the draft goes
+    /// from empty to not, as the room composer's is. A Send whose off state followed a signal
+    /// drew its tooltip as a stray "Send" over the field.
+    pub thread_send: Region<bool>,
     /// The search fields of Explore, keyed by a counter and by whether a search is on.
     pub explore_search: Region<(u64, bool, u32)>,
     /// The spinner line of Explore while it loads, searches or joins: its words, or `None`.
@@ -2250,6 +2268,9 @@ pub(crate) struct Inner {
     pub keyboard_led: Cell<bool>,
     /// The list key of the message the rows were last built as hovered for.
     pub hover_shown: Cell<Option<u64>>,
+    /// The side panel and whether a dialog was open when the keyboard came into a message
+    /// row. The keyboard leaving the row for what it opened keeps the row's actions.
+    pub message_scene: RefCell<Option<(Option<gacast_core::SidePanel>, bool)>>,
     /// The failed message whose reason shows.
     pub send_details: RefCell<Option<TimelineId>>,
     /// The poll whose End poll asks whether to end it.
@@ -2415,6 +2436,7 @@ impl Ui {
             composer_empty: create_signal(true),
             composer_focus: create_signal(false),
             thread_focus: create_signal(false),
+            message_ring: create_signal(None),
             power_typed: create_signal(0),
             dialog_local: create_signal(None),
             location_typed: create_signal(0),
@@ -2555,6 +2577,7 @@ impl Ui {
             toolbar_built: Cell::new(None),
             keyboard_led: Cell::new(false),
             hover_shown: Cell::new(None),
+            message_scene: RefCell::new(None),
             send_details: RefCell::new(None),
             poll_end_ask: RefCell::new(None),
             unread_pending: Cell::new(0),
@@ -2649,6 +2672,7 @@ impl Ui {
                 timeline_empty: Region::new(),
                 thread_rows: Region::new(),
                 thread_mentions: Region::new(),
+                thread_send: Region::new(),
                 explore_search: Region::new(),
                 explore_loading: Region::new(),
                 room_banner: Region::new(),
@@ -4849,6 +4873,14 @@ impl Ui {
                         "gacast thread rows",
                     ));
                 }
+                let off = thread.replaced || inner.sig.thread_empty.peek(|empty| *empty);
+                if let Some(reference) = inner.regions.thread_send.update(&off) {
+                    out.push(SubtreeReplacement::new(
+                        reference,
+                        views::thread_send(self, off),
+                        "gacast thread send",
+                    ));
+                }
                 let mentions = self.mention_key_in(MentionField::Thread);
                 if let Some(reference) = inner.regions.thread_mentions.update(&mentions) {
                     out.push(SubtreeReplacement::new(
@@ -4883,10 +4915,19 @@ impl Ui {
                 }
                 let search =
                     self.with_state(|s| s.side_panel == Some(gacast_core::SidePanel::Search));
+                let members =
+                    self.with_state(|s| s.side_panel == Some(gacast_core::SidePanel::Members));
                 if !was_open && search {
                     // The search panel opens to be typed into: the keyboard goes to its field.
                     replacement =
                         replacement.with_focus_after(self.kept_ref(crate::views::SEARCH_INPUT));
+                } else if !was_open && members {
+                    // The member list opens on its filter, with the caret in it: on the panel's
+                    // Close the keyboard was nowhere to see after a click, and the composer had
+                    // lost its caret. The panel builds its field once mounted, so the ref is
+                    // reserved for that build.
+                    replacement =
+                        replacement.with_focus_after(inner.regions.member_filter_field.reserve());
                 } else if !was_open {
                     replacement = replacement.with_focus_after(reference);
                 } else if thread_redrafted {

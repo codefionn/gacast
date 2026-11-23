@@ -187,16 +187,45 @@ impl Ui {
     /// it. The focused row shows its tint and its actions, as the row under the pointer does,
     /// so a keyboard user sees which message is active and that it has actions.
     ///
-    /// The row keeps them when the keyboard leaves it for something outside the rows, until
-    /// it comes to another row or the pointer moves onto one. Building the row again as the
-    /// keyboard left would drop the control a panel opened from it hands the keyboard back to
-    /// on Escape, such as a sender's name.
+    /// The row keeps them when the keyboard leaves it for a panel or a dialog it opened, such
+    /// as the sender's panel from the name. Building the row again then would drop the control
+    /// that panel hands the keyboard back to on Escape. The keyboard leaving for anything else,
+    /// the composer or the header, takes the actions off: a bar left on a row the keyboard
+    /// was no longer in read as the keyboard's place.
     pub fn focus_message(&self, key: u64, inside: bool) {
+        let inner = &self.inner;
+        let ring = inner.sig.message_ring;
         if inside {
-            let inner = &self.inner;
             inner.message_focus.set(Some(key));
             inner.keyboard_led.set(true);
+            *inner.message_scene.borrow_mut() = Some(self.message_scene());
+            // A click on the name or a link focuses it with the pointer on the row: no ring
+            // then, the pointer's fill says enough.
+            let by_pointer = inner.message_hover.get() == Some(key);
+            ring.set((!by_pointer).then_some(key));
+            return;
         }
+        if ring.peek(|r| *r == Some(key)) {
+            ring.set(None);
+        }
+        if inner.message_focus.get() == Some(key) {
+            let came = inner.message_scene.borrow_mut().take();
+            if came.is_none_or(|came| came == self.message_scene()) {
+                inner.message_focus.set(None);
+            }
+        }
+    }
+
+    /// The side panel, and whether a dialog is open: what a control in a message row can open
+    /// and hand the keyboard to.
+    fn message_scene(&self) -> (Option<gacast_core::SidePanel>, bool) {
+        let closed = super::OverlayKey {
+            locked: false,
+            ..super::OverlayKey::locked()
+        };
+        let mut overlay = self.overlay_key();
+        overlay.window = None;
+        (self.with_state(|s| s.side_panel.clone()), overlay != closed)
     }
 
     /// The pointer came onto the floating actions of the message with the list key `key`,
@@ -415,6 +444,8 @@ impl Ui {
         inner.pins_expanded.set(false);
         inner.actions_hover.set(None);
         inner.hover_shown.set(None);
+        inner.message_scene.borrow_mut().take();
+        inner.sig.message_ring.set(None);
     }
 
     /// Finds the first unread message once the open room has its messages: the one as many

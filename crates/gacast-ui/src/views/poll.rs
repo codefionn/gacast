@@ -290,11 +290,12 @@ fn caption_line(t: &Theme, words: String) -> AnyView {
 
 /// A thin bar as long as `percent` of its track, in the accent while the poll is open: the
 /// bars compare by length alone. Once it ended, a bar that did not win (`lead` false) is in
-/// the muted ink, so the winner's stands out.
+/// the outline's neutral grey, so the winner's stands out: in the muted text's near black it
+/// read as a second highlight.
 fn share_bar(t: &Theme, percent: u32, lead: bool) -> AnyView {
     let height = size::METER_HEIGHT;
     let (filled, rest) = crate::theme::share_split(percent);
-    let fill_color = if lead { t.accent } else { t.text_muted };
+    let fill_color = if lead { t.accent } else { t.outline };
     let mut fill = Row::new().align(Align::Stretch);
     if filled > space::none() {
         fill = fill.child(
@@ -377,6 +378,27 @@ fn problem(
         .map(|p| error_line(t, &ui.why(&p.message)))
 }
 
+/// A field of the poll form named `label`, with `hint` in it while it is empty: an empty
+/// answer box, outlined in red after a refused Create, did not say what goes in it.
+fn poll_field(
+    label: String,
+    hint: String,
+    value: &str,
+    refused: bool,
+    on_input: impl FnMut(&str) + 'static,
+) -> AnyView {
+    boxed(super::common::with_label(
+        schnellui::widgets::TextInput::new(value)
+            .hint(hint)
+            .invalid(refused)
+            .width(dialog_form())
+            .text_size(text::body())
+            .height(size::field())
+            .on_input(on_input),
+        label,
+    ))
+}
+
 /// Whether `field` holds something refused.
 fn refused(all: &[gacast_core::PollProblem], field: PollField) -> bool {
     all.iter().any(|p| p.field == field)
@@ -408,9 +430,9 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PollKey) -> AnyView {
                         .shrink(SHRINK)
                         .basis(space::none())
                         .min_width(space::none())
-                        .child(super::common::field_input_refused(
+                        .child(poll_field(
                             ui.t("poll.question"),
-                            dialog_form(),
+                            ui.t("poll.question_hint"),
                             &question,
                             refused(&all, PollField::Question),
                             move |v| {
@@ -435,9 +457,9 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PollKey) -> AnyView {
                 .shrink(SHRINK)
                 .basis(space::none())
                 .min_width(space::none())
-                .child(super::common::field_input_refused(
+                .child(poll_field(
+                    label.clone(),
                     label,
-                    dialog_form(),
                     answer,
                     refused(&all, PollField::Answer(index)),
                     move |v| {
