@@ -39,6 +39,8 @@ pub mod names {
     pub const WARN_LAST_ADMIN: &str = "This leaves the room without an admin.";
     /// The note under the list when some rows are above the user's own level.
     pub const LOCKED_NOTE: &str = "Rows with a lock need a higher level than yours to change.";
+    /// The button that shows the room's requirements under a member's role.
+    pub const SHOW_RULES: &str = "Show room permissions";
 
     pub fn open_named(name: &str) -> String {
         format!("Change the role of {name}")
@@ -128,17 +130,16 @@ fn fixed_row(ui: &Ui, t: &Theme, field: PowerField, label: String, locked: bool)
                 .child(words),
         )
         .child(
-            // In the column of the fields, at its right end as a figure in a table: the
-            // numbers line up down the list and the column's edge is the edge of the role
-            // list above. Left in the column they floated midway between the words and the
-            // edge, and read as stray text.
+            // In the column of the fields, where a field's number starts: under the Level
+            // heading, which starts at the column's edge too. At the column's right end the
+            // numbers stood far from their heading and the table read as broken.
             Column::new()
                 .width(crate::theme::level_field())
                 .min_width(crate::theme::level_field())
-                .align(schnellui::widgets::Align::End)
+                .align(schnellui::widgets::Align::Start)
                 .child(
                     schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
-                        right: space::s(),
+                        left: space::s(),
                         ..schnellui::layout::EdgeInsets::default()
                     })
                     .child(
@@ -326,8 +327,17 @@ fn form(ui: &Ui, t: &Theme, key: &PowerKey) -> Column {
             form = form.child(read_only_note(ui, t, own));
         }
     }
+    // Whether the member is the user: the dialog then speaks to them, not of them.
+    let mine = is_self(key);
+    // Whether the member's role can be changed here: then that is what the dialog is for, and
+    // the room's requirements, which bind everyone, start folded away under it.
+    let mut member_editable = false;
     if let (Some(role), Some(name)) = (key.role, key.member_name.as_deref()) {
-        let heading = ui.f("power.member", &[("name", &name)]);
+        let heading = if mine {
+            ui.t("power.member_self")
+        } else {
+            ui.f("power.member", &[("name", &name)])
+        };
         form = form.child(label_line(heading.clone()));
         let creator = d
             .loaded
@@ -335,6 +345,7 @@ fn form(ui: &Ui, t: &Theme, key: &PowerKey) -> Column {
             .zip(d.member.as_ref())
             .is_some_and(|(l, m)| l.levels.is_creator(m));
         let member_enabled = may_set(PowerField::Member);
+        member_editable = member_enabled && !creator;
         if creator {
             // A creator's level has no number and nobody can change it.
             form = form.child(body_wrapped(ui.t("power.creator")));
@@ -382,9 +393,24 @@ fn form(ui: &Ui, t: &Theme, key: &PowerKey) -> Column {
         return form;
     }
     // A rule between the member's role and the room's requirements: two groups, not one.
+    form = form.child(schnellui::widgets::Divider::new());
+    // Opened to change one member's role, the dialog shows the room's requirements only on
+    // request: seven fields that bind everyone, under a role change and saved by the same
+    // button, put a promotion one slip away from a change to the whole room. A problem in
+    // one of them keeps them in sight.
+    if member_editable {
+        let has_problem = REQUIREMENTS
+            .iter()
+            .any(|f| problem(ui, t, key, *f).is_some());
+        let open = key.rules_open || has_problem;
+        form = form.child(rules_toggle(ui, t, open, !has_problem));
+        if !open {
+            return form;
+        }
+    }
     // The heading names the column of numbers at its right, so the fields read as levels:
     // bare numbers under "Minimum level required to" left the user to guess what they were.
-    form = form.child(schnellui::widgets::Divider::new()).child(
+    form = form.child(
         schnellui::widgets::Row::new()
             .gap(space::s())
             .align(schnellui::widgets::Align::End)
@@ -441,6 +467,55 @@ fn form(ui: &Ui, t: &Theme, key: &PowerKey) -> Column {
     } else {
         form
     }
+}
+
+/// Whether the dialog is about the user's own role.
+fn is_self(key: &PowerKey) -> bool {
+    let d = &key.dialog;
+    d.loaded
+        .as_ref()
+        .zip(d.member.as_ref())
+        .is_some_and(|(l, m)| *m == l.own)
+}
+
+/// The fold of the room's requirements under a member's role: what they are, and Show or
+/// Hide at the right. `can_fold` is false while a requirement has a problem to fix.
+fn rules_toggle(ui: &Ui, t: &Theme, open: bool, can_fold: bool) -> AnyView {
+    let words = Column::new()
+        .gap(space::xs())
+        .align(schnellui::widgets::Align::Stretch)
+        .child(label_line(ui.t("power.rules_title")))
+        .child(muted_wrapped(t, ui.t("power.rules_about")));
+    let mut row = schnellui::widgets::Row::new()
+        .gap(space::s())
+        .align(schnellui::widgets::Align::Center)
+        .child(
+            schnellui::widgets::Flex::new()
+                .grow(crate::theme::GROW)
+                .shrink(crate::theme::SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(words),
+        );
+    if can_fold {
+        let toggle_ui = ui.clone();
+        row = row.child(
+            crate::views::common::link_action(
+                button(ui.t(if open {
+                    "power.rules_hide_name"
+                } else {
+                    "power.rules_show_name"
+                }))
+                .display(ui.t(if open {
+                    "power.rules_hide"
+                } else {
+                    "power.rules_show"
+                })),
+            )
+            .on_click(move || toggle_ui.toggle_power_rules()),
+        );
+    }
+    boxed(row)
 }
 
 /// The power levels editor of a room.
@@ -523,7 +598,11 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PowerKey) -> AnyView {
                 .zip(key.role.zip(key.member_name.as_deref()))
                 .map(|((loaded, member), (role, name))| {
                     ui.f(
-                        "power.warn.change",
+                        if *member == loaded.own {
+                            "power.warn.change_self"
+                        } else {
+                            "power.warn.change"
+                        },
                         &[
                             ("name", &name),
                             ("from", &loaded.levels.level_of(member).to_string()),

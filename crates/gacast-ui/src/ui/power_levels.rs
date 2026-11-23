@@ -15,6 +15,8 @@ pub(crate) struct PowerKey {
     /// The role picked for the member; `None` when the editor is for the room alone.
     pub role: Option<Role>,
     pub member_name: Option<String>,
+    /// The room's requirements show under the member's role.
+    pub rules_open: bool,
 }
 
 impl Ui {
@@ -26,6 +28,7 @@ impl Ui {
             forms.power_filled = false;
             forms.power_member.clear();
             forms.power_custom = false;
+            forms.power_rules_open = false;
             forms.power_requirements.clear();
         }
         self.dispatch(Command::OpenPowerLevels { room, member });
@@ -64,6 +67,15 @@ impl Ui {
             .iter()
             .map(|f| (*f, loaded.levels.requirement(*f).to_string()))
             .collect();
+    }
+
+    /// Shows or folds away the room's requirements under a member's role.
+    pub fn toggle_power_rules(&self) {
+        let mut forms = self.inner.forms.borrow_mut();
+        forms.power_rules_open = !forms.power_rules_open;
+        drop(forms);
+        let typed = self.inner.sig.power_typed;
+        typed.set(typed.peek(|n| n.wrapping_add(1)));
     }
 
     /// Picks `role` for the member. `Custom` keeps the number and shows its field.
@@ -175,10 +187,12 @@ impl Ui {
                 _ => Role::Custom(typed.unwrap_or(0)),
             }
         });
+        let rules_open = self.inner.forms.borrow().power_rules_open;
         Some(PowerKey {
             dialog,
             role,
             member_name,
+            rules_open,
         })
     }
 }

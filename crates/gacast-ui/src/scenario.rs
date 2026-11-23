@@ -3205,10 +3205,12 @@ fn build_rest(scenario: Scenario) -> Result<Built, String> {
                 r#"{"gacast_layout": 2, "name": "From the future"}"#.to_owned(),
             )));
             settle(&built.ui, &mut built.app);
-            // The user scrolled to Import layout to pick the file: the picture shows the
-            // button with the refusal beside it, as they see it.
-            let import = built.ui.t("layout.import_button");
-            scroll_until(&mut built, &[(Role::Button, &import)])?;
+            // The refusal takes the keyboard to its line, which scrolls it into view: the
+            // picture shows the line and its way on as the user sees them.
+            let check = built.ui.t("layout.error.check_updates");
+            if !fully_visible(&built.app, Role::Button, Some(&check)).unwrap_or(false) {
+                return Err("the refusal's line stays out of view".to_owned());
+            }
             Ok(built)
         }
         Scenario::SettingsChangelog => {
@@ -4617,6 +4619,17 @@ fn moderation_room(own: i64) -> Result<Built, String> {
     built
         .ui
         .apply_event(Event::ModerationChanged(fixtures::moderation("help", own)));
+    // An admin may invite, as the room reports: the list has Invite over its filter.
+    if own >= gacast_core::ADMIN_LEVEL {
+        built.ui.apply_event(Event::RoomRightsChanged {
+            room: fixtures::room_id("help"),
+            rights: gacast_core::RoomRights {
+                can_invite: true,
+                last_admin: false,
+                public: false,
+            },
+        });
+    }
     settle(&built.ui, &mut built.app);
     Ok(built)
 }
@@ -4904,7 +4917,7 @@ fn check_moderation(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(),
             // The title says what failed, the body why, and the server's words apart.
             need_text(tree, &names::moderation::failed_ban("Dave"))?;
             need_text(tree, "The server does not allow you to do this.")?;
-            need_text(tree, "The server said: You don't have permission to ban.")?;
+            need_text(tree, "Server response: You don't have permission to ban.")?;
             if has_text(tree, "Ban Dave?") {
                 return Err("a refused ban still asks Ban Dave?".to_owned());
             }
@@ -4926,8 +4939,8 @@ fn check_moderation(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(),
         Scenario::ReportRoomFailed => {
             // The title says what failed; the body says why, and the server's words apart.
             need_text(tree, names::moderation::REPORT_FAILED)?;
-            need_text(tree, "This server does not support this.")?;
-            need_text(tree, "The server said: Unrecognized request.")
+            need_text(tree, "Your server does not support reporting rooms.")?;
+            need_text(tree, "Server response: Unrecognized request.")
         }
         _ => Ok(()),
     }
@@ -8172,7 +8185,11 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::VerifyPanelStarting => {
             need(&tree, "group", names::trust::PANEL)?;
-            need_text(&tree, "Preparing emoji to compare with Bob…")?;
+            need_text(&tree, "Preparing emoji…")?;
+            need_text(
+                &tree,
+                "You and Bob will each see emoji in a moment to compare.",
+            )?;
             need(&tree, "button", names::trust::CANCEL_FLOW)?;
             if has_button(&tree, names::trust::COMPARE_EMOJI) {
                 return Err("the choice of methods stays after Compare emoji".to_owned());
@@ -8182,6 +8199,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         Scenario::VerifyPanelSending => {
             need(&tree, "group", names::trust::PANEL)?;
             need_text(&tree, "Sending verification request…")?;
+            need_text(&tree, "The request goes to Bob.")?;
             let (width, _) = Scenario::VerifyPanelSending.size();
             if (width as f32) < size::dock_beside() {
                 // Under a layout with larger sizes the room list steps aside for the panel, as
@@ -9812,7 +9830,7 @@ fn check_presence(
     };
     let no_words = |name: &str| -> Result<(), String> {
         let value = button_value(tree, name)?;
-        for word in ["Online", "Away", "Offline"] {
+        for word in ["Online", "Away", "Appear offline"] {
             if value.contains(word) {
                 return Err(format!("{name} shows presence without a server: {value:?}"));
             }
@@ -9957,7 +9975,10 @@ fn check_power_levels(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(
         {
             return Err(format!("{f:?} shows under the question about a level"));
         }
-    } else if scenario != Scenario::PowerLevelsReadOnly {
+    } else if !matches!(
+        scenario,
+        Scenario::PowerLevelsReadOnly | Scenario::PowerLevelsAdmin
+    ) {
         for f in fields.into_iter().filter(|f| !locked.contains(f)) {
             need(tree, "text_input", f)?;
         }
@@ -9981,8 +10002,15 @@ fn check_power_levels(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(
             for r in [p::ADMIN, p::MODERATOR, p::DEFAULT, p::CUSTOM] {
                 need(tree, "radio", r)?;
             }
-            for f in fields {
-                assert_enabled(tree, "text_input", Some(f))?;
+            // Opened to change Bob's role, the room's requirements wait behind Show.
+            need(tree, "button", p::SHOW_RULES)?;
+            if let Some(f) = fields
+                .into_iter()
+                .find(|f| find_by_role_name(tree, "text_input", Some(f)).is_some())
+            {
+                return Err(format!(
+                    "{f:?} shows before the room's permissions were asked for"
+                ));
             }
             // Nothing changed yet, so there is nothing to save.
             need_disabled(tree, p::SAVE)?;

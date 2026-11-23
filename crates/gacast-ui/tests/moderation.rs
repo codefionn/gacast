@@ -189,7 +189,10 @@ fn the_room_menu_reports_the_room_and_shows_a_refusal() {
     });
     settle(&ui, &mut sim);
     assert!(mentions(&sim, moderation::REPORT_FAILED));
-    assert!(mentions(&sim, "This server does not support this."));
+    assert!(mentions(
+        &sim,
+        "Your server does not support reporting rooms."
+    ));
 }
 
 #[test]

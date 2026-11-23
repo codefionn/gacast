@@ -170,6 +170,19 @@ pub(super) fn moderate_button(ui: &Ui, t: &Theme, member: &MemberRow) -> Option<
     let mut menu = ContextMenu::new()
         .name(ui.f("members.moderate", &[("name", &member.name)]))
         .item(ContextMenuItem::heading(member.name.clone()));
+    // Their role first, as the person panel has it beside Message: whoever may remove or ban
+    // someone is the one who changes their role, and the menu had only the two that take
+    // something away.
+    // A banned person has no role to change.
+    if !member.actions.contains(&ModerationAction::Unban) {
+        let (role_ui, role_user) = (ui.clone(), member.user.clone());
+        menu = menu
+            .item(
+                ContextMenuItem::new(ui.t("power.open"))
+                    .on_select(move || role_ui.open_member_power(&role_user)),
+            )
+            .item(ContextMenuItem::separator());
+    }
     for (at, action) in member.actions.iter().enumerate() {
         if at > 0 {
             menu = menu.item(ContextMenuItem::separator());

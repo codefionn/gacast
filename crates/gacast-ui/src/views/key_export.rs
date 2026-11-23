@@ -389,12 +389,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
         .gap(space::m())
         .align(Align::Stretch)
         .width(dialog_body())
-        .on_submit(move || enter_ui.submit_key_dialog())
-        .child(body_wrapped(ui.t(if export {
-            "keys.export_about"
-        } else {
-            "keys.import_about"
-        })));
+        .on_submit(move || enter_ui.submit_key_dialog());
     // Once the keys are out or in, the dialog says so and offers Done alone: the form has
     // done its job, and a second Export or Import would only ask the passphrase again.
     let finished = match &key.transfer.step {
@@ -410,6 +405,8 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
         )),
         _ => None,
     };
+    // The instructions go once the keys are out or in: "Choose a file and enter its
+    // passphrase" over a finished import asked for a step that was done.
     if let Some(words) = finished {
         // An import names the file it read; an export's line already names the file.
         let body = match (&key.transfer.step, &key.transfer.path) {
@@ -434,6 +431,11 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
             dismiss_ui.close_key_dialog()
         });
     }
+    body = body.child(body_wrapped(ui.t(if export {
+        "keys.export_about"
+    } else {
+        "keys.import_about"
+    })));
     let file = key
         .transfer
         .path
@@ -506,14 +508,10 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
                 key.shown,
             ));
     }
-    // While the keys go the fields are fixed: nothing left to check, and the box's line pushed
-    // Close out of a short window.
-    if !running {
-        body = body.child(show_box(ui, key.shown));
-    }
     // No refusal, no line: an empty one reads as a hole between the fields and the buttons.
-    // The form's line and the refusal of the last try are one block under the fields, so a
-    // refusal stands the form's one gap under its field and not two.
+    // The form's line and the refusal of the last try are one block right under the fields,
+    // before Show passphrase: under the box, the red outline of a field and the line that
+    // says why stood apart with an unrelated control between them.
     let (local, said_ui) = (ui.inner.sig.dialog_local, ui.clone());
     let mut said = Column::new()
         .gap(space::none())
@@ -534,6 +532,11 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
         ));
     }
     body = body.child(said);
+    // While the keys go the fields are fixed: nothing left to check, and the box's line pushed
+    // Close out of a short window.
+    if !running {
+        body = body.child(show_box(ui, key.shown));
+    }
     // The primary waits for a file and the passphrase, as every form's does. Enter in a
     // field still says what is missing.
     // A file that is no key export can only fail again: the primary waits for another one.

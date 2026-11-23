@@ -968,25 +968,29 @@ fn layout_note(ui: &Ui, t: &Theme) -> Option<AnyView> {
             if ui.update_key().supported =>
         {
             let check_ui = ui.clone();
-            boxed(
-                Row::new()
-                    .gap(space::s())
-                    .align(Align::Center)
-                    .child(
-                        Flex::new()
-                            .shrink(SHRINK)
-                            .min_width(space::none())
-                            .child(error_line(t, &ui.layout_error_text(&error))),
-                    )
-                    .child(
-                        crate::views::common::link_action(crate::views::common::button(
-                            ui.t("layout.error.check_updates"),
-                        ))
-                        .on_click(move || check_ui.dispatch(Command::CheckForUpdates)),
-                    ),
+            refusal_with(
+                ui,
+                t,
+                &ui.layout_error_text(&error),
+                crate::views::common::link_action(crate::views::common::button(
+                    ui.t("layout.error.check_updates"),
+                ))
+                .on_click(move || check_ui.dispatch(Command::CheckForUpdates)),
             )
         }
-        LayoutNote::Refused(error) => error_line(t, &ui.layout_error_text(&error)),
+        // Any other refusal: the way on is another file, offered beside the line.
+        LayoutNote::Refused(error) => {
+            let again_ui = ui.clone();
+            refusal_with(
+                ui,
+                t,
+                &ui.layout_error_text(&error),
+                crate::views::common::link_action(crate::views::common::button(
+                    ui.t("layout.error.other_file"),
+                ))
+                .on_click(move || again_ui.import_layout()),
+            )
+        }
         LayoutNote::Failed(message) => error_line(t, &ui.why(&message)),
         LayoutNote::Exported { path, copied } => {
             let copy_ui = ui.clone();
@@ -1015,6 +1019,28 @@ fn layout_note(ui: &Ui, t: &Theme) -> Option<AnyView> {
             )
         }
     })
+}
+
+/// The kept control of a refused import's line. The page puts the keyboard on it when the
+/// refusal arrives, which scrolls the line into view: under the fold below Import layout, a
+/// refused file looked like no answer at all.
+pub(crate) const LAYOUT_NOTE_FOCUS: &str = "settings/layout-note";
+
+/// A refused import: the error and, beside it, the one way on.
+fn refusal_with(ui: &Ui, t: &Theme, words: &str, way_on: Button) -> AnyView {
+    boxed(
+        Row::new()
+            .gap(space::s())
+            .align(Align::Center)
+            .wrap()
+            .child(
+                Flex::new()
+                    .shrink(SHRINK)
+                    .min_width(space::none())
+                    .child(error_line(t, words)),
+            )
+            .child(AnyViewRef::new(ui.kept_ref(LAYOUT_NOTE_FOCUS), way_on)),
+    )
 }
 
 /// The question the layout page asks: drop the unsaved changes, or delete a layout.

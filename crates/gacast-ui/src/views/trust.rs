@@ -634,13 +634,17 @@ fn request_banner(ui: &Ui, t: &Theme, name: &str, own: bool) -> AnyView {
                         ),
                 ),
         )
+        // Which session asks, by its name and id: "another session" alone left the user to
+        // guess whether it was their new laptop or someone else's device.
         .child(muted_wrapped(
             t,
-            ui.t(if own {
-                "notice.verify.body_self"
+            if own && !name.is_empty() {
+                ui.f("notice.verify.body_self_device", &[("device", &name)])
+            } else if own {
+                ui.t("notice.verify.body_self")
             } else {
-                "notice.verify.body"
-            }),
+                ui.t("notice.verify.body")
+            },
         ))
         .child(
             // The buttons go on two lines where the German words are too long for one. They
@@ -1071,18 +1075,34 @@ struct Who {
     with: String,
 }
 
+/// A session of the own account as the user knows it: its name and its id, or the id alone
+/// when it has no name.
+pub(crate) fn session_label(s: &AppState, id: &str) -> String {
+    s.trust
+        .sessions
+        .iter()
+        .find(|x| x.device_id == id)
+        .and_then(|x| x.display_name.clone())
+        .filter(|n| !n.trim().is_empty())
+        .map(|n| format!("{n} ({id})"))
+        .unwrap_or_else(|| id.to_owned())
+}
+
+/// Who a request on its way goes to, from the target the Verify button named, mid-sentence.
+fn target_who(ui: &Ui, s: &AppState, target: &str) -> Option<String> {
+    if target == verify_target_self() {
+        return Some(ui.t("trust.who.another"));
+    }
+    if let Some(device) = target.strip_prefix(crate::ui::VERIFY_TARGET_DEVICE) {
+        return Some(session_label(s, device));
+    }
+    let user = target.strip_prefix(crate::ui::VERIFY_TARGET_USER)?;
+    UserId::new(user).ok().map(|u| display_name_of(s, &u))
+}
+
 fn who(ui: &Ui, s: &AppState, v: &Verification) -> Who {
     if v.self_verification {
-        let device = v.other_device.as_deref().map(|id| {
-            s.trust
-                .sessions
-                .iter()
-                .find(|x| x.device_id == id)
-                .and_then(|x| x.display_name.clone())
-                .filter(|n| !n.trim().is_empty())
-                .map(|n| format!("{n} ({id})"))
-                .unwrap_or_else(|| id.to_owned())
-        });
+        let device = v.other_device.as_deref().map(|id| session_label(s, id));
         match device {
             Some(device) => {
                 let args: &[(&str, &dyn std::fmt::Display)] = &[("device", &device)];
@@ -1224,10 +1244,19 @@ pub(super) fn verification_panel(
             move || close_ui.dispatch(Command::CloseSidePanel),
         ));
     let Some(v) = flow else {
+        // Who the request goes to, as the step after it names them: a bare "Sending" left the
+        // user to remember which Verify they pressed.
+        let target = ui.verify_status().target;
+        // The name goes in the line under the heading: in the heading it wrapped to a second
+        // bold line in the narrow panel.
+        let next = ui
+            .with_state(|s| target.as_deref().and_then(|t| target_who(ui, s, t)))
+            .map(|who| ui.f("trust.sending_next_to", &[("who", &who)]))
+            .unwrap_or_else(|| ui.t("trust.sending_next"));
         body = body
             .child(waiting(ui, ui.t("trust.sending")))
             // What comes next, so the empty panel under the line is not a dead end.
-            .child(muted_wrapped(t, ui.t("trust.sending_next")));
+            .child(muted_wrapped(t, next));
         // No flow exists to cancel yet: closing the panel cancels the one that arrives.
         let cancel_ui = ui.clone();
         let cancel = crate::views::common::cancel_button(ui.t("trust.cancel_flow"))
@@ -1338,13 +1367,18 @@ pub(super) fn verification_panel(
             }
         }
         VerificationPhase::SasStarting => {
+            // A short heading, and who the emoji are compared with on the line under it: in
+            // the narrow panel the name alone wrapped to a second bold line.
             body = body
-                .child(waiting(
-                    ui,
-                    ui.f("trust.starting_emoji", &[("with", &who.with)]),
-                ))
-                // A second line, as the step before has, so Cancel keeps its place.
-                .child(muted_wrapped(t, ui.t("trust.starting_next")));
+                .child(waiting(ui, ui.t("trust.starting_emoji")))
+                .child(muted_wrapped(
+                    t,
+                    if v.self_verification {
+                        ui.f("trust.starting_next_self", &[("who", &who.plain)])
+                    } else {
+                        ui.f("trust.starting_next", &[("who", &who.plain)])
+                    },
+                ));
         }
         VerificationPhase::Sas { emoji } => {
             let (match_ui, mismatch_ui) = (ui.clone(), ui.clone());
@@ -1577,7 +1611,6 @@ fn dock_panel(
         .child(head)
         .child(Divider::new())
         .child(body);
-    let buttons_shown = buttons.is_some();
     if let Some(buttons) = buttons {
         column = column.child(buttons);
     }
@@ -1586,6 +1619,8 @@ fn dock_panel(
     // one more answer under "They don't match", and as a blue word in the middle it read as a
     // link to somewhere else. A way back to the methods is a link at the line's start.
     // Where the two do not fit on one line (the German words are longer), Cancel goes under.
+    // At the end in every step, with answers above or not: at the start in the steps that
+    // wait it jumped from one side to the other as the flow went on.
     if aside.is_some() || cancel.is_some() {
         let mut line = Row::new()
             .gap(space::s())
@@ -1593,12 +1628,8 @@ fn dock_panel(
             .align(Align::Center)
             .justify(if aside.is_some() {
                 Justify::SpaceBetween
-            } else if buttons_shown {
-                Justify::End
             } else {
-                // A step that only waits has no answers above: Cancel alone at the line's end
-                // stood far from the words it ends, so it starts under them.
-                Justify::Start
+                Justify::End
             });
         if let Some(aside) = aside {
             line = line.child(aside);

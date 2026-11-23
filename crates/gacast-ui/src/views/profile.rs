@@ -8,8 +8,8 @@ use schnellui::widgets::{
 };
 
 use super::common::{
-    boxed, error_dynamic, error_line, muted_dynamic, muted_wrapped, nothing, settings_card,
-    status_line, with_label,
+    boxed, error_dynamic, error_line, muted_wrapped, nothing, settings_card, status_line,
+    with_label,
 };
 use super::trust;
 use crate::theme::{GROW, size, space, text};
@@ -31,7 +31,7 @@ pub mod names {
     pub const STATUS: &str = "Status";
     pub const STATUS_ONLINE: &str = "Online";
     pub const STATUS_AWAY: &str = "Away";
-    pub const STATUS_OFFLINE: &str = "Offline";
+    pub const STATUS_OFFLINE: &str = "Appear offline";
 
     /// The Name and picture card: the name field, its Save and the picture buttons.
     pub const IDENTITY: &str = "Name and picture";
@@ -258,7 +258,12 @@ pub(super) fn status_card(ui: &Ui, t: &Theme) -> AnyView {
     ]
     .into_iter()
     .map(|kind| {
-        let label = ui.m(&kind.message());
+        // "Offline" read as "disconnect me": the choice only changes what others see.
+        let label = if kind == PresenceKind::Offline {
+            ui.t("account.status_offline")
+        } else {
+            ui.m(&kind.message())
+        };
         let pick_ui = ui.clone();
         super::common::Choice {
             name: label.clone(),
@@ -286,7 +291,16 @@ pub(super) fn status_card(ui: &Ui, t: &Theme) -> AnyView {
             true,
             choices,
         ))
-        .child(muted_wrapped(t, ui.t("account.status_note")));
+        // The note fits the choice: the line about going away by itself said nothing about a
+        // status the user set by hand.
+        .child(muted_wrapped(
+            t,
+            ui.t(match chosen {
+                PresenceKind::Unavailable => "account.status_note_away",
+                PresenceKind::Offline => "account.status_note_offline",
+                _ => "account.status_note",
+            }),
+        ));
     settings_card(
         t,
         ui.t("account.status"),
@@ -532,53 +546,47 @@ pub(super) fn password_card(ui: &Ui, t: &Theme, key: &PasswordKey) -> AnyView {
                             }),
                     )),
                 )
-                // What the change is doing, or why it failed, stands beside the button: two
-                // empty lines above it would leave a hole in the card. The button stands a
-                // gap further off the last field, as the passphrase cards' buttons do.
+                // The button stands a gap further off the last field, as the passphrase cards'
+                // buttons do.
                 .child(
                     schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
                         top: space::s(),
                         ..schnellui::layout::EdgeInsets::default()
                     })
                     .child(
-                        Row::new()
-                            .gap(space::m())
-                            .align(Align::Center)
-                            .child(
-                                crate::views::common::button(ui.t("password.change"))
-                                    .submit()
-                                    // Nothing to send until every field has something in it.
-                                    .reactive_attr(Attribute::Disabled, move || {
-                                        pending.get() || !ready.get()
-                                    }),
-                            )
-                            .child(
-                                Flex::new()
-                                    .grow(crate::theme::GROW)
-                                    .shrink(crate::theme::SHRINK)
-                                    .basis(space::none())
-                                    .min_width(space::none())
-                                    .child(
-                                        Column::new()
-                                            .align(Align::Stretch)
-                                            // A greyed Change password alone did not say
-                                            // what it waits for: the line beside it does
-                                            // until every field has text, as the
-                                            // passphrase cards' lines do.
-                                            .child(muted_dynamic(t, move || {
-                                                if pending_line.get() {
-                                                    changing.clone()
-                                                } else if !ready.get() {
-                                                    missing.clone()
-                                                } else {
-                                                    String::new()
-                                                }
-                                            }))
-                                            .child(errors),
-                                    ),
-                            ),
+                        Row::new().child(
+                            crate::views::common::button(ui.t("password.change"))
+                                .submit()
+                                // Nothing to send until every field has something in it.
+                                .reactive_attr(Attribute::Disabled, move || {
+                                    pending.get() || !ready.get()
+                                }),
+                        ),
                     ),
-                ),
+                )
+                // What the change is doing, or what the greyed button waits for, on a line
+                // under it, as every greyed button of a settings form has it: beside the
+                // button it was the one form that said it there. No line when there is
+                // nothing to say, so the card does not end on a hole.
+                .child(super::create::collapsing(
+                    crate::views::common::muted_dynamic_wrapped(
+                        t,
+                        schnellui::widgets::TextAlign::Start,
+                        move || {
+                            if pending_line.get() {
+                                changing.clone()
+                            } else if !ready.get() {
+                                missing.clone()
+                            } else {
+                                String::new()
+                            }
+                        },
+                    ),
+                    move || !pending_line.get() && ready.get(),
+                ))
+                .child(super::create::collapsing(errors, move || {
+                    local.get().is_none() && remote.get().is_empty()
+                })),
             )
         }
     };
@@ -790,19 +798,29 @@ pub(super) fn identity_card(ui: &Ui, t: &Theme, key: &IdentityKey) -> AnyView {
         .gap(space::s())
         .align(Align::Stretch)
         .on_submit(move || submit_ui.submit_display_name())
-        .child(Row::new().child(crate::views::common::field(
-            ui.t("identity.name"),
-            crate::theme::settings_field(),
-            &start,
-            move |v| {
-                input_ui.inner.forms.borrow_mut().profile_name = Some(v.to_owned());
-                input_ui.inner.sig.profile_name_local.set(None);
-                let differs = v.trim() != saved.trim();
-                if changed.peek(|was| *was != differs) {
-                    changed.set(differs);
-                }
-            },
-        )))
+        // After a refusal that saving again cannot change, the field is off as Save name is:
+        // a field that still took typing said the user could try again.
+        .child(
+            Row::new().child(crate::views::common::captioned(
+                ui.t("identity.name"),
+                crate::views::common::with_label(
+                    schnellui::widgets::TextInput::new(start.clone())
+                        .width(crate::theme::settings_field())
+                        .text_size(text::body())
+                        .height(size::field())
+                        .on_input(move |v| {
+                            input_ui.inner.forms.borrow_mut().profile_name = Some(v.to_owned());
+                            input_ui.inner.sig.profile_name_local.set(None);
+                            let differs = v.trim() != saved.trim();
+                            if changed.peek(|was| *was != differs) {
+                                changed.set(differs);
+                            }
+                        })
+                        .reactive_attr(Attribute::Disabled, move || refused),
+                    ui.t("identity.name"),
+                ),
+            )),
+        )
         // The refusal stands under the field it is about, as the picture's under its buttons.
         .child(super::create::collapsing(name_errors, move || {
             local.get().is_none() && !remote_shown

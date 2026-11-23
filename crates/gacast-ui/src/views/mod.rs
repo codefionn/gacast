@@ -131,10 +131,11 @@ pub(crate) use passphrase::PASSPHRASE_FOCUS;
 pub use profile::protection_text;
 pub(crate) use search::SEARCH_INPUT;
 pub(crate) use settings::{
-    language_choices, language_focus, layout_focus, layout_name, nav as settings_nav,
-    page as settings_page, size_focus, size_name, tabs as settings_tabs,
+    LAYOUT_NOTE_FOCUS, language_choices, language_focus, layout_focus, layout_name,
+    nav as settings_nav, page as settings_page, size_focus, size_name, tabs as settings_tabs,
 };
 pub(crate) use space_children::{SpaceChildrenKey, SpaceRowsKey};
+pub(crate) use trust::session_label;
 
 /// The layout editor's preview, as a replacement view.
 pub(crate) fn layout_preview(ui: &Ui, narrow: bool) -> AnyView {

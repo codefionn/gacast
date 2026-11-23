@@ -256,6 +256,9 @@ pub(crate) struct Forms {
     /// each requirement as typed, and whether the form was filled from the loaded levels.
     pub power_member: String,
     pub power_custom: bool,
+    /// Whether the room's requirements show under a member's role. A dialog opened for a
+    /// member starts with them folded away.
+    pub power_rules_open: bool,
     pub power_requirements: Vec<(gacast_core::PowerField, String)>,
     pub power_filled: bool,
     /// The local part of a public address, typed after the `#`.
@@ -475,7 +478,8 @@ pub(crate) struct Sig {
 pub(crate) struct ListBannerKey {
     /// This session is not verified, and the list is the DM list.
     pub unverified: bool,
-    /// Who asks to verify, and whether it is a session of the own account.
+    /// Who asks to verify, and whether it is a session of the own account. For a session of
+    /// the own account, its name and id, or nothing while the request does not say which.
     pub request: Option<(String, bool)>,
 }
 
@@ -805,11 +809,14 @@ pub(crate) fn verify_target_self() -> String {
     "self".to_owned()
 }
 pub(crate) fn verify_target_device(device: &str) -> String {
-    format!("device:{device}")
+    format!("{VERIFY_TARGET_DEVICE}{device}")
 }
 pub(crate) fn verify_target_user(user: &UserId) -> String {
-    format!("user:{}", user.as_str())
+    format!("{VERIFY_TARGET_USER}{}", user.as_str())
 }
+/// What starts the target name of a session's and of a person's Verify button.
+pub(crate) const VERIFY_TARGET_DEVICE: &str = "device:";
+pub(crate) const VERIFY_TARGET_USER: &str = "user:";
 
 /// The unverified-session card on the profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -6407,7 +6414,18 @@ impl Ui {
                     NoticeKind::VerificationRequest {
                         user,
                         self_verification,
-                    } => Some((display_name_of(s, user), *self_verification)),
+                    } if *self_verification => Some((
+                        s.trust
+                            .verification
+                            .as_ref()
+                            .and_then(|v| v.other_device.as_deref())
+                            .map(|id| crate::views::session_label(s, id))
+                            .unwrap_or_default(),
+                        true,
+                    )),
+                    NoticeKind::VerificationRequest { user, .. } => {
+                        Some((display_name_of(s, user), false))
+                    }
                     _ => None,
                 })
             },

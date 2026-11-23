@@ -584,20 +584,22 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
             if d.verify.busy.is_some() || d.verify.error.is_some() {
                 actions = actions.child(action_lines(ui, t, Column::new(), &d.verify));
             }
-            // Outlined in the plain ink: it only takes back a verification that no longer
-            // holds. It stands right under Verify again, the other answer to the changed
-            // identity: under the red Ignore the two read as one pair of equally dangerous
-            // actions, and Ignore stands alone under the gap.
+            // A link across the panel under Verify again: it only takes back
+            // a verification that no longer holds, the quieter answer to the changed identity.
+            // As one more outlined button the panel stacked four rows of buttons and pushed
+            // the devices under the fold. Under the red Ignore the two read as one pair of
+            // equally dangerous actions, so Ignore stands alone under the gap.
             let mut taken = Column::new().gap(space::s()).align(Align::Start).child(
-                crate::views::common::button(ui.f("home.withdraw_named", &[("user", &user)]))
-                    .display(ui.t("home.withdraw"))
-                    .width(wide)
-                    .appearance(ButtonAppearance::Outline)
-                    .on_click(move || {
-                        withdraw_ui.dispatch(Command::WithdrawVerification {
-                            user: withdraw_user.clone(),
-                        });
-                    }),
+                crate::views::common::link_action(
+                    crate::views::common::button(ui.f("home.withdraw_named", &[("user", &user)]))
+                        .display(ui.t("home.withdraw"))
+                        .width(wide),
+                )
+                .on_click(move || {
+                    withdraw_ui.dispatch(Command::WithdrawVerification {
+                        user: withdraw_user.clone(),
+                    });
+                }),
             );
             if let Some(error) = &d.withdraw_error {
                 taken = taken.child(error_line(t, &ui.why(error)));

@@ -641,6 +641,10 @@ impl Ui {
                 }
             },
         };
+        // A refusal takes the keyboard to its line, which scrolls the line into view.
+        if matches!(note, LayoutNote::Refused(_)) {
+            *self.inner.focus_key.borrow_mut() = Some(crate::views::LAYOUT_NOTE_FOCUS.to_owned());
+        }
         *self.inner.layout_note.borrow_mut() = note;
         self.refresh_page();
     }

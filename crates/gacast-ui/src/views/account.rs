@@ -98,8 +98,11 @@ pub(super) fn deactivate_dialog(ui: &Ui, t: &Theme, key: &DeactivateKey) -> AnyV
                             .gap(space::xs())
                             .width(dialog_body())
                             .align(Align::Stretch)
+                            // On one line, ending in an ellipsis: wrapped in the middle of its
+                            // query it read as two lines of text. The copy button gives the
+                            // whole address.
                             .child(with_label(
-                                super::login::address_line(t, url, copy),
+                                super::login::address_line_one(t, url, copy),
                                 ui.t("login.link"),
                             ))
                             .child(super::login::copy_note(ui, t, &slot, 0)),
@@ -170,6 +173,23 @@ pub(super) fn deactivate_dialog(ui: &Ui, t: &Theme, key: &DeactivateKey) -> AnyV
             // such step, and it waits for the password the server asks for.
             ui.note_deactivate_filled();
             let (pending, filled) = (key.pending, ui.inner.sig.deactivate_filled);
+            // A greyed Deactivate alone did not say what it waits for: the line under the
+            // field does, until the field has text, as every greyed button of a form says.
+            let waits = ui.t("deactivate.need_password");
+            body = body.child(super::create::collapsing(
+                within_body(super::common::muted_dynamic_wrapped(
+                    t,
+                    schnellui::widgets::TextAlign::Start,
+                    move || {
+                        if filled.get() {
+                            String::new()
+                        } else {
+                            waits.clone()
+                        }
+                    },
+                )),
+                move || filled.get(),
+            ));
             boxed(super::common::danger_confirm(
                 t,
                 button(ui.t("deactivate.confirm"))
@@ -401,13 +421,40 @@ fn add_email(ui: &Ui, t: &Theme, key: &ThreePidKey, mut column: Column) -> Colum
             if let Some(why) = &key.add_error {
                 column = column.child(error_line(t, &ui.why(why)));
             }
+            // After an expired link the button says what it does now: send a new one.
+            let expired = key
+                .add_error
+                .as_ref()
+                .is_some_and(|why| why.is("err.email_not_requested"));
             column = column.child(
                 Row::new().child(
                     button(ui.t("threepid.send_link"))
+                        .display(ui.t(if expired {
+                            "threepid.send_again"
+                        } else {
+                            "threepid.send_link"
+                        }))
                         .on_click(move || send_ui.submit_email())
                         .reactive_attr(Attribute::Disabled, move || adding || !filled.get().0),
                 ),
             );
+            // A greyed Add email alone did not say what it waits for: the line under it
+            // does, until the field has text, as under Confirm email.
+            let waits = ui.t("threepid.need_email");
+            column = column.child(super::create::collapsing(
+                super::common::muted_dynamic_wrapped(
+                    t,
+                    schnellui::widgets::TextAlign::Start,
+                    move || {
+                        if filled.get().0 {
+                            String::new()
+                        } else {
+                            waits.clone()
+                        }
+                    },
+                ),
+                move || filled.get().0,
+            ));
         }
         EmailStep::Sent { email } | EmailStep::Adding { email } => {
             let (input_ui, done_ui, cancel_ui) = (ui.clone(), ui.clone(), ui.clone());

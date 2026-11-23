@@ -45,9 +45,10 @@ pub(super) fn status(glyph: MdIcon, words: String, color: schnellui::scene::Colo
 }
 
 /// The heading of a part of a passphrase card, under a rule: a size over the bold captions
-/// of the fields, so "Remove the passphrase" does not read as the label of one more field.
+/// of the fields, so "Remove the passphrase" does not read as the label of one more field,
+/// and a size under the card's title: in the lead size the two headings read as one level.
 pub(super) fn part_title(content: String) -> AnyView {
-    boxed(Text::new(content).size(text::lead()).bold())
+    boxed(Text::new(content).size(text::body()).bold())
 }
 
 /// The way to drop the passphrase, apart from Change under a rule: it takes the protection

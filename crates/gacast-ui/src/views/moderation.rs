@@ -243,7 +243,8 @@ impl Ui {
 /// it still says what it is once typed into. Enter sends.
 /// The optional reason. After a refusal that asking again cannot change, the dialog only
 /// reports: a reason the user gave stays readable in the field, which is off; with none, the
-/// field goes, as an empty grey box said nothing.
+/// field goes, as an empty grey box said nothing. The same while the request is on its way:
+/// an empty field that was off read as a reason that could not be seen.
 fn reason_field(
     name: String,
     value: String,
@@ -253,7 +254,7 @@ fn reason_field(
 ) -> AnyView {
     let sending = blocked(state);
     let done = matches!(state, DialogState::Failed(why) if crate::i18n::final_refusal(why));
-    if done && value.trim().is_empty() {
+    if (done || sending) && value.trim().is_empty() {
         return super::common::nothing();
     }
     super::common::named_caption(
@@ -296,21 +297,32 @@ pub(super) fn title_for(state: &DialogState, ask: String, failed: &str) -> Strin
 /// Why the server refused for good, under a title that already says what failed: its plain
 /// words in the body's ink, then what the server said in its own words, muted, as a detail.
 /// One run-on sentence said the same thing twice.
-fn refusal(ui: &Ui, t: &Theme, why: &gacast_core::Message) -> AnyView {
+fn refusal(ui: &Ui, t: &Theme, why: &gacast_core::Message, unsupported: Option<&str>) -> AnyView {
     let mut lines = Column::new()
         .gap(space::xs())
         .align(schnellui::widgets::Align::Stretch);
     match ui.refusal_parts(why) {
         Some((plain, said)) => {
+            // "This server does not support this" left the user to guess what "this" was: a
+            // dialog that knows what it asked for says it.
+            let plain = match unsupported {
+                Some(id) if plain == ui.t("err.code.M_UNRECOGNIZED") => ui.t(id),
+                _ => plain,
+            };
             lines = lines.child(body_wrapped(plain));
+            // The server's own words are a detail under the plain sentence, a size smaller:
+            // at the same size, "The server said" read as the same thing said twice.
             if let Some(said) = said {
-                lines = lines.child(super::common::muted_wrapped(
-                    t,
-                    ui.f(
+                let ink = t.text_muted;
+                lines = lines.child(
+                    Text::new(ui.f(
                         "dialog.server_said",
                         &[("said", &super::common::full_stop(&said))],
-                    ),
-                ));
+                    ))
+                    .size(text::caption())
+                    .wrap(schnellui::widgets::WrapMode::Word)
+                    .reactive_attr(schnellui::widgets::Attribute::Color, move || ink),
+                );
             }
         }
         None => lines = lines.child(body_wrapped(ui.why(why))),
@@ -328,6 +340,19 @@ pub(super) fn state_lines(
     sending: &str,
     failed: String,
 ) -> Column {
+    state_lines_for(ui, t, state, sending, failed, None)
+}
+
+/// [`state_lines`] for a dialog that knows what it asked the server: `unsupported` is the id
+/// of the sentence that says the server does not offer it.
+fn state_lines_for(
+    ui: &Ui,
+    t: &Theme,
+    state: &DialogState,
+    sending: &str,
+    failed: String,
+    unsupported: Option<&str>,
+) -> Column {
     let mut body = Column::new().gap(space::s());
     match state {
         DialogState::Editing => {}
@@ -343,7 +368,7 @@ pub(super) fn state_lines(
         }
         // What failed and the server's reason as one block, not a red and a grey line.
         DialogState::Failed(why) if crate::i18n::final_refusal(why) => {
-            body = body.child(refusal(ui, t, why));
+            body = body.child(refusal(ui, t, why, unsupported));
         }
         DialogState::Failed(why) => body = body.child(error_with_cause(t, &failed, &ui.why(why))),
     }
@@ -531,12 +556,17 @@ pub(super) fn report_dialog(ui: &Ui, t: &Theme, key: &ReportKey) -> AnyView {
             move |typed| input_ui.set_report_reason(typed),
             move || submit_ui.send_report(),
         ))
-        .child(state_lines(
+        .child(state_lines_for(
             ui,
             t,
             &key.state,
             "report.sending",
             ui.t("report.failed"),
+            Some(if key.room {
+                "report.unsupported_room"
+            } else {
+                "report.unsupported_message"
+            }),
         ))
         .child(buttons(
             ui,

@@ -1,15 +1,15 @@
 //! The Profile section that links a new device to this account (MSC4108).
 
 use gacast_core::{Command, LinkDeviceState, QrPurpose};
-use schnellui::widgets::{Align, AnyView, ButtonAppearance, Column, Justify, Row, Theme};
+use schnellui::widgets::{Align, AnyView, ButtonAppearance, Column, Justify, Row, Text, Theme};
 
 use super::common::{
-    boxed, error_line, label_line, muted, muted_wrapped, nothing, qr_image, settings_card,
-    status_line,
+    body_wrapped, boxed, error_line, label_line, muted, muted_wrapped, nothing, qr_image,
+    settings_card, status_line,
 };
 use super::login::{check_code_continue, check_code_form, user_code_view};
 use super::video;
-use crate::theme::space;
+use crate::theme::{space, text};
 use crate::ui::{LinkKey, Ui};
 
 /// Names the e2e tests click and read.
@@ -32,15 +32,34 @@ fn actions(buttons: impl IntoIterator<Item = AnyView>) -> AnyView {
     boxed(row)
 }
 
-/// The buttons of a step once a link runs, as the sign-in card has them on the new device:
-/// at the right edge, Cancel first and the main one last. The two devices walk through the
-/// same steps, so the same step has its buttons in the same places on both.
+/// The buttons of a step once a link runs: at the card's left edge under the step, the main
+/// one first, as every other settings form has them. At the card's right edge they stood
+/// far from the narrow check code field they answer.
 fn footer(buttons: impl IntoIterator<Item = AnyView>) -> AnyView {
-    let mut row = Row::new().gap(space::s()).justify(Justify::End);
-    for b in buttons {
-        row = row.child(b);
+    actions(buttons)
+}
+
+/// What to do on the two devices, as numbered lines: with only "Scan this" beside the code,
+/// the user was not told what to open on the new device, or what comes after the scan.
+fn steps(lines: impl IntoIterator<Item = String>) -> AnyView {
+    let mut column = Column::new().gap(space::xs()).align(Align::Stretch);
+    for (at, line) in lines.into_iter().enumerate() {
+        column = column.child(
+            Row::new()
+                .gap(space::xs())
+                .align(Align::Start)
+                .child(Text::new(format!("{}.", at + 1)).size(text::body()))
+                .child(
+                    schnellui::widgets::Flex::new()
+                        .grow(crate::theme::GROW)
+                        .shrink(crate::theme::SHRINK)
+                        .basis(space::none())
+                        .min_width(space::none())
+                        .child(body_wrapped(line)),
+                ),
+        );
     }
-    boxed(row)
+    boxed(column)
 }
 
 fn button(ui: &Ui, label: String, outline: bool, command: Command) -> AnyView {
@@ -97,16 +116,20 @@ pub(super) fn link_section(ui: &Ui, t: &Theme, key: &LinkKey) -> AnyView {
             // app waits, and Cancel under them. Centred under left-aligned words, the code
             // stood apart from them and Cancel sat alone at the far right.
             let beside = Column::new()
-                .gap(space::s())
-                .align(Align::Start)
-                .child(muted_wrapped(t, ui.t("link.scan_hint")))
+                .gap(space::m())
+                .align(Align::Stretch)
+                .child(steps([
+                    ui.t("link.step_open"),
+                    ui.t("link.scan_hint"),
+                    ui.t("link.step_digits"),
+                ]))
                 // The app waits for the new device, as every shown code says.
                 .child(super::login::progress_line(
                     ui,
                     t,
                     &ui.t("login.qr_waiting"),
                 ))
-                .child(cancel());
+                .child(Row::new().child(cancel()));
             column = column.child(boxed(
                 Row::new()
                     .gap(space::l())
@@ -126,7 +149,7 @@ pub(super) fn link_section(ui: &Ui, t: &Theme, key: &LinkKey) -> AnyView {
             column = column
                 .child(muted_wrapped(t, ui.t("link.check_enter")))
                 .child(boxed(check_code_form(ui, &key.message, t, true)))
-                .child(footer([cancel(), check_code_continue(ui, true)]));
+                .child(footer([check_code_continue(ui, true), cancel()]));
         }
         Some(LinkDeviceState::ShowCheckCode { code }) => {
             column = column
@@ -146,12 +169,12 @@ pub(super) fn link_section(ui: &Ui, t: &Theme, key: &LinkKey) -> AnyView {
                 .child(muted_wrapped(t, ui.t("link.confirm_hint")))
                 .child(muted(t, url.clone()))
                 .child(footer([
-                    cancel(),
                     boxed(
                         crate::views::common::button(ui.t("link.open")).on_click(move || {
                             (open_ui.inner.opener.borrow())(&link);
                         }),
                     ),
+                    cancel(),
                 ]));
         }
         Some(LinkDeviceState::Done) => {
