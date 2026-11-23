@@ -7,6 +7,8 @@ use schnellui::widgets::{
     TextInput, Theme, View, WrapMode,
 };
 
+use schnellui_icons_md::{MdIcon, outlined};
+
 use super::common::{body_wrapped, boxed, button, error_line, muted_wrapped, with_label};
 use crate::theme::{dialog_body, size, space, text};
 use crate::ui::{AnyViewRef, InviteKey, InviteRowsKey, Ui};
@@ -257,7 +259,6 @@ pub(super) fn invite_rows(ui: &Ui, t: &Theme, key: &InviteRowsKey) -> AnyView {
             list = list.child(muted_wrapped(t, ui.t("invite.no_match")));
         }
         UserSearch::Found(found) => {
-            let (pick_fill, pick_ink) = crate::theme::mark_tint(t, t.accent, t.surface);
             for p in found {
                 let (pick_ui, user) = (ui.clone(), p.user.clone());
                 let name = p.shown_name().to_owned();
@@ -278,12 +279,8 @@ pub(super) fn invite_rows(ui: &Ui, t: &Theme, key: &InviteRowsKey) -> AnyView {
                     .leading_mark_text(text::body())
                     .title_size(text::body())
                     .meta_size(text::caption())
-                    // Says at the row's end what a click does: the row is the button. A chip in
-                    // a wash of the accent, so the word reads as the row's action and not as
-                    // a grey note.
-                    .trailing(ui.t("invite.pick"))
-                    .trailing_pill_ink(pick_fill, pick_ink)
-                    .trailing_centered()
+                    // A chevron at its end keeps room for itself.
+                    .end_room(size::glyph_small() + space::s())
                     .on_click(move || pick_ui.pick_invitee(&user));
                 let row = if id_only {
                     row
@@ -291,11 +288,32 @@ pub(super) fn invite_rows(ui: &Ui, t: &Theme, key: &InviteRowsKey) -> AnyView {
                     row.subtitle(p.user.as_str().to_owned())
                 };
                 // The whole row is the button, and the pointer tints it as it tints a row of
-                // the room list, so it does not read as a line of text.
-                list = list.child(schnellui::widgets::ThemeProvider::new(
-                    crate::theme::rows(*t),
-                    row,
-                ));
+                // the room list, so it does not read as a line of text. A chevron at its end
+                // says a click goes on to the person: a "Select" chip there was the shape of
+                // the badges and read as a tag.
+                let chevron = Row::new()
+                    .align(Align::Center)
+                    .child(
+                        MdIcon::outlined("chevron_right", outlined::ICON_CHEVRON_RIGHT)
+                            .size(size::glyph_small())
+                            .color(t.text_muted),
+                    )
+                    .child(Column::new().width(space::s()));
+                list = list.child(
+                    Row::new()
+                        .align(Align::Stretch)
+                        .child(schnellui::widgets::ThemeProvider::new(
+                            crate::theme::rows(*t),
+                            row,
+                        ))
+                        .child(
+                            Column::new()
+                                .width(space::none())
+                                .align(Align::End)
+                                .justify(schnellui::widgets::Justify::Center)
+                                .child(chevron),
+                        ),
+                );
             }
         }
     }

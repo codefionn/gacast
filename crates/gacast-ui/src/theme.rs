@@ -3851,23 +3851,7 @@ pub fn bare_slider(t: &Theme, ground: Color) -> Theme {
 // ---- end calls r2 additions ----
 // ---- onboarding r2 additions ----
 
-/// The width of one choice in a row of two radios side by side, as New room's Type has them:
-/// half the dialog's form, less half the gap between them.
-#[must_use]
-pub fn choice_half() -> f32 {
-    (dialog_form() - space::m()) / 2.0
-}
-
 // ---- end onboarding r2 additions ----
-// ---- onboarding r3 additions ----
-/// What the line about unsaved changes over the buttons of the room settings takes from
-/// the form's height: one line of text and the gap under it, so the dialog still fits.
-#[must_use]
-pub fn room_form_note() -> f32 {
-    (text::body() * size::LINE).ceil() + space::xs()
-}
-
-// ---- end onboarding r3 additions ----
 // ---- resp r3 additions ----
 
 /// The room the toolkit keeps between a dialog and the window's sides and bottom.
@@ -4151,6 +4135,17 @@ pub fn mark_target() -> f32 {
 }
 
 // ---- end timeline r4 additions ----
+// ---- onboarding r5 additions ----
+
+/// The width of one choice of New room's Type: room for the radio and a short word, so Room
+/// and Space stand close as one pair. Half the form each set Space far off, like a second
+/// question.
+#[must_use]
+pub fn choice_pair() -> f32 {
+    size::RADIO + space::s() + 12.0 * space::s()
+}
+
+// ---- end onboarding r5 additions ----
 
 // ---- settings r5 additions ----
 

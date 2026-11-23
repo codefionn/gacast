@@ -205,8 +205,7 @@ fn footer(buttons: AnyView, beside_form: bool) -> AnyView {
             Row::new().align(Align::Start).child(
                 Row::new()
                     .width(crate::theme::form_body())
-                    .justify(Justify::End)
-                    .child(buttons),
+                    .child(Flex::new().grow(GROW).basis(space::none()).child(buttons)),
             ),
         )
     } else {
@@ -249,7 +248,9 @@ fn buttons(ui: &Ui, step: SetupStep, again: bool, signed_in: bool, embedded: boo
                 .reactive_attr(Attribute::Disabled, busy()),
         );
     }
-    row = row.child(Spacer::new());
+    // Back at the start and the ways on at the end, so going back never stands beside
+    // going on: on the sign-in step Back and Sign in later were two alike buttons side by
+    // side, and which one moved on was a guess.
     if step != SetupStep::Language {
         row = row.child(
             super::common::button(ui.t("setup.back"))
@@ -258,6 +259,7 @@ fn buttons(ui: &Ui, step: SetupStep, again: bool, signed_in: bool, embedded: boo
                 .reactive_attr(Attribute::Disabled, busy()),
         );
     }
+    row = row.child(Spacer::new());
     row = match step {
         SetupStep::SignIn => {
             if !signed_in {

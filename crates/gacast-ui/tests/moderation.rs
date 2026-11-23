@@ -204,3 +204,130 @@ fn the_room_menu_opens_room_settings() {
     click(&ui, &mut sim, Role::MenuItem, room_settings::OPEN);
     assert!(ui.with_state(|s| s.room_settings.as_ref().is_some_and(|p| p.open)));
 }
+
+/// The help room's settings open for an admin, with nothing sent yet.
+fn admin_settings() -> (Ui, Simulator, RecordingSink) {
+    use gacast_core::{HistoryVisibility, JoinRule, RoomSettings, SettingsPower};
+    let (ui, mut sim, sink) = member_list(100);
+    click(&ui, &mut sim, Role::Button, members::ROOM_MENU);
+    click(&ui, &mut sim, Role::MenuItem, room_settings::OPEN);
+    ui.apply_event(Event::RoomSettingsChanged {
+        room: help(),
+        settings: RoomSettings {
+            name: "help".into(),
+            topic: "Questions about Rust".into(),
+            avatar: None,
+            join_rule: JoinRule::Invite,
+            history: HistoryVisibility::Shared,
+            canonical_alias: None,
+            alt_aliases: Vec::new(),
+            encrypted: true,
+            published: Some(false),
+            server: "synapse.test".into(),
+            power: SettingsPower {
+                name: true,
+                topic: true,
+                avatar: true,
+                join_rule: true,
+                history: true,
+                aliases: true,
+                encryption: true,
+                directory: true,
+            },
+        },
+    });
+    settle(&ui, &mut sim);
+    sink.clear();
+    (ui, sim, sink)
+}
+
+fn setting_changes(sink: &RecordingSink) -> Vec<gacast_core::SettingChange> {
+    sink.commands()
+        .into_iter()
+        .filter_map(|c| match c {
+            Command::ChangeRoomSetting { change, .. } => Some(change),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The name saves like every other setting: on its own, when the keyboard leaves the field,
+/// also after the dialog was built again while the field had it. There is no Save to press.
+#[test]
+fn the_room_name_saves_when_its_field_loses_the_keyboard() {
+    use gacast_core::{JoinRule, SettingChange};
+    use schnellui::UiKey;
+    let _guard = serial();
+    let (ui, mut sim, sink) = admin_settings();
+    assert!(sim.find(Role::Button, Some("Save")).is_err(), "no Save");
+    assert!(sim.find(Role::Button, Some(room_settings::DONE)).is_ok());
+    sim.focus(Role::TextInput, Some(room_settings::NAME))
+        .expect("focus");
+    sim.type_text("s");
+    settle(&ui, &mut sim);
+    assert!(
+        setting_changes(&sink).is_empty(),
+        "typing alone sends nothing"
+    );
+    // Another setting saving builds the dialog again while the field has the keyboard.
+    ui.change_room_setting(SettingChange::JoinRule(JoinRule::Public));
+    settle(&ui, &mut sim);
+    assert_eq!(
+        sim.focused().and_then(|n| n.name).as_deref(),
+        Some(room_settings::NAME),
+        "the field keeps the keyboard"
+    );
+    assert_eq!(
+        setting_changes(&sink),
+        vec![SettingChange::JoinRule(JoinRule::Public)],
+        "building the dialog again sends no half-typed name"
+    );
+    sink.clear();
+    sim.key(UiKey::Tab { shift: false });
+    settle(&ui, &mut sim);
+    assert_eq!(
+        setting_changes(&sink),
+        vec![SettingChange::Name("helps".into())]
+    );
+}
+
+/// Enter sends the topic at once and the field keeps the keyboard. A refused topic is not
+/// sent again when the field is left, only by Enter.
+#[test]
+fn enter_saves_the_topic_and_a_refusal_waits_for_enter() {
+    use gacast_core::{SettingChange, SettingsField};
+    use schnellui::UiKey;
+    let _guard = serial();
+    let (ui, mut sim, sink) = admin_settings();
+    sim.focus(Role::TextInput, Some(room_settings::TOPIC))
+        .expect("focus");
+    sim.type_text("!");
+    sim.key(UiKey::Enter);
+    settle(&ui, &mut sim);
+    let topic = SettingChange::Topic("Questions about Rust!".into());
+    assert_eq!(setting_changes(&sink), vec![topic.clone()]);
+    assert_eq!(
+        sim.focused().and_then(|n| n.name).as_deref(),
+        Some(room_settings::TOPIC),
+        "the field keeps the keyboard"
+    );
+    ui.apply_event(Event::RoomSettingSaved {
+        room: help(),
+        field: SettingsField::Topic,
+        error: Some(gacast_core::Message::new("err.forbidden")),
+    });
+    settle(&ui, &mut sim);
+    assert!(sim.find(Role::Button, Some(room_settings::UNDO)).is_ok());
+    sink.clear();
+    sim.key(UiKey::Tab { shift: false });
+    settle(&ui, &mut sim);
+    assert!(
+        setting_changes(&sink).is_empty(),
+        "leaving sends no refused words again"
+    );
+    sim.focus(Role::TextInput, Some(room_settings::TOPIC))
+        .expect("focus");
+    sim.key(UiKey::Enter);
+    settle(&ui, &mut sim);
+    assert_eq!(setting_changes(&sink), vec![topic]);
+}

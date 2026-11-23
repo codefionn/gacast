@@ -16,7 +16,7 @@ pub mod names {
     /// The button of a knock room in Explore, and the preview's title, without the room.
     pub const ASK: &str = "Ask to join";
     pub const REQUESTED: &str = "Requested";
-    pub const REASON: &str = "Reason (optional)";
+    pub const REASON: &str = "Introduce yourself (optional)";
     pub const SEND: &str = "Send request";
     pub const REQUESTS: &str = "Requests to join";
     pub const DENY_REASON: &str = "Reason for denial (optional)";
@@ -301,7 +301,7 @@ pub(super) fn requests(ui: &Ui, t: &Theme, key: &RequestsKey, width: u32) -> Any
                     left: space::s() + size::row_mark() + space::s(),
                     ..schnellui::layout::EdgeInsets::default()
                 })
-                .child(muted_wrapped(t, ui.f("knock.said", &[("reason", reason)]))),
+                .child(said(ui, t, reason)),
             );
         }
         let busy = key.answering;
@@ -428,4 +428,35 @@ fn deny_reason(
             ))
             .child(actions),
     )
+}
+
+/// What a person wrote with their request, as a quote: a rule in the outline color beside
+/// their words in the text color. "Message:" in front of grey words read as a field label.
+fn said(ui: &Ui, t: &Theme, reason: &str) -> AnyView {
+    let (rule, ink) = (t.outline, t.text);
+    boxed(super::common::with_label(
+        Row::new()
+            .gap(space::s())
+            .align(schnellui::widgets::Align::Stretch)
+            .child(
+                schnellui::widgets::Panel::new()
+                    .width(size::QUOTE_RULE)
+                    .no_outline()
+                    .surface(rule),
+            )
+            .child(
+                schnellui::widgets::Flex::new()
+                    .grow(crate::theme::GROW)
+                    .shrink(crate::theme::SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(
+                        schnellui::widgets::Text::new(reason.to_owned())
+                            .size(text::body())
+                            .wrap(schnellui::widgets::WrapMode::Word)
+                            .reactive_attr(Attribute::Color, move || ink),
+                    ),
+            ),
+        ui.f("knock.said", &[("reason", &reason)]),
+    ))
 }

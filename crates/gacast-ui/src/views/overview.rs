@@ -50,18 +50,19 @@ pub(super) fn overview(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
         }
         body = body.child(section(t, ui.t("spaces.rooms_heading"), count, boxed(rows)));
     } else if !key.filter.is_empty() && key.all_rooms > 0 {
-        // The way back to every room stands under the words, as the list beside it has it.
+        // The same words and the same way back to every room as the list beside it has, so
+        // the two empty states read as one.
         let line = Column::new()
             .gap(space::xs())
             .align(Align::Start)
-            .child(super::common::muted(
-                t,
-                ui.f("overview.no_match", &[("filter", &key.filter)]),
-            ))
+            .child(Text::new(ui.t("rooms.no_match")).size(text::body()))
+            .child(super::common::muted(t, ui.t("rooms.no_match_help")))
             .child({
                 let clear_ui = ui.clone();
+                // The size the list's link has, which draws it in the same weight.
                 super::common::link_action(button(ui.t("rooms.show_all")))
                     .side_pad(space::none())
+                    .text_size(text::control())
                     .on_click(move || {
                         clear_ui.clear_room_filter();
                     })
@@ -333,13 +334,13 @@ fn actions(ui: &Ui, key: &OverviewKey, title: &str) -> AnyView {
     boxed(row)
 }
 
-/// Pins the open space to the sidebar or takes it off: a button at the end of the name's
-/// line that says in words what a click does. It is outlined in both states, as the actions
-/// under the name are: its words say the state. A tonal fill made "Unpin from sidebar" the
-/// loudest button of the page, above Invite. A space of another server is always there and
-/// has no button.
+/// Pins the open space to the sidebar: an outlined button at the end of the name's line, for
+/// a space opened from the homeserver's list. A pinned space has its entry in the sidebar, and
+/// that entry's menu takes it off: "Unpin from sidebar" here was the largest button of the
+/// head, for something rarely done. A space of another server is always there and has no
+/// button.
 fn pin_button(ui: &Ui, key: &OverviewKey) -> AnyView {
-    let Some((space, pinned)) = key.pin.clone() else {
+    let Some((space, pinned)) = key.pin.clone().filter(|(_, pinned)| !pinned) else {
         return boxed(Column::new());
     };
     let click_ui = ui.clone();
@@ -481,8 +482,19 @@ fn room_row(ui: &Ui, t: &Theme, room: &OverviewRoom, width: u32) -> AnyView {
     let kept = format!("overview/{}", room.id.as_str());
     let (click_ui, target) = (ui.clone(), room.id.clone());
     let mut row = row(t, &room.name, room.id.as_str(), room.unread, width)
-        .title_bold(room.unread > 0 || room.marked)
+        .title_bold((room.unread > 0 || room.marked) && !room.muted)
         .on_click(move || click_ui.dispatch(Command::SelectRoom(target.clone())));
+    // A muted room is quiet here as in the list beside the page: its count in a quiet pill,
+    // and the struck bell at its end.
+    if room.muted {
+        if room.unread > 0 {
+            let (color, ink) = crate::theme::mark_tint(t, t.text_muted, t.page);
+            row = row
+                .trailing(badge(room.unread))
+                .trailing_pill_ink(color, ink);
+        }
+        row = row.end_room(size::glyph_small() + space::s());
+    }
     if let Some(thumb) = &room.avatar {
         let (rgba, width, height) = crate::ui::avatars::round_face(thumb, size::row_mark());
         row = row.leading_mark_picture(width, height, rgba);
@@ -518,14 +530,33 @@ fn room_row(ui: &Ui, t: &Theme, room: &OverviewRoom, width: u32) -> AnyView {
         said.push(marked.clone());
         row = row
             .trailing(super::rooms::MARKED_DOT)
-            .trailing_pill_ink(dot, dot)
+            .trailing_pill_ink(crate::theme::CLEAR, dot)
             .tooltip(marked);
+    }
+    if room.muted {
+        said.push(ui.t("rooms.notify.muted_value"));
     }
     let mut value = said.remove(0);
     for part in said {
         value = ui.f("overview.facts", &[("first", &value), ("rest", &part)]);
     }
-    finish(ui, t, &kept, row.value(value))
+    let row = finish(ui, t, &kept, row.value(value));
+    if !room.muted {
+        return row;
+    }
+    // The mark hangs over the room the row keeps at its end, as in the room list.
+    boxed(
+        Row::new().align(Align::Stretch).child(row).child(
+            Column::new()
+                .width(space::none())
+                .align(Align::End)
+                .justify(Justify::Center)
+                .child(end_mark(
+                    MdIcon::outlined("notifications_off", outlined::ICON_NOTIFICATIONS_OFF),
+                    t.text_muted,
+                )),
+        ),
+    )
 }
 
 /// The pin at the end of a row whose space is pinned to the sidebar, over the row and as

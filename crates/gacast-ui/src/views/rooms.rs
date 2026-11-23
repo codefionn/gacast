@@ -497,12 +497,12 @@ pub(super) struct SpaceMenu {
 }
 
 /// The entries of a space's menu under its heading, the same wherever the space shows, in
-/// groups split by rules: what the user reads (Mark as read, Browse rooms), what they may
-/// change (Add existing rooms and Invite where the user may, Copy link, Space settings), the
-/// space's place in the sidebar (the pin entry and `moves`, the rail's Move up and Move
-/// down), then the notifications of the space's rooms under a caption, with the mode they
-/// share checked, and Leave space last behind a rule of its own. Sixteen entries in one run,
-/// with Move up first and Leave set apart only by its color, were hard to scan.
+/// groups split by rules: what the space holds and what the user may do with it (Browse rooms,
+/// Add existing rooms and Invite where the user may, Copy link, Space settings), then what
+/// reaches the user from its rooms (Mark as read over their notifications, with the mode they
+/// share checked), the space's place in the sidebar (the pin entry and `moves`, the rail's
+/// Move up and Move down), and Leave space last behind a rule of its own. Sixteen entries in
+/// one run, with Move up first and Leave set apart only by its color, were hard to scan.
 pub(super) fn space_items(
     ui: &Ui,
     space: &gacast_core::RoomId,
@@ -516,18 +516,15 @@ pub(super) fn space_items(
         ContextMenuItem::new(ui.t(words)).on_select(move || act(&ui2, &id))
     };
     let (browse_ui, browse_id, browse_name) = (ui.clone(), space.clone(), name.to_owned());
-    // What the space holds first, then how it notifies, then its place in the sidebar, then
-    // Leave. Pin and Move up and down were in the middle, between Space settings and the
-    // notifications, and read as actions on the space's content.
+    // What the space holds first, then what reaches the user from it, then its place in the
+    // sidebar, then Leave.
     let mut items = vec![
-        item("rooms.mark_read", Ui::mark_space_read),
         ContextMenuItem::new(ui.t("hierarchy.browse")).on_select(move || {
             browse_ui.dispatch(Command::BrowseSpace {
                 space: browse_id.clone(),
                 name: browse_name.clone(),
             });
         }),
-        ContextMenuItem::separator(),
     ];
     if menu.can_add {
         items.push(item("space_children.add_title", Ui::open_add_to_space));
@@ -537,9 +534,11 @@ pub(super) fn space_items(
     }
     items.push(item("spaces.copy_link", Ui::copy_space_link));
     items.push(item("spaces.settings", Ui::open_space_settings));
-    // A space with none of its rooms joined has no notifications to set.
+    // A space with none of its rooms joined has nothing to read and no notifications to set.
+    // Mark as read stood beside Browse rooms, as if it were about what the space holds.
     if menu.mode != gacast_core::SpaceMode::NoRooms {
         items.push(ContextMenuItem::separator());
+        items.push(item("rooms.mark_read", Ui::mark_space_read));
         items.push(ContextMenuItem::heading(ui.t("spaces.notify_heading")));
         for (own, key) in [
             (None, "rooms.notify.default"),
@@ -879,67 +878,23 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
             let (rgba, width, height) = crate::ui::avatars::round_face(&thumb, size::row_mark());
             row = row.leading_mark_picture(width, height, rgba);
         }
-        // The menu in groups: what the room is to the user (read, favourite, low priority),
-        // then its notifications under a caption with the current one checked, then the ways
-        // out (out of the space, out of the room) last.
-        // The room's name heads the menu: it covers the rows under it, so the menu says
-        // which room it acts on.
-        // The type and rows of the header's Room options menu, so the two menus of a room
-        // look alike.
-        row = row
-            .context_menu(
-                schnellui::widgets::ContextMenu::new()
-                    .text_size(crate::theme::text::control())
-                    .row_height(crate::theme::menu_row()),
-            )
-            .context_menu_item(ContextMenuItem::heading(room.name.clone()))
-            .context_menu_item(mark_unread_item(&ui, &room));
-        for item in tag_items(&ui, &room.id, tag) {
+        // The room's menu, the same one its header's Room options opens: see [`room_items`].
+        // The type and rows of that menu, so the two look alike too.
+        row = row.context_menu(
+            schnellui::widgets::ContextMenu::new()
+                .text_size(crate::theme::text::control())
+                .row_height(crate::theme::menu_row()),
+        );
+        let about = RoomMenu {
+            room: &room.id,
+            name: &room.name,
+            marked_unread: room.marked_unread,
+            tag,
+            mode,
+            joined: room.membership == gacast_core::Membership::Joined,
+        };
+        for item in room_items(&ui, &about) {
             row = row.context_menu_item(item);
-        }
-        row = row
-            .context_menu_item(ContextMenuItem::separator())
-            .context_menu_item(ContextMenuItem::heading(ui.t("rooms.notify.heading")));
-        for item in mode_items(&ui, &room.id, mode) {
-            row = row.context_menu_item(item);
-        }
-        let mut ways_out = Vec::new();
-        // In the list of a space the user may change, the room can leave the space.
-        if let Some(space) = ui.with_state(|s| s.space_context.clone())
-            && room.parent_spaces.contains(&space)
-            && ui.can_edit_space(&space)
-        {
-            let (remove_ui, target) = (ui.clone(), room.id.clone());
-            ways_out.push(
-                // The room stays and can go back in: plain, so Leave room is the one red row.
-                ContextMenuItem::new(ui.t("space_children.remove"))
-                    .on_select(move || remove_ui.open_remove_from_space(&space, &target)),
-            );
-        }
-        if room.membership == gacast_core::Membership::Joined {
-            let (leave_ui, id) = (ui.clone(), room.id.clone());
-            ways_out.push(
-                ContextMenuItem::new(ui.t("leave.menu"))
-                    .danger(true)
-                    .on_select(move || leave_ui.ask_leave_room(&id)),
-            );
-        }
-        // Report room, as the header's Room options menu has it, so the two menus of a
-        // room hold the same things.
-        if room.membership == gacast_core::Membership::Joined {
-            let (report_ui, id) = (ui.clone(), room.id.clone());
-            row = row
-                .context_menu_item(ContextMenuItem::separator())
-                .context_menu_item(
-                    ContextMenuItem::new(ui.t("report.room"))
-                        .on_select(move || report_ui.open_report_of(id.clone())),
-                );
-        }
-        if !ways_out.is_empty() {
-            row = row.context_menu_item(ContextMenuItem::separator());
-            for item in ways_out {
-                row = row.context_menu_item(item);
-            }
         }
         // A direct message shows its person's dot when the server reports presence.
         let presence = room
@@ -1084,9 +1039,8 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
             });
             row = row.trailing(badge(unread)).trailing_pill_ink(color, ink);
         } else if room.marked_unread {
-            // No count to show: a plain round dot in the accent where the count would be says
-            // the user set the room aside. It is the pill of a count with nothing written in
-            // it: a white dot inside the pill looked like a broken badge. A dot alone does not
+            // No count to show: a small round dot in the accent where the count would be says
+            // the user set the room aside (see `MARKED_DOT`). A dot alone does not
             // say what it means, so the row's tooltip does, after the presence words of a
             // direct message when it has them.
             let (dot, _) = crate::theme::strong_fill(t.accent);
@@ -1097,7 +1051,7 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
             };
             row = row
                 .trailing(MARKED_DOT)
-                .trailing_pill_ink(dot, dot)
+                .trailing_pill_ink(crate::theme::CLEAR, dot)
                 .tooltip(tip);
         }
         // The list has no gap of its own, so each row brings the space under it.
@@ -1187,10 +1141,10 @@ fn stands_out(unread: u32, marked_unread: bool, muted: bool) -> bool {
     (unread > 0 || marked_unread) && !muted
 }
 
-/// What the pill of a room the user marked as unread and has no count holds. It is drawn in
-/// the pill's own color, so the pill shows as a plain dot: an en space is about as wide as a
-/// digit, so the dot is as round and as large as the pill of a count.
-pub(super) const MARKED_DOT: &str = "\u{2002}";
+/// What a room the user marked as unread and has no count shows where the count would be: a
+/// small round dot in the accent, on no pill. A pill of a count with nothing in it was as
+/// large as the badge of a count and read as a badge whose number was missing.
+pub(super) const MARKED_DOT: &str = "\u{25cf}";
 
 /// Between a row's marks and its time.
 const MARK_GAP: &str = " \u{b7} ";
@@ -1276,14 +1230,87 @@ pub(super) fn mode_items(
     .collect()
 }
 
-/// The room row's menu entry: "Mark as unread", or "Mark as read" for a marked room.
-fn mark_unread_item(ui: &Ui, room: &RoomSummary) -> ContextMenuItem {
-    let (key, unread) = if room.marked_unread {
+/// What a room's menu is about, wherever it opens.
+pub(super) struct RoomMenu<'a> {
+    pub room: &'a gacast_core::RoomId,
+    pub name: &'a str,
+    pub marked_unread: bool,
+    pub tag: Option<gacast_core::RoomTag>,
+    pub mode: Option<gacast_core::NotificationMode>,
+    /// The user is in the room: it has settings to open, and can be reported and left.
+    pub joined: bool,
+}
+
+/// The entries of a room's menu, the same in the room list and behind the header's Room
+/// options, so one room never has two menus. In groups: the room's name over what it is to the
+/// user (read, favourite, low priority), then its notifications under a caption with the
+/// current one checked, then Room settings and Report room, then the ways out (out of the
+/// space, out of the room) last, with Leave the one red row.
+pub(super) fn room_items(ui: &Ui, menu: &RoomMenu) -> Vec<ContextMenuItem> {
+    let room = menu.room;
+    // The room's name heads the menu: it covers the rows under it, so the menu says which
+    // room it acts on.
+    let mut items = vec![
+        ContextMenuItem::heading(menu.name.to_owned()),
+        mark_unread_item(ui, room, menu.marked_unread),
+    ];
+    items.extend(tag_items(ui, room, menu.tag));
+    items.push(ContextMenuItem::separator());
+    items.push(ContextMenuItem::heading(ui.t("rooms.notify.heading")));
+    items.extend(mode_items(ui, room, menu.mode));
+    if menu.joined {
+        let (settings_ui, report_ui) = (ui.clone(), ui.clone());
+        let (settings_id, report_id) = (room.clone(), room.clone());
+        items.push(ContextMenuItem::separator());
+        items.push(
+            ContextMenuItem::new(ui.t("room_settings.open"))
+                .on_select(move || settings_ui.open_room_settings_of(&settings_id)),
+        );
+        items.push(
+            ContextMenuItem::new(ui.t("report.room"))
+                .on_select(move || report_ui.open_report_of(report_id.clone())),
+        );
+    }
+    let mut ways_out = Vec::new();
+    // In the list of a space the user may change, the room can leave the space.
+    let space = ui.with_state(|s| {
+        s.space_context.clone().filter(|space| {
+            s.rooms
+                .iter()
+                .any(|r| r.id == *room && r.parent_spaces.contains(space))
+        })
+    });
+    if let Some(space) = space.filter(|space| ui.can_edit_space(space)) {
+        let (remove_ui, target) = (ui.clone(), room.clone());
+        ways_out.push(
+            // The room stays and can go back in: plain, so Leave room is the one red row.
+            ContextMenuItem::new(ui.t("space_children.remove"))
+                .on_select(move || remove_ui.open_remove_from_space(&space, &target)),
+        );
+    }
+    if menu.joined {
+        let (leave_ui, id) = (ui.clone(), room.clone());
+        ways_out.push(
+            ContextMenuItem::new(ui.t("leave.menu"))
+                .danger(true)
+                .on_select(move || leave_ui.ask_leave_room(&id)),
+        );
+    }
+    if !ways_out.is_empty() {
+        items.push(ContextMenuItem::separator());
+        items.extend(ways_out);
+    }
+    items
+}
+
+/// The room's menu entry: "Mark as unread", or "Mark as read" for a room marked unread.
+fn mark_unread_item(ui: &Ui, room: &gacast_core::RoomId, marked: bool) -> ContextMenuItem {
+    let (key, unread) = if marked {
         ("rooms.mark_read", false)
     } else {
         ("rooms.mark_unread", true)
     };
-    let (ui2, id) = (ui.clone(), room.id.clone());
+    let (ui2, id) = (ui.clone(), room.clone());
     ContextMenuItem::new(ui.t(key)).on_select(move || {
         ui2.dispatch(Command::SetMarkedUnread {
             room: id.clone(),

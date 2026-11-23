@@ -1,7 +1,8 @@
 //! The room settings dialog: name, topic, picture, who may join, who reads the history, the
 //! addresses, encryption and the room directory. A control the user's power level does not
 //! allow is disabled. Each change goes out on its own and its section shows that it is saving,
-//! or why it failed.
+//! or why it failed: a choice the moment it is made, the name and the topic on Enter or when
+//! their field loses the keyboard. The foot has nothing to save, only Done.
 
 use gacast_core::{
     HistoryVisibility, JoinRule, RoomSettings, RoomSettingsPanel, SettingChange, SettingsField,
@@ -9,8 +10,9 @@ use gacast_core::{
 use schnellui::a11y::Role;
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Dropdown, DropdownOption, Flex, Pad,
-    Radio, Row, Scroll, Stack, Switch, Text, TextInput, Theme, View as _, WrapMode,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Dropdown, DropdownOption, Flex,
+    FocusWithin, Pad, Radio, Row, Scroll, Stack, Switch, Text, TextInput, Theme, View as _,
+    WrapMode,
 };
 
 use super::common::{
@@ -18,23 +20,18 @@ use super::common::{
     with_label, with_role,
 };
 use crate::theme::{GROW, SHRINK, dialog_body, dialog_form, size, space, text};
-use crate::ui::{AnyViewRef, DropdownRef, RoomSettingsFootKey, RoomSettingsKey, Ui};
+use crate::ui::{AnyViewRef, DropdownRef, RoomSettingsKey, Ui};
 
 /// Names the tests look for.
 pub mod names {
     pub const OPEN: &str = "Room settings";
     pub const TITLE: &str = "Room settings";
+    /// The name field. What is typed saves on Enter or when the field loses the keyboard.
     pub const NAME: &str = "Room name";
-    /// The footer's Save, there while a name or a topic is typed and not saved. It sends
-    /// both.
-    pub const SAVE: &str = "Save";
-    /// The way to save a typed name: the footer's Save.
-    pub const SAVE_NAME: &str = SAVE;
+    /// The topic field, which saves the way the name does.
     pub const TOPIC: &str = "Topic";
-    /// The way to save a typed topic: the footer's Save.
-    pub const SAVE_TOPIC: &str = SAVE;
-    /// The footer's way to drop a typed name or topic, beside Save.
-    pub const DISCARD: &str = "Discard";
+    /// Under a refused name or topic: puts the room's value back into the field.
+    pub const UNDO: &str = "Undo my change";
     pub const UPLOAD_AVATAR: &str = "Upload picture";
     pub const REMOVE_AVATAR: &str = "Remove picture";
     pub const JOIN_RULE: &str = "Who can join";
@@ -138,16 +135,13 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
                     // The user's own notifications are not the room's: they come last, behind
                     // a rule, apart from what changes the room for everybody.
                     .child(schnellui::widgets::Divider::new())
-                    .child(notify_section(ui, key));
+                    .child(entering_saves(ui, notify_section(ui, key)));
             }
         }
     }
     let loading = panel.settings.is_none();
-    // The note over the buttons always takes its line from the form, so the dialog keeps
-    // its height when typing makes the note change.
     let height =
-        crate::theme::room_form_height(crate::theme::dialog_window(ui.inner.window.get().1))
-            - crate::theme::room_form_note();
+        crate::theme::room_form_height(crate::theme::dialog_window(ui.inner.window.get().1));
     let scroll = super::common::scroll_edges(
         t.surface,
         Scroll::new()
@@ -174,91 +168,33 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
                 .align(Align::Stretch)
                 .child(Flex::new().max_height(height).child(scroll)),
         ))
-        .child(foot(ui, t, loading));
-    super::common::dialog_frame(ui, t, title, body, move || {
-        dismiss_ui.dismiss_room_settings()
-    })
+        .child(footer(ui, loading));
+    // A click beside the dialog or Escape closes it as Done does, so a name still being
+    // typed is saved and not lost.
+    super::common::dialog_frame(ui, t, title, body, move || dismiss_ui.close_room_settings())
 }
 
-/// The dialog's foot in a region of its own: typing changes what it says without building the
-/// form again, so the field keeps the keyboard.
-fn foot(ui: &Ui, t: &Theme, loading: bool) -> AnyView {
-    let key = ui.room_settings_foot_key().unwrap_or(RoomSettingsFootKey {
-        loading,
-        ..RoomSettingsFootKey::default()
-    });
-    let reference = ui.inner.regions.room_settings_foot.begin(key.clone());
-    boxed(AnyViewRef::new(reference, footer(ui, t, &key)))
-}
-
-/// The dialog's foot. Every choice is saved the moment it is made; only typed words wait. While
-/// a name or a topic is typed and not saved, the foot says which, and offers Save and Discard
-/// in Done's place, so there is one way to send words and one to drop them. Save keeps the
-/// dialog open, so a refusal shows under its field. Before the settings are there, Cancel is
-/// the way out.
-pub(super) fn footer(ui: &Ui, t: &Theme, key: &RoomSettingsFootKey) -> AnyView {
+/// The dialog's foot. Every setting saves on its own, so there is nothing to save or drop
+/// here: Done closes. Before the settings are there, Cancel is the way out.
+fn footer(ui: &Ui, loading: bool) -> AnyView {
     let close_ui = ui.clone();
-    if key.loading {
-        return dialog_footer(
-            dialog_body(),
-            None,
-            vec![boxed(
-                cancel_button(ui.t("dialog.cancel"))
-                    .on_click(move || close_ui.close_room_settings()),
-            )],
-        );
-    }
-    let (name, topic) = key.unsaved;
-    // The note has a line of its own over the buttons: beside them the German one had
-    // room for a word a line and ran out of the dialog. With nothing typed it says how the
-    // other choices are kept, so the line is always there and nothing moves.
-    let note = ui.t(match (name, topic) {
-        (true, true) => "room_settings.unsaved_both",
-        (true, false) => "room_settings.unsaved_name",
-        (false, true) => "room_settings.unsaved_topic",
-        (false, false) => "room_settings.saved_at_once",
-    });
-    let buttons = if !name && !topic {
-        dialog_footer(
-            dialog_body(),
-            None,
-            vec![boxed(
-                button(ui.t("room_settings.done")).on_click(move || close_ui.close_room_settings()),
-            )],
-        )
+    let button = if loading {
+        boxed(cancel_button(ui.t("dialog.cancel")).on_click(move || close_ui.close_room_settings()))
     } else {
-        // A field whose words are on their way has nothing more to send: Save waits for it.
-        let idle = key.idle;
-        let (save_ui, discard_ui) = (ui.clone(), ui.clone());
-        dialog_footer(
-            dialog_body(),
-            None,
-            vec![
-                boxed(
-                    cancel_button(ui.t("room_settings.discard")).on_click(move || {
-                        discard_ui.discard_room_drafts();
-                    }),
-                ),
-                boxed(
-                    button(ui.t("room_settings.save"))
-                        .on_click(move || {
-                            if idle {
-                                save_ui.save_room_drafts();
-                            }
-                        })
-                        .disabled(!idle),
-                ),
-            ],
-        )
+        boxed(button(ui.t("room_settings.done")).on_click(move || close_ui.close_room_settings()))
     };
-    boxed(
-        Column::new()
-            .gap(space::xs())
-            .align(Align::Stretch)
-            .width(dialog_body())
-            .child(muted_wrapped(t, note))
-            .child(buttons),
-    )
+    entering_saves(ui, dialog_footer(dialog_body(), None, vec![button]))
+}
+
+/// `view`, a part of the dialog that is for no field of its own: the keyboard going into it
+/// has left the name or the topic, which save then.
+fn entering_saves(ui: &Ui, view: AnyView) -> AnyView {
+    let ui = ui.clone();
+    boxed(FocusWithin::new(view).on_change(move |inside| {
+        if inside {
+            ui.room_settings_entered(None);
+        }
+    }))
 }
 
 /// The warning over the settings before encryption goes on: what changes and that it stays.
@@ -329,9 +265,8 @@ fn section(
             ui.why(error)
         };
         column = column.child(error_line(t, &said));
-        // A refused name or topic stays in its field with its Save, so it can be sent again.
-        // Undo puts the room's value back, so the field does not keep words the room does
-        // not have.
+        // A refused name or topic stays in its field, so Enter can send it again. Undo puts
+        // the room's value back, so the field does not keep words the room does not have.
         let typed = {
             let drafts = ui.inner.room_settings_drafts.borrow();
             match field {
@@ -353,7 +288,15 @@ fn section(
             );
         }
     }
-    boxed(column)
+    // The name and the topic save when the keyboard leaves them. Going into another section
+    // says so too: a field whose dialog was built again while it had the keyboard does not
+    // know that it holds it.
+    let focus_ui = ui.clone();
+    boxed(FocusWithin::new(column).on_change(move |inside| {
+        if inside {
+            focus_ui.room_settings_entered(Some(field));
+        }
+    }))
 }
 
 /// Whether the server refused because the user may not do it: the plain refusal, or the
@@ -410,15 +353,16 @@ fn enabled_if(view: impl schnellui::widgets::View, on: bool) -> AnyView {
     boxed(view.reactive_attr(Attribute::Disabled, move || !on))
 }
 
-/// A field for the name or the topic. It keeps the keyboard when the dialog is built again.
-/// What is typed waits for the footer's Save, as Enter in the field sends it too: one way to
-/// save words, and the footer says which are not saved yet.
+/// A field for the name (`name`) or the topic. It keeps the keyboard when the dialog is built
+/// again. What is typed saves on Enter or when the field loses the keyboard, the way a radio
+/// saves when it is picked; the section shows Saving, or the refusal and Undo. The field stays
+/// open while its words are on their way, so Enter does not take the keyboard out of it.
 fn text_field(
     ui: &Ui,
     kept: &str,
+    name: bool,
     label: String,
     value: &str,
-    on: bool,
     allowed: bool,
     input: impl FnMut(&str) + 'static,
 ) -> AnyView {
@@ -439,15 +383,15 @@ fn text_field(
             .text_size(text::body())
             .height(size::field())
             .on_input(input)
-            .on_submit(move || {
-                if on {
-                    submit_ui.save_room_drafts();
-                }
-            })
-            .reactive_attr(Attribute::Disabled, move || !on),
+            .on_submit(move || submit_ui.save_room_field(name, true)),
         label,
     );
-    boxed(AnyViewRef::new(ui.kept_ref(kept), field))
+    let focus_ui = ui.clone();
+    boxed(
+        FocusWithin::new(AnyViewRef::new(ui.kept_ref(kept), field)).on_change(move |inside| {
+            focus_ui.room_field_focus(name, inside);
+        }),
+    )
 }
 
 /// The field for a new address with its Add button beside it, which adds it at once. `hint`
@@ -511,7 +455,6 @@ fn alias_from(name: &str) -> String {
 }
 
 fn name_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings) -> AnyView {
-    let on = panel.can_change(SettingsField::Name);
     let value = ui
         .inner
         .room_settings_drafts
@@ -519,18 +462,15 @@ fn name_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings)
         .name
         .clone()
         .unwrap_or_else(|| s.name.clone());
-    let (input_ui, saved) = (ui.clone(), s.name.clone());
+    let input_ui = ui.clone();
     let row = text_field(
         ui,
         "room-settings/name",
+        true,
         words(ui, panel, "room_settings.name", "room_settings.name_space"),
         &value,
-        on,
         panel.allowed(SettingsField::Name),
-        move |v| {
-            input_ui.edit_room_settings(|d| d.name = Some(v.to_owned()));
-            input_ui.mark_room_draft(|c| c.0 = v != saved);
-        },
+        move |v| input_ui.edit_room_settings(|d| d.name = Some(v.to_owned())),
     );
     section(
         ui,
@@ -543,7 +483,6 @@ fn name_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings)
 }
 
 fn topic_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings) -> AnyView {
-    let on = panel.can_change(SettingsField::Topic);
     let value = ui
         .inner
         .room_settings_drafts
@@ -551,18 +490,15 @@ fn topic_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings
         .topic
         .clone()
         .unwrap_or_else(|| s.topic.clone());
-    let (input_ui, saved) = (ui.clone(), s.topic.clone());
+    let input_ui = ui.clone();
     let row = text_field(
         ui,
         "room-settings/topic",
+        false,
         ui.t("room_settings.topic"),
         &value,
-        on,
         panel.allowed(SettingsField::Topic),
-        move |v| {
-            input_ui.edit_room_settings(|d| d.topic = Some(v.to_owned()));
-            input_ui.mark_room_draft(|c| c.1 = v != saved);
-        },
+        move |v| input_ui.edit_room_settings(|d| d.topic = Some(v.to_owned())),
     );
     section(
         ui,
@@ -604,7 +540,7 @@ fn avatar_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSetting
         "room_settings.avatar_none",
         "room_settings.avatar_none_space",
     );
-    let row = Row::new()
+    let mut row = Row::new()
         .gap(space::s())
         .align(Align::Center)
         .child(enabled_if(
@@ -616,8 +552,11 @@ fn avatar_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSetting
                     }
                 }),
             on,
-        ))
-        .child(enabled_if(
+        ));
+    // With no picture there is nothing to remove: a dead Remove beside the words that say so
+    // only asked to be tried.
+    if s.avatar.is_some() {
+        row = row.child(enabled_if(
             button(ui.t("room_settings.remove_avatar"))
                 .appearance(ButtonAppearance::Outline)
                 .on_click(move || {
@@ -625,8 +564,9 @@ fn avatar_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSetting
                         remove_ui.change_room_setting(SettingChange::Avatar(None));
                     }
                 }),
-            on && s.avatar.is_some(),
+            on,
         ));
+    }
     // Only a user who may change the picture gets the buttons, beside the picture.
     let mut body = Row::new().gap(space::m()).align(Align::Center);
     body = match face {

@@ -84,16 +84,16 @@ fn menu_button(t: &Theme, name: String, menu: ContextMenu) -> AnyView {
     )
 }
 
-/// The room header's menu: Room settings, the room's tag and notifications, Report room,
-/// then Leave room. Leaving is rare and takes the room away, so it waits behind the menu
-/// instead of standing in the bar beside the everyday buttons.
+/// The room header's menu: the buttons a narrow header folds away, then the room's own menu,
+/// the one its row in the room list has (see `rooms::room_items`). Leaving is rare and takes
+/// the room away, so it waits behind the menu instead of standing in the bar beside the
+/// everyday buttons.
 pub(super) fn room_menu_button(
     ui: &Ui,
     t: &Theme,
     key: &crate::ui::HeaderKey,
-    settings: bool,
+    joined: bool,
 ) -> AnyView {
-    let (report_ui, leave_ui) = (ui.clone(), ui.clone());
     let mut menu = ContextMenu::new().name(ui.t("report.room_menu"));
     // A narrow header has no room for Search and Threads: they head its menu.
     if key.folded {
@@ -115,39 +115,19 @@ pub(super) fn room_menu_button(
     if key.folded || key.crowded {
         menu = menu.item(ContextMenuItem::separator());
     }
-    if settings {
-        let settings_ui = ui.clone();
-        menu = menu
-            .item(
-                ContextMenuItem::new(ui.t("room_settings.open"))
-                    .on_select(move || settings_ui.open_room_settings()),
-            )
-            .item(ContextMenuItem::separator());
-    }
-    // The open room's tags and notifications, as the room list's menu has them.
     if let Some(room) = &key.room {
-        for item in super::rooms::tag_items(ui, room, key.tag) {
+        let about = super::rooms::RoomMenu {
+            room,
+            name: &key.name,
+            marked_unread: key.marked_unread,
+            tag: key.tag,
+            mode: key.mode,
+            joined,
+        };
+        for item in super::rooms::room_items(ui, &about) {
             menu = menu.item(item);
         }
-        menu = menu
-            .item(ContextMenuItem::separator())
-            .item(ContextMenuItem::heading(ui.t("rooms.notify.heading")));
-        for item in super::rooms::mode_items(ui, room, key.mode) {
-            menu = menu.item(item);
-        }
-        menu = menu.item(ContextMenuItem::separator());
     }
-    let menu = menu
-        .item(
-            ContextMenuItem::new(ui.t("report.room"))
-                .on_select(move || report_ui.open_report_room()),
-        )
-        .item(ContextMenuItem::separator())
-        .item(
-            ContextMenuItem::new(ui.t("leave.button"))
-                .danger(true)
-                .on_select(move || leave_ui.ask_leave_open_room()),
-        );
     menu_button(t, ui.t("report.room_menu"), menu)
 }
 

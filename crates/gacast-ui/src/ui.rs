@@ -67,7 +67,7 @@ pub(crate) use power_levels::PowerKey;
 mod room_list;
 mod room_settings;
 pub(crate) use room_list::{EXPLORE_SEARCH_FOCUS, ROOM_FILTER_FOCUS};
-pub(crate) use room_settings::{RoomSettingsDrafts, RoomSettingsFootKey, RoomSettingsKey};
+pub(crate) use room_settings::{RoomSettingsDrafts, RoomSettingsKey};
 mod search;
 mod settings_nav;
 mod threads;
@@ -405,8 +405,6 @@ pub(crate) struct Sig {
     pub key_strength: Signal<gacast_core::Strength>,
     /// Whether the key dialog's passphrase fields (both, for an export) have text.
     pub key_filled: Signal<bool>,
-    /// Whether the room settings' name and topic drafts differ from the room's.
-    pub room_drafts_changed: Signal<(bool, bool)>,
     /// The person whose request to join the user is denying: their row holds the reason
     /// field and the Deny that sends it.
     pub knock_denying: Signal<Option<gacast_core::UserId>>,
@@ -569,6 +567,8 @@ pub(crate) struct OverviewRoom {
     pub encrypted: bool,
     /// The user marked it as unread.
     pub marked: bool,
+    /// The user muted it: the row shows the struck bell, as the list beside the page does.
+    pub muted: bool,
 }
 
 /// A space as the homeserver's list shows it.
@@ -1245,6 +1245,8 @@ pub(crate) struct HeaderKey {
     pub room: Option<gacast_core::RoomId>,
     pub tag: Option<gacast_core::RoomTag>,
     pub mode: Option<gacast_core::NotificationMode>,
+    /// The user marked the open room unread: its menu offers Mark as read.
+    pub marked_unread: bool,
     pub back: bool,
     pub forward: bool,
 }
@@ -1992,8 +1994,6 @@ pub(crate) struct Regions {
     pub space_rows: Region<crate::views::SpaceRowsKey>,
     /// The rooms of an extension's room picker, keyed by what its filter leaves.
     pub ext_rows: Region<PickerRowsKey>,
-    /// The foot of the room settings dialog, keyed by what is typed and not saved.
-    pub room_settings_foot: Region<RoomSettingsFootKey>,
     /// The pinned messages at the top of the open room.
     pub pinned_bar: Region<PinsKey>,
     /// The replaced-room banner and the link to the older room, keyed by what they show.
@@ -2450,7 +2450,6 @@ impl Ui {
             location_typed: create_signal(0),
             key_strength: create_signal(gacast_core::Strength::Empty),
             key_filled: create_signal(false),
-            room_drafts_changed: create_signal((false, false)),
             knock_denying: create_signal(None),
             thread_empty: create_signal(true),
             forward_pick: create_signal(None),
@@ -2675,7 +2674,6 @@ impl Ui {
                 invite_rows: Region::new(),
                 space_rows: Region::new(),
                 ext_rows: Region::new(),
-                room_settings_foot: Region::new(),
                 pinned_bar: Region::new(),
                 tombstone_bar: Region::new(),
                 timeline_empty: Region::new(),
@@ -4462,7 +4460,13 @@ impl Ui {
         if let Some(reference) = inner.regions.overlay.update(&overlay_key) {
             let view = views::overlay(self, &overlay_key);
             let mut replacement = SubtreeReplacement::new(reference, view, "gacast overlay");
-            if overlay_key.wants_focus() {
+            if overlay_key.room_settings.is_some()
+                && let Some(field) = self.room_settings_focus()
+            {
+                // The room settings' name or topic keeps the keyboard when the dialog is built
+                // again while it is typed in, as when Enter saves it.
+                replacement = replacement.with_focus_after(field);
+            } else if overlay_key.wants_focus() {
                 // A trust dialog takes keyboard focus the moment it appears.
                 replacement = replacement.with_focus_after(reference);
             } else if (overlay_key.room.is_some()
@@ -4510,17 +4514,6 @@ impl Ui {
                 reference,
                 views::ext_rows(self, &rows),
                 "gacast extension picker rows",
-            ));
-        }
-        // The room settings' foot follows the typing the same way.
-        if overlay_key.room_settings.is_some()
-            && let Some(foot) = self.room_settings_foot_key()
-            && let Some(reference) = inner.regions.room_settings_foot.update(&foot)
-        {
-            out.push(SubtreeReplacement::new(
-                reference,
-                views::room_settings_foot(self, &foot),
-                "gacast room settings foot",
             ));
         }
         // The picker's rooms follow its filter and ticks the same way.
@@ -5851,6 +5844,9 @@ impl Ui {
                 alias: room.alias.clone(),
                 encrypted: room.encrypted,
                 marked: room.marked_unread,
+                muted: self.with_state(|s| {
+                    gacast_core::room_mode(s, &room.id) == Some(gacast_core::NotificationMode::Mute)
+                }),
             })
             .collect();
         // The head is the open space's, or on the homeserver its main space's.
@@ -5922,6 +5918,7 @@ impl Ui {
                     room: None,
                     tag: None,
                     mode: None,
+                    marked_unread: false,
                     back,
                     forward,
                 };
@@ -5951,6 +5948,7 @@ impl Ui {
                 room: Some(id.clone()),
                 tag: gacast_core::tag_of(s, id),
                 mode: gacast_core::room_mode(s, id),
+                marked_unread: s.rooms.iter().any(|r| r.id == *id && r.marked_unread),
                 back,
                 forward,
             };

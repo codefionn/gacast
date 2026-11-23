@@ -1629,9 +1629,7 @@ fn check_forward(tree: &a11y::A11yTreeDump) -> Result<(), String> {
 /// The help room with its settings dialog open: as an admin, or as a member without rights
 /// for `RoomSettingsMember`; with the encryption warning, or a failed topic save.
 fn build_room_settings(scenario: Scenario) -> Result<Built, String> {
-    use gacast_core::{
-        HistoryVisibility, JoinRule, RoomSettings, SettingChange, SettingsField, SettingsPower,
-    };
+    use gacast_core::{HistoryVisibility, JoinRule, RoomSettings, SettingsField, SettingsPower};
     let mut built = open_help(after_history(fixtures::action_messages()))?;
     let admin = scenario != Scenario::RoomSettingsMember;
     let power = if admin {
@@ -1688,18 +1686,13 @@ fn build_room_settings(scenario: Scenario) -> Result<Built, String> {
             )?;
         }
         Scenario::RoomSettingsSaveError => {
-            // Both were typed, so both Save buttons had something to save.
+            // Both were typed and left, so both went out on their own.
             built.ui.edit_room_settings(|d| {
                 d.name = Some("Rust help".into());
                 d.topic = Some("Rust questions".into());
             });
-            built.ui.mark_room_draft(|changed| *changed = (true, true));
-            built
-                .ui
-                .change_room_setting(SettingChange::Topic("Rust questions".into()));
-            built
-                .ui
-                .change_room_setting(SettingChange::Name("Rust help".into()));
+            built.ui.save_room_field(false, false);
+            built.ui.save_room_field(true, false);
             built.ui.apply_event(Event::RoomSettingSaved {
                 room,
                 field: SettingsField::Topic,
@@ -1710,6 +1703,20 @@ fn build_room_settings(scenario: Scenario) -> Result<Built, String> {
     }
     settle(&built.ui, &mut built.app);
     Ok(built)
+}
+
+/// The room settings' foot offers Done alone: no Save or Discard, and no note about what is
+/// saved, since every setting saves on its own.
+fn only_done(tree: &a11y::A11yTreeDump) -> Result<(), String> {
+    for word in ["Save", "Discard"] {
+        if has_button(tree, word) {
+            return Err(format!("the room settings offer {word}"));
+        }
+    }
+    if has_text(tree, "saved as you make it") || has_text(tree, "not saved yet") {
+        return Err("the room settings' foot has a note about saving".into());
+    }
+    Ok(())
 }
 
 /// The control `name` of `role` is there and disabled.
@@ -1799,19 +1806,13 @@ fn check_room_settings(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<
             }
             match scenario {
                 Scenario::RoomSettingsSaveError => {
-                    // The refusal names its cause, and the typed topic can be taken back.
+                    // The refusal names its cause, and the typed topic can be taken back. The
+                    // name still saves under its own field. The foot has nothing to save.
                     need_text(tree, "Your role in this room does not allow this change.")?;
-                    need(tree, "button", "Undo my change")?;
-                    // The name still saves; the topic is free for another try, from the
-                    // footer, which also offers to drop both.
+                    need(tree, "button", rs::UNDO)?;
                     need_text(tree, rs::SAVING)?;
-                    need_text(tree, "The name and topic are not saved yet.")?;
-                    assert_enabled(tree, "button", Some(rs::SAVE))?;
-                    need(tree, "button", rs::DISCARD)?;
-                    if has_button(tree, rs::DONE) {
-                        return Err("Done shows beside Save".into());
-                    }
-                    Ok(())
+                    need(tree, "button", rs::DONE)?;
+                    only_done(tree)
                 }
                 _ => {
                     need(tree, "switch", rs::PUBLISH)?;
@@ -5977,7 +5978,7 @@ fn check_tags_tombstone(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result
         }
         Scenario::RoomPredecessor => {
             need_named(tree, names::tombstone::OPEN_OLD)?;
-            need_text(tree, "This room continues general")?;
+            need_text(tree, "This room continues \"general\"")?;
             Ok(())
         }
         _ => Ok(()),
@@ -7475,9 +7476,12 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
                 names::hierarchy::BROWSE,
                 names::space_children::ADD_EXISTING,
                 names::room_settings::SPACE_OPEN,
-                "Unpin from sidebar",
             ] {
                 need(&tree, "button", name)?;
+            }
+            // A pinned space is taken off from its entry's menu, not from the page.
+            if has_button(&tree, "Unpin from sidebar") {
+                return Err("the page has an Unpin from sidebar button".into());
             }
             need(&tree, "text_input", names::rooms::FILTER)?;
             if has_button(&tree, names::rooms::CLEAR_FILTER) {
@@ -8202,7 +8206,8 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::SpaceHierarchy => {
             need_text(&tree, "Rooms in Rust Lang")?;
-            need_text(&tree, "4 rooms and spaces")?;
+            // The server has more pages: the count says it is what was read so far.
+            need_text(&tree, "4 rooms and spaces so far")?;
             need_text(&tree, "Suggested")?;
             need(&tree, "button", &names::hierarchy::open("general"))?;
             need(&tree, "button", &names::hierarchy::browse("Rust Embedded"))?;
@@ -10358,13 +10363,22 @@ fn build_leave_invite(scenario: Scenario) -> Option<Result<Built, String>> {
         Scenario::SpaceLeave => space(Some(names::leave::SPACE_MENU)),
         Scenario::SpaceSettings => space(Some(names::room_settings::SPACE_OPEN)),
         Scenario::SpaceSettingsEdited => {
+            // A new name typed and sent with Enter: the field keeps the keyboard and says
+            // Saving under it.
             space(Some(names::room_settings::SPACE_OPEN)).and_then(|mut built| {
+                let field = find(
+                    &built.app,
+                    Role::TextInput,
+                    names::room_settings::SPACE_NAME,
+                )?;
+                built.app.pointer_focus(Some(field));
                 type_into(
                     &built.ui,
                     &mut built.app,
                     names::room_settings::SPACE_NAME,
                     "Rust Language",
                 )?;
+                built.app.dispatch_key(schnellui::UiKey::Enter);
                 settle(&built.ui, &mut built.app);
                 Ok(built)
             })
@@ -10415,23 +10429,17 @@ fn check_leave_invite(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Option<R
             .and_then(|()| need_text(tree, names::leave::ABOUT_SPACE))
             .and_then(|()| need_text(tree, names::leave::LAST_ADMIN_SPACE))
             .and_then(|()| need_text(tree, names::leave::PRIVATE_SPACE)),
-        // Save and Discard take Done's place once the name differs from the saved one, and
-        // the foot says what is not saved.
+        // Enter in the name sends it at once: the field says Saving, and the foot keeps Done
+        // alone.
         Scenario::SpaceSettingsEdited => need(tree, "dialog", names::room_settings::SPACE_OPEN)
-            .and_then(|()| assert_enabled(tree, "button", Some(names::room_settings::SAVE)))
-            .and_then(|()| need(tree, "button", names::room_settings::DISCARD))
-            .and_then(|()| need_text(tree, "The name is not saved yet.")),
+            .and_then(|()| need_text(tree, names::room_settings::SAVING))
+            .and_then(|()| need(tree, "button", names::room_settings::DONE))
+            .and_then(|()| only_done(tree)),
         // Public is chosen: the space whose members may join asks nothing then, so its
         // dropdown and the line under it wait for Space members.
         Scenario::SpaceSettings => need(tree, "dialog", names::room_settings::SPACE_OPEN)
             .and_then(|()| need(tree, "button", names::room_settings::DONE))
-            .and_then(|()| {
-                if has_button(tree, names::room_settings::SAVE) {
-                    Err("Save shows with nothing typed".to_owned())
-                } else {
-                    Ok(())
-                }
-            })
+            .and_then(|()| only_done(tree))
             .and_then(|()| {
                 if has_text(tree, "Used while Space members is chosen.") {
                     Err("the space dropdown shows while Public is chosen".to_owned())

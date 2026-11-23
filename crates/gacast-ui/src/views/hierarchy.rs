@@ -135,8 +135,16 @@ pub(super) fn hierarchy(ui: &Ui, t: &Theme, key: &HierarchyKey) -> AnyView {
     // failed first page and an empty space are states of the whole list and stand in its
     // middle (`state_block`); the count is a caption over the rows.
     let empty = h.loaded && h.rooms.is_empty() && h.next.is_none() && key.error.is_none();
-    let status = (h.loaded && !h.failed() && !empty)
-        .then(|| ui.n("hierarchy.count", h.rooms.len() as u64, &[]));
+    // While the server has more pages the count is only what was read so far: "4 rooms and
+    // spaces" over a Show more claimed a total it did not know.
+    let status = (h.loaded && !h.failed() && !empty).then(|| {
+        let words = if h.next.is_some() {
+            "hierarchy.count_so_far"
+        } else {
+            "hierarchy.count"
+        };
+        ui.n(words, h.rooms.len() as u64, &[])
+    });
     let mut rows = Column::new().gap(space::none()).align(Align::Stretch);
     for room in &h.rooms {
         rows = rows.child(row(ui, t, key, room));
@@ -211,9 +219,9 @@ pub(super) fn hierarchy(ui: &Ui, t: &Theme, key: &HierarchyKey) -> AnyView {
             MdIcon::outlined("cloud_off", outlined::ICON_CLOUD_OFF),
             ui.t("hierarchy.failed"),
             (about, detail),
+            // The one way on, so filled, as the first action of every other state is.
             vec![boxed(
                 crate::views::common::button(ui.t("hierarchy.retry"))
-                    .appearance(ButtonAppearance::Outline)
                     .on_click(move || retry.dispatch(Command::HierarchyRetry)),
             )],
         ));

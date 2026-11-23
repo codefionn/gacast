@@ -683,34 +683,39 @@ pub(super) fn methods(
             LoginMethod::DeviceGrant => {
                 any = true;
                 let (ui_a, srv) = (ui.clone(), server.to_owned());
+                // A link, as Change server is: signing in from another device is the quieter
+                // way, so the main way and Create account stand out as the two choices.
                 form = form.child(
-                    crate::views::common::button(ui.t("login.device_grant"))
-                        .appearance(ButtonAppearance::Outline)
-                        .width(form_body())
-                        .on_click(move || {
-                            ui_a.dispatch(Command::LoginDeviceGrant {
-                                flow: 0,
-                                server: srv.clone(),
-                            });
-                        })
-                        .reactive_attr(Attribute::Disabled, move || pending.get()),
+                    crate::views::common::link_action(crate::views::common::button(
+                        ui.t("login.device_grant"),
+                    ))
+                    .side_pad(space::none())
+                    .on_click(move || {
+                        ui_a.dispatch(Command::LoginDeviceGrant {
+                            flow: 0,
+                            server: srv.clone(),
+                        });
+                    })
+                    .reactive_attr(Attribute::Disabled, move || pending.get()),
                 );
             }
             LoginMethod::Qr => {
                 any = true;
                 let (ui_a, srv) = (ui.clone(), server.to_owned());
+                // A link too, for the same reason as the device sign-in above.
                 form = form.child(
-                    crate::views::common::button(ui.t("login.qr"))
-                        .appearance(ButtonAppearance::Outline)
-                        .width(form_body())
-                        .on_click(move || {
-                            ui_a.inner.sig.login_local.set(None);
-                            ui_a.dispatch(Command::LoginQr {
-                                flow: 0,
-                                server: srv.clone(),
-                            });
-                        })
-                        .reactive_attr(Attribute::Disabled, move || pending.get()),
+                    crate::views::common::link_action(crate::views::common::button(
+                        ui.t("login.qr"),
+                    ))
+                    .side_pad(space::none())
+                    .on_click(move || {
+                        ui_a.inner.sig.login_local.set(None);
+                        ui_a.dispatch(Command::LoginQr {
+                            flow: 0,
+                            server: srv.clone(),
+                        });
+                    })
+                    .reactive_attr(Attribute::Disabled, move || pending.get()),
                 );
             }
             LoginMethod::Password => {
@@ -850,10 +855,21 @@ fn password_fields(
     // own, and a homeserver's admins can set a new one.
     let refused = ui.t("err.bad_credentials");
     if !message.is_empty() && message.trim_end_matches('.') == refused.trim_end_matches('.') {
-        form = form.child(muted_wrapped(
-            t,
-            ui.f("login.forgot", &[("host", &host(server))]),
-        ));
+        // Small print under the error's words, past its mark, so it reads as help for that
+        // error and not as one more paragraph of the form.
+        let muted = t.text_muted;
+        form = form.child(
+            schnellui::widgets::Pad::insets(EdgeInsets {
+                left: size::glyph_small() + space::xs(),
+                ..EdgeInsets::default()
+            })
+            .child(
+                Text::new(ui.f("login.forgot", &[("host", &host(server))]))
+                    .size(text::caption())
+                    .wrap(WrapMode::Word)
+                    .reactive_attr(Attribute::Color, move || muted),
+            ),
+        );
     }
     // What is under way stands under the fields and over Sign in, where the eye is after
     // the click, as the server step has its check over Continue.

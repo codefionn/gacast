@@ -405,8 +405,8 @@ fn binary_lists_scenarios_and_runs_one_with_check() {
     let _ = std::fs::remove_dir_all(out);
 }
 
-/// Typing in the room settings changes what the foot says without building the form again,
-/// so the field keeps the keyboard and the next key lands in it.
+/// Typing in the room settings does not build the form again, so the field keeps the keyboard
+/// and the next key lands in it.
 #[test]
 fn the_room_settings_name_keeps_the_keyboard_while_typing() {
     let _guard = serial();

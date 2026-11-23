@@ -105,7 +105,7 @@ pub(super) fn bar(ui: &Ui, t: &Theme, key: &TombstoneKey) -> AnyView {
                 .surface(tint)
                 .child(line(
                     t,
-                    MdIcon::outlined("upgrade", outlined::ICON_UPGRADE),
+                    MdIcon::outlined("arrow_forward", outlined::ICON_ARROW_FORWARD),
                     ui.t("tombstone.replaced"),
                     boxed(action),
                 )),

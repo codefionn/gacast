@@ -19,6 +19,12 @@ pub(crate) struct RoomSettingsDrafts {
     /// How often an edit was undone. The dialog is built again each time, so its field
     /// shows the room's value again.
     pub undone: u64,
+    /// The name and the topic last sent, so leaving a field whose words the server refused
+    /// does not send them again. Enter does.
+    pub sent: (Option<String>, Option<String>),
+    /// The name (`true`) or the topic field has the keyboard, so the dialog built again
+    /// gives it back.
+    pub editing: Option<bool>,
 }
 
 /// The room settings dialog: the settings, the per-field state, and what the join rule
@@ -42,67 +48,30 @@ pub(crate) struct RoomSettingsKey {
     pub avatar_ready: bool,
 }
 
-/// The foot of the room settings dialog: what it says and offers follows the typing in its
-/// own region, so the field being typed in keeps the keyboard.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct RoomSettingsFootKey {
-    /// The settings are not there yet: Cancel is the way out.
-    pub loading: bool,
-    /// The name and the topic hold typed words the room does not have yet.
-    pub unsaved: (bool, bool),
-    /// Something typed is not on its way yet, so Save has work to do.
-    pub idle: bool,
-}
-
 impl Ui {
-    /// The foot of the open room settings dialog, `None` while it is closed.
-    pub(crate) fn room_settings_foot_key(&self) -> Option<RoomSettingsFootKey> {
-        let (loading, saving) = self.with_state(|s| {
-            let panel = s.room_settings.as_ref().filter(|p| p.open)?;
-            Some((panel.settings.is_none(), panel.saving.clone()))
-        })?;
-        let unsaved = self.room_drafts_unsaved();
-        let idle = (unsaved.0 && !saving.contains(&gacast_core::SettingsField::Name))
-            || (unsaved.1 && !saving.contains(&gacast_core::SettingsField::Topic));
-        Some(RoomSettingsFootKey {
-            loading,
-            unsaved,
-            idle,
-        })
-    }
-
     /// Opens the settings dialog of the open room, with nothing typed.
     pub fn open_room_settings(&self) {
         let Some(room) = self.inner.timeline_room.borrow().clone() else {
             return;
         };
+        self.open_room_settings_of(&room);
+    }
+
+    /// Opens the settings dialog of `room`, open or not, with nothing typed: a room's menu
+    /// in the room list has it as its header's menu does.
+    pub fn open_room_settings_of(&self, room: &RoomId) {
         *self.inner.room_settings_drafts.borrow_mut() = RoomSettingsDrafts::default();
-        self.inner.sig.room_drafts_changed.set((false, false));
-        self.dispatch(Command::OpenRoomSettings { room });
+        self.dispatch(Command::OpenRoomSettings { room: room.clone() });
     }
 
     /// Opens the settings dialog of the space `space`, with nothing typed.
     pub fn open_space_settings(&self, space: &RoomId) {
-        *self.inner.room_settings_drafts.borrow_mut() = RoomSettingsDrafts::default();
-        self.inner.sig.room_drafts_changed.set((false, false));
-        self.dispatch(Command::OpenRoomSettings {
-            room: space.clone(),
-        });
+        self.open_room_settings_of(space);
     }
 
-    /// Changes whether the name or topic draft differs from the room's, so its Save button
-    /// follows.
-    pub(crate) fn mark_room_draft(&self, f: impl FnOnce(&mut (bool, bool))) {
-        let sig = self.inner.sig.room_drafts_changed;
-        let mut next = sig.peek(|v| *v);
-        f(&mut next);
-        if sig.peek(|v| *v) != next {
-            sig.set(next);
-        }
-    }
-
-    /// Closes the settings dialog. A name or topic typed and not saved goes with it, so the
-    /// dialog never drops an edit when it closes this way; a change on its way still goes.
+    /// Closes the settings dialog with Done, Escape or a click beside it. A name or topic
+    /// still being typed is saved as if its field had lost the keyboard: every setting of the
+    /// dialog saves on its own, so no way out drops an edit.
     pub fn close_room_settings(&self) {
         self.save_room_drafts();
         self.dispatch(Command::CloseRoomSettings);
@@ -123,39 +92,95 @@ impl Ui {
         })
     }
 
-    /// Sends the typed name and topic that the room does not have yet and are not on their
-    /// way already: the footer's Save.
+    /// Sends the typed name and topic that the room does not have yet: what closing the
+    /// dialog does for a field that still has the keyboard.
     pub fn save_room_drafts(&self) {
-        let (name, topic) = self.room_drafts_unsaved();
-        let saving = self.with_state(|s| {
-            s.room_settings
-                .as_ref()
-                .map(|p| p.saving.clone())
-                .unwrap_or_default()
+        self.save_room_field(true, false);
+        self.save_room_field(false, false);
+    }
+
+    /// The keyboard went into the name (`name`) or the topic field, or left it: then it saves.
+    pub(crate) fn room_field_focus(&self, name: bool, inside: bool) {
+        if inside {
+            self.edit_room_settings(|d| d.editing = Some(name));
+            return;
+        }
+        self.edit_room_settings(|d| {
+            if d.editing == Some(name) {
+                d.editing = None;
+            }
         });
-        if name && !saving.contains(&gacast_core::SettingsField::Name) {
-            self.save_room_name();
+        self.save_room_field(name, false);
+    }
+
+    /// The kept reference of the room settings field that had the keyboard, so the dialog
+    /// built again while it is typed in gives the keyboard back to it.
+    pub(crate) fn room_settings_focus(&self) -> Option<schnellui::scene::ComponentRef> {
+        let editing = self.inner.room_settings_drafts.borrow().editing?;
+        Some(self.kept_ref(if editing {
+            "room-settings/name"
+        } else {
+            "room-settings/topic"
+        }))
+    }
+
+    /// The keyboard went into the part of the dialog for `field`, or into one that is for no
+    /// setting of the room: the name or the topic, when that is not where it went, has lost it
+    /// and saves.
+    pub(crate) fn room_settings_entered(&self, field: Option<gacast_core::SettingsField>) {
+        if field != Some(gacast_core::SettingsField::Name) {
+            self.save_room_field(true, false);
         }
-        if topic && !saving.contains(&gacast_core::SettingsField::Topic) {
-            self.save_room_topic();
+        if field != Some(gacast_core::SettingsField::Topic) {
+            self.save_room_field(false, false);
         }
     }
 
-    /// Drops the typed name and topic, so the fields show the room's again: the footer's
-    /// Discard.
-    pub(crate) fn discard_room_drafts(&self) {
-        let (name, topic) = self.room_drafts_unsaved();
-        if name {
-            self.undo_room_draft(true);
+    /// Sends what was typed into the name (`name`) or the topic field, when the room does not
+    /// have it yet and it is not on its way already. Enter in the field sends it (`retry`),
+    /// and so does the field losing the keyboard, unless the server refused these very words:
+    /// every other setting of the dialog saves on its own too.
+    pub fn save_room_field(&self, name: bool, retry: bool) {
+        let field = if name {
+            gacast_core::SettingsField::Name
+        } else {
+            gacast_core::SettingsField::Topic
+        };
+        let (unsaved, (saving, refused)) = (
+            self.room_drafts_unsaved(),
+            self.with_state(|s| {
+                s.room_settings.as_ref().map_or((false, false), |p| {
+                    (p.saving.contains(&field), p.errors.contains_key(&field))
+                })
+            }),
+        );
+        if saving || !(if name { unsaved.0 } else { unsaved.1 }) {
+            return;
         }
-        if topic {
-            self.undo_room_draft(false);
+        let (draft, sent) = {
+            let drafts = self.inner.room_settings_drafts.borrow();
+            if name {
+                (drafts.name.clone(), drafts.sent.0.clone())
+            } else {
+                (drafts.topic.clone(), drafts.sent.1.clone())
+            }
+        };
+        let Some(draft) = draft else { return };
+        if refused && !retry && sent.as_ref() == Some(&draft) {
+            return;
         }
-    }
-
-    /// Escape or a click beside the dialog: it closes and what was not saved is dropped.
-    pub fn dismiss_room_settings(&self) {
-        self.dispatch(Command::CloseRoomSettings);
+        self.edit_room_settings(|d| {
+            if name {
+                d.sent.0 = Some(draft.clone());
+            } else {
+                d.sent.1 = Some(draft.clone());
+            }
+        });
+        self.change_room_setting(if name {
+            SettingChange::Name(draft)
+        } else {
+            SettingChange::Topic(draft)
+        });
     }
 
     /// Sends `change` for the room of the settings dialog. Core drops one the user's power
@@ -168,22 +193,6 @@ impl Ui {
         self.dispatch(Command::ChangeRoomSetting { room, change });
     }
 
-    /// Saves the name typed into the dialog.
-    pub fn save_room_name(&self) {
-        let name = self.inner.room_settings_drafts.borrow().name.clone();
-        if let Some(name) = name {
-            self.change_room_setting(SettingChange::Name(name));
-        }
-    }
-
-    /// Saves the topic typed into the dialog.
-    pub fn save_room_topic(&self) {
-        let topic = self.inner.room_settings_drafts.borrow().topic.clone();
-        if let Some(topic) = topic {
-            self.change_room_setting(SettingChange::Topic(topic));
-        }
-    }
-
     /// Drops what was typed into the name (`name`) or the topic field, so the field shows the
     /// room's value again. For an edit the server refused.
     pub(crate) fn undo_room_draft(&self, name: bool) {
@@ -194,13 +203,6 @@ impl Ui {
                 d.topic = None;
             }
             d.undone += 1;
-        });
-        self.mark_room_draft(|c| {
-            if name {
-                c.0 = false;
-            } else {
-                c.1 = false;
-            }
         });
     }
 
