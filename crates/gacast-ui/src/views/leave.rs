@@ -169,7 +169,7 @@ fn warnings(t: &Theme, lines: Vec<(String, String)>, mut action: Option<AnyView>
             .padding(space::s())
             .radius(size::CARD_RADIUS)
             .outline(mark)
-            .surface(crate::theme::attention_surface(&crate::theme::cautioned(t)))
+            .surface(crate::theme::caution_surface(t))
             .child(
                 Row::new()
                     .gap(space::s())

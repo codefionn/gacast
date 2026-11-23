@@ -3779,17 +3779,6 @@ pub fn gate_scale(gauge: u8) -> u8 {
 
 // ---- settings r2 additions ----
 
-/// How many times the body size a line of running prose, such as a changelog item, may be
-/// wide: about 80 letters. Lines as wide as a wide card were tiring to follow back to their
-/// start.
-const READING_EMS: f32 = 40.0;
-
-/// The widest a line of running prose gets: [`READING_EMS`] of the body size.
-#[must_use]
-pub fn reading_measure() -> f32 {
-    text::body() * READING_EMS
-}
-
 /// The height of a line of text, in times its size, as the toolkit sets the app's face.
 const LINE_EMS: f32 = 1.15;
 
