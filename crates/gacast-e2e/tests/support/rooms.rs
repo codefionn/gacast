@@ -157,6 +157,16 @@ impl Session {
         self.click_role(Role::MenuItem, gacast_ui::names::room_settings::OPEN);
     }
 
+    /// Gives the field `name` the keyboard and presses Enter, as a person saves a room's
+    /// name or topic.
+    pub fn submit(&mut self, name: &str) {
+        self.sim
+            .focus(Role::TextInput, Some(name))
+            .unwrap_or_else(|e| panic!("focus {name:?}: {e}\n{}", dump_text(&self.sim.tree())));
+        self.sim.key(schnellui::UiKey::Enter);
+        self.settle();
+    }
+
     pub fn type_into(&mut self, name: &str, value: &str) {
         let id = self
             .sim

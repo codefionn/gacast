@@ -262,10 +262,10 @@ fn alice_renames_the_room_and_sets_its_topic(server: ServerKind) {
         has_node(d, Role::TextInput, |n| n == room_settings::NAME)
     });
     alice.type_into(room_settings::NAME, "Atelier");
-    alice.click(room_settings::SAVE_NAME);
+    alice.submit(room_settings::NAME);
     alice.wait_state("the new name", |s| joined(s, "Atelier"));
     alice.type_into(room_settings::TOPIC, "Tools and paint");
-    alice.click(room_settings::SAVE_TOPIC);
+    alice.submit(room_settings::TOPIC);
     alice.wait_state("the new topic", |s| {
         s.header
             .as_ref()
@@ -378,7 +378,7 @@ fn alice_reads_and_renames_her_space_from_its_menu(server: ServerKind) {
         has_node(d, Role::TextInput, |n| n == room_settings::SPACE_NAME)
     });
     alice.type_into(room_settings::SPACE_NAME, "Orchard");
-    alice.click(room_settings::SAVE_NAME);
+    alice.submit(room_settings::SPACE_NAME);
     alice.wait_state("the new name of the space", |s| {
         s.spaces.iter().any(|space| space.name == "Orchard")
     });
