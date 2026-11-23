@@ -231,7 +231,9 @@ impl Ui {
         use crate::theme::{size, space};
         let column = match self.room_layout() {
             super::RoomLayout::Beside => size::chat_side(),
-            super::RoomLayout::Stacked => self.main_pane_width() - size::GUTTER - 2.0 * space::l(),
+            super::RoomLayout::Stacked => {
+                (self.main_pane_width() - size::GUTTER - 2.0 * space::l()).min(size::reading())
+            }
             // The room list is gone: the pane has all the window right of the rail.
             super::RoomLayout::Theater { .. } | super::RoomLayout::Full => {
                 self.main_pane_width() + size::room_list() - size::GUTTER - 2.0 * space::l()

@@ -1171,6 +1171,11 @@ tokens! {
         emoji_cell = 56.0;
         /// Width of the wide content column (explore, profile).
         content = 640.0;
+        /// The most width of the column a room (its bar, messages and composer) and a
+        /// settings page take in a wide pane: about 90 letters to a line, so a long message
+        /// still reads in one sweep. The column stands in the middle of the pane, as the
+        /// page column of Home and Explore does.
+        reading = 800.0;
         /// Estimated height of a virtual list row before it is measured.
         row_estimate = 56.0;
         /// Height of a control: a one-line text input, a button, a dropdown. One value, so
@@ -2497,6 +2502,12 @@ pub fn dialog_form_field_with_button() -> f32 {
 pub fn dialog_form_save() -> f32 {
     dialog_form() - dialog_form_field_with_button() - space::s()
 }
+/// About the height of the whole New room form with its Type choice, its access choices and
+/// Advanced options closed: a scroll area shorter than this packs the form closer.
+#[must_use]
+pub fn room_form_whole() -> f32 {
+    35.0 * space::l()
+}
 /// Height of the scroll area of the New room form in a window `window_h` high. The dialog
 /// grows with the window, between half the layout's form height and a height past which the
 /// form has nothing more to show. A window of unknown height gets the layout's form height.
@@ -3650,6 +3661,22 @@ pub fn auth_slot() -> f32 {
     31.0 * space::l()
 }
 
+/// The least width inside a side panel for the thread's Send to stand beside the reply
+/// field. A panel docked beside the room has less: Send goes under the field there, so the
+/// words keep the panel's width and do not wrap after two or three of them.
+#[must_use]
+pub fn send_beside_min() -> f32 {
+    360.0
+}
+
+/// The height of the first sign-in card, the homeserver step, and about that of the steps
+/// after it: the card of that height stands in the middle of the window, and a taller one
+/// grows down from the same top. See `login::screen_in`.
+#[must_use]
+pub fn auth_card() -> f32 {
+    18.0 * space::l()
+}
+
 /// The place of the registration form, which is taller than every sign-in step.
 #[must_use]
 pub fn signup_slot() -> f32 {
@@ -3788,7 +3815,7 @@ const DIALOG_TOP_MAX: f32 = 72.0;
 /// The tallest dialog whose content does not scroll (Share location with a failure, Roles at
 /// its warning): a window too short to give it [`DIALOG_TOP_MAX`] above and below gives it
 /// less, down to [`DIALOG_EDGE`], so its buttons never fall off the window's bottom.
-const DIALOG_TALL: f32 = 640.0;
+const DIALOG_TALL: f32 = 652.0;
 
 /// The room between the window's edges and a dialog in a window `window_h` high. The toolkit
 /// keeps it at every edge, so it is also the air under a dialog as tall as the window allows.

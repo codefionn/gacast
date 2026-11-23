@@ -477,7 +477,9 @@ pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
     // last row stand on the line of the large tile's name: rows packed at the top ended
     // short of it, and the two lines of names were staggered.
     let rows = small.len().div_ceil(per_row.max(1));
-    let row_gap = if beside && large.len() == 1 && !call.sharing && rows > 1 {
+    // Stacked over the chat the sizes already make the rows as high as the screen, so they
+    // are packed: spread, a person's tile short of that left a hole between the rows.
+    let row_gap = if theater && beside && large.len() == 1 && !call.sharing && rows > 1 {
         let line = |height: f32| ringed(height) + space::xs() + label_line();
         let spare = line(sizes.screen.1) - rows as f32 * line(tile.1);
         (spare / (rows - 1) as f32).max(space::m())

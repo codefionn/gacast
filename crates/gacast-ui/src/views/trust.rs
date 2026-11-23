@@ -585,13 +585,11 @@ fn request_banner(ui: &Ui, t: &Theme, name: &str, own: bool) -> AnyView {
                 .child(
                     crate::views::common::button(ui.t("notice.verify.accept_name"))
                         .display(ui.t("home.accept"))
-                        .height(size::SMALL)
                         .on_click(move || accept_ui.dispatch(Command::AcceptVerification)),
                 )
                 .child(
                     crate::views::common::button(ui.t("notice.verify.decline_name"))
                         .display(ui.t("home.decline"))
-                        .height(size::SMALL)
                         .appearance(ButtonAppearance::Outline)
                         .on_click(move || decline_ui.dispatch(Command::CancelVerification)),
                 ),

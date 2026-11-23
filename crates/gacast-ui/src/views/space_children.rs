@@ -5,8 +5,8 @@
 use gacast_core::{Command, DialogState, RoomId, SpaceChildrenDialog, space_candidates};
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Checkbox, Column, Dialog, Flex, HoverWithin, Pad,
-    Panel, Row, Scroll, Spacer, Stack, Text, TextInput, Theme, ThemeProvider, View as _,
+    Align, AnyView, Attribute, ButtonAppearance, Checkbox, Column, Flex, HoverWithin, Pad, Panel,
+    Row, Scroll, Spacer, Stack, Text, TextInput, Theme, ThemeProvider, View as _,
 };
 
 use super::common::{body_wrapped, boxed, button, error_line, muted_wrapped, titled};
@@ -285,14 +285,9 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &SpaceChildrenKey) -> AnyView {
                                 .on_click(move || close_ui.close_space_children()),
                         )],
                     ));
+                // Placed as every other dialog is: a share of the window under its top edge.
                 return boxed(
-                    Dialog::new(ui.t("space_children.add_title"))
-                        .undecorated()
-                        .backdrop(crate::theme::scrim(t))
-                        .modal()
-                        .non_fixed()
-                        .width(size::dialog())
-                        .padding(space::l())
+                    super::common::dialog_shell(ui, t, ui.t("space_children.add_title"))
                         .child(titled(ui.t("space_children.add_title"), body))
                         .on_dismiss(move || dismiss_ui.close_space_children()),
                 );
@@ -368,13 +363,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &SpaceChildrenKey) -> AnyView {
         }
     };
     boxed(
-        Dialog::new(title.clone())
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
-            .width(size::dialog())
-            .padding(space::l())
+        super::common::dialog_shell(ui, t, title.clone())
             .child(titled(title, body))
             .on_dismiss(move || dismiss_ui.close_space_children()),
     )

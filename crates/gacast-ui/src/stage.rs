@@ -129,14 +129,18 @@ pub fn stacked_room(window: (f32, f32), docked: bool) -> u32 {
     } else {
         space::none()
     };
-    let width = window.0
+    // The room's column: the pane less its padding and the strip of the timeline's
+    // scrollbar, never wider than the column the messages read in. The card's padding is
+    // inside it.
+    let column = (window.0
         - size::sidebar()
         - size::room_list()
         - size::RULE
         - dock
         - 2.0 * space::l()
-        - 2.0 * space::l()
-        - size::GUTTER;
+        - size::GUTTER)
+        .min(size::reading());
+    let width = column - 2.0 * space::l();
     width.max(0.0).floor() as u32
 }
 
@@ -204,7 +208,14 @@ pub fn stacked_in(shared: bool, screen: (u32, u32), room: u32, tall: u32, people
         }
         return stage;
     }
-    if shared || tall == 0 {
+    if shared {
+        return if stage.beside && room > 0 {
+            balanced_beside(&stage, room as f32, people).unwrap_or(stage)
+        } else {
+            stage
+        };
+    }
+    if tall == 0 {
         return stage;
     }
     let rows = people.max(1).div_ceil(stage.per_row) as f32;
@@ -264,6 +275,55 @@ fn narrow_beside(under: &Stage, room: f32, people: usize) -> Option<Stage> {
     if screen < under.screen.0 * BESIDE_GAIN {
         return None;
     }
+    Some(Stage {
+        screen: (screen, (screen / ASPECT).floor()),
+        tile: (tile, (tile / ASPECT).floor()),
+        per_row,
+        beside: true,
+    })
+}
+
+/// The people beside a shared screen in a stacked card, sized so their rows are as high as
+/// the screen with its caption and their columns end at the card's edge. The screen gives up
+/// width until both meet: with the screen at its widest the people were small tiles packed
+/// at its top, or spread over its height with a hole between their rows. The card gets lower
+/// too, and the chat under it keeps more of the pane. The screen stays as wide as `under`
+/// allows at most, and the people never get smaller than a thumbnail. `None` when no number
+/// of columns gives that.
+fn balanced_beside(under: &Stage, room: f32, people: usize) -> Option<Stage> {
+    let people = people.max(1);
+    let widest = under.screen.0;
+    let mut best: Option<(f32, f32, usize)> = None;
+    for per_row in 1..=people.min(BESIDE_PER_ROW) {
+        let (rows, cols) = (people.div_ceil(per_row) as f32, per_row as f32);
+        // What the screen and the people's tiles share of the card's width.
+        let share = room - RING - space::l() - (cols - 1.0) * space::s() - cols * RING;
+        // The screen at which the people's rows end on the screen's caption line:
+        // rows * (tile / ASPECT + RING + CAPTION) + (rows - 1) * m == screen / ASPECT + RING
+        // + CAPTION, with tile = (share - screen) / cols.
+        let even = (rows * share / cols + ASPECT * (rows - 1.0) * (RING + CAPTION + space::m()))
+            / (1.0 + rows / cols);
+        let mut screen = (even.min(widest) / STEP_WIDE).floor() * STEP_WIDE;
+        let fit = |screen: f32| {
+            let line = screen / ASPECT + RING + CAPTION;
+            let by_height = ((line - (rows - 1.0) * space::m()) / rows - RING - CAPTION) * ASPECT;
+            let by_width = (share - screen) / cols;
+            by_height.min(by_width).min(size::tile_w()).floor()
+        };
+        let mut tile = fit(screen);
+        // Tiles at their largest leave the screen the rest of the width.
+        if tile >= size::tile_w() {
+            screen = ((share - cols * tile).min(widest) / STEP_WIDE).floor() * STEP_WIDE;
+            tile = fit(screen);
+        }
+        if tile < size::thumb_w() || screen < size::screen_w() {
+            continue;
+        }
+        if best.is_none_or(|(s, t, _)| screen > s || screen == s && tile > t) {
+            best = Some((screen, tile, per_row));
+        }
+    }
+    let (screen, tile, per_row) = best?;
     Some(Stage {
         screen: (screen, (screen / ASPECT).floor()),
         tile: (tile, (tile / ASPECT).floor()),
@@ -349,6 +409,10 @@ pub fn stacked_beside(room: u32) -> bool {
 /// the screen, not under it, the people take none of the chat's height.
 pub const BESIDE_PER_ROW: usize = 2;
 
+/// How much larger the people's tiles in rows under a shared screen must be than in one row:
+/// rows only a few pixels larger stood in the card's left half and left its right half empty.
+const ROWS_GAIN: f32 = 1.25;
+
 /// Width of the people beside a stacked shared screen and the gap between the two.
 fn beside_people() -> f32 {
     BESIDE_PER_ROW as f32 * (size::thumb_w() + RING)
@@ -430,6 +494,33 @@ pub fn layout(stage: (u32, u32), tiles: usize, shared: bool) -> Stage {
             by_height
         };
         let fit = ((width + space::s()) / (thumb_w + RING + space::s())).floor() as usize;
+        // The height under the screen for the people's rows. Where two or more rows of
+        // larger tiles fit in it, they take it: one row of small tiles left a band of the
+        // column empty under the card.
+        let under = height - screen_h - RING - CAPTION - space::m();
+        let mut rows_of = None;
+        for per_row in 1..tiles.min(MAX_PER_ROW) {
+            let rows = tiles.div_ceil(per_row) as f32;
+            let by_width =
+                (screen_w + RING - (per_row as f32 - 1.0) * space::s()) / per_row as f32 - RING;
+            let by_height = ((under - (rows - 1.0) * space::m()) / rows - RING - CAPTION) * ASPECT;
+            let w = by_width
+                .min(by_height)
+                .min(screen_w / 2.0)
+                .min(TILE_MAX)
+                .floor();
+            if w >= thumb_w * ROWS_GAIN && rows_of.is_none_or(|(best, _)| w > best) {
+                rows_of = Some((w, per_row));
+            }
+        }
+        if let Some((w, per_row)) = rows_of {
+            return Stage {
+                screen: (screen_w.floor(), screen_h),
+                tile: (w, (w / ASPECT).floor()),
+                per_row,
+                beside: false,
+            };
+        }
         return Stage {
             screen: (screen_w.floor(), screen_h),
             tile: (thumb_w, thumb_h),

@@ -581,7 +581,8 @@ fn advanced(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
 }
 
 /// The fields of the New room form, without the buttons.
-fn room_fields(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
+/// The fields of the New room form, `gap` apart.
+fn room_fields(ui: &Ui, t: &Theme, key: &RoomKey, gap: f32) -> AnyView {
     let shape = &key.shape;
     let (name_ui, topic_ui, alias_ui) = (ui.clone(), ui.clone(), ui.clone());
     let (name, topic, alias) = {
@@ -599,7 +600,7 @@ fn room_fields(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
         "create.room.name"
     });
     let mut column = Column::new()
-        .gap(space::m())
+        .gap(gap)
         .width(dialog_form())
         .align(Align::Stretch);
     // Opened as New space, the dialog's title says what it makes and there is nothing to
@@ -723,6 +724,13 @@ pub(super) fn new_room_dialog(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
     };
     let form_height =
         crate::theme::room_form_height(crate::theme::dialog_window(ui.inner.window.get().1));
+    // A window too short for the whole form packs it closer, so at 700 pixels Advanced
+    // options still shows whole above the area's edge and does not lie half under its fade.
+    let (gap, air) = if form_height < crate::theme::room_form_whole() {
+        (space::s(), space::xs())
+    } else {
+        (space::m(), space::m())
+    };
     let form = super::common::scroll_edges(
         t.surface,
         Scroll::new()
@@ -733,17 +741,17 @@ pub(super) fn new_room_dialog(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
             // sit on the edge of the scroll area.
             .child(
                 Pad::insets(EdgeInsets {
-                    top: space::m(),
-                    bottom: space::m(),
+                    top: air,
+                    bottom: air,
                     ..EdgeInsets::default()
                 })
                 .child(
                     Column::new()
-                        .gap(space::m())
+                        .gap(gap)
                         .width(dialog_form())
                         .align(Align::Stretch)
                         .child(about)
-                        .child(room_fields(ui, t, key)),
+                        .child(room_fields(ui, t, key, gap)),
                 ),
             ),
     );

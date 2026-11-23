@@ -128,8 +128,14 @@ pub(super) fn timeline(ui: &Ui, t: &Theme, layout: RoomLayout) -> AnyView {
             Stack::new()
                 .fill()
                 .child(
+                    // The list and its scrollbar take the pane's width, so the wheel turns it
+                    // anywhere over the pane. Each row stands in the room's column in the
+                    // middle of it, as wide as the bars and the composer.
                     VirtualList::new(ui.inner.timeline.controller(), move |key| {
-                        message_row(&row_ui, *key, true)
+                        boxed(super::common::centered(
+                            size::reading(),
+                            message_row(&row_ui, *key, true),
+                        ))
                     })
                     .label(ui.t("timeline.list"))
                     // One Tab stop for the whole conversation, entered at the first message in
@@ -163,14 +169,15 @@ pub(super) fn timeline(ui: &Ui, t: &Theme, layout: RoomLayout) -> AnyView {
     let write = AnyViewRef::new(composer_ref, super::composer::composer(ui));
     // The list keeps a strip at its right edge for its scrollbar. What stands above and under
     // the list ends where its rows end, so the rules, the rows and the composer share one
-    // right edge and the bar runs in the strip beside them.
+    // right edge and the bar runs in the strip beside them. In a wide pane all of them stand
+    // in the room's column in the middle of what the strip leaves.
     let edged = |view: AnyView| -> AnyView {
         boxed(
             schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
                 right: size::GUTTER,
                 ..schnellui::layout::EdgeInsets::default()
             })
-            .child(view),
+            .child(super::common::centered(size::reading(), view)),
         )
     };
     let (banner, write) = (edged(boxed(banner)), edged(boxed(write)));
@@ -268,7 +275,12 @@ pub(super) fn timeline(ui: &Ui, t: &Theme, layout: RoomLayout) -> AnyView {
             .fill()
             .align(Align::Stretch)
             .gap(space::s())
-            .child(head)
+            // The bar keeps the strip of the scrollbar inside itself, so its column is that
+            // much wider and its words start where the messages start.
+            .child(super::common::centered(
+                size::reading() + size::GUTTER,
+                head,
+            ))
             .child(above_messages(
                 vec![edged(boxed(call)), banner, tombstone, pins],
                 messages,

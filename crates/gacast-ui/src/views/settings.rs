@@ -1187,7 +1187,9 @@ pub(crate) fn page(ui: &Ui, tab: SettingsTab) -> AnyView {
                                 bottom: crate::theme::settings_page_end(),
                                 ..EdgeInsets::default()
                             })
-                            .child(body),
+                            // In a wide pane the cards keep a width that reads, in the
+                            // middle of the page as the room's messages are.
+                            .child(super::common::centered(size::reading(), body)),
                         ),
                 )),
         );
@@ -1231,7 +1233,12 @@ pub(super) fn settings(
                     .fill()
                     .gap(space::m())
                     .align(Align::Stretch)
-                    .child(nav_bar(AnyViewRef::new(nav_ref, nav(ui, &nav_key))))
+                    // The bar keeps the strips of the page's scrollbar inside itself, so its
+                    // column is that much wider and Close ends where the cards end.
+                    .child(super::common::centered(
+                        size::reading() + size::SCROLLBAR + size::GUTTER,
+                        nav_bar(AnyViewRef::new(nav_ref, nav(ui, &nav_key))),
+                    ))
                     .child(
                         Flex::new()
                             .grow(GROW)

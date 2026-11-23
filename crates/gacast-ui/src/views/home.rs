@@ -712,35 +712,5 @@ fn notice_card(ui: &Ui, t: &Theme, n: &HomeNotice) -> AnyView {
 /// pane has room, as wide as the pane where it has not, so a narrow window never cuts a
 /// card's buttons off.
 pub(super) fn centered(child: impl schnellui::widgets::View + 'static) -> Column {
-    // Too thin to see: a rule claims all the width there is, so the row is as wide as the
-    // page and has a middle to put the column in.
-    Column::new()
-        .align(Align::Stretch)
-        .child(Divider::new().thickness(space::none()))
-        .child(centered_row(child))
-}
-
-fn centered_row(child: impl schnellui::widgets::View + 'static) -> Row {
-    Row::new()
-        .align(Align::Start)
-        .child(
-            Flex::new()
-                .grow(GROW)
-                .basis(space::none())
-                .child(Column::new()),
-        )
-        .child(
-            Flex::new()
-                .shrink(crate::theme::SHRINK)
-                .basis(crate::theme::page_column())
-                .min_width(space::none())
-                .max_width(crate::theme::page_column())
-                .child(child),
-        )
-        .child(
-            Flex::new()
-                .grow(GROW)
-                .basis(space::none())
-                .child(Column::new()),
-        )
+    super::common::centered(crate::theme::page_column(), child)
 }

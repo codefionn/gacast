@@ -237,7 +237,11 @@ pub(super) fn screen(ui: &Ui, t: &schnellui::widgets::Theme, key: &RootKey) -> A
     // In the middle of the window, across and down, hung from the top of a place as tall as
     // the card with the call controls: the title stays put when the passphrase field opens,
     // an error comes or a call starts, and only the card's bottom moves.
-    login::screen_in(t, crate::theme::lock_slot(), body)
+    login::screen_in(
+        t,
+        (crate::theme::lock_slot(), crate::theme::lock_slot()),
+        body,
+    )
 }
 
 /// The mark over the lock screen's title: a closed lock on the app mark's rounded square, so

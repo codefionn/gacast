@@ -508,6 +508,33 @@ pub(crate) fn row_gap(under: f32) -> Pad {
     })
 }
 
+/// `child` in a column at most `most` wide, in the middle of the width its parent gives:
+/// as wide as `most` where there is room, as wide as the parent where there is not. Every
+/// page that caps its width in a wide pane stands in the middle, so the room, Settings, Home
+/// and Explore put their column in one place.
+pub(crate) fn centered(most: f32, child: impl View + 'static) -> Column {
+    // Too thin to see: a rule claims all the width there is, so the column is as wide as its
+    // parent also where nothing stretches it, as in a list's row or a scroll's content. The
+    // child grows from nothing up to `most`, so a narrow parent never makes it run past the
+    // edge, and the row puts what is left at both sides.
+    Column::new()
+        .align(Align::Stretch)
+        .child(Divider::new().thickness(space::none()))
+        .child(
+            Row::new().justify(Justify::Center).child(
+                schnellui::widgets::Flex::new()
+                    .grow(crate::theme::GROW)
+                    .shrink(crate::theme::SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .max_width(most)
+                    // A plain column takes the flex settings, whatever the child is: a
+                    // region's stand-in took them and kept its own width.
+                    .child(Column::new().align(Align::Stretch).child(child)),
+            ),
+        )
+}
+
 pub(crate) fn boxed(view: impl View) -> AnyView {
     Box::new(view)
 }

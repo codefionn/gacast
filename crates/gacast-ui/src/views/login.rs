@@ -95,7 +95,11 @@ impl Place {
     /// in the window its place is as tall as it is.
     pub(super) fn wrap_tall(self, t: &Theme, body: impl View) -> AnyView {
         match self {
-            Place::Window => screen_in(t, crate::theme::signup_slot(), body),
+            Place::Window => screen_in(
+                t,
+                (crate::theme::signup_slot(), crate::theme::signup_slot()),
+                body,
+            ),
             Place::Step => self.wrap(t, body),
         }
     }
@@ -200,27 +204,49 @@ fn hinted_input(
 
 /// A card with `body`, centred across the window, in the place of the sign-in flow.
 pub(super) fn screen(t: &Theme, body: impl View) -> AnyView {
-    screen_in(t, crate::theme::auth_slot(), body)
+    screen_in(
+        t,
+        (crate::theme::auth_slot(), crate::theme::auth_card()),
+        body,
+    )
 }
 
-/// A card with `body`, centred across the window and hung from the top of a place `slot`
-/// high that is centred down it. The place is as tall as the flow's tall cards, so the logo
-/// and title stay put between steps of different length, and the card as a whole sits in the
-/// middle of the window instead of under its top edge with the window's height empty below.
-/// A card taller than the place pushes its top up by half the difference. A window shorter
-/// than the place puts the card a small edge under the window's top.
-pub(super) fn screen_in(t: &Theme, slot: f32, body: impl View) -> AnyView {
+/// A card with `body`, centred across the window and hung from the top of a place `slot.0`
+/// high. The place is as tall as the flow's tall cards, so the logo and title stay put between
+/// steps of different length. Its top is where a card `slot.1` high stands in the middle of
+/// the window: the first step's card is centred, and a taller one grows down from there. Hung
+/// from the top of a centred place, the short first card sat high in a tall window and at the
+/// top of a short one with most of the window empty below it. In a window too short for the
+/// place, the room over the card and the place's empty foot give way alike, so the card stays
+/// in the middle until the window is not much taller than it.
+pub(super) fn screen_in(t: &Theme, slot: (f32, f32), body: impl View) -> AnyView {
+    let (slot, typical) = slot;
     let room = || {
         Flex::new()
             .grow(GROW)
             .basis(space::none())
             .min_height(crate::theme::auth_edge())
     };
+    let over = (slot - typical).max(space::none());
+    // Both give up the same pixels of a window too short: the toolkit takes from each in
+    // step with its shrink times its size.
+    let over_shrink = if over > space::none() {
+        crate::theme::SHRINK * slot / over
+    } else {
+        crate::theme::SHRINK
+    };
     boxed(
         Column::new()
             .fill()
             .align(Align::Center)
             .child(room())
+            .child(
+                Flex::new()
+                    .basis(over)
+                    .shrink(over_shrink)
+                    .min_height(space::none())
+                    .child(Column::new()),
+            )
             .child(
                 Flex::new()
                     .basis(slot)

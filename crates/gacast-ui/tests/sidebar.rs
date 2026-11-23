@@ -855,6 +855,37 @@ fn a_server_moves_from_its_menu() {
     assert_eq!(common::sent(&sink).len(), before);
 }
 
+/// The menu of a server's entry opens over it and leaves the open server as it is. A right
+/// click takes the same way: schnellui opens the menu of the widget under the pointer on the
+/// press and hands the press to nothing else, so the entry's click never fires.
+#[test]
+fn a_servers_menu_opens_without_opening_the_server() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = start(fixtures::signed_in_with_spaces());
+    let before = ui.with_state(|s| s.selection.clone());
+    sink.clear();
+    sim.action(
+        schnellui::accesskit_action::Action::ShowContextMenu,
+        Role::Group,
+        Some("Book Club"),
+        None,
+    )
+    .expect("the entry's menu");
+    settle(&ui, &mut sim);
+    assert!(
+        sim.find(Role::MenuItem, Some("Move up")).is_ok(),
+        "no menu opened"
+    );
+    assert!(
+        !common::sent(&sink)
+            .iter()
+            .any(|c| matches!(c, Command::SelectSpace(_))),
+        "{:?}",
+        common::sent(&sink)
+    );
+    assert_eq!(ui.with_state(|s| s.selection.clone()), before);
+}
+
 /// A space's row in the homeserver's list has the space's menu: its rooms, its link, the pin
 /// and the way out. The entry in the sidebar has the same rows under its two moves.
 #[test]

@@ -4,8 +4,8 @@
 use gacast_core::{Quoted, ThreadSummary, ThreadsPaging, TimelineItem};
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Flex, FocusWithin, ListRow, Pad, Panel,
-    Row, Scroll, Text, TextArea, Theme, ThemeProvider, View, WrapMode,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Flex, FocusWithin, Justify, ListRow, Pad,
+    Panel, Row, Scroll, Text, TextArea, Theme, ThemeProvider, View, WrapMode,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -104,6 +104,7 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
     }
     let empty = ui.inner.sig.thread_empty;
     let focus = ui.inner.sig.thread_focus;
+    let under = (d.room as f32) < crate::theme::send_beside_min();
     let send = super::common::button(ui.t("thread.send"))
         .display(ui.t("timeline.send"))
         .on_click(move || send_ui.send_thread_reply())
@@ -150,15 +151,27 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
                             .radius(size::CARD_RADIUS - size::HAIRLINE - size::HAIRLINE)
                             .no_outline()
                             .surface(ground)
-                            .child(
-                                // Send sits in the middle of the field's height, as in the room's
-                                // composer.
-                                Row::new()
-                                    .gap(space::s())
-                                    .align(Align::Center)
-                                    .child(text)
-                                    .child(send),
-                            ),
+                            .child(if under {
+                                // A narrow panel: the words have the frame's width and Send
+                                // stands under them at the right.
+                                boxed(
+                                    Column::new()
+                                        .gap(space::s())
+                                        .align(Align::Stretch)
+                                        .child(Row::new().child(text))
+                                        .child(Row::new().justify(Justify::End).child(send)),
+                                )
+                            } else {
+                                // Send sits in the middle of the field's height, as in the
+                                // room's composer.
+                                boxed(
+                                    Row::new()
+                                        .gap(space::s())
+                                        .align(Align::Center)
+                                        .child(text)
+                                        .child(send),
+                                )
+                            }),
                     )
                     .reactive_attr(Attribute::Color, ring),
             )
