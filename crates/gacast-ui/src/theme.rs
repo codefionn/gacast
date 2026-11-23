@@ -4028,7 +4028,7 @@ pub fn tile_name_least() -> f32 {
 /// and bottom: a dialog taller than the window less twice this scrolls inside.
 #[must_use]
 pub fn dialog_most(window_h: f32) -> f32 {
-    (window_h - 2.0 * DIALOG_EDGE).max(0.0)
+    (window_h - 2.0 * dialog_edge_for(window_h)).max(0.0)
 }
 
 /// Where a dialog of `width` stands in a window of `window` (width, height) once it was laid
@@ -4039,7 +4039,7 @@ pub fn dialog_most(window_h: f32) -> f32 {
 #[must_use]
 pub fn dialog_pinned(window: (f32, f32), width: f32, top: f32) -> (f32, f32, f32) {
     let (w, h) = window;
-    let stage = (w - 2.0 * DIALOG_EDGE).max(0.0);
+    let stage = (w - 2.0 * dialog_edge_for(h)).max(0.0);
     let left = ((stage - width.min(stage)) / 2.0).floor();
     (left, top.clamp(0.0, dialog_most(h)), dialog_most(h))
 }
@@ -4058,24 +4058,14 @@ const LIST_FOLDS: f32 = 760.0;
 
 /// The width of the side panel beside the pane in a window `window_w` wide. At 320 a thread
 /// reply wrapped every four or five words in a wide window that had hundreds of pixels to spare
-/// at both sides of the room's column, so from [`DOCK_WIDE_FROM`] the panel takes some of that.
+/// at both sides of the room's column. So once the room has its whole column beside the rail
+/// and the list, the panel takes the width past that, up to [`dock_most`]: about 410 at 1600,
+/// the most from about 1750. The room's column keeps its width and stands in what is left.
 #[must_use]
 pub fn dock_for(window_w: f32) -> f32 {
-    if window_w >= DOCK_WIDEST_FROM {
-        size::dock() + DOCK_WIDEST_MORE
-    } else if window_w >= DOCK_WIDE_FROM {
-        size::dock() + DOCK_WIDE_MORE
-    } else {
-        size::dock()
-    }
+    let spare = window_w - size::sidebar() - size::room_list() - room_whole();
+    spare.clamp(size::dock(), dock_most())
 }
-
-/// Window width from which the side panel is [`DOCK_WIDE_MORE`] wider: 360 at 1600.
-const DOCK_WIDE_FROM: f32 = 1600.0;
-const DOCK_WIDE_MORE: f32 = 40.0;
-/// Window width from which the side panel is [`DOCK_WIDEST_MORE`] wider: 440 at 1920.
-const DOCK_WIDEST_FROM: f32 = 1920.0;
-const DOCK_WIDEST_MORE: f32 = 120.0;
 
 /// How much of the text color lies over a room or space row under the pointer: on a dark
 /// ground the light tint of a light page hardly showed, so a dark or night list takes more.
@@ -4135,18 +4125,6 @@ pub fn mark_target() -> f32 {
 }
 
 // ---- end timeline r4 additions ----
-// ---- onboarding r5 additions ----
-
-/// The width of one choice of New room's Type: room for the radio and a short word, so Room
-/// and Space stand close as one pair. Half the form each set Space far off, like a second
-/// question.
-#[must_use]
-pub fn choice_pair() -> f32 {
-    size::RADIO + space::s() + 12.0 * space::s()
-}
-
-// ---- end onboarding r5 additions ----
-
 // ---- settings r5 additions ----
 
 /// Width of the check code field of a QR sign-in or device link: two large digits and the
@@ -4273,6 +4251,135 @@ pub fn record_meter_most() -> f32 {
 }
 
 // ---- end timeline r5 additions ----
+// ---- resp r5 additions ----
+/// The width of a room's pane that holds the room's whole column: [`size::reading`], the
+/// pane's padding at both sides and the gutter of its scrollbar.
+#[must_use]
+pub fn room_whole() -> f32 {
+    size::reading() + 2.0 * space::l() + size::GUTTER
+}
+/// The widest the side panel gets beside the pane ([`dock_for`]): a thread reply of about 70
+/// letters to a line. Wider, a member's name and its mark drifted apart.
+#[must_use]
+pub fn dock_most() -> f32 {
+    DOCK_MOST
+}
+/// See [`dock_most`].
+const DOCK_MOST: f32 = 560.0;
+/// Window width from which a room's column stands at its full width right of the room list.
+/// From here a page without the list (Explore) keeps the list's width free at its left, so its
+/// column stands where a room's does.
+#[must_use]
+pub fn page_beside_list() -> f32 {
+    size::sidebar() + size::room_list() + room_whole()
+}
+/// Window width under which the Settings tab list shows each tab as its icon over a small
+/// label. At 720 the full labels took 200 pixels and left the page about 380, so a card's
+/// description wrapped to three lines.
+#[must_use]
+pub fn settings_tabs_fold() -> f32 {
+    SETTINGS_TABS_FOLD
+}
+/// The widest window that shows the small Settings tabs.
+#[must_use]
+pub fn settings_tabs_folded() -> f32 {
+    SETTINGS_TABS_FOLD - 0.01
+}
+/// See [`settings_tabs_fold`].
+const SETTINGS_TABS_FOLD: f32 = 800.0;
+/// The width of one choice of the New room dialog's Type pair: a radio and a short word.
+#[must_use]
+pub fn kind_choice() -> f32 {
+    size::RADIO + space::s() + 4.0 * space::l()
+}
+/// The room between a dialog and the window's edges in a window `window_h` high: in a short
+/// one less than [`dialog_edge`], so the New room form at 480 pixels shows more than a row
+/// and a half of its choices above the buttons.
+#[must_use]
+pub fn dialog_edge_for(window_h: f32) -> f32 {
+    if window_h > 0.0 && window_h < DIALOG_TOP_FROM {
+        DIALOG_EDGE_SHORT
+    } else {
+        DIALOG_EDGE
+    }
+}
+/// See [`dialog_edge_for`].
+const DIALOG_EDGE_SHORT: f32 = 16.0;
+/// How much taller a dialog's form may be in a window `window_h` high than
+/// [`room_form_height`] plans with: what the short window's smaller edge leaves over.
+#[must_use]
+pub fn dialog_edge_gain(window_h: f32) -> f32 {
+    2.0 * (DIALOG_EDGE - dialog_edge_for(window_h))
+}
+/// `base` for the open room's row: [`list_rows`] with a deeper wash under the pointer. On the
+/// selection's blue the list's wash deepened the row by only a few percent, and the pointer
+/// was lost on it. A dark layout darkens the row with its page color: the light ink's wash
+/// lifted the row toward its light words and left them under 3:1.
+#[must_use]
+pub fn selected_list_rows(base: Theme) -> Theme {
+    let rows = list_rows(base);
+    let wash = if is_dark(&base) {
+        Color::rgba(base.page.r, base.page.g, base.page.b, SELECTED_HOVER_DARK)
+    } else {
+        Color::rgba(base.text.r, base.text.g, base.text.b, SELECTED_HOVER)
+    };
+    Theme {
+        interactions: InteractionStates {
+            hover: InteractionStyle {
+                background: Some(wash),
+                ..rows.interactions.hover
+            },
+            ..rows.interactions
+        },
+        ..rows
+    }
+}
+/// How much of the ink lies over the open room's row under the pointer, of 255: half again
+/// the list's [`LIST_HOVER`], so the muted words keep 4.5:1 on it.
+const SELECTED_HOVER: u8 = 0x22;
+/// How much of the page lies over the open room's row under the pointer in a dark layout.
+const SELECTED_HOVER_DARK: u8 = 0x60;
+/// The fade at the timeline's edges while more messages lie beyond them: tall enough that the
+/// half of a row cut by the room's bar is all but gone under the bar's rule. At 24 the cut
+/// line still showed as a pale ghost of text right under the rule and read as a glitch.
+#[must_use]
+pub fn timeline_edge_fade() -> f32 {
+    space::xxl() + space::s()
+}
+/// The strip right of a dialog's form for its scrollbar. It lies in the dialog's padding, so
+/// the fields keep the width of the dialog's body and the bar keeps clear of the dialog's edge.
+#[must_use]
+pub fn dialog_bar_strip() -> f32 {
+    size::SCROLLBAR
+}
+/// Width of the Type choice of the New room dialog: two [`kind_choice`] cells, the gap
+/// between them and the inset a radio list leaves before its marks.
+#[must_use]
+pub fn kind_choices() -> f32 {
+    2.0 * kind_choice() + space::m() + space::s()
+}
+/// The least width of a layout card in the setup wizard: three share a row down to a 640
+/// pixel window. At 200 only two did there, the Size cards fell under the buttons, and a
+/// step that shows everything at 1100 had to scroll.
+#[must_use]
+pub fn setup_card() -> f32 {
+    SETUP_CARD_LEAST
+}
+const SETUP_CARD_LEAST: f32 = 168.0;
+/// Width of the Add button beside the founder field of the New room dialog: [`button_min`]
+/// and the room of a scrollbar strip, so "Hinzufügen" fits in Large. At [`button_min`] it
+/// was cut at the form's edge.
+#[must_use]
+pub fn founder_add() -> f32 {
+    button_min() + size::SCROLLBAR + space::xs()
+}
+/// Width of the founder field: the rest of the line beside [`founder_add`], so both end where
+/// the form's other fields do.
+#[must_use]
+pub fn founder_field() -> f32 {
+    dialog_body() - founder_add() - space::s()
+}
+// ---- end resp r5 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

@@ -327,8 +327,10 @@ fn check_federation_name_wraps() {
     let scene = sim.app().scene();
     let rect = scene.composited_rect(label);
     let dialog = scene.composited_rect(sim.find(Role::Dialog, None).expect("the dialog"));
+    // The form's scrollbar stands in the strip at the dialog's right edge: the name ends
+    // before it.
     assert!(
-        rect.x + rect.width <= dialog.x + dialog.width - 24.0,
+        rect.x + rect.width <= dialog.x + dialog.width - theme::size::SCROLLBAR,
         "{rect:?} runs into the edge of {dialog:?}"
     );
     assert!(

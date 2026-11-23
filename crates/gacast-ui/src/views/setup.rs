@@ -476,7 +476,7 @@ fn appearance_step(ui: &Ui, t: &Theme) -> AnyView {
             list = list.child(
                 Flex::new()
                     .grow(GROW)
-                    .basis(size::SETUP_CARD)
+                    .basis(crate::theme::setup_card())
                     .child(layout_card(
                         ui,
                         t,
@@ -491,7 +491,7 @@ fn appearance_step(ui: &Ui, t: &Theme) -> AnyView {
             list = list.child(
                 Flex::new()
                     .grow(GROW)
-                    .basis(size::SETUP_CARD)
+                    .basis(crate::theme::setup_card())
                     .child(Column::new()),
             );
         }

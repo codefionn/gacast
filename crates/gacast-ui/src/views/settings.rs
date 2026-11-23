@@ -1,5 +1,6 @@
 //! Settings: a vertical tab list on the left and the page of the selected tab on the right.
-//! Only the page scrolls. Under `size::NARROW` each entry is its icon over a small label.
+//! Only the page scrolls. Under `theme::settings_tabs_fold()` each entry is its icon over a
+//! small label.
 
 use gacast_core::{Account, Command, SyncMode, UpdateState, UpdateStatus};
 use schnellui::a11y::Role;
@@ -119,9 +120,9 @@ fn entry(
     let wide = if in_list {
         ResponsiveQuery::viewport()
     } else {
-        ResponsiveQuery::viewport().min_width(size::NARROW)
+        ResponsiveQuery::viewport().min_width(crate::theme::settings_tabs_fold())
     };
-    let narrow = ResponsiveQuery::viewport().max_width(size::NARROW_MAX);
+    let narrow = ResponsiveQuery::viewport().max_width(crate::theme::settings_tabs_folded());
     let label = ui.tab_label(tab);
     // The narrow strip shows the tab's own label where it fits on one line: a shorter word
     // there ("Alerts" for Notifications) named the page otherwise than the bar over it. A
@@ -194,8 +195,9 @@ fn entry(
                         ),
                     ),
                 );
-                // The narrow strip, under `size::NARROW`: the icon over its label in small
-                // letters, wrapped at its spaces. A label that wraps makes the entry taller.
+                // The narrow strip, under `theme::settings_tabs_fold()`: the icon over its
+                // label in small letters, wrapped at its spaces. A label that wraps makes the
+                // entry taller.
                 let marks = if in_list {
                     marks
                 } else {

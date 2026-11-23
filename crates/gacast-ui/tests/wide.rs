@@ -103,3 +103,38 @@ fn a_wide_window_keeps_settings_in_a_column_in_the_middle() {
         "{close:?} should end at {column_right}"
     );
 }
+
+/// A side panel that takes the room list's place leaves a way back to the list in view: the
+/// room's header gets the button that shows it, and the button opens the list again.
+#[test]
+fn a_panel_that_folds_the_list_leaves_the_show_list_button() {
+    let _guard = serial();
+    let (ui, mut sim) = open_help(1100.0, 700.0);
+    assert!(
+        sim.find(Role::Button, Some("Show rooms")).is_err(),
+        "the list shows beside the room"
+    );
+    click(&ui, &mut sim, Role::Button, names::search::BUTTON);
+    assert!(
+        sim.find(Role::Button, Some("Filter rooms")).is_err()
+            || sim.find(Role::TextInput, Some("Filter rooms")).is_err(),
+        "the search panel takes the list's place at 1100"
+    );
+    click(&ui, &mut sim, Role::Button, "Show rooms");
+    assert!(
+        sim.find(Role::TextInput, Some("Filter rooms")).is_ok(),
+        "Show rooms brings the list back"
+    );
+}
+
+/// In a wide window the side panel takes the width the room's column does not need, up to
+/// `theme::dock_most`, and the room keeps its whole column.
+#[test]
+fn a_wide_window_gives_the_side_panel_the_spare_width() {
+    let _guard = serial();
+    assert_eq!(theme::dock_for(1100.0), size::dock());
+    assert_eq!(theme::dock_for(2560.0), theme::dock_most());
+    let width = 1600.0;
+    let spare = width - size::sidebar() - size::room_list() - theme::room_whole();
+    assert!((theme::dock_for(width) - spare).abs() < 0.5);
+}

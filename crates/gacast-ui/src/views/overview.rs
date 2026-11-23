@@ -152,7 +152,7 @@ fn head(ui: &Ui, t: &Theme, key: &OverviewKey, title: &str) -> AnyView {
                             .ellipsis(),
                     ),
             )
-            .child(pin_button(ui, key)),
+            .child(head_buttons(ui, t, key)),
     );
     if let Some(topic) = about.topic.clone().filter(|s| !s.trim().is_empty()) {
         words = words.child(Text::new(topic).size(text::body()).wrap(WrapMode::Word));
@@ -325,13 +325,28 @@ fn actions(ui: &Ui, key: &OverviewKey, title: &str) -> AnyView {
         "create.room.title",
         Box::new(move || go.open_new_room()),
     );
-    let (go, id) = (ui.clone(), space.clone());
-    row = add(
-        row,
-        "spaces.settings",
-        Box::new(move || go.open_space_settings(&id)),
-    );
     boxed(row)
+}
+
+/// The buttons at the end of the name's line: pin or unpin, and the space's settings as an
+/// icon, as a room has its settings in its header. Among the actions under the name, Space
+/// settings stood alone on a second line in a pane of 628 or 900. The two wrap under the
+/// name together.
+fn head_buttons(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
+    let row = Row::new()
+        .gap(space::s())
+        .align(Align::Center)
+        .child(pin_button(ui, key));
+    let Some(space) = key.head.space.clone() else {
+        return boxed(row);
+    };
+    let go = ui.clone();
+    boxed(row.child(super::common::header_icon_button(
+        t,
+        ui.t("spaces.settings"),
+        MdIcon::outlined("settings", outlined::ICON_SETTINGS),
+        move || go.open_space_settings(&space),
+    )))
 }
 
 /// Pins the open space to the sidebar: an outlined button at the end of the name's line, for

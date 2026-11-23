@@ -306,8 +306,8 @@ fn the_narrow_list_has_icons_only_with_the_labels_as_names() {
     click(&ui, &mut sim, Role::Tab, "Security");
     assert_eq!(selected(&sim), "Security");
 
-    // And back above the breakpoint the labels return.
-    sim.resize(size::NARROW, 700.0);
+    // And back at the breakpoint the labels return.
+    sim.resize(gacast_ui::theme::settings_tabs_fold(), 700.0);
     settle(&ui, &mut sim);
     assert!(
         sim.app()

@@ -20,13 +20,14 @@ pub mod invite_names {
     pub const DECLINE: &str = "Decline";
 }
 
-/// The button at the start of a room's header that brings back the room list where the window
-/// folded it away. Back goes to the place before this one, which need not be the list, so the
-/// way to the rooms has a button of its own with its own name.
+/// The button at the start of a room's header that brings back the room list where it is off
+/// screen. Back goes to the place before this one, which need not be the list, so the way to
+/// the rooms has a button of its own with its own name. It goes to the list the room was
+/// opened from, also where a call fills the window and the column shows no list at all.
 pub(crate) fn show_list_button(ui: &Ui, t: &Theme) -> AnyView {
-    let (label, go): (&str, Command) = match ui.list_key() {
-        ListKey::Dms => ("rooms.show_dms", Command::SelectDms),
-        ListKey::Space { id, .. } => ("rooms.show_list", Command::SelectSpace(id)),
+    let (label, go): (&str, Command) = match ui.with_state(crate::ui::list_context) {
+        crate::ui::ListCtx::Dms => ("rooms.show_dms", Command::SelectDms),
+        crate::ui::ListCtx::Space(id) => ("rooms.show_list", Command::SelectSpace(id)),
         _ => ("rooms.show_list", Command::SelectHomeserver),
     };
     let ui = ui.clone();
@@ -1072,7 +1073,12 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
         // A muted room says so with the struck bell at its end. Its name keeps the list's ink:
         // the row's theme also paints its context menu, and a dimmed one made every item of
         // the menu look disabled.
-        let row = ThemeProvider::new(crate::theme::list_rows(ground), row);
+        let rows = if selected {
+            crate::theme::selected_list_rows(ground)
+        } else {
+            crate::theme::list_rows(ground)
+        };
+        let row = ThemeProvider::new(rows, row);
         let row: AnyView = match edge {
             // The plate is as large as the row it holds; its edge lies under the row's
             // outer pixels, which the row leaves clear.

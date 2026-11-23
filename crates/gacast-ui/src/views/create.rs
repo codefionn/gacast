@@ -12,7 +12,7 @@ use super::common::{
     Choice, boxed, caption, error_dynamic, muted, muted_wrapped, outcome_dynamic, radio_list_keyed,
     with_label,
 };
-use crate::theme::{GROW, SHRINK, dialog_body, dialog_form, size, space, text};
+use crate::theme::{GROW, SHRINK, dialog_body, size, space, text};
 use crate::ui::{AnyViewRef, DropdownRef, RoomKey, Ui};
 
 /// Names for the New message dialog.
@@ -255,8 +255,10 @@ fn type_radios(ui: &Ui, key: &RoomKey) -> AnyView {
     // Two short choices side by side, close as one pair: one under the other they took a third of
     // the form's height at 700 px and pushed Advanced options under the fade. The radios are
     // children of one row, so the arrows move between them as in every radio group, and each
-    // lies over its label, so a click on the words picks it too.
-    let cell = crate::theme::choice_pair();
+    // lies over its label, so a click on the words picks it too. Each is as wide as a radio
+    // and a short word, so the two read as a pair: across half the form, Space stood far
+    // from Room.
+    let cell = crate::theme::kind_choice();
     let mut marks = Row::new().gap(space::m()).align(Align::Center);
     let mut labels = Row::new().gap(space::m()).align(Align::Center);
     for choice in [
@@ -293,13 +295,28 @@ fn type_radios(ui: &Ui, key: &RoomKey) -> AnyView {
         ..EdgeInsets::default()
     };
     let row = Stack::new()
-        .size(dialog_form(), size::radio_row())
+        .size(crate::theme::kind_choices(), size::radio_row())
         .child(Pad::insets(inset()).child(labels))
         .child(Pad::insets(inset()).child(marks));
-    boxed(super::common::with_role(
+    let group = super::common::with_role(
         super::common::with_label(row, ui.t("create.room.kind")),
         schnellui::a11y::Role::Group,
-    ))
+    );
+    // The caption stands before the pair, on its line: over it, the pair took one more line,
+    // and at 700 pixels the public form scrolled and cut the caption under the title's rule.
+    boxed(
+        Pad::insets(EdgeInsets {
+            top: space::xs(),
+            ..EdgeInsets::default()
+        })
+        .child(
+            Row::new()
+                .gap(space::m())
+                .align(Align::Center)
+                .child(caption(ui.t("create.room.kind")))
+                .child(group),
+        ),
+    )
 }
 
 fn access_radios(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
@@ -349,7 +366,7 @@ fn space_dropdown(ui: &Ui, key: &RoomKey) -> AnyView {
         .open(open)
         .text_size(text::body())
         .min_height(size::field())
-        .min_width(dialog_form())
+        .min_width(dialog_body())
         .placeholder(current)
         .on_toggle(move || toggle_ui.toggle_room_spaces());
     let none_ui = ui.clone();
@@ -479,13 +496,14 @@ fn founders(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
                     // the Add dialog: off beside an empty field it reads as waiting for the
                     // field, where alone under it an off outline looked broken.
                     Row::new()
+                        .width(dialog_body())
                         .gap(space::s())
                         .align(Align::Center)
                         .child(AnyViewRef::new(
                             ui.kept_ref(crate::ui::ROOM_FOCUS_FOUNDER),
                             with_label(
                                 TextInput::new(&draft)
-                                    .width(dialog_form() - crate::theme::button_min() - space::s())
+                                    .width(crate::theme::founder_field())
                                     .text_size(text::body())
                                     .height(size::field())
                                     // The shape of an id, as the New chat field says it.
@@ -503,10 +521,10 @@ fn founders(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
                         ))
                         .child(
                             // Outlined: Create is the dialog's one filled button. Its name says
-                            // what it adds; the short word fits the width every such button has.
+                            // what it adds. It ends where the fields above it end.
                             crate::views::common::button(ui.t("create.room.founder_add"))
                                 .display(ui.t("create.room.founder_add_short"))
-                                .width(crate::theme::button_min())
+                                .width(crate::theme::founder_add())
                                 .appearance(ButtonAppearance::Outline)
                                 .on_click(move || add_ui.add_founder())
                                 .reactive_attr(Attribute::Disabled, move || !typed.get()),
@@ -611,14 +629,16 @@ fn room_fields(ui: &Ui, t: &Theme, key: &RoomKey, gap: f32) -> AnyView {
     } else {
         "create.room.name"
     });
+    // The fields are as wide as the dialog's body, so they end where its rules and buttons
+    // do. The scrollbar of a form that scrolls stands right of them (see `new_room_dialog`).
     let mut column = Column::new()
         .gap(gap)
-        .width(dialog_form())
+        .width(dialog_body())
         .align(Align::Stretch);
     // Opened as New space, the dialog's title says what it makes and there is nothing to
     // choose. Opened as New room, the Type choice shows and stays while it is on Space.
     if !shape.kind_fixed {
-        column = column.child(labelled(ui.t("create.room.kind"), type_radios(ui, key)));
+        column = column.child(type_radios(ui, key));
     }
     column = column
         .child(boxed(
@@ -629,7 +649,7 @@ fn room_fields(ui: &Ui, t: &Theme, key: &RoomKey, gap: f32) -> AnyView {
                     ui,
                     crate::ui::DIALOG_FOCUS_ROOM_NAME,
                     name_label,
-                    dialog_form(),
+                    dialog_body(),
                     &name,
                     refused(ui, RoomField::Name),
                     move |v| {
@@ -734,8 +754,9 @@ pub(super) fn new_room_dialog(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
     } else {
         super::common::nothing()
     };
-    let form_height =
-        crate::theme::room_form_height(crate::theme::dialog_window(ui.inner.window.get().1));
+    let window_h = ui.inner.window.get().1;
+    let form_height = crate::theme::room_form_height(crate::theme::dialog_window(window_h))
+        + crate::theme::dialog_edge_gain(window_h);
     // A window too short for the whole form packs it closer, so at 700 pixels Advanced
     // options still shows whole above the area's edge and does not lie half under its fade.
     let (gap, air) = if form_height < crate::theme::room_form_whole() {
@@ -760,7 +781,7 @@ pub(super) fn new_room_dialog(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
                 .child(
                     Column::new()
                         .gap(gap)
-                        .width(dialog_form())
+                        .width(dialog_body())
                         .align(Align::Stretch)
                         .child(about)
                         .child(room_fields(ui, t, key, gap)),
@@ -775,12 +796,29 @@ pub(super) fn new_room_dialog(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
         // allows, so a tall window shows the whole form.
         // A short form (a space's) leaves no air above the buttons: the area is as tall as
         // the form, up to what the window allows.
-        .child(super::common::scroll_frame(
+        // The area is wider than the body by the scrollbar's strip, which lies in the dialog's
+        // padding at its right. The fields keep the body's width either way, so they end where
+        // the rules and the buttons do: with the strip inside the body they stopped short of
+        // them by its width, also where nothing scrolled.
+        .child({
+            let rule = || {
+                Column::new()
+                    .width(dialog_body())
+                    .align(Align::Stretch)
+                    .child(Divider::new())
+            };
             Column::new()
-                .width(dialog_body())
-                .align(Align::Stretch)
-                .child(Flex::new().max_height(form_height).child(form)),
-        ))
+                .gap(space::none())
+                .align(Align::Start)
+                .child(rule())
+                .child(
+                    Column::new()
+                        .width(dialog_body() + crate::theme::dialog_bar_strip())
+                        .align(Align::Stretch)
+                        .child(Flex::new().max_height(form_height).child(form)),
+                )
+                .child(rule())
+        })
         .child(outcome(t, move || {
             if pending.get() {
                 return (creating.clone(), false);

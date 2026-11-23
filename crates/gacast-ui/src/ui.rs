@@ -4902,6 +4902,23 @@ impl Ui {
             _ => inner.member_filter.borrow_mut().clear(),
         }
         if let Some(reference) = inner.regions.dock.update(&dock) {
+            // A panel that takes the list's place gives the room's header the button that
+            // shows the list. The header is built again first, while the keyboard is still on
+            // the button that opened the panel: it moves to that button's new self, and Escape
+            // in the panel finds it there.
+            if dock.is_open()
+                && let MainKey::Room(_, layout) = self.main_slot().key
+                && layout != RoomLayout::Full
+            {
+                let header = self.header_key();
+                if let Some(reference) = inner.regions.header.update(&header) {
+                    out.push(SubtreeReplacement::new(
+                        reference,
+                        views::header(self, &header),
+                        "gacast room header",
+                    ));
+                }
+            }
             let view = views::dock_view(self, &dock);
             let mut replacement = SubtreeReplacement::new(reference, view, "gacast side panel");
             if dock.is_open() {
@@ -5896,11 +5913,20 @@ impl Ui {
             use crate::theme::size;
             self.inner.window.get().0 - size::sidebar() - self.list_taken_bare()
         });
-        // Only where the window folds the list away, not where it yields to a side panel: the
-        // button that opened the panel keeps its place, and Escape finds it there.
-        let list_folded = pane.is_some()
-            && !matches!(self.list_key(), ListKey::Hidden { .. })
-            && self.list_taken_docked(false) <= 0.0;
+        // Whenever the list is off screen beside the room, the header has the button that
+        // shows it: the window folded it, it gave its place to an open side panel (at 1100
+        // with Members open the only way to another room was closing the panel first), or a
+        // call fills a narrow window. The header plans its buttons as if that button were there
+        // wherever a panel could take the list's place, so the panel opening does not fold away
+        // the button that opened it.
+        let list_gone = |docked: bool| match self.list_key() {
+            ListKey::Hidden { .. } => {
+                self.room_layout().fills() && self.inner.window.get().0 < crate::theme::list_folds()
+            }
+            _ => self.list_taken_docked(docked) <= 0.0,
+        };
+        let list_folded = pane.is_some() && list_gone(self.dock_key().is_open());
+        let list_planned = pane.is_some() && (list_gone(false) || list_gone(true));
         self.with_state(|s| {
             let Selection::Room(id) = &s.selection else {
                 return HeaderKey {
@@ -5955,14 +5981,19 @@ impl Ui {
             // Search and Threads fold into the room's menu too where the buttons would leave
             // the name less than its least width: in a narrow pane a direct message with a
             // call and its person's button showed its name as "...".
-            key.folded |=
-                bare.is_some_and(|pane| pane < crate::theme::header_keeps(header_actions(&key)));
+            let planned = |key: &HeaderKey| {
+                crate::theme::header_keeps(header_actions(&HeaderKey {
+                    list_folded: list_planned,
+                    ..key.clone()
+                }))
+            };
+            key.folded |= bare.is_some_and(|pane| pane < planned(&key));
             // Where that is not enough, Members and Invite fold next. Last, Back and Forward
             // give way, so the name never shrinks to "...". Both on the bare pane as well: a
             // panel that opens must not take away the button that opened it.
             if let Some(bare) = bare {
-                key.crowded = bare < crate::theme::header_keeps(header_actions(&key));
-                key.no_nav = bare < crate::theme::header_keeps(header_actions(&key));
+                key.crowded = bare < planned(&key);
+                key.no_nav = bare < planned(&key);
             }
             key
         })

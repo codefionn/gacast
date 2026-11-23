@@ -156,7 +156,7 @@ pub(super) fn timeline(ui: &Ui, t: &Theme, layout: RoomLayout) -> AnyView {
                     // An edge with more messages beyond it fades into the page, so a row that
                     // scrolls out is not cut through. A list at its start or its end has a
                     // clear edge there.
-                    .edge_fade(t.page, crate::theme::timeline_fade()),
+                    .edge_fade(t.page, crate::theme::timeline_edge_fade()),
                 )
                 .child({
                     // A container is transparent to the pointer, so the

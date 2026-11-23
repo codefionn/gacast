@@ -8363,7 +8363,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             if list.rect.width > crate::theme::settings_tabs_words() + 1.0 {
                 return Err(format!("the tab list is {} wide", list.rect.width));
             }
-            if (width as f32) >= crate::theme::size::NARROW {
+            if (width as f32) >= crate::theme::settings_tabs_fold() {
                 return Err("the scenario window is not narrow".to_owned());
             }
             Ok(())

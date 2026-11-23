@@ -956,7 +956,7 @@ pub(crate) fn action_lines(
 
 /// A modal dialog as every dialog of the app is built, without its content: undecorated (see
 /// [`titled`]), over the scrim, scoped to the overlay, `size::dialog()` wide. A dialog opens
-/// in the middle of the window, at most as tall as the window less `theme::dialog_edge()` at
+/// in the middle of the window, at most as tall as the window less `theme::dialog_edge_for` at
 /// both ends, and scrolls inside past that. One at the window's top read as a sheet hanging
 /// off it and covered the title of the page under it. Once laid out its top stays put while it
 /// is open (`DialogPin`): a line that appears in it grows it downward, so its buttons do not
@@ -983,7 +983,7 @@ pub(crate) fn dialog_shell(
         .non_fixed()
         .width(size::dialog())
         .padding(space::l())
-        .viewport_inset(crate::theme::dialog_edge());
+        .viewport_inset(crate::theme::dialog_edge_for(window.1));
     if window.0 <= space::none() || window.1 <= space::none() {
         // Nothing drawn yet: the toolkit centers it until the window has a size.
         return dialog.position(schnellui::widgets::DialogPosition::Center);

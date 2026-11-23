@@ -169,106 +169,119 @@ pub(super) fn explore(ui: &Ui, t: &Theme, back: bool, forward: bool) -> AnyView 
     // The page keeps a readable width in a wide window: the name and its Join stay in one
     // glance.
     boxed(
-        // The column sits in the middle of a wide pane, as the home page does.
-        Row::new().fill().justify(Justify::Center).child(
-            Flex::new()
-                .grow(GROW)
-                .basis(space::none())
-                .max_width(crate::theme::explore_page())
-                .child(
-                    Column::new()
-                        .fill()
-                        .gap(space::s())
-                        .align(Align::Stretch)
-                        // The head, the search row and the list share one right edge: the
-                        // list keeps a strip free for its scrollbar, so the rest ends there
-                        // too.
-                        .child(beside_gutter(super::common::page_header(
-                            super::settings::nav_buttons(ui, t, back, forward),
-                            ui.t("rail.explore"),
-                        )))
-                        // Air under the head's rule, as much as the pages of Settings have.
-                        .child(Column::new().height(space::none()))
-                        .child(beside_gutter(AnyViewRef::new(search, search_bar(ui, t))))
-                        // More air over the count than under it: it heads the list, it is
-                        // not a caption of the search field.
-                        .child(Column::new().height(space::s()))
-                        // While something is on its way, the spinner line every loading
-                        // state has.
-                        .child({
-                            let key = ui.explore_loading_key();
-                            let reference = ui.inner.regions.explore_loading.begin(key.clone());
-                            AnyViewRef::new(reference, loading_view(t, key))
-                        })
-                        // No count, no line: an empty one left a blank band over the rows.
-                        .child(super::create::collapsing(
-                            muted_dynamic(t, move || {
-                                if joining.get() || searching.get() || !loaded.get() {
-                                    String::new()
-                                } else if count_ui.inner.explore.is_empty() {
-                                    // The empty list says it at its top.
-                                    String::new()
-                                } else {
-                                    count_ui.n(
-                                        "explore.count",
-                                        count_ui.inner.explore.len() as u64,
-                                        &[],
-                                    )
-                                }
-                            }),
-                            move || {
-                                joining.get()
-                                    || searching.get()
-                                    || !loaded.get()
-                                    || count_empty.inner.explore.is_empty()
-                            },
-                        ))
-                        // No error, no line: an empty one pushes the first room down.
-                        .child({
-                            let words = move || {
-                                let search = search_error.get();
-                                if search.is_empty() {
-                                    last_error.get()
-                                } else {
-                                    search
-                                }
-                            };
-                            super::create::collapsing(error_dynamic(t, words), move || {
-                                words().is_empty()
+        // The column sits in the middle of a wide pane, as the home page does. Where a room's
+        // column would stand right of the room list at its full width, the list's width is
+        // kept free at the left, so the column stands where a room's does and switching from
+        // a room to Explore does not move the page sideways.
+        Row::new()
+            .fill()
+            .justify(Justify::Center)
+            .child(
+                schnellui::widgets::Responsive::new(
+                    schnellui::widgets::ResponsiveQuery::viewport()
+                        .min_width(crate::theme::page_beside_list()),
+                )
+                .child(Column::new().width(size::room_list())),
+            )
+            .child(
+                Flex::new()
+                    .grow(GROW)
+                    .basis(space::none())
+                    .max_width(crate::theme::explore_page())
+                    .child(
+                        Column::new()
+                            .fill()
+                            .gap(space::s())
+                            .align(Align::Stretch)
+                            // The head, the search row and the list share one right edge: the
+                            // list keeps a strip free for its scrollbar, so the rest ends there
+                            // too.
+                            .child(beside_gutter(super::common::page_header(
+                                super::settings::nav_buttons(ui, t, back, forward),
+                                ui.t("rail.explore"),
+                            )))
+                            // Air under the head's rule, as much as the pages of Settings have.
+                            .child(Column::new().height(space::none()))
+                            .child(beside_gutter(AnyViewRef::new(search, search_bar(ui, t))))
+                            // More air over the count than under it: it heads the list, it is
+                            // not a caption of the search field.
+                            .child(Column::new().height(space::s()))
+                            // While something is on its way, the spinner line every loading
+                            // state has.
+                            .child({
+                                let key = ui.explore_loading_key();
+                                let reference = ui.inner.regions.explore_loading.begin(key.clone());
+                                AnyViewRef::new(reference, loading_view(t, key))
                             })
-                        })
-                        .child(
-                            Flex::new().grow(GROW).child(
-                                Stack::new()
-                                    .fill()
-                                    .child(
-                                        VirtualList::new(
-                                            ui.inner.explore.controller(),
-                                            move |id| public_row(&ui_rows, id),
+                            // No count, no line: an empty one left a blank band over the rows.
+                            .child(super::create::collapsing(
+                                muted_dynamic(t, move || {
+                                    if joining.get() || searching.get() || !loaded.get() {
+                                        String::new()
+                                    } else if count_ui.inner.explore.is_empty() {
+                                        // The empty list says it at its top.
+                                        String::new()
+                                    } else {
+                                        count_ui.n(
+                                            "explore.count",
+                                            count_ui.inner.explore.len() as u64,
+                                            &[],
                                         )
-                                        .label(ui.t("explore.list"))
-                                        .scrollbar(true)
-                                        .stable_gutter(true),
-                                    )
-                                    // While a search runs, the rows of the last one are
-                                    // veiled and take no click: they are not its answer.
-                                    .child(super::create::collapsing(
-                                        boxed(
-                                            // As tall as any list gets; the page ends under it.
-                                            Panel::new()
-                                                .height(size::dialog())
-                                                .no_outline()
-                                                .radius(space::none())
-                                                .surface(crate::theme::stale_veil(t))
-                                                .child(Column::new()),
-                                        ),
-                                        move || !searching.get(),
-                                    ))
-                                    .child(empty_state(ui, t)),
+                                    }
+                                }),
+                                move || {
+                                    joining.get()
+                                        || searching.get()
+                                        || !loaded.get()
+                                        || count_empty.inner.explore.is_empty()
+                                },
+                            ))
+                            // No error, no line: an empty one pushes the first room down.
+                            .child({
+                                let words = move || {
+                                    let search = search_error.get();
+                                    if search.is_empty() {
+                                        last_error.get()
+                                    } else {
+                                        search
+                                    }
+                                };
+                                super::create::collapsing(error_dynamic(t, words), move || {
+                                    words().is_empty()
+                                })
+                            })
+                            .child(
+                                Flex::new().grow(GROW).child(
+                                    Stack::new()
+                                        .fill()
+                                        .child(
+                                            VirtualList::new(
+                                                ui.inner.explore.controller(),
+                                                move |id| public_row(&ui_rows, id),
+                                            )
+                                            .label(ui.t("explore.list"))
+                                            .scrollbar(true)
+                                            .stable_gutter(true),
+                                        )
+                                        // While a search runs, the rows of the last one are
+                                        // veiled and take no click: they are not its answer.
+                                        .child(super::create::collapsing(
+                                            boxed(
+                                                // As tall as any list gets; the page ends under it.
+                                                Panel::new()
+                                                    .height(size::dialog())
+                                                    .no_outline()
+                                                    .radius(space::none())
+                                                    .surface(crate::theme::stale_veil(t))
+                                                    .child(Column::new()),
+                                            ),
+                                            move || !searching.get(),
+                                        ))
+                                        .child(empty_state(ui, t)),
+                                ),
                             ),
-                        ),
-                ),
-        ),
+                    ),
+            ),
     )
 }
 

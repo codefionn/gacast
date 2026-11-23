@@ -209,7 +209,9 @@ fn rail_button_kept(
                     crate::theme::avatar_tint(app, seed),
                     crate::theme::avatar_ink(app, seed),
                 ),
-                (_, true) => crate::theme::rail_badge(),
+                // Selected, letters keep their plate inside the open entry's frame, as a
+                // picture does: an accent plate for letters and a frame for a picture showed
+                // one state two ways.
                 _ => (t.surface, t.text),
             };
             let plate = if selected {
@@ -391,13 +393,9 @@ fn symbol_face(
     keep: Option<ComponentRef>,
     on_click: impl FnMut() + 'static,
 ) -> AnyView {
-    // Home looks like every other entry until it is open: a tinted home disc read as an
-    // entry that was half selected.
-    let (disc, ink) = if selected {
-        crate::theme::rail_badge()
-    } else {
-        (t.surface, t.text)
-    };
+    // Home looks like every other entry; open, it has the frame and the bar every open entry
+    // has. A tinted home disc read as an entry that was half selected.
+    let (disc, ink) = (t.surface, t.text);
     let button = click_button(app, t, icon, Outline::Circle, selected, None, on_click);
     let plate = if selected {
         selected_frame(t, Outline::Circle, framed_plate(Outline::Circle, disc))
@@ -447,17 +445,10 @@ fn glyph(name: String, face: &str) -> ServerIcon {
 /// sits in a circle. With no count it has no size and no ring. The text keeps the status
 /// role, so the count stays in the accessibility tree.
 ///
-/// A ring in the strip's color keeps it apart from the disc it sits on. On a `selected`
-/// entry, whose disc has the pill's own fill, fill and digits swap: light pill, accent digits.
-fn unread_badge(unread: impl Fn() -> u32 + Clone + 'static, selected: bool) -> AnyView {
+/// A ring in the strip's color keeps it apart from the disc it sits on. It looks the same on
+/// the open entry, whose plate keeps its own color inside the frame.
+fn unread_badge(unread: impl Fn() -> u32 + Clone + 'static) -> AnyView {
     let (fill, ink) = crate::theme::rail_badge();
-    // On a selected entry the digits take the accent deepened until it reads at 4.5:1 on the
-    // light pill: the plain accent was about 4.3:1 there.
-    let (fill, ink) = if selected {
-        (ink, crate::theme::white_ink_fill(fill).0)
-    } else {
-        (fill, ink)
-    };
     let strip = crate::theme::current(|l| l.rail.strip);
     let (count, pad) = (unread.clone(), unread.clone());
     let edge = move || {
@@ -716,13 +707,10 @@ pub(crate) fn sidebar_head(ui: &Ui, key: &HeadKey) -> AnyView {
                             Extra::kept(ui.kept_ref(HOME_ENTRY)),
                             move || home_ui.open_home(),
                         ))
-                        .child(badge_corner(unread_badge(
-                            {
-                                let unread = ui.inner.sig.notices_unread;
-                                move || unread.get()
-                            },
-                            key.home,
-                        ))),
+                        .child(badge_corner(unread_badge({
+                            let unread = ui.inner.sig.notices_unread;
+                            move || unread.get()
+                        }))),
                 )
                 .child(others)
                 .child(Divider::new())
@@ -739,13 +727,10 @@ pub(crate) fn sidebar_head(ui: &Ui, key: &HeadKey) -> AnyView {
                             Extra::kept(ui.kept_ref(DM_ENTRY)),
                             move || dm_ui.dispatch(Command::SelectDms),
                         ))
-                        .child(badge_corner(unread_badge(
-                            {
-                                let unread = ui.inner.sig.dm_unread;
-                                move || unread.get()
-                            },
-                            key.dms_selected,
-                        ))),
+                        .child(badge_corner(unread_badge({
+                            let unread = ui.inner.sig.dm_unread;
+                            move || unread.get()
+                        }))),
                 )
                 .child(rail_button_kept(
                     app,
