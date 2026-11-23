@@ -4268,11 +4268,6 @@ pub fn settings_tabs_folded() -> f32 {
 }
 /// See [`settings_tabs_fold`].
 const SETTINGS_TABS_FOLD: f32 = 800.0;
-/// The width of one choice of the New room dialog's Type pair: a radio and a short word.
-#[must_use]
-pub fn kind_choice() -> f32 {
-    size::RADIO + space::s() + 4.0 * space::l()
-}
 /// The room between a dialog and the window's edges in a window `window_h` high: in a short
 /// one less than [`dialog_edge`], so the New room form at 480 pixels shows more than a row
 /// and a half of its choices above the buttons.
@@ -4335,12 +4330,6 @@ pub fn timeline_edge_fade() -> f32 {
 #[must_use]
 pub fn dialog_bar_strip() -> f32 {
     size::SCROLLBAR
-}
-/// Width of the Type choice of the New room dialog: two [`kind_choice`] cells, the gap
-/// between them and the inset a radio list leaves before its marks.
-#[must_use]
-pub fn kind_choices() -> f32 {
-    2.0 * kind_choice() + space::m() + space::s()
 }
 /// The least width of a layout card in the setup wizard: three share a row down to a 640
 /// pixel window. At 200 only two did there, the Size cards fell under the buttons, and a
