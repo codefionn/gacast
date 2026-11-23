@@ -1280,7 +1280,8 @@ pub(super) fn settings(
     }
     let tab = ui.settings_tab();
     let regions = &ui.inner.regions;
-    // During a call the tab list stands over the call bar in the list column.
+    // In a window with room for the list column, and during a call, the tab list stands in
+    // that column (`Ui::settings_tabs_in_list`) and the page alone is the pane, as a room is.
     let tabs = (!ui.settings_tabs_in_list()).then(|| {
         let tabs_ref = regions.settings_tabs.begin(tab);
         Flex::new()
@@ -1290,6 +1291,12 @@ pub(super) fn settings(
     let page_ref = regions.settings_page.begin(ui.settings_page_key());
     let nav_key = ui.settings_nav_key();
     let nav_ref = regions.settings_nav.begin(nav_key.clone());
+    let alone = tabs.is_none();
+    let most = if alone {
+        crate::theme::settings_page_alone()
+    } else {
+        crate::theme::settings_group()
+    };
     let mut row = Row::new().fill().gap(space::l()).align(Align::Stretch);
     if let Some(tabs) = tabs {
         row = row.child(tabs);
@@ -1298,7 +1305,22 @@ pub(super) fn settings(
     // at the pane's left edge and the page centred on its own, a gap of hundreds of pixels
     // parted them and they read as two unrelated things. The footer of the layout editor
     // ends where the page does.
+    // With the tab list in the list column the page alone stands in the pane, as wide as
+    // its column (`most`), so its scrollbar runs beside the cards and not at the pane's far
+    // edge. It has a strip as wide as the scrollbar's at its left too: the cards then stand
+    // in the middle of the pane, where a room's column does, and not half a bar left of it.
     let group = |row: Row| {
+        let row: AnyView = if alone {
+            boxed(
+                Pad::insets(EdgeInsets {
+                    left: size::SCROLLBAR,
+                    ..EdgeInsets::default()
+                })
+                .child(row),
+            )
+        } else {
+            boxed(row)
+        };
         Row::new()
             .fill()
             .justify(Justify::Center)
@@ -1309,7 +1331,7 @@ pub(super) fn settings(
                     .shrink(SHRINK)
                     .basis(space::none())
                     .min_width(space::none())
-                    .max_width(crate::theme::settings_group())
+                    .max_width(most)
                     .child(row),
             )
     };

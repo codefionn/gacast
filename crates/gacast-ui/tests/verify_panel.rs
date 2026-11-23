@@ -386,7 +386,8 @@ fn the_list_steps_aside_first_and_then_the_room() {
             composer.x + composer.width <= region.x + 0.5,
             "{width}: {composer:?} runs under {region:?}"
         );
-        assert!((region.width - 320.0).abs() < 1.0, "{width}: {region:?}");
+        let dock = gacast_ui::theme::dock_for(width);
+        assert!((region.width - dock).abs() < 1.0, "{width}: {region:?}");
     }
 
     // Under that the list steps aside, so the room keeps its width beside the panel.

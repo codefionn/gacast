@@ -76,7 +76,7 @@ pub(super) fn room_list(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
     let title = match key {
         ListKey::Hidden { in_call: false } => return boxed(Column::new()),
         ListKey::Hidden { in_call: true } => return call_only(ui, t),
-        ListKey::SettingsCall => return settings_with_call(ui, t),
+        ListKey::SettingsTabs => return settings_tabs(ui, t),
         ListKey::Dms => ui.t("rail.direct_messages"),
         // The main space is the homeserver's name.
         ListKey::Homeserver {
@@ -412,9 +412,11 @@ fn call_only(ui: &Ui, t: &Theme) -> AnyView {
     )
 }
 
-/// Settings during a call: the settings tab list at the top of the column and the call bar at
-/// its foot, so Settings has one sidebar and not the tab list beside the call's column.
-fn settings_with_call(ui: &Ui, t: &Theme) -> AnyView {
+/// Settings in a window wide enough for the list column and a room's whole column beside it, or
+/// during a call: the settings tab list at the top of the column, where a server's rooms stand,
+/// and the call bar at its foot during a call, so Settings has one sidebar and not the tab list
+/// beside the call's column.
+fn settings_tabs(ui: &Ui, t: &Theme) -> AnyView {
     let tab = ui.settings_tab();
     let tabs_ref = ui.inner.regions.settings_tabs.begin(tab);
     with_edge(
@@ -757,7 +759,7 @@ fn create_button(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
                     )),
             )
         }
-        ListKey::Hidden { .. } | ListKey::SettingsCall => boxed(Column::new()),
+        ListKey::Hidden { .. } | ListKey::SettingsTabs => boxed(Column::new()),
     }
 }
 

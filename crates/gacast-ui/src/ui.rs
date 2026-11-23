@@ -487,9 +487,11 @@ pub(crate) enum ListKey {
     Hidden {
         in_call: bool,
     },
-    /// Settings during a call: the settings tab list over the call bar. One column holds
-    /// both, so the settings pane has no tab list of its own.
-    SettingsCall,
+    /// Settings in a window that has room for the list column and a room's whole column, or
+    /// during a call: the settings tab list where the rooms stand, over the call bar if there is
+    /// a call. The settings pane
+    /// then has no tab list of its own, and its page stands where a room's column does.
+    SettingsTabs,
     Dms,
     /// The spaces of the homeserver and the rooms in no joined space, under the
     /// homeserver's host.
@@ -687,7 +689,8 @@ pub(crate) enum MainKey {
     /// The second field counts the times something opened a settings tab on
     /// purpose, so the tab list follows a link even when Settings is open.
     /// The third field is whether the tab list stands in the list column (see
-    /// `ListKey::SettingsCall`), so a call that starts or ends moves it.
+    /// `ListKey::SettingsTabs`), so a call that starts or ends or a window that crosses
+    /// `theme::page_beside_list()` moves it.
     Profile(Option<(Account, Option<SyncMode>)>, u32, bool),
     /// The panel of a running extension, opened from Profile. Keyed by what
     /// the panel shows, so a changed panel rebuilds the pane.
@@ -4827,7 +4830,7 @@ impl Ui {
         } else {
             // A rebuilt column begins its banner and its call bar afresh, so only an untouched
             // column needs these.
-            if !matches!(list, ListKey::Hidden { .. } | ListKey::SettingsCall)
+            if !matches!(list, ListKey::Hidden { .. } | ListKey::SettingsTabs)
                 && let Some(reference) = inner.regions.list_banner.update(&self.list_banner_key())
             {
                 let view = views::list_banner(self);
@@ -4837,7 +4840,7 @@ impl Ui {
                     "gacast trust banner",
                 ));
             }
-            if !matches!(list, ListKey::Hidden { .. } | ListKey::SettingsCall) {
+            if !matches!(list, ListKey::Hidden { .. } | ListKey::SettingsTabs) {
                 self.filter_updates(out);
             }
             // A hidden list without a call has no bar. A call starting or ending there changes
@@ -5437,15 +5440,21 @@ impl Ui {
         }
     }
 
-    /// Whether the settings tab list stands in the list column, over the call bar. During a
-    /// call that column is there anyway, and a tab list beside it would be a second sidebar.
+    /// Whether the settings tab list stands in the list column. During a call that column is
+    /// there anyway for the call bar, and a tab list beside it would be a second sidebar. From
+    /// `theme::page_beside_list()` it stands there with no call too, and the page has a room's
+    /// whole column beside it: inside the pane the tab list and the page stood as one block in
+    /// the pane's middle, so Settings began about 250 pixels left of where a room's column does
+    /// at 1600 and looked lopsided at 2560. In a narrower window the list column would take a
+    /// hundred pixels more than the tab list in the pane, from a page that is short of width.
     pub(crate) fn settings_tabs_in_list(&self) -> bool {
+        let wide = self.inner.window.get().0 >= crate::theme::page_beside_list();
         !self.inner.home_open.get()
             && !self.room_layout().fills()
             && self.inner.open_panel.borrow().is_none()
             && self.with_state(|s| {
                 s.selection == Selection::Profile
-                    && s.active_call.is_some()
+                    && (wide || s.active_call.is_some())
                     && active_account(s).is_some()
             })
     }
@@ -5463,7 +5472,7 @@ impl Ui {
             return ListKey::Hidden { in_call: false };
         }
         if self.settings_tabs_in_list() {
-            return ListKey::SettingsCall;
+            return ListKey::SettingsTabs;
         }
         self.with_state(|s| match list_context(s) {
             ListCtx::Hidden => ListKey::Hidden {

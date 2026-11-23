@@ -46,9 +46,10 @@ pub const QR_PAPER: Color = Color::rgb(0xFF, 0xFF, 0xFF);
 pub const SCRIM: Color = Color::rgba(0x00, 0x00, 0x00, 0xC4);
 /// What a dialog lays over a light window: the rail's own ink, so the page behind turns a dim
 /// blue-grey and the rail stays as dark as it was. A lighter navy lifted the rail, which then
-/// looked lit behind the dialog. The renderer mixes in linear light, where 83% leaves a white
-/// page at a little under half of its brightness.
-const SCRIM_LIGHT: Color = Color::rgba(0x08, 0x0B, 0x19, 0xD4);
+/// looked lit behind the dialog. The renderer mixes in linear light, where 88% leaves a white
+/// page at about two fifths of its brightness. At 83% the messages behind a short dialog still
+/// read as clearly as the dialog's own words and pulled the eye away from it.
+const SCRIM_LIGHT: Color = Color::rgba(0x08, 0x0B, 0x19, 0xE0);
 
 /// Whether `t` is light text on a dark ground.
 #[must_use]
@@ -2559,25 +2560,19 @@ pub fn framed_inner(outer: f32, inset: f32) -> f32 {
 pub fn ring_inner(outer: f32) -> f32 {
     outer - 2.0 * size::RING_WIDTH
 }
-/// How much of the text color lies over a room or space row under the pointer, of 255. A
-/// light neutral grey, about 1.18:1 from the list: plain to see, a different hue from the blue
-/// of the open room's row, and lighter than it. At 1.3:1 the grey looked heavier than the
+/// How much of the text color lies behind a message with its actions on a light page, of 255.
+/// A light neutral grey, about 1.18:1 from the page. At 1.3:1 the grey looked heavier than the
 /// selection and read as pressed.
 const LIST_HOVER: u8 = 0x17;
 /// `base` for the rows of the room list, the overview and a picker: [`rows`] with the
-/// neutral wash of [`LIST_HOVER`] under the pointer.
+/// wash of [`list_wash`] under the pointer.
 #[must_use]
 pub const fn list_rows(base: Theme) -> Theme {
     let rows = rows(base);
     Theme {
         interactions: InteractionStates {
             hover: InteractionStyle {
-                background: Some(Color::rgba(
-                    base.text.r,
-                    base.text.g,
-                    base.text.b,
-                    list_hover(base.text),
-                )),
+                background: Some(list_wash(base)),
                 ..rows.interactions.hover
             },
             ..rows.interactions
@@ -4061,23 +4056,15 @@ const LIST_FOLDS: f32 = 760.0;
 /// at both sides of the room's column. So once the room has its whole column beside the rail
 /// and the list, the panel takes the width past that, up to [`dock_most`]: about 410 at 1600,
 /// the most from about 1750. The room's column keeps its width and stands in what is left.
+/// Below that it is at least [`dock_grown`].
 #[must_use]
 pub fn dock_for(window_w: f32) -> f32 {
     let spare = window_w - size::sidebar() - size::room_list() - room_whole();
-    spare.clamp(size::dock(), dock_most())
+    spare
+        .max(dock_grown(window_w))
+        .clamp(size::dock(), dock_most())
 }
 
-/// How much of the text color lies over a room or space row under the pointer: on a dark
-/// ground the light tint of a light page hardly showed, so a dark or night list takes more.
-const fn list_hover(text: Color) -> u8 {
-    if text.r as u16 + text.g as u16 + text.b as u16 > 384 {
-        LIST_HOVER_DARK
-    } else {
-        LIST_HOVER
-    }
-}
-/// [`list_hover`] on a dark ground.
-const LIST_HOVER_DARK: u8 = 0x22;
 /// A window size in whole pixels, so two reports of one size compare equal.
 #[must_use]
 pub fn window_key(window: (f32, f32)) -> (u32, u32) {
@@ -4465,6 +4452,50 @@ pub fn poll_lost_wash(t: &Theme) -> Color {
     laid_over(Color::rgba(t.text.r, t.text.g, t.text.b, 0x1C), t.surface)
 }
 // ---- end timeline r6 additions ----
+// ---- resp r6 additions ----
+/// The side panel's width in a window `window_w` wide before the room has its whole column
+/// beside it ([`dock_for`]): [`size::dock`] and a fifth of what the window has past
+/// [`size::dock_beside`]. At a flat 320 up to about 1500 pixels a thread reply wrapped every
+/// few words and the search row was tight at 1280, while the room beside it had over 600.
+/// About 350 at 1280; from about 1580 the spare width past the room's column is more.
+#[must_use]
+pub fn dock_grown(window_w: f32) -> f32 {
+    size::dock() + (window_w - size::dock_beside()).max(space::none()) / DOCK_GROWTH
+}
+/// See [`dock_grown`]: the panel takes one pixel of every this many.
+const DOCK_GROWTH: f32 = 5.0;
+/// The wash of a room, space or picker row under the pointer. On a light ground a little of the
+/// ink, about 1.27:1 from the list: at 1.18:1 it hardly showed on a dim screen, and at 1.3:1 it
+/// looked heavier than the selection. On a dark ground the ink mixed half way with the accent,
+/// so the wash has the layout's hue: the plain light ink gave a neutral grey that looked off
+/// next to the blue selection and the navy list. It stays far weaker than the selection.
+#[must_use]
+pub const fn list_wash(base: Theme) -> Color {
+    let ink = base.text;
+    if ink.r as u16 + ink.g as u16 + ink.b as u16 > 384 {
+        let accent = base.accent;
+        Color::rgba(
+            ((ink.r as u16 + accent.r as u16) / 2) as u8,
+            ((ink.g as u16 + accent.g as u16) / 2) as u8,
+            ((ink.b as u16 + accent.b as u16) / 2) as u8,
+            LIST_WASH_DARK,
+        )
+    } else {
+        Color::rgba(ink.r, ink.g, ink.b, LIST_WASH)
+    }
+}
+/// See [`list_wash`]: how much of the ink lies over a light list, of 255.
+const LIST_WASH: u8 = 0x1C;
+/// The same of the hued ink on a dark list.
+const LIST_WASH_DARK: u8 = 0x2C;
+/// The most width of a settings page whose tab list stands in the list column: the page's
+/// column of cards, the strips of its scrollbar at its right and one as wide at its left, so the
+/// cards stand in the middle where a room's column does.
+#[must_use]
+pub fn settings_page_alone() -> f32 {
+    size::reading() + 2.0 * size::SCROLLBAR + size::GUTTER
+}
+// ---- end resp r6 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

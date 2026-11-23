@@ -79,29 +79,31 @@ fn the_smallest_window_keeps_the_room_inside_it() {
     assert!(field.x + field.width <= right, "{field:?}");
 }
 
+/// A wide window has the settings tabs in the list column, where a server's rooms stand, and
+/// the page in the column a room's messages take, so switching between them moves nothing.
 #[test]
-fn a_wide_window_keeps_settings_in_a_column_in_the_middle() {
+fn a_wide_window_puts_settings_where_a_room_stands() {
     let _guard = serial();
     let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
-    let width = 1920.0;
-    sim.resize(width, 1080.0);
-    settle(&ui, &mut sim);
-    open_tab(&ui, &mut sim, SettingsTab::General);
-    let close = rect(&sim, Role::Button, names::settings::CLOSE);
-    let tabs = rect(&sim, Role::TabList, names::settings::TABS);
-    // The tabs and the page stand together in the middle of the pane right of the rail: as
-    // much room left of the tabs as right of the page's scrollbar strips.
-    let group = theme::settings_group();
-    let group_left = size::sidebar() + (width - size::sidebar() - group) / 2.0;
-    assert!(
-        (tabs.x - group_left).abs() <= 1.0,
-        "{tabs:?} should start at {group_left}"
-    );
-    let column_right = group_left + group - size::SCROLLBAR - size::GUTTER;
-    assert!(
-        (close.x + close.width - column_right).abs() <= 1.0,
-        "{close:?} should end at {column_right}"
-    );
+    for width in [1600.0, 1920.0] {
+        sim.resize(width, 1000.0);
+        settle(&ui, &mut sim);
+        open_tab(&ui, &mut sim, SettingsTab::General);
+        let close = rect(&sim, Role::Button, names::settings::CLOSE);
+        let tabs = rect(&sim, Role::TabList, names::settings::TABS);
+        let list = size::sidebar() + size::room_list();
+        assert!(
+            tabs.x >= size::sidebar() && tabs.x + tabs.width <= list,
+            "{tabs:?} should be in the list column"
+        );
+        // The room's column, its gutter included, stands in the middle of the pane.
+        let middle = (list + width) / 2.0;
+        let column_right = middle - (size::reading() + size::GUTTER) / 2.0 + size::reading();
+        assert!(
+            (close.x + close.width - column_right).abs() <= 1.0,
+            "{close:?} should end at {column_right} at {width}"
+        );
+    }
 }
 
 /// A side panel that takes the room list's place leaves a way back to the list in view: the
