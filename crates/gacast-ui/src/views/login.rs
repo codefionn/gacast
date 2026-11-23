@@ -1130,7 +1130,10 @@ pub(super) fn qr(
                     )));
                     // The app waits for the other device, as every shown code says.
                     form.child(muted_wrapped(t, ui.t("login.qr_hint")))
-                        .child(centered(qr_image_ui(ui, t, qr)))
+                        .child(centered(crate::views::trust::qr_plate(
+                            t,
+                            qr_image_ui(ui, t, qr),
+                        )))
                         .child(progress_line(ui, t, &ui.t("login.qr_waiting")))
                 }
             };

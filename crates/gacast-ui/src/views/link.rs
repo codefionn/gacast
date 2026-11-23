@@ -100,7 +100,7 @@ pub(super) fn link_section(ui: &Ui, t: &Theme, key: &LinkKey) -> AnyView {
                 .child(boxed(
                     Row::new()
                         .justify(Justify::Center)
-                        .child(qr_image(ui, t, qr)),
+                        .child(crate::views::trust::qr_plate(t, qr_image(ui, t, qr))),
                 ))
                 // The app waits for the new device, as every shown code says.
                 .child(super::login::progress_line(
