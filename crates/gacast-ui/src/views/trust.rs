@@ -250,8 +250,10 @@ fn session_row(
             ui.t("trust.this_session"),
         ));
     }
+    // At body size, a step over the id and the last-seen line under it: the trust state is
+    // what the card is for, and in the caption size it was the smallest words on it.
     let state = if session.verified {
-        marker(
+        state_mark(
             MdIcon::outlined("verified_user", outlined::ICON_VERIFIED_USER),
             ui.t("trust.verified"),
             t.positive,
@@ -260,7 +262,7 @@ fn session_row(
         // A session of your own that is not verified could be someone else's: it reads as a
         // risk, in the attention color, not as a calm grey. The plain shield, as an unverified
         // person has it: the shield with a mark is for an identity that changed.
-        marker(
+        state_mark(
             MdIcon::outlined("shield", outlined::ICON_SHIELD),
             ui.t("trust.not_verified"),
             t.attention,
@@ -313,9 +315,10 @@ fn session_row(
         .child(subdued(t, seen));
     details = action_lines(ui, t, details, &own);
     boxed(
-        // With a hairline in every theme: on a light card the muted ground alone is hardly a
-        // step off white, and the tiles ran into one another.
-        crate::views::common::inset_panel(t)
+        // The card's own surface with a hairline: on the muted ground the three tiles were
+        // the heaviest blocks of the page, heavier than the cards around them.
+        Panel::new()
+            .surface(t.surface)
             .outline(t.outline)
             .padding(space::m())
             .radius(size::ROW_RADIUS)
@@ -330,6 +333,21 @@ fn session_row(
                         .child(Flex::new().grow(GROW).child(details))
                         .child(actions),
                 ),
+            ),
+    )
+}
+
+/// A session's trust state: its mark and the words in `color`, at body size.
+fn state_mark(glyph: MdIcon, words: String, color: schnellui::scene::Color) -> AnyView {
+    boxed(
+        Row::new()
+            .gap(space::xs())
+            .align(Align::Center)
+            .child(glyph.size(size::glyph_small()).color(color))
+            .child(
+                Text::new(words)
+                    .size(text::body())
+                    .reactive_attr(Attribute::Color, move || color),
             ),
     )
 }
@@ -437,7 +455,11 @@ pub(super) fn recovery_section(ui: &Ui, t: &Theme, key: &RecoveryKey) -> AnyView
     column = action_lines(ui, t, column, &key.setup);
     column = action_lines(ui, t, column, &key.reset);
     if recovery == Recovery::Enabled {
-        column = column.child(dehydration_row(ui, t, key));
+        // A rule parts the switch from Change recovery key: right under the button, the
+        // switch read as part of that button's row.
+        column = column
+            .child(super::common::part_rule())
+            .child(dehydration_row(ui, t, key));
         column = action_lines(ui, t, column, &key.dehydrate);
     }
     settings_card(
@@ -623,14 +645,17 @@ fn request_banner(ui: &Ui, t: &Theme, name: &str, own: bool) -> AnyView {
                 ),
         );
     // A card with an outline all round and no rule at its left: a rule there is what a
-    // selected room row has, and the card read as one.
+    // selected room row has, and the card read as one. A tint of the accent and an edge in
+    // it: on the plain surface the request looked like one more row of the list, and it is
+    // the one thing in the list that waits for an answer.
+    let (fill, _) = crate::theme::mark_tint(t, t.accent, crate::theme::list_surface(t));
     boxed(
         Panel::new()
             .width(banner_list())
             .padding(space::m())
             .radius(size::CARD_RADIUS)
-            // The outline every card has.
-            .surface(t.surface)
+            .surface(fill)
+            .outline(t.accent)
             .child(column),
     )
 }
@@ -1060,9 +1085,9 @@ fn emoji_grid(ui: &Ui, t: &Theme, emoji: &[(String, String)], span: f32) -> AnyV
     // A mid tone in dark, so a black emoji still reads and the chips are not the brightest
     // blocks in the window; the muted surface in light. A hairline gives each its edge.
     let chip = crate::theme::emoji_chip(t);
-    // From the left edge, as the question and the words over it: centred, the grid stood on
-    // another line than everything else of the step.
-    let mut grid = Column::new().gap(space::m()).align(Align::Start);
+    // A full first row spans the panel from edge to edge; a shorter last row is centred
+    // under it, so seven emoji in rows of four and three do not leave a hole at the right.
+    let mut grid = Column::new().gap(space::m()).align(Align::Center);
     // All seven on one line where the panel is wide enough, so they read in one sweep as the
     // other side shows them; else in two rows, the first one longer.
     // A cell never so wide that four of them overrun the panel: a larger layout widens the
@@ -1169,14 +1194,13 @@ pub(super) fn verification_panel(
         ));
     let Some(v) = flow else {
         body = body
-            .child(waiting(ui, t, ui.t("trust.sending")))
+            .child(waiting(ui, ui.t("trust.sending")))
             // What comes next, so the empty panel under the line is not a dead end.
             .child(muted_wrapped(t, ui.t("trust.sending_next")));
         // No flow exists to cancel yet: closing the panel cancels the one that arrives.
         let cancel_ui = ui.clone();
         let cancel = crate::views::common::cancel_button(ui.t("trust.cancel_flow"))
             .display(ui.t("dialog.cancel"))
-            .width(span)
             .on_click(move || cancel_ui.dispatch(Command::CloseSidePanel));
         return dock_panel(ui, t, head, body, None, Some(cancel));
     };
@@ -1184,17 +1208,12 @@ pub(super) fn verification_panel(
     match &v.phase {
         // The user accepted the notice, and the other side has not answered yet.
         VerificationPhase::Requested if v.incoming => {
-            body = body.child(waiting(
-                ui,
-                t,
-                ui.f("trust.accepting", &[("who", &who.plain)]),
-            ));
+            body = body.child(waiting(ui, ui.f("trust.accepting", &[("who", &who.plain)])));
         }
         VerificationPhase::Requested => {
             body = body
                 .child(waiting(
                     ui,
-                    t,
                     ui.f("trust.waiting_accept", &[("who", &who.plain)]),
                 ))
                 // Where to accept it, as while the request was on its way.
@@ -1209,11 +1228,12 @@ pub(super) fn verification_panel(
                 (Some(payload), true, _) => {
                     let back_ui = ui.clone();
                     body = body
-                        .child(
-                            Text::new(ui.t("trust.scan_this"))
-                                .size(text::body())
-                                .wrap(WrapMode::Word),
-                        )
+                        // Who is being verified, over the code: the panel beside an unrelated
+                        // page did not say which device or person the code was for.
+                        .child(body_wrapped(
+                            ui.f("trust.verifying", &[("who", &who.plain)]),
+                        ))
+                        .child(muted_wrapped(t, ui.t("trust.scan_this")))
                         .child(boxed(Row::new().justify(Justify::Center).child(qr_plate(
                             t,
                             qr_image_within(
@@ -1243,6 +1263,10 @@ pub(super) fn verification_panel(
                 (_, _, Some(scan)) => {
                     let stop_ui = ui.clone();
                     body = body
+                        // Who is being verified, over the camera's picture, as over the code.
+                        .child(body_wrapped(
+                            ui.f("trust.verifying", &[("who", &who.plain)]),
+                        ))
                         .child(video::scan_view_within(ui, t, scan, room))
                         // It reads as the QR code's way back does, a link under the step: it
                         // goes back to the ways to verify, which Cancel does not.
@@ -1290,7 +1314,6 @@ pub(super) fn verification_panel(
             body = body
                 .child(waiting(
                     ui,
-                    t,
                     ui.f("trust.starting_emoji", &[("with", &who.with)]),
                 ))
                 // A second line, as the step before has, so Cancel keeps its place.
@@ -1341,7 +1364,6 @@ pub(super) fn verification_panel(
         VerificationPhase::WaitingForOther => {
             body = body.child(waiting(
                 ui,
-                t,
                 ui.f("trust.waiting_confirm", &[("who", &who.plain)]),
             ));
         }
@@ -1366,17 +1388,31 @@ pub(super) fn verification_panel(
                             .reactive_attr(Attribute::Color, move || positive),
                     ),
             );
-            // Centered under the check and the word it explains.
-            body = body.child(boxed(
-                Text::new(if v.self_verification {
-                    ui.f("trust.done_self", &[("who", &who.plain)])
-                } else {
-                    ui.f("trust.done", &[("who", &who.start)])
-                })
-                .size(text::body())
-                .wrap(WrapMode::Word)
-                .align(schnellui::widgets::TextAlign::Center),
-            ));
+            // Centered under the check and the word it explains, then in muted words what
+            // the verification changes from now on, so the step does not end on a bare "done".
+            let muted = t.text_muted;
+            body = body
+                .child(boxed(
+                    Text::new(if v.self_verification {
+                        ui.f("trust.done_self", &[("who", &who.plain)])
+                    } else {
+                        ui.f("trust.done", &[("who", &who.start)])
+                    })
+                    .size(text::body())
+                    .wrap(WrapMode::Word)
+                    .align(schnellui::widgets::TextAlign::Center),
+                ))
+                .child(boxed(
+                    Text::new(ui.t(if v.self_verification {
+                        "trust.done_self_next"
+                    } else {
+                        "trust.done_next"
+                    }))
+                    .size(text::body())
+                    .wrap(WrapMode::Word)
+                    .align(schnellui::widgets::TextAlign::Center)
+                    .reactive_attr(Attribute::Color, move || muted),
+                ));
             answers.push(
                 crate::views::common::button(ui.t("trust.done_button"))
                     .on_click(move || done_ui.dispatch(Command::CloseSidePanel)),
@@ -1403,7 +1439,6 @@ pub(super) fn verification_panel(
         let ui = ui.clone();
         crate::views::common::cancel_button(ui.t("trust.cancel_flow"))
             .display(ui.t("dialog.cancel"))
-            .width(span)
             .on_click(move || ui.dispatch(Command::CancelVerification))
     });
     // Each answer is as wide as the panel's content, so its edges are the edges of the
@@ -1432,8 +1467,9 @@ pub(super) fn verification_panel(
     dock_panel(ui, t, head, body, buttons, cancel)
 }
 
-/// A step that waits for the other side: a spinner and what it waits for.
-fn waiting(ui: &Ui, t: &Theme, words: String) -> AnyView {
+/// A step that waits for the other side: a spinner and what it waits for. The words are the
+/// step's headline, in the text color: muted, the panel read as empty under a grey hint.
+fn waiting(ui: &Ui, words: String) -> AnyView {
     boxed(
         Row::new()
             .gap(space::s())
@@ -1449,7 +1485,7 @@ fn waiting(ui: &Ui, t: &Theme, words: String) -> AnyView {
                     .shrink(crate::theme::SHRINK)
                     .basis(space::none())
                     .min_width(space::none())
-                    .child(muted_wrapped(t, words)),
+                    .child(body_wrapped(words)),
             ),
     )
 }
@@ -1475,11 +1511,15 @@ fn dock_panel(
     if let Some(buttons) = buttons {
         column = column.child(buttons);
     }
-    // Cancel is the way out of every step: the outlined button every dialog has, under the
-    // answers and as wide as they are. A rule sets it apart from what is above it in every
-    // step, so it keeps one framing from step to step.
+    // Cancel is the way out of every step: a link centred under the answers. As an outlined
+    // button as wide as they are, it sat right under "They don't match" with nearly its
+    // weight, and the two ways out of the emoji step read as one choice.
     if let Some(cancel) = cancel {
-        column = column.child(Divider::new()).child(cancel);
+        column = column.child(
+            Row::new()
+                .justify(Justify::Center)
+                .child(crate::views::common::link_action(cancel)),
+        );
     }
     // One rule on the side that meets the room sets the panel apart from it.
     let panel = crate::views::common::side_panel(

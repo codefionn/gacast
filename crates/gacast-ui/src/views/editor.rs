@@ -29,7 +29,7 @@ pub(super) fn page(ui: &Ui, t: &Theme) -> AnyView {
     let preview_key = ui.preview_key().unwrap_or_default();
     let reference = ui.inner.regions.layout_preview.begin(preview_key);
     let preview = AnyViewRef::new(reference, super::layout_preview(ui, narrow));
-    let controls = controls(ui, t);
+    let controls = controls(ui, t, narrow);
     let top = Column::new().gap(space::m()).align(Align::Stretch);
     if narrow {
         // The column hands its width down, so the preview is laid out inside it. It stands
@@ -77,12 +77,12 @@ fn layouts_key(ui: &Ui) -> (crate::ui::SettingsTab, bool, bool) {
     ui.settings_page_key()
 }
 
-fn controls(ui: &Ui, t: &Theme) -> AnyView {
+fn controls(ui: &Ui, t: &Theme, narrow: bool) -> AnyView {
     boxed(
         Column::new()
             .gap(space::m())
             .align(Align::Stretch)
-            .child(name_card(ui, t))
+            .child(name_card(ui, t, narrow))
             .child(colors_card(ui, t))
             .child(numbers_card(ui, t))
             .child(type_card(ui, t)),
@@ -94,7 +94,9 @@ fn kept(ui: &Ui, key: &str, view: impl View + 'static) -> AnyView {
     boxed(AnyViewRef::new(ui.kept_ref(key), view))
 }
 
-fn name_card(ui: &Ui, t: &Theme) -> AnyView {
+/// The Layout card. `narrow`: the preview stands under all the cards, out of sight, and the
+/// card says where it is instead of promising changes "in the preview" the user cannot see.
+fn name_card(ui: &Ui, t: &Theme, narrow: bool) -> AnyView {
     let draft = ui.editor_draft().unwrap_or_else(|| crate::layouts::Draft {
         name: String::new(),
         layout: ui.layout(),
@@ -139,7 +141,11 @@ fn name_card(ui: &Ui, t: &Theme) -> AnyView {
     settings_card(
         t,
         ui.t("layout.editor.name"),
-        ui.t("layout.editor.about"),
+        ui.t(if narrow {
+            "layout.editor.about_narrow"
+        } else {
+            "layout.editor.about"
+        }),
         body,
     )
 }
@@ -625,11 +631,23 @@ pub(super) fn preview(ui: &Ui, _narrow: bool) -> AnyView {
     let make = Box::new(move || preview_body(&pui, &colors, &layout));
     // The preview's card is as wide as what it shows, not as its column: a wider card left a
     // blank strip down its right side.
+    // The heading is a card title's size and stands as far down as the titles inside the
+    // cards beside it: a small bold line over the card's top edge read as a stray label.
     boxed(
         Column::new()
             .gap(space::s())
             .align(Align::Start)
-            .child(label_line(heading))
+            .child(
+                Pad::insets(EdgeInsets {
+                    top: space::l(),
+                    ..EdgeInsets::default()
+                })
+                .child(
+                    Text::new(heading)
+                        .size(crate::theme::settings_card_title())
+                        .bold(),
+                ),
+            )
             .child(Scoped {
                 layout,
                 theme: colors,

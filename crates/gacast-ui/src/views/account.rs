@@ -51,6 +51,17 @@ pub(super) fn deactivate_card(ui: &Ui, t: &Theme) -> AnyView {
     settings_card(t, ui.t("deactivate.title"), ui.t("deactivate.about"), row)
 }
 
+/// `line` as wide as the dialog's body, so its words wrap there: the body column gives its
+/// children their own width, and a spinner line ran past the dialog's edge.
+fn within_body(line: AnyView) -> AnyView {
+    boxed(
+        Column::new()
+            .width(dialog_body())
+            .align(Align::Stretch)
+            .child(line),
+    )
+}
+
 /// The question before the account goes. Its body follows how the account signed in.
 pub(super) fn deactivate_dialog(ui: &Ui, t: &Theme, key: &DeactivateKey) -> AnyView {
     let (cancel_ui, dismiss_ui) = (ui.clone(), ui.clone());
@@ -78,7 +89,10 @@ pub(super) fn deactivate_dialog(ui: &Ui, t: &Theme, key: &DeactivateKey) -> AnyV
                 // A spinner with the line: gacast waits for the page and signs out once the
                 // account is gone, so the step is still running, not done.
                 body = body
-                    .child(super::common::loading_line(t, ui.t("deactivate.managed")))
+                    .child(within_body(super::common::loading_line(
+                        t,
+                        ui.t("deactivate.managed"),
+                    )))
                     .child(
                         Column::new()
                             .gap(space::xs())
@@ -164,7 +178,10 @@ pub(super) fn deactivate_dialog(ui: &Ui, t: &Theme, key: &DeactivateKey) -> AnyV
         }
     };
     if key.pending {
-        body = body.child(super::common::loading_line(t, ui.t("deactivate.running")));
+        body = body.child(within_body(super::common::loading_line(
+            t,
+            ui.t("deactivate.running"),
+        )));
     }
     if let Some(why) = &key.error {
         body = body.child(error_line(t, &ui.why(why)));

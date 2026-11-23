@@ -4380,6 +4380,18 @@ pub fn founder_field() -> f32 {
     dialog_body() - founder_add() - space::s()
 }
 // ---- end resp r5 additions ----
+// ---- settings r6 additions ----
+
+/// Width of each of two buttons that share a line `span` wide, a small gap apart.
+#[must_use]
+pub fn pair_half(span: f32) -> f32 {
+    (span - space::s()) / PAIR
+}
+
+/// Two buttons on one line.
+const PAIR: f32 = 2.0;
+
+// ---- end settings r6 additions ----
 
 // ---- calls r6 additions ----
 

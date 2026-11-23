@@ -449,12 +449,16 @@ fn notifications_card(ui: &Ui, t: &Theme) -> AnyView {
     let body = Column::new()
         .gap(space::m())
         .align(Align::Stretch)
-        .child(labelled_switch(
+        // Each switch has its line under its name, so the two rows have one shape and the
+        // first does not sit tight on the second.
+        .child(labelled_switch_if(
             ui,
             names::NOTIFICATIONS,
             ui.t("settings.notifications.show"),
             settings.enabled,
+            true,
             Command::SetNotifications,
+            Some(ui.t("settings.notifications.show_hint")),
         ))
         // What a notification shows matters only while notifications show. The switch says
         // under its name why it is off, or, on, what turning it off hides.

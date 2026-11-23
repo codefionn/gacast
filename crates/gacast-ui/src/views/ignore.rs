@@ -153,9 +153,9 @@ fn ignored_card(ui: &Ui, t: &Theme, list: &[UserId]) -> AnyView {
             t,
             ui.t("ignore.list"),
             ui.t("ignore.none"),
-            // In the body's ink: the way to ignore someone is what the card can tell, and
-            // as a second muted line under the muted description it read as fine print.
-            body_wrapped(ui.t("ignore.none_how")),
+            // Muted, as the description over it: a hint in the body's ink under a grey line
+            // turned the order of the two round, the hint louder than the state.
+            muted_wrapped(t, ui.t("ignore.none_how")),
         );
     }
     let mut body = Column::new().gap(space::s()).align(Align::Stretch);

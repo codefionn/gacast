@@ -534,9 +534,9 @@ pub enum Scenario {
     SettingsUpdates,
     /// The Updates card of a build that does not look for releases: the version and one line.
     SettingsUpdatesUnsupported,
-    /// Settings, General, after Night and then Large were picked in the Appearance card: the
-    /// whole window in the warm colors at the large size, the card with the swatch of every
-    /// layout, and Night and Large both checked, as the size keeps the colors.
+    /// Settings, General, after the run's own colors and then Large were picked in the
+    /// Appearance card: the whole window at the large size, the card with the swatch of every
+    /// layout, and the colors and Large both checked, as the size keeps the colors.
     SettingsAppearance,
     /// Settings, General, the Edit layout page in a wide window: a copy of Light with a muted
     /// text color that is hard to read, the contrast warning under it, and the preview beside
@@ -3158,10 +3158,15 @@ fn build_rest(scenario: Scenario) -> Result<Built, String> {
         | Scenario::NoticeUpdateInstalled => update_scenario(scenario),
         Scenario::SettingsAppearance => {
             let mut built = open_settings(fixtures::signed_in_with_spaces(), SettingsTab::General)?;
-            let night = built
-                .ui
-                .t(&format!("appearance.layout.{}", LayoutId::Night.key()));
-            click(&built.ui, &mut built.app, Role::Radio, &night)?;
+            // The colors of the run are picked by hand, so each set shows its own colors
+            // chosen and not "Follow the system": a fixed pick of Night put the light set in
+            // the night colors and left Light shown nowhere.
+            let colors = match built.ui.layout().id.split().0 {
+                LayoutId::System => LayoutId::Light,
+                id => id,
+            };
+            let own = crate::views::layout_name(&built.ui, colors);
+            click(&built.ui, &mut built.app, Role::Radio, &own)?;
             let large = crate::views::size_name(&built.ui, crate::theme::SizeId::Large);
             click(&built.ui, &mut built.app, Role::Radio, &large)?;
             Ok(built)

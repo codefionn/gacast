@@ -467,7 +467,8 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &LockKey) -> Any
         .gap(space::s())
         .align(Align::Stretch)
         .on_submit(move || set_ui.submit_lock_passphrase())
-        .child(label_line(ui.t("lock.passphrase")))
+        // A part heading a size over the field captions, as the Storage card's parts have.
+        .child(super::storage::part_title(ui.t("lock.passphrase")))
         // What this passphrase is for, so it is not taken for the storage passphrase of the
         // card below.
         .child(muted_wrapped(t, ui.t("lock.passphrase_about")))

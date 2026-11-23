@@ -476,7 +476,7 @@ pub(super) fn user_panel(ui: &Ui, t: &Theme, d: &UserDock) -> AnyView {
         actions = person_actions(ui, t, d, actions);
     }
     if d.own {
-        actions = actions.child(change_role(ui, d));
+        actions = actions.child(change_role(ui, d, panel_column(d)));
     }
     body = body.child(actions);
 
@@ -648,14 +648,22 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
         actions = actions.child(action_lines(ui, t, Column::new(), &d.verify));
     }
     let (message_ui, message_user) = (ui.clone(), d.user.clone());
+    // Message and Change role share one line, half the column each: stacked, with the
+    // verify button and the gap before Ignore, the panel ran past a short window and its
+    // devices went under the fold. Outside a room Message has the line to itself.
+    let in_room = ui.open_room().is_some();
+    let half = crate::theme::pair_half(wide);
+    let message = crate::views::common::button(ui.f("people.message", &[("name", &d.name)]))
+        .display(ui.t("people.message_word"))
+        .width(if in_room { half } else { wide })
+        .appearance(ButtonAppearance::Outline)
+        .on_click(move || message_ui.message_user(&message_user));
     let actions = actions.child(
-        crate::views::common::button(ui.f("people.message", &[("name", &d.name)]))
-            .display(ui.t("people.message_word"))
-            .width(wide)
-            .appearance(ButtonAppearance::Outline)
-            .on_click(move || message_ui.message_user(&message_user)),
+        Row::new()
+            .gap(space::s())
+            .child(message)
+            .child(change_role(ui, d, half)),
     );
-    let actions = actions.child(change_role(ui, d));
     // What takes something away stands apart under a gap. Unignore gives something back and
     // stands in the note that says the person is ignored.
     let mut apart = Column::new().gap(space::s()).align(Align::Stretch);
@@ -676,8 +684,9 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
     )
 }
 
-/// Change role, in a room: opens the roles dialog on this person. Nothing outside a room.
-fn change_role(ui: &Ui, d: &UserDock) -> AnyView {
+/// Change role, in a room, `width` wide: opens the roles dialog on this person. Nothing
+/// outside a room.
+fn change_role(ui: &Ui, d: &UserDock, width: f32) -> AnyView {
     if ui.open_room().is_none() {
         return crate::views::common::nothing();
     }
@@ -685,7 +694,7 @@ fn change_role(ui: &Ui, d: &UserDock) -> AnyView {
     boxed(
         crate::views::common::button(ui.f("power.open_named", &[("name", &d.name)]))
             .display(ui.t("power.open"))
-            .width(panel_column(d))
+            .width(width)
             .appearance(ButtonAppearance::Outline)
             .on_click(move || power_ui.open_member_power(&power_user)),
     )

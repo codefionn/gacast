@@ -254,6 +254,40 @@ fn number(ui: &Ui, t: &Theme, field: PowerField, enabled: bool, why_off: bool) -
     boxed(row)
 }
 
+/// The note of a dialog the user may only read: the info mark, why nothing can be changed,
+/// and the user's own level in muted words under it.
+fn read_only_note(ui: &Ui, t: &Theme, own: String) -> AnyView {
+    boxed(
+        crate::views::common::inset_panel(t)
+            .padding(space::m())
+            .radius(size::ROW_RADIUS)
+            .child(
+                schnellui::widgets::Row::new()
+                    .gap(space::s())
+                    .align(schnellui::widgets::Align::Start)
+                    .child(
+                        MdIcon::outlined("info", outlined::ICON_INFO)
+                            .size(size::glyph_small())
+                            .color(t.text_muted),
+                    )
+                    .child(
+                        schnellui::widgets::Flex::new()
+                            .grow(crate::theme::GROW)
+                            .shrink(crate::theme::SHRINK)
+                            .basis(space::none())
+                            .min_width(space::none())
+                            .child(
+                                Column::new()
+                                    .gap(space::xs())
+                                    .align(schnellui::widgets::Align::Stretch)
+                                    .child(body_wrapped(ui.t("power.read_only")))
+                                    .child(muted_wrapped(t, own)),
+                            ),
+                    ),
+            ),
+    )
+}
+
 fn form(ui: &Ui, t: &Theme, key: &PowerKey) -> Column {
     let d = &key.dialog;
     let enabled = d.editable();
@@ -281,10 +315,14 @@ fn form(ui: &Ui, t: &Theme, key: &PowerKey) -> Column {
             let level = loaded.levels.level_of(&loaded.own).to_string();
             ui.f("power.own_level", &[("level", &level)])
         };
-        form = form.child(muted_wrapped(t, own));
-    }
-    if d.loaded.as_ref().is_some_and(|l| !l.editable) {
-        form = form.child(body_wrapped(ui.t("power.read_only")));
+        if loaded.editable {
+            form = form.child(muted_wrapped(t, own));
+        } else {
+            // Someone who may change nothing reads why in a note on its own ground, with the
+            // level it is measured by under it: as a line of body text under the level it
+            // read as one more hint, and the rows under it as a form that had broken.
+            form = form.child(read_only_note(ui, t, own));
+        }
     }
     if let (Some(role), Some(name)) = (key.role, key.member_name.as_deref()) {
         let heading = ui.f("power.member", &[("name", &name)]);

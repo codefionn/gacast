@@ -792,11 +792,19 @@ pub(super) fn identity_card(ui: &Ui, t: &Theme, key: &IdentityKey) -> AnyView {
         }));
     // Save name is off after such a refusal, so the card says why and who can change it: a
     // greyed button under a red line left the user with nothing to do.
+    // It stands in from the error's mark, under the error's words, so the refusal and what
+    // to do about it read as one block, as the picture's error reads as one.
     let form = if refused {
-        form.child(super::common::muted_wrapped(
-            t,
-            ui.t("identity.refused_next"),
-        ))
+        form.child(
+            schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                left: size::glyph_small() + space::xs(),
+                ..schnellui::layout::EdgeInsets::default()
+            })
+            .child(super::common::muted_wrapped(
+                t,
+                ui.t("identity.refused_next"),
+            )),
+        )
     } else {
         form
     };

@@ -44,6 +44,12 @@ pub(super) fn status(glyph: MdIcon, words: String, color: schnellui::scene::Colo
     )
 }
 
+/// The heading of a part of a passphrase card, under a rule: a size over the bold captions
+/// of the fields, so "Remove the passphrase" does not read as the label of one more field.
+pub(super) fn part_title(content: String) -> AnyView {
+    boxed(Text::new(content).size(text::lead()).bold())
+}
+
 /// The way to drop the passphrase, apart from Change under a rule: it takes the protection
 /// away, so it says what that costs before the button. The first click asks again under the
 /// button; the second removes it. It uses the current passphrase typed above, so it stays
@@ -58,7 +64,7 @@ fn remove_part(
 ) -> Form {
     let (local, said_ui) = (ui.inner.sig.storage_local, ui.clone());
     body.child(super::common::part_rule())
-        .child(super::common::label_line(ui.t("storage.remove_title")))
+        .child(part_title(ui.t("storage.remove_title")))
         .child(muted_wrapped(t, ui.t("storage.remove_about")))
         // The red outline of `danger`, around a button whose greying follows the field.
         .child(
@@ -168,6 +174,18 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &StorageKey) -> 
                         mark_storage_ready(&current_ui, has);
                     }),
             )),
+        );
+        // The current passphrase stands over both parts that use it, Change and Remove, each
+        // under its own heading: under one heading with the new fields it read as Change's
+        // alone, and Remove's "enter it above" pointed into another form.
+        // No rule over it: the heading parts it from the field, and a rule is kept for
+        // Remove, the part that takes the protection away.
+        body = body.child(
+            schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                top: space::s(),
+                ..schnellui::layout::EdgeInsets::default()
+            })
+            .child(part_title(ui.t("storage.change_title"))),
         );
     }
     body = body
