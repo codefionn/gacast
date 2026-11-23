@@ -225,8 +225,18 @@ fn extension_card(ui: &Ui, t: &Theme, key: &ExtensionsKey, info: &ExtensionInfo)
         let toggle_ui = ui.clone();
         let id = info.id.clone();
         // The word stands before the switch, as it does beside every switch of Settings.
+        // An extension the host stopped says so here too: "Enabled" beside a switch that is
+        // on read as running, over a line that said it had stopped.
+        let stopped = info.enabled && matches!(info.status, ExtStatus::Stopped(_));
         actions = actions
-            .child(Text::new(ui.t("ext.enabled")).size(text::body()))
+            .child(
+                Text::new(ui.t(if stopped {
+                    "ext.enabled_stopped"
+                } else {
+                    "ext.enabled"
+                }))
+                .size(text::body()),
+            )
             .child(with_label(
                 Switch::new(info.enabled).on_toggle(move |on| {
                     let command = if on {
@@ -691,7 +701,12 @@ fn panel_head(ui: &Ui, t: &Theme, head: &PanelHead<'_>) -> AnyView {
     let mut title = Row::new()
         .gap(space::s())
         .align(Align::Center)
-        .child(Text::new(head.name.to_owned()).size(text::lead()).bold());
+        // The size of every settings card's title: the extension's own card is one of them.
+        .child(
+            Text::new(head.name.to_owned())
+                .size(crate::theme::settings_card_title())
+                .bold(),
+        );
     if !head.version.is_empty() {
         title = title.child(muted(t, ui.f("ext.version", &[("version", &head.version)])));
     }

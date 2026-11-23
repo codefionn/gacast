@@ -676,6 +676,22 @@ fn picture_of(ui: &Ui, call: &PanelCall, id: &TileId) -> Option<Shown> {
     }
 }
 
+/// The tile that fills the window when nothing is focused: the first with a picture, a shared
+/// screen before a camera, and someone else's before our own.
+pub(super) fn first_picture(ui: &Ui, call: &PanelCall) -> Option<TileId> {
+    let (large, small, _) = pick(call);
+    let with_picture: Vec<TileId> = large
+        .into_iter()
+        .chain(small)
+        .filter(|id| has_picture(ui, call, id))
+        .collect();
+    with_picture
+        .iter()
+        .find(|id| !matches!(id, TileId::Own))
+        .or(with_picture.first())
+        .cloned()
+}
+
 /// Whether the tile `id` shows a picture, not an avatar.
 pub(super) fn has_picture(ui: &Ui, call: &PanelCall, id: &TileId) -> bool {
     picture_of(ui, call, id).is_some()

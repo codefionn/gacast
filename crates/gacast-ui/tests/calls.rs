@@ -566,6 +566,14 @@ fn the_call_bar_sits_at_the_bottom_of_the_list_column_at_its_full_width() {
     let _guard = serial();
     let (ui, mut sim, _) = start(fixtures::signed_in_in_call());
     open_bob(&ui, &mut sim);
+    // With the call's room open its card has the controls: the window has one Leave.
+    let leaves = button_names(&sim)
+        .iter()
+        .filter(|n| *n == calls::LEAVE)
+        .count();
+    assert_eq!(leaves, 1, "{:?}", button_names(&sim));
+    // In another room the bar has them.
+    click(&ui, &mut sim, Role::Button, "Carol");
     // The bar is a named group, so its own rect is what is measured, not the constants.
     let bar_id = sim
         .find(Role::Group, Some(calls::BAR))
@@ -1075,7 +1083,7 @@ fn the_microphone_test_shows_the_meter_until_the_page_closes() {
         replay: Some(MicTestPhase::Recording),
     });
     settle(&ui, &mut sim);
-    assert!(mentions(&sim, "Stop talking to hear it played back"));
+    assert!(mentions(&sim, "It plays back when you pause"));
     assert_eq!(
         sim.find(Role::Button, Some(calls::STOP_TEST)).ok(),
         Some(stop)

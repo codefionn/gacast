@@ -546,9 +546,8 @@ fn others_card(ui: &Ui, t: &Theme, others: &[EchoProfile], running: bool) -> Any
             )
             .child(AnyViewRef::new(
                 ui.kept_ref(&name),
-                remove_button(
-                    t,
-                    super::common::button(name.clone())
+                remove_button(t, {
+                    let button = super::common::button(name.clone())
                         .display(ui.t("echo.remove"))
                         .disabled(running)
                         .on_click(move || {
@@ -556,8 +555,14 @@ fn others_card(ui: &Ui, t: &Theme, others: &[EchoProfile], running: bool) -> Any
                                 input: input.clone(),
                                 output: output.clone(),
                             });
-                        }),
-                ),
+                        });
+                    // A greyed button says why under the pointer.
+                    if running {
+                        button.tooltip(ui.t("echo.remove_wait"))
+                    } else {
+                        button
+                    }
+                }),
             ));
         body = body.child(boxed(
             Column::new()

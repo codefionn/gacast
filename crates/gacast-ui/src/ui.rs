@@ -930,6 +930,11 @@ pub(crate) struct JoinKey {
     /// The user is in this room's call, or joining it: the slot keeps a mark that says so,
     /// so the buttons beside it do not jump.
     pub here: bool,
+    /// The first people in the room's call, as their name and user id, for the faces beside
+    /// Join call.
+    pub faces: Vec<(String, String)>,
+    /// How many people besides the user are in the room's call.
+    pub people: usize,
 }
 
 /// The call the user is in, as the call bar shows it.
@@ -951,9 +956,10 @@ pub(crate) struct BarCall {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CallBarKey {
     pub call: Option<BarCall>,
-    /// The open room's call card has the call's controls under its tiles (the chat beside
-    /// the call): the bar keeps the call's name and time, and leaves the controls to the
-    /// card. Two rows of the same buttons, each with its red Leave, read as two calls.
+    /// The open room's call card shows, with the call's controls: the bar keeps the call's
+    /// name and time, and leaves the controls to the card. Two rows of the same buttons,
+    /// each with its red Leave, read as two calls, and controls that moved between the card
+    /// and the bar as the window changed size were never where the hand went.
     pub in_card: bool,
 }
 
@@ -987,12 +993,11 @@ pub(crate) struct PanelCall {
     pub focus: Option<TileId>,
     /// How the room's pane lays the call out.
     pub layout: RoomLayout,
-    /// The call bar's controls for the card: while the call fills the window and the room
-    /// list column with the bar is gone, and beside the chat, where the card has them under
-    /// its tiles.
+    /// The call's controls for the card, which has them in every layout: under its tiles, or
+    /// on the line under its title while it is folded. The call bar keeps the call's name
+    /// and time.
     pub bar: Option<BarCall>,
-    /// The call bar in the room list column shows: it has the call's time, and a folded card
-    /// leaves the controls to it.
+    /// The call bar in the room list column shows: it has the call's time.
     pub docked: bool,
     /// How loud the user hears the people of the call, where it is not the default.
     pub volumes: std::collections::BTreeMap<
@@ -6053,7 +6058,10 @@ impl Ui {
     }
 
     pub(crate) fn call_bar_key(&self) -> CallBarKey {
-        let in_card = self.room_layout() == RoomLayout::Beside;
+        // The card of the open call has the controls in every layout, so they do not move
+        // between the card and the bar when the window changes size.
+        let in_card =
+            self.open_call_room().is_some() && !(self.dock_key().is_open() && self.main_gone());
         self.with_state(|s| CallBarKey {
             in_card,
             call: s.active_call.as_ref().map(|c| BarCall {
@@ -6205,13 +6213,9 @@ impl Ui {
             RoomLayout::Stacked => None,
         };
         let docked = self.call_bar_shown();
-        let bar = if docked && layout != RoomLayout::Beside {
-            None
-        } else {
-            self.call_bar_key().call
-        };
-        // Without the call bar the card has the controls, and its tiles get less height.
-        let stacked = crate::stage::stacked_box(window, self.main_pane_width(), !docked);
+        // The card has the controls in every layout.
+        let bar = self.call_bar_key().call;
+        let stacked = crate::stage::stacked_box(window, self.main_pane_width());
         let focus = self.focused_tile();
         self.with_state(|s| {
             let call = match (&s.selection, &s.active_call) {
@@ -6265,8 +6269,7 @@ impl Ui {
                 }
                 call
             });
-            let short = layout == RoomLayout::Stacked
-                && crate::stage::stacked_short(window, call.as_ref().is_some_and(|c| !c.docked));
+            let short = layout == RoomLayout::Stacked && crate::stage::stacked_short(window);
             CallPanelKey {
                 call,
                 folded: self.inner.call_folded.get(),
@@ -7754,10 +7757,27 @@ fn join_key(s: &AppState, room: &RoomId) -> Option<JoinKey> {
     } else {
         None
     };
+    let in_call = gacast_core::call_people(s, room);
+    let people = in_call.len();
+    let faces = in_call
+        .into_iter()
+        .take(crate::theme::JOIN_FACES)
+        .map(|member| {
+            let name = member
+                .display_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map_or_else(|| display_name_of(s, &member.user), str::to_owned);
+            (name, member.user.as_str().to_owned())
+        })
+        .collect();
     Some(JoinKey {
         members,
         blocked,
         here,
+        faces,
+        people,
     })
 }
 

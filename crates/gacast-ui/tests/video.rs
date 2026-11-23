@@ -999,11 +999,11 @@ fn one_picture_fills_the_window_until_the_way_back() {
         start_with(fixtures::signed_in_in_video_call(), StillPictures::call());
     open_bob(&ui, &mut sim);
     let screen = video::screen_tile("Bob");
-    // An avatar has no picture to fill the window with.
+    // With no tile focused the card still offers the whole window, for the shared screen.
     assert!(
-        !button_names(&sim)
-            .iter()
-            .any(|n| n.starts_with("Fill window with "))
+        has_button(&sim, &calls::full(&screen)),
+        "{:?}",
+        button_names(&sim)
     );
     click(&ui, &mut sim, Role::Button, &video::focus(&screen));
     let large = image_rect(&sim, &screen);

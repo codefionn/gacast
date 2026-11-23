@@ -4760,16 +4760,22 @@ pub fn call_face() -> f32 {
 }
 /// Most faces a folded call card shows; the count before them says how many there are.
 pub const CALL_FACES: usize = 4;
-/// `base` for a round control of a call: round, and under the pointer the button's wash with
-/// the disc's edge in the text's ink. The wash alone was about 1.15 to 1 from the disc at
-/// rest, and a glance did not find which control the pointer was on.
+/// `base` for a round control of a call: round, and under the pointer a wash of the text's
+/// ink over the disc, a clear step darker (lighter in a dark layout). The button's own wash
+/// was about 1.15 to 1 from the disc at rest, and a dark edge in its place read as the
+/// keyboard's ring.
 #[must_use]
 pub fn call_control(base: Theme) -> Theme {
     let mut theme = round(base);
-    let edge = Some(base.text);
-    theme.interactions.hover.border = edge;
+    let wash = InteractionStyle::background(Color::rgba(
+        base.text.r,
+        base.text.g,
+        base.text.b,
+        CALL_CONTROL_HOVER,
+    ));
+    theme.interactions.hover = wash;
     if let Some(button) = theme.component_interactions.button.as_mut() {
-        button.hover.border = edge;
+        button.hover = wash;
     }
     theme
 }
@@ -4777,7 +4783,7 @@ pub fn call_control(base: Theme) -> Theme {
 /// alone was a hairline beside the speaking ring of the tile next to it.
 #[must_use]
 pub fn tile_hover_dim() -> Color {
-    Color::rgba(0, 0, 0, 0x2E)
+    Color::rgba(0, 0, 0, 0x48)
 }
 /// Harmonics this loud against the echo, in dB, or louder, are strong distortion. The echo
 /// setup's plan takes the strongest suppression from here on.
@@ -4858,6 +4864,24 @@ pub fn edge_fade() -> f32 {
     space::m()
 }
 // ---- end resp r8 additions ----
+// ---- calls r8 additions ----
+/// Alpha of the text's ink laid over a round call control under the pointer.
+pub const CALL_CONTROL_HOVER: u8 = 0x30;
+/// Most faces beside Join call in the room's header; a count after them says how many more.
+pub const JOIN_FACES: usize = 3;
+/// `base` for the round controls on the black stage of a picture that fills the window: their
+/// discs a step lighter than the rail's, so each control shows as a disc, not a thin ring.
+#[must_use]
+pub fn stage_controls(base: Theme) -> Theme {
+    Theme {
+        surface_muted: laid_over(
+            Color::rgba(base.text.r, base.text.g, base.text.b, 0x30),
+            base.surface_muted,
+        ),
+        ..base
+    }
+}
+// ---- end calls r8 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

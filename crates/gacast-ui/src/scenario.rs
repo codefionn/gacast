@@ -8604,17 +8604,23 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             if has_button(&tree, &names::call_volume::menu("Alice")) {
                 return Err("our own tile has a volume button".to_owned());
             }
-            // The bar sits at the bottom of the list column, not in the rail.
-            let row_rect = rect_of(&built.app, Role::Button, Some("Bob"))?;
+            // The call's card has the controls, once: the bar in the list column keeps the
+            // call's name and time.
+            fn count(node: &a11y::A11yNodeDump, name: &str) -> usize {
+                usize::from(node.role == "button" && node.name.as_deref() == Some(name))
+                    + node.children.iter().map(|c| count(c, name)).sum::<usize>()
+            }
+            let leaves = tree
+                .root
+                .as_ref()
+                .map_or(0, |root| count(root, calls::LEAVE));
+            if leaves != 1 {
+                return Err(format!("{leaves} Leave buttons, one wanted"));
+            }
             for name in [calls::LEAVE, calls::UNMUTE] {
                 let r = rect_of(&built.app, Role::Button, Some(name))?;
-                if r.x < size::sidebar()
-                    || r.x + r.width > size::sidebar() + size::room_list()
-                    || r.y < row_rect.y + row_rect.height
-                {
-                    return Err(format!(
-                        "{name} {r:?} is not in the list column below the Bob row {row_rect:?}"
-                    ));
+                if r.x < size::sidebar() + size::room_list() {
+                    return Err(format!("{name} {r:?} is not in the call card"));
                 }
             }
             // The room's row counts the same three people the call panel lists.

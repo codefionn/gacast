@@ -234,21 +234,16 @@ const CHAT_BAR: f32 = 114.0;
 
 /// Height of the stacked card around its tiles: its padding, the title line and the gap under
 /// it. A card under `size::call_mark_inline` wide has its encryption line under the title.
-/// With `controls` the card has the call's controls under its tiles, where the room list
-/// with the call bar is gone.
-fn stacked_chrome(window_width: f32, controls: bool) -> f32 {
+/// The row of the call's controls under the tiles is not counted: it comes out of the chat's
+/// part.
+fn stacked_chrome(window_width: f32) -> f32 {
     let title = size::header() - space::m();
     let mark = if window_width < size::call_mark_inline() {
         space::xs() + size::typing_line()
     } else {
         space::none()
     };
-    let controls = if controls {
-        space::m() + size::call_button()
-    } else {
-        space::none()
-    };
-    2.0 * space::l() + title + mark + space::m() + controls
+    2.0 * space::l() + title + mark + space::m()
 }
 
 /// Share of the height between the room's bar and the composer the stacked call card takes at
@@ -286,31 +281,34 @@ fn least_row() -> f32 {
 /// title. A window too low for that has the height of one row of the least tiles, which the
 /// user gets by opening the card [`stacked_short`] folds. The height is in whole steps.
 #[must_use]
-pub fn stacked_box(window: (f32, f32), pane: f32, controls: bool) -> (u32, u32) {
+pub fn stacked_box(window: (f32, f32), pane: f32) -> (u32, u32) {
     // The room's column: the pane less its padding and the strip of the timeline's
     // scrollbar, never wider than the column the messages read in. The card's padding is
     // inside it.
     let column = (pane - 2.0 * space::l() - size::GUTTER).min(size::reading());
     let width = (column - 2.0 * space::l()).max(0.0).floor();
     // Floored to a step before the least row's height, which a step down would cut.
-    let high =
-        ((stacked_share(window, controls) / STEP_WIDE).floor() * STEP_WIDE).max(least_row().ceil());
+    let high = ((stacked_share(window) / STEP_WIDE).floor() * STEP_WIDE).max(least_row().ceil());
     (width as u32, high.max(0.0) as u32)
 }
 
-/// The height the stacked card's share leaves its tiles in a window of `window`, with the
-/// call's `controls` in the card or not.
-fn stacked_share(window: (f32, f32), controls: bool) -> f32 {
+/// The height the stacked card's share leaves its tiles in a window of `window`.
+fn stacked_share(window: (f32, f32)) -> f32 {
+    // The row of controls comes out of the chat's part, not the tiles': taken from the tiles
+    // it shrank a shared screen at 1100 by 700 to twice a person's tile, and the people to one
+    // row of thumbnails.
     let between = window.1 - stacked_above() - CHAT_BAR - space::s();
-    between * STACKED_SHARE - stacked_chrome(window.0, controls)
+    between * STACKED_SHARE - stacked_chrome(window.0)
 }
 
 /// Whether a window of `window` is too low for the stacked card's tiles beside the chat: its
 /// share is less than a row of thumbnails. The card starts folded there, and the chat has the
 /// pane; one click opens it.
 #[must_use]
-pub fn stacked_short(window: (f32, f32), controls: bool) -> bool {
-    stacked_share(window, controls) < size::thumb_h() + RING + CAPTION
+pub fn stacked_short(window: (f32, f32)) -> bool {
+    // The controls' row counts here: it comes out of the chat's part, and in a low window
+    // the chat kept a message and a half beside an open card.
+    stacked_share(window) - space::m() - size::call_button() < size::thumb_h() + RING + CAPTION
 }
 
 /// The sizes of a call stacked over the chat, in the box `stage` of [`stacked_box`], with
@@ -683,7 +681,7 @@ mod tests {
     #[test]
     fn a_stacked_card_keeps_its_tiles_inside_its_box() {
         for window in WINDOWS {
-            let stage = stacked_box(window, pane(window), false);
+            let stage = stacked_box(window, pane(window));
             let (width, height) = (stage.0 as f32, stage.1 as f32);
             for tiles in 1..=8 {
                 for large in [false, true] {
@@ -722,7 +720,7 @@ mod tests {
         // 720 by 560 gave a screen as wide as the card over a row of people: twice the box's
         // height, and the composer was pushed out of the window.
         for window in WINDOWS {
-            let stage = stacked_box(window, pane(window), false);
+            let stage = stacked_box(window, pane(window));
             for tiles in 1..=6 {
                 let s = stacked(stage, tiles, true);
                 if s.together {
@@ -740,7 +738,7 @@ mod tests {
             }
         }
         let window = (720.0, 560.0);
-        assert!(stacked(stacked_box(window, pane(window), false), 4, true).together);
+        assert!(stacked(stacked_box(window, pane(window)), 4, true).together);
     }
 
     #[test]
@@ -748,22 +746,14 @@ mod tests {
         // Three people in one row a few pixels wider than in two rows left the clicked tile
         // hardly larger than them.
         let window = (1100.0, 700.0);
-        let s = stacked(stacked_box(window, pane(window), false), 3, true);
+        let s = stacked(stacked_box(window, pane(window)), 3, true);
         assert!(s.screen.0 >= 2.4 * s.tile.0, "{s:?}");
-    }
-
-    #[test]
-    fn the_controls_in_the_card_take_from_the_tiles() {
-        let window = (900.0, 600.0);
-        let without = stacked_box(window, pane(window), false);
-        let with = stacked_box(window, pane(window), true);
-        assert!(with.1 < without.1, "{with:?} {without:?}");
     }
 
     #[test]
     fn a_stacked_screen_is_larger_than_the_people() {
         for window in WINDOWS {
-            let stage = stacked_box(window, pane(window), false);
+            let stage = stacked_box(window, pane(window));
             for tiles in 1..=6 {
                 let s = stacked(stage, tiles, true);
                 if s.tile.0 > least_tile() {
@@ -776,25 +766,25 @@ mod tests {
         }
         // In a window of 900 by 600 the screen is far wider than a thumbnail: it was one.
         let window = (900.0, 600.0);
-        let s = stacked(stacked_box(window, pane(window), false), 4, true);
+        let s = stacked(stacked_box(window, pane(window)), 4, true);
         assert!(s.screen.0 >= 1.75 * size::thumb_w(), "{s:?}");
     }
 
     #[test]
     fn a_stacked_card_leaves_the_chat_its_share() {
         for window in WINDOWS {
-            let stage = stacked_box(window, pane(window), false);
+            let stage = stacked_box(window, pane(window));
             let between = window.1 - stacked_above() - CHAT_BAR - space::s();
-            let card = stage.1 as f32 + stacked_chrome(window.0, false);
-            if !stacked_short(window, false) {
+            let card = stage.1 as f32 + stacked_chrome(window.0);
+            if !stacked_short(window) {
                 assert!(
                     card <= between * STACKED_SHARE + 1.0,
                     "{window:?}: {stage:?}"
                 );
             }
         }
-        assert!(stacked_short((628.0, 480.0), false));
-        assert!(!stacked_short((900.0, 600.0), false));
+        assert!(stacked_short((628.0, 480.0)));
+        assert!(!stacked_short((900.0, 600.0)));
     }
 
     #[test]

@@ -168,7 +168,7 @@ pub(super) fn join_button(ui: &Ui, t: &Theme, key: &JoinKey) -> AnyView {
     let blocked = key.blocked.is_some();
     if key.here {
         // In the call: the call glyph stays in its slot, lit as an open panel's button is,
-        // and does nothing; the call bar has the controls.
+        // and does nothing; the call card has the controls.
         let name = ui.t("call.here");
         return boxed(
             Stack::new()
@@ -236,17 +236,44 @@ pub(super) fn join_button(ui: &Ui, t: &Theme, key: &JoinKey) -> AnyView {
         // The caption is body text, so it reads at the size of the button's words, with a
         // button's gap before the button and more before the caption, so it does not read as
         // a word of the icon buttons at its left.
+        // The faces of the first people say who is in the call: "1 in call" did not. The
+        // count stays for a call of more people than faces, and for one with nobody but the
+        // user's own other devices.
         let muted_ink = t.text_muted;
+        let mut who = Row::new().gap(space::xs()).align(Align::Center);
+        for (name, user) in &key.faces {
+            who = who.child(with_label(
+                avatar_disc(
+                    t,
+                    &gacast_core::space_initials(name),
+                    user,
+                    false,
+                    crate::theme::call_face(),
+                ),
+                ui.f("call.face_in_call", &[("name", name)]),
+            ));
+        }
+        if key.faces.is_empty() || key.people > key.faces.len() {
+            let words = if key.faces.is_empty() {
+                ui.f("call.in_call", &[("count", &key.members)])
+            } else {
+                ui.f(
+                    "call.more_faces",
+                    &[("count", &(key.people - key.faces.len()))],
+                )
+            };
+            who = who.child(
+                Text::new(words)
+                    .size(text::body())
+                    .reactive_attr(Attribute::Color, move || muted_ink),
+            );
+        }
         boxed(
             Row::new()
                 .gap(space::s())
                 .align(Align::Center)
                 .child(Column::new().width(space::xs()))
-                .child(
-                    Text::new(ui.f("call.in_call", &[("count", &key.members)]))
-                        .size(text::body())
-                        .reactive_attr(Attribute::Color, move || muted_ink),
-                )
+                .child(who)
                 .child(
                     crate::views::common::button(
                         ui.f("call.join_count", &[("count", &key.members)]),
@@ -517,8 +544,8 @@ fn control_over(
 
 /// The call bar: the room and the state with Leave at its end, then one row of round
 /// toggles: microphone, sound, camera, screen. Empty when there is no call. While the open
-/// room's call card has the controls (`CallBarKey::in_card`), the bar is the room and the
-/// state alone.
+/// room's call card shows (`CallBarKey::in_card`), the card has the controls and the bar is
+/// the room and the state alone.
 pub(crate) fn call_bar(ui: &Ui, key: &CallBarKey) -> AnyView {
     let (ui, key) = (ui.clone(), key.clone());
     boxed(themed(move |t| {
@@ -568,8 +595,8 @@ pub(crate) fn call_bar(ui: &Ui, key: &CallBarKey) -> AnyView {
             .align(Align::Stretch)
             .child(Divider::new());
         if key.in_card {
-            // The card beside the chat has the controls and their failures. The bar says
-            // which call runs, so it is not lost when the user opens another room.
+            // The card has the controls and their failures. The bar says which call runs,
+            // so it is not lost when the user opens another room.
             column = column.child(state);
         } else {
             state = state.child(leave_control(&ui, t, space::none()));
@@ -838,20 +865,19 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
             schnellui::widgets::ResponsiveQuery::viewport().min_width(size::call_mark_inline());
         let alone =
             schnellui::widgets::ResponsiveQuery::viewport().max_width(size::call_mark_alone());
-        // Folded, no tile shows who is there: the count stays in every width.
+        // Folded, the faces under the title say who is there and how many more: the count
+        // beside them said it twice, and its width pushed Show call out of a narrow card.
         let folded = !theater
             && key
                 .folded
                 .unwrap_or_else(|| key.short || video::crowded(call));
-        if !call.participants.is_empty() {
+        if !call.participants.is_empty() && !folded {
             let count = muted(t, people(&ui, call.participants.len()));
-            title = title.child(if folded {
-                count
-            } else {
-                boxed(schnellui::widgets::Responsive::new(inline).child(count))
-            });
+            title = title.child(boxed(
+                schnellui::widgets::Responsive::new(inline).child(count),
+            ));
         }
-        // Folded, the faces of the first few stand after the count, the speaker's in its green
+        // Folded, the faces of the first few stand after the title, the speaker's in its green
         // ring: a glance tells the call is live and who talks, where the count alone did not.
         if folded && !call.participants.is_empty() {
             title = title.child(faces(&ui, t, call));
@@ -927,33 +953,33 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
         // A wider gap before the buttons than between the words, so their keyboard rings
         // stand clear of the encryption mark.
         title = title.child(Column::new().width(space::xs()));
-        for button in view_buttons(&ui, t, call) {
+        for button in view_buttons(&ui, t, call, folded) {
             title = title.child(button);
         }
-        if !theater {
+        if folded {
+            // Folded, the way back to the tiles is a button in words: a small chevron at the
+            // card's end was the only way to the video, and few found it.
+            title = title.child(
+                crate::views::common::button(ui.t("call.unfold"))
+                    .display(ui.t("call.unfold_word"))
+                    .appearance(ButtonAppearance::Outline)
+                    .on_click(move || fold_ui.fold_call(false)),
+            );
+        } else if !theater {
             title = title.child(crate::views::common::icon_button(
                 t,
-                ui.t(if folded { "call.unfold" } else { "call.fold" }),
-                if folded {
-                    MdIcon::outlined("expand_more", outlined::ICON_EXPAND_MORE)
-                } else {
-                    MdIcon::outlined("expand_less", outlined::ICON_EXPAND_LESS)
-                },
-                move || fold_ui.fold_call(!folded),
+                ui.t("call.fold"),
+                MdIcon::outlined("expand_less", outlined::ICON_EXPAND_LESS),
+                move || fold_ui.fold_call(true),
             ));
         }
         let mut head = Column::new()
             .gap(space::xs())
             .align(Align::Stretch)
             .child(title);
-        // Folded without the call bar, the card has the call's controls on the line under
-        // its title: with the room list gone, the header's phone button was the only way
-        // out of the call, and nothing muted the microphone. Beside the chat the bar leaves
-        // the controls to the card, folded or not.
-        let folded_bar = call
-            .bar
-            .as_ref()
-            .filter(|_| folded && (!call.docked || call.layout == RoomLayout::Beside));
+        // Folded, the card has the call's controls on the line under its title, as it has
+        // them under its tiles while open: the controls have one home while the card shows.
+        let folded_bar = call.bar.as_ref().filter(|_| folded);
         match (folded_bar, own_line) {
             (Some(bar), line) => {
                 let mut row = Row::new().gap(space::s()).align(Align::Center);
@@ -1051,14 +1077,23 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
 
 /// The buttons of the call card's title line that change how the call lays out: the focused
 /// tile in the whole window, the chat in theater mode, and theater mode itself.
-fn view_buttons(ui: &Ui, t: &Theme, call: &PanelCall) -> Vec<AnyView> {
+fn view_buttons(ui: &Ui, t: &Theme, call: &PanelCall, folded: bool) -> Vec<AnyView> {
     let mut buttons = Vec::new();
     // Only a tile with a picture fills the window: an avatar that large says nothing more.
-    if let Some(focus) = &call.focus
-        && video::has_picture(ui, call, focus)
-    {
+    // With none focused the button is there too while any tile has a picture, and fills the
+    // window with the first: it came and went with the focus, and a call with a shared screen
+    // had no way to the whole window in sight.
+    // A folded card shows no tile, so it has no button that fills the window with one.
+    let full = call
+        .focus
+        .clone()
+        .filter(|focus| video::has_picture(ui, call, focus))
+        .or_else(|| video::first_picture(ui, call))
+        .filter(|_| !folded);
+    if let Some(target) = full {
         let full_ui = ui.clone();
-        let name = video::tile_name(ui, call, focus);
+        let name = video::tile_name(ui, call, &target);
+        let focused = call.focus.as_ref() == Some(&target);
         buttons.push(kept(
             ui,
             crate::ui::CALL_FULL_FOCUS,
@@ -1066,7 +1101,12 @@ fn view_buttons(ui: &Ui, t: &Theme, call: &PanelCall) -> Vec<AnyView> {
                 t,
                 ui.f("call.full", &[("name", &name)]),
                 MdIcon::outlined("fullscreen", outlined::ICON_FULLSCREEN),
-                move || full_ui.set_call_full(true),
+                move || {
+                    if !focused {
+                        full_ui.focus_tile(target.clone());
+                    }
+                    full_ui.set_call_full(true);
+                },
             ),
         ));
     }
@@ -1135,8 +1175,7 @@ fn kept(ui: &Ui, key: &str, view: AnyView) -> AnyView {
     boxed(AnyViewRef::new(ui.kept_ref(key), view))
 }
 
-/// `column` with the call's controls under its tiles, while the call fills the window and the
-/// call bar is gone with the room list column.
+/// `column` with the call's controls under its tiles.
 fn with_controls(ui: &Ui, t: &Theme, call: &PanelCall, mut column: Column) -> Column {
     let Some(bar) = &call.bar else {
         return column;
@@ -1196,7 +1235,10 @@ fn full_view(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
         .child(call_time(ui, t))
         .child(Flex::new().grow(GROW).child(Column::new()));
     if let Some(call) = &call.bar {
-        bar = bar.child(controls(ui, t, call));
+        // Discs a step lighter than the rail's: the rail's near-black discs on the black
+        // stage showed only a thin edge.
+        let lit = crate::theme::stage_controls(*t);
+        bar = bar.child(controls(ui, &lit, call));
     }
     // The bar keeps the air the pane's padding gave it; the picture has none.
     let inset = |view: AnyView| {
@@ -1420,14 +1462,15 @@ pub(super) fn audio_section(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
         Column::new()
             .gap(space::m())
             .align(Align::Stretch)
+            // Once for the page, over its cards: under the microphone and again under the
+            // speakers it read as two different rules.
+            .child(muted_wrapped(t, ui.t("call.devices_note")))
             // One card under the other, as every card of the page is. Side by side, a
             // running microphone test left a tall hole beside the speakers card.
             .child(settings_card(
                 t,
                 ui.t("call.microphone"),
                 ui.t("call.microphone_about"),
-                // A line under the dropdown, as the speakers have: both cards say when
-                // a pick applies.
                 // Stretched, so the meters of the test run to the card's edge as the voice
                 // gate's meter does. The dropdown keeps its own width in a row.
                 Column::new()
@@ -1449,7 +1492,6 @@ pub(super) fn audio_section(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
                         key.audio.input_level,
                         Command::SetInputLevel,
                     ))
-                    .child(muted_wrapped(t, ui.t("call.microphone_note")))
                     .child(mic_test(ui, t, key)),
             ))
             .child(settings_card(
@@ -1475,8 +1517,7 @@ pub(super) fn audio_section(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
                         ui.t("call.speakers_level"),
                         key.audio.output_level,
                         Command::SetOutputLevel,
-                    ))
-                    .child(muted_wrapped(t, ui.t("call.speakers_note"))),
+                    )),
             ))
             .child(settings_card(
                 t,
@@ -1567,7 +1608,7 @@ fn processing_switches(
     let column = Column::new()
         .gap(space::s())
         .align(Align::Stretch)
-        // No note that changes apply at once: the microphone card above says it for the page.
+        // No note that changes apply at once: the line over the cards says it for the page.
         // The switches stand further apart than a name from its line, so one switch's line
         // and the next one's name do not read as one block.
         .child(
