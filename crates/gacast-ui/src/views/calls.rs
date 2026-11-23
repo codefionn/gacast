@@ -328,19 +328,19 @@ pub fn row_marker_inline(ui: &Ui, members: usize) -> String {
 /// How a call bar control is painted. One scheme for every toggle, in the dock and in the
 /// call card alike: what runs as it should (the microphone open, the sound on, the camera
 /// sending) is a neutral disc with a plain icon, as a control that only starts something
-/// is. What the user cut off (muted, deafened, the camera off) is a solid grey disc with a
-/// slashed icon, so a glance at the row finds what is off. Red is for Leave alone: a red "off"
-/// beside the red pill had both fight for the eye. Sending the screen has the accent's tint:
-/// the others see something of the user's that they did not see before. Leaving is solid
-/// red. The icon changes with the state, so the color is never the only sign, and the
+/// is. What the user cut off (muted, deafened, the camera off) is a pale red disc with a red
+/// edge and a slashed red icon, so a glance at the row finds what is off. A solid grey disc
+/// for off looked pressed, like a switch that is on, and in a dark layout it was the
+/// brightest disc of the row. Sending the screen has the accent's tint: the others see
+/// something of the user's that they did not see before. Leaving is the one solid disc, red. The icon changes with the state, so the color is never the only sign, and the
 /// tooltip names what a click does and how things stand now. Under the pointer the disc has
 /// the button's plain tint.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tone {
     /// At rest: a toggle that is on, or a control that starts something. A neutral disc.
     Live,
-    /// A toggle the user turned off: muted, deafened, the camera off. A solid grey disc
-    /// with the slashed icon in the surface's ink.
+    /// A toggle the user turned off: muted, deafened, the camera off. A thin red tint with
+    /// the slashed icon in red.
     Off,
     /// Sharing the screen. An accent tint.
     Sending,
@@ -444,7 +444,9 @@ fn control_over(
     let (disc, ink) = match tone {
         _ if disabled => (t.surface_muted, crate::theme::pale_ink(t)),
         Tone::Live => (t.surface_muted, t.text),
-        Tone::Off => crate::theme::off_tint(t),
+        // The attention red, thinned: what is off reads as off in every layout, and the solid
+        // red of Leave stays the one loud control.
+        Tone::Off => crate::theme::mark_tint(t, t.attention, t.surface),
         Tone::Sending => crate::theme::mark_tint(t, t.accent, t.surface),
         // A saturated red with a white glyph in every layout: in a dark one the attention
         // color is a light salmon, and with dark ink it looked softer than the neutral discs.
@@ -465,8 +467,8 @@ fn control_over(
         .radius(size::ROUND)
         .surface(disc);
     // A tinted disc has an edge in its glyph's color, so the row does not alternate
-    // between discs with an edge and discs without. A solid disc, off or Leave, has none.
-    let tinted = !disabled && matches!(tone, Tone::Sending);
+    // between discs with an edge and discs without. Leave, the one solid disc, has none.
+    let tinted = !disabled && matches!(tone, Tone::Sending | Tone::Off);
     let face = if plain {
         face.outline(crate::theme::tint_edge(t.text_muted, disc))
     } else if tinted {
@@ -898,7 +900,13 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
         }
         // Folded, the card is its title line and the chat under it has the room. Theater
         // mode does not fold: it hides the chat instead.
-        let (fold_ui, folded) = (ui.clone(), key.folded && !theater);
+        // A window too low for the tiles, or a call too crowded for its share, starts with
+        // the card folded, until the user opens or folds it.
+        let folded = !theater
+            && key
+                .folded
+                .unwrap_or_else(|| key.short || video::crowded(call));
+        let fold_ui = ui.clone();
         // A wider gap before the buttons than between the words, so their keyboard rings
         // stand clear of the encryption mark.
         title = title.child(Column::new().width(space::xs()));
@@ -921,8 +929,25 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
             .gap(space::xs())
             .align(Align::Stretch)
             .child(title);
-        if let Some(line) = own_line {
-            head = head.child(line);
+        // Folded without the call bar, the card has the call's controls on the line under
+        // its title: with the room list gone, the header's phone button was the only way
+        // out of the call, and nothing muted the microphone.
+        match (folded.then_some(call.bar.as_ref()).flatten(), own_line) {
+            (Some(bar), line) => {
+                let mut row = Row::new().gap(space::s()).align(Align::Center);
+                if let Some(line) = line {
+                    row = row.child(line);
+                }
+                row = row
+                    .child(Flex::new().grow(GROW).child(Column::new()))
+                    .child(controls(&ui, t, bar));
+                head = head.child(row);
+                for why in [&bar.camera_error, &bar.share_error].into_iter().flatten() {
+                    head = head.child(error_small(t, ui.m(why)));
+                }
+            }
+            (None, Some(line)) => head = head.child(line),
+            (None, None) => {}
         }
         let mut column = Column::new()
             .gap(space::m())
@@ -957,11 +982,12 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
         // them. Above the chat it is as high as its tiles too, so the chat keeps the rest of
         // the window.
         if call.stage.is_some() && call.layout != (RoomLayout::Theater { chat: true }) {
-            // Beside the chat the card ends where the composer ends, and its tiles stand in
-            // the middle of the height under its title: a card as high as its tiles left a
-            // blank band under it in a window whose column is higher than the tiles need.
+            // Beside the chat the card ends where the composer ends, and its tiles stand right
+            // under its title: a card as high as its tiles left a blank band under it in a
+            // window whose column is higher than the tiles need, and tiles in the middle of
+            // the height stood apart from their title.
             if call.layout == RoomLayout::Beside {
-                let mut middle = Column::new().fill().justify(Justify::Center);
+                let mut middle = Column::new().fill().justify(Justify::Start);
                 if let Some(grid) = grid {
                     middle = middle.child(grid);
                 }
@@ -1022,13 +1048,15 @@ fn view_buttons(ui: &Ui, t: &Theme, call: &PanelCall) -> Vec<AnyView> {
         buttons.push(kept(
             ui,
             crate::ui::CALL_CHAT_FOCUS,
+            // Outlined: a ghost button's bare words read as one more status beside
+            // "Encrypted".
             boxed(
                 crate::views::common::button(ui.t(if chat {
                     "call.hide_chat"
                 } else {
                     "call.show_chat"
                 }))
-                .appearance(ButtonAppearance::Ghost)
+                .appearance(ButtonAppearance::Outline)
                 .on_click(move || chat_ui.show_theater_chat(!chat)),
             ),
         ));
@@ -1045,12 +1073,13 @@ fn view_buttons(ui: &Ui, t: &Theme, call: &PanelCall) -> Vec<AnyView> {
             } else {
                 "call.theater"
             }),
-            // Arrows that point out of the card and back in: the corners of Fill window
-            // beside it looked like the same button.
+            // A frame as wide as the window and back: the corners of Fill window beside it
+            // and the diagonal arrows after them were two arrows of one kind, and nobody
+            // told the two apart.
             if theater {
-                MdIcon::outlined("close_fullscreen", outlined::ICON_CLOSE_FULLSCREEN)
+                MdIcon::outlined("width_normal", outlined::ICON_WIDTH_NORMAL)
             } else {
-                MdIcon::outlined("open_in_full", outlined::ICON_OPEN_IN_FULL)
+                MdIcon::outlined("width_full", outlined::ICON_WIDTH_FULL)
             },
             move || theater_ui.set_theater(!theater),
         ),
@@ -1657,6 +1686,10 @@ fn mic_test(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
         column = column.child(error_line(t, &ui.why(error)));
     }
     if key.meter {
+        // What the two bars are stands over them, so it is read before them.
+        if !key.call_mic {
+            column = column.child(muted_wrapped(t, ui.t("call.meter_note")));
+        }
         let sig = &ui.inner.sig;
         let (input, output, open) = (sig.meter_input, sig.meter_output, sig.meter_open);
         // Green, the color of sound that gets through: in the accent the bars read as
@@ -1684,9 +1717,6 @@ fn mic_test(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
                     mark: None,
                 },
             ));
-        if !key.call_mic {
-            column = column.child(muted_wrapped(t, ui.t("call.meter_note")));
-        }
     }
     boxed(Flex::new().grow(GROW).child(column))
 }
@@ -1713,7 +1743,9 @@ fn replay_line(ui: &Ui, t: &Theme) -> AnyView {
 fn gate_meter(ui: &Ui, t: &Theme) -> AnyView {
     let sig = &ui.inner.sig;
     let (voice, open, mark) = (sig.meter_voice, sig.meter_open, sig.meter_mark);
-    let (quiet, accent) = (t.text_muted, t.accent);
+    // Green while the gate lets the voice through, as the bars of the microphone test: the
+    // accent made the meter look like the slider under it, which is the one to drag.
+    let (quiet, accent) = (t.text_muted, crate::theme::level_ink(t));
     let (word_open, word_closed) = (ui.t("call.gate_open_word"), ui.t("call.gate_closed_word"));
     // Closed in the text color, as the values in the column under it; open in green, the
     // one change the eye should catch.
@@ -1839,7 +1871,9 @@ fn meter_bar(t: &Theme, bar: MeterBar) -> AnyView {
         )
         .child(fill);
     if let Some(mark) = mark {
-        let ink = t.text;
+        // The accent, as the threshold slider's knob: the mark is where that slider sets the
+        // gate to open.
+        let ink = t.accent;
         let before = move || f32::from(mark.get().unwrap_or(0));
         let after = move || crate::theme::LEVEL_FULL - f32::from(mark.get().unwrap_or(0));
         stack = stack.child(

@@ -1085,8 +1085,12 @@ pub(crate) fn is_own_device(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CallPanelKey {
     pub call: Option<PanelCall>,
-    /// The card is folded to its title line, so the chat under it has the room.
-    pub folded: bool,
+    /// The user folded the card to its title line, so the chat under it has the room, or
+    /// opened it. `None` until they do.
+    pub folded: Option<bool>,
+    /// The window is too low for the tiles over the chat: until the user opens it, the card
+    /// starts folded.
+    pub short: bool,
 }
 
 /// One of the device dropdowns of Audio and calls.
@@ -5943,13 +5947,14 @@ impl Ui {
             RoomLayout::Full => Some(crate::stage::full_box(window, self.dock_taken())),
             RoomLayout::Stacked => None,
         };
-        let stacked = crate::stage::stacked_box(window, self.main_pane_width());
-        let focus = self.focused_tile();
         let bar = if self.call_bar_shown() {
             None
         } else {
             self.call_bar_key().call
         };
+        // Without the call bar the card has the controls, and its tiles get less height.
+        let stacked = crate::stage::stacked_box(window, self.main_pane_width(), bar.is_some());
+        let focus = self.focused_tile();
         self.with_state(|s| {
             let call = match (&s.selection, &s.active_call) {
                 (Selection::Room(open), Some(c)) if *open == c.room => {
@@ -5990,13 +5995,15 @@ impl Ui {
                 }
                 _ => None,
             };
+            let short = layout == RoomLayout::Stacked
+                && crate::stage::stacked_short(
+                    window,
+                    call.as_ref().is_some_and(|c| c.bar.is_some()),
+                );
             CallPanelKey {
                 call,
-                // A window too low for the tiles over the chat starts with the card folded,
-                // until the user opens or folds it.
-                folded: self.inner.call_folded.get().unwrap_or(
-                    layout == RoomLayout::Stacked && crate::stage::stacked_short(window),
-                ),
+                folded: self.inner.call_folded.get(),
+                short,
             }
         })
     }

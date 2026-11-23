@@ -158,6 +158,11 @@ pub(super) fn menu(ui: &Ui, call: &PanelCall, id: &TileId) -> Option<(String, Co
         .row_height(crate::theme::menu_row())
         .item(ContextMenuItem::heading(heading))
         .item(slider)
+        // The slider's ends in words under it: the menu has no room for labels beside it.
+        .item(ContextMenuItem::heading(ui.f(
+            "call.volume.range",
+            &[("min", &Volume::MIN_PERCENT), ("max", &Volume::MAX_PERCENT)],
+        )))
         .item(
             ContextMenuItem::new(ui.t("call.volume.mute"))
                 .selected(now.muted)

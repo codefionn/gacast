@@ -411,10 +411,11 @@ fn profile_card(ui: &Ui, t: &Theme, p: &EchoProfile, running: bool, open: bool) 
 }
 
 /// The devices of a profile in one line: one name when the microphone and the speakers are
-/// one device, as a headset is.
+/// one device, as a headset is, with what it is used for: the name alone stood beside
+/// "Microphone and Speakers" pairs as if it were half of one.
 fn pair(ui: &Ui, p: &EchoProfile) -> String {
     if p.input == p.output {
-        p.input.clone()
+        ui.f("echo.one_device", &[("device", &p.input)])
     } else {
         ui.f("echo.pair", &[("input", &p.input), ("output", &p.output)])
     }

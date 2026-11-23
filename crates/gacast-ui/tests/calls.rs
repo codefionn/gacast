@@ -734,7 +734,7 @@ fn the_noise_device_picker_sends_the_choice_and_says_why_the_cpu_runs() {
     // The saved GPU stays chosen while the CPU runs. Its row says it is not in use, the
     // reason is in words under the list, and no second line repeats what runs.
     assert!(!mentions(&sim, &calls::backend("the CPU")));
-    assert!(mentions(&sim, "(not in use)"));
+    assert!(mentions(&sim, "(CPU used instead)"));
     assert!(mentions(
         &sim,
         "Intel UHD 770 is too slow for live noise suppression, so the CPU is used. Choose Automatic or another device."
@@ -948,7 +948,7 @@ fn the_noise_device_picker_names_the_gpu_kind_in_german() {
         "Rauschunterdrückung auf Intel UHD 770 (integriert) ausführen"
     ));
     // The chosen GPU does not run: its row says so in place of its kind.
-    assert!(mentions(&sim, "(wird nicht genutzt)"));
+    assert!(mentions(&sim, "(stattdessen läuft die CPU)"));
     assert!(mentions(&sim, "Dedizierte GPU"));
     let tree = sim.tree();
     let nodes = flatten(&tree);
@@ -1075,7 +1075,7 @@ fn the_microphone_test_shows_the_meter_until_the_page_closes() {
         replay: Some(MicTestPhase::Recording),
     });
     settle(&ui, &mut sim);
-    assert!(mentions(&sim, "Stop speaking to hear playback"));
+    assert!(mentions(&sim, "Pause to hear it played back"));
     assert_eq!(
         sim.find(Role::Button, Some(calls::STOP_TEST)).ok(),
         Some(stop)

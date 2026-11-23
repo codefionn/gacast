@@ -31,6 +31,10 @@ pub struct Stage {
     pub per_row: usize,
     /// The people stand beside the large tile, not under it.
     pub beside: bool,
+    /// The box is too small for a large tile beside or over the people: the large tile is
+    /// one more tile of the grid, at the people's size. A large tile as wide as the card over
+    /// a row of people ran past the card's share and pushed the composer out of the window.
+    pub together: bool,
 }
 
 /// Whether a window this wide puts the chat beside the call.
@@ -125,14 +129,21 @@ const CHAT_BAR: f32 = 114.0;
 
 /// Height of the stacked card around its tiles: its padding, the title line and the gap under
 /// it. A card under `size::call_mark_inline` wide has its encryption line under the title.
-fn stacked_chrome(window_width: f32) -> f32 {
+/// With `controls` the card has the call's controls under its tiles, where the room list
+/// with the call bar is gone.
+fn stacked_chrome(window_width: f32, controls: bool) -> f32 {
     let title = size::header() - space::m();
     let mark = if window_width < size::call_mark_inline() {
         space::xs() + size::typing_line()
     } else {
         space::none()
     };
-    2.0 * space::l() + title + mark + space::m()
+    let controls = if controls {
+        space::m() + size::call_button()
+    } else {
+        space::none()
+    };
+    2.0 * space::l() + title + mark + space::m() + controls
 }
 
 /// Share of the height between the room's bar and the composer the stacked call card takes at
@@ -143,6 +154,9 @@ pub const STACKED_SHARE: f32 = 0.6;
 /// How much wider a shared screen, or the tile the user clicked, is than the people beside or
 /// under it at least, so the large tile always reads as the large one.
 const LARGE_OVER: f32 = 2.0;
+
+/// How close two sizes of the people are, at least, to count as the same size.
+const CLOSE: f32 = 0.9;
 
 /// How much of the largest tiles a grid with fewer rows keeps, at least, to be taken instead.
 const FEWER_ROWS: f32 = 0.9;
@@ -167,29 +181,31 @@ fn least_row() -> f32 {
 /// title. A window too low for that has the height of one row of the least tiles, which the
 /// user gets by opening the card [`stacked_short`] folds. The height is in whole steps.
 #[must_use]
-pub fn stacked_box(window: (f32, f32), pane: f32) -> (u32, u32) {
+pub fn stacked_box(window: (f32, f32), pane: f32, controls: bool) -> (u32, u32) {
     // The room's column: the pane less its padding and the strip of the timeline's
     // scrollbar, never wider than the column the messages read in. The card's padding is
     // inside it.
     let column = (pane - 2.0 * space::l() - size::GUTTER).min(size::reading());
     let width = (column - 2.0 * space::l()).max(0.0).floor();
     // Floored to a step before the least row's height, which a step down would cut.
-    let high = ((stacked_share(window) / STEP_WIDE).floor() * STEP_WIDE).max(least_row().ceil());
+    let high =
+        ((stacked_share(window, controls) / STEP_WIDE).floor() * STEP_WIDE).max(least_row().ceil());
     (width as u32, high.max(0.0) as u32)
 }
 
-/// The height the stacked card's share leaves its tiles in a window of `window`.
-fn stacked_share(window: (f32, f32)) -> f32 {
+/// The height the stacked card's share leaves its tiles in a window of `window`, with the
+/// call's `controls` in the card or not.
+fn stacked_share(window: (f32, f32), controls: bool) -> f32 {
     let between = window.1 - stacked_above() - CHAT_BAR - space::s();
-    between * STACKED_SHARE - stacked_chrome(window.0)
+    between * STACKED_SHARE - stacked_chrome(window.0, controls)
 }
 
 /// Whether a window of `window` is too low for the stacked card's tiles beside the chat: its
 /// share is less than a row of thumbnails. The card starts folded there, and the chat has the
 /// pane; one click opens it.
 #[must_use]
-pub fn stacked_short(window: (f32, f32)) -> bool {
-    stacked_share(window) < size::thumb_h() + RING + CAPTION
+pub fn stacked_short(window: (f32, f32), controls: bool) -> bool {
+    stacked_share(window, controls) < size::thumb_h() + RING + CAPTION
 }
 
 /// The sizes of a call stacked over the chat, in the box `stage` of [`stacked_box`], with
@@ -236,6 +252,7 @@ pub fn stacked(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
             tile: (w, (w / ASPECT).floor()),
             per_row: best.1,
             beside: false,
+            together: false,
         };
     }
     // The large tile's width for people of width `w`, `per_row` to a row, beside it or under
@@ -276,9 +293,16 @@ pub fn stacked(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
             let Some(large) = large_for(kept, per_row, beside) else {
                 continue;
             };
+            // People about as large either way: the larger large tile wins. Three people
+            // in one row three pixels wider than in two rows took 60 pixels off the tile the
+            // user clicked, and left a band of the card empty under the row.
             let better = best.is_none_or(|(bw, bl, ..)| {
                 let bw = bw.min(enough).floor();
-                kept > bw || kept == bw && large > bl
+                if kept >= bw * CLOSE && bw >= kept * CLOSE {
+                    large > bl
+                } else {
+                    kept > bw
+                }
             });
             if better {
                 // The people grow while the large tile keeps its size.
@@ -292,22 +316,21 @@ pub fn stacked(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
             }
         }
     }
-    // A box too small for that keeps the least people in rows under a large tile as wide as
-    // the card.
-    let (w, screen, per_row, beside) = best.unwrap_or_else(|| {
-        let per_row = ((width + space::s()) / (least + RING + space::s())).floor() as usize;
-        (
-            least,
-            (width - RING).max(least),
-            per_row.clamp(1, tiles),
-            false,
-        )
-    });
+    // A box too small for that has the large tile as one of the grid, at the people's size:
+    // a large tile as wide as the card over a row of people ran far past the card's share
+    // and pushed the composer out of the window.
+    let Some((w, screen, per_row, beside)) = best else {
+        return Stage {
+            together: true,
+            ..stacked(stage, tiles + 1, false)
+        };
+    };
     Stage {
         screen: (screen, (screen / ASPECT).floor()),
         tile: (w, (w / ASPECT).floor()),
         per_row,
         beside,
+        together: false,
     }
 }
 
@@ -363,6 +386,7 @@ pub fn theater(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
         tile: (tile_w, (tile_w / ASPECT).floor()),
         per_row,
         beside: true,
+        together: false,
     }
 }
 
@@ -424,6 +448,7 @@ pub fn layout(stage: (u32, u32), tiles: usize, shared: bool) -> Stage {
                 tile: (w, (w / ASPECT).floor()),
                 per_row,
                 beside: false,
+                together: false,
             };
         }
         return Stage {
@@ -431,6 +456,7 @@ pub fn layout(stage: (u32, u32), tiles: usize, shared: bool) -> Stage {
             tile: (thumb_w, thumb_h),
             per_row: fit.max(size::THUMBS_PER_ROW),
             beside: false,
+            together: false,
         };
     }
     let mut best = (size::tile_w(), 1);
@@ -453,6 +479,7 @@ pub fn layout(stage: (u32, u32), tiles: usize, shared: bool) -> Stage {
         tile: (tile_w.floor(), (tile_w / ASPECT).floor()),
         per_row,
         beside: false,
+        together: false,
     }
 }
 
@@ -488,15 +515,18 @@ mod tests {
     #[test]
     fn a_stacked_card_keeps_its_tiles_inside_its_box() {
         for window in WINDOWS {
-            let stage = stacked_box(window, pane(window));
+            let stage = stacked_box(window, pane(window), false);
             let (width, height) = (stage.0 as f32, stage.1 as f32);
             for tiles in 1..=8 {
                 for large in [false, true] {
                     let s = stacked(stage, tiles, large);
                     let what = format!("{window:?} {tiles} {large}: {s:?} in {stage:?}");
-                    let (wide, high) = people(&s, tiles);
                     assert!(s.tile.0 >= least_tile(), "{what}");
-                    if !large {
+                    // A large tile that does not fit is one more tile of the grid.
+                    let together = s.together;
+                    assert!(!together || large, "{what}");
+                    let (wide, high) = people(&s, tiles + usize::from(together));
+                    if !large || together {
                         assert!(wide <= width + 1.0, "{what}");
                         if s.tile.0 > least_tile() {
                             assert!(high <= height + 1.0, "{what}");
@@ -520,9 +550,52 @@ mod tests {
     }
 
     #[test]
+    fn a_stacked_large_tile_never_runs_past_the_box() {
+        // 720 by 560 gave a screen as wide as the card over a row of people: twice the box's
+        // height, and the composer was pushed out of the window.
+        for window in WINDOWS {
+            let stage = stacked_box(window, pane(window), false);
+            for tiles in 1..=6 {
+                let s = stacked(stage, tiles, true);
+                if s.together {
+                    continue;
+                }
+                let high = if s.beside {
+                    s.screen.1 + RING + CAPTION
+                } else {
+                    s.screen.1 + RING + CAPTION + space::m() + people(&s, tiles).1
+                };
+                assert!(
+                    high <= stage.1 as f32 + 1.0,
+                    "{window:?} {tiles}: {s:?} in {stage:?}"
+                );
+            }
+        }
+        let window = (720.0, 560.0);
+        assert!(stacked(stacked_box(window, pane(window), false), 4, true).together);
+    }
+
+    #[test]
+    fn a_clicked_tile_takes_the_room_people_hardly_need() {
+        // Three people in one row a few pixels wider than in two rows left the clicked tile
+        // hardly larger than them.
+        let window = (1100.0, 700.0);
+        let s = stacked(stacked_box(window, pane(window), false), 3, true);
+        assert!(s.screen.0 >= 2.4 * s.tile.0, "{s:?}");
+    }
+
+    #[test]
+    fn the_controls_in_the_card_take_from_the_tiles() {
+        let window = (900.0, 600.0);
+        let without = stacked_box(window, pane(window), false);
+        let with = stacked_box(window, pane(window), true);
+        assert!(with.1 < without.1, "{with:?} {without:?}");
+    }
+
+    #[test]
     fn a_stacked_screen_is_larger_than_the_people() {
         for window in WINDOWS {
-            let stage = stacked_box(window, pane(window));
+            let stage = stacked_box(window, pane(window), false);
             for tiles in 1..=6 {
                 let s = stacked(stage, tiles, true);
                 if s.tile.0 > least_tile() {
@@ -535,25 +608,25 @@ mod tests {
         }
         // In a window of 900 by 600 the screen is far wider than a thumbnail: it was one.
         let window = (900.0, 600.0);
-        let s = stacked(stacked_box(window, pane(window)), 4, true);
+        let s = stacked(stacked_box(window, pane(window), false), 4, true);
         assert!(s.screen.0 >= 1.75 * size::thumb_w(), "{s:?}");
     }
 
     #[test]
     fn a_stacked_card_leaves_the_chat_its_share() {
         for window in WINDOWS {
-            let stage = stacked_box(window, pane(window));
+            let stage = stacked_box(window, pane(window), false);
             let between = window.1 - stacked_above() - CHAT_BAR - space::s();
-            let card = stage.1 as f32 + stacked_chrome(window.0);
-            if !stacked_short(window) {
+            let card = stage.1 as f32 + stacked_chrome(window.0, false);
+            if !stacked_short(window, false) {
                 assert!(
                     card <= between * STACKED_SHARE + 1.0,
                     "{window:?}: {stage:?}"
                 );
             }
         }
-        assert!(stacked_short((628.0, 480.0)));
-        assert!(!stacked_short((900.0, 600.0)));
+        assert!(stacked_short((628.0, 480.0), false));
+        assert!(!stacked_short((900.0, 600.0), false));
     }
 
     #[test]

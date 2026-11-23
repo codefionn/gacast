@@ -110,8 +110,13 @@ fn label(
                     .ellipsis(),
             ),
         );
+    // A narrow tile with a volume button has no room for the speaking mark as well: the
+    // button stays, since it is the only way to the person's volume, and the green ring round
+    // the tile still says who speaks. The mark went first the other way round, and the
+    // volume buttons of a narrow card were gone.
+    let crowded = room.reserve > space::none() && width < size::thumb_w();
     if let Some(p) = p {
-        if p.speaking {
+        if p.speaking && !crowded {
             row = row.child(icon_marker(
                 MdIcon::outlined("graphic_eq", outlined::ICON_GRAPHIC_EQ),
                 &ui.t("call.speaking"),
@@ -131,12 +136,12 @@ fn label(
         if !p.encrypted {
             let words = ui.t("call.not_encrypted");
             if width > size::thumb_w() + size::thumb_h() {
-                // A tile with room says it in words beside the triangle. The words are the
+                // A tile with room says it in words beside the struck lock. The words are the
                 // name, so the icon has none. Amber: a caution, nothing is lost.
                 let color = crate::theme::caution(t);
                 row = row
                     .child(
-                        MdIcon::outlined("warning", outlined::ICON_WARNING)
+                        MdIcon::outlined("no_encryption", outlined::ICON_NO_ENCRYPTION)
                             .size(size::glyph_small())
                             .color(color),
                     )
@@ -146,11 +151,13 @@ fn label(
                             .reactive_attr(Attribute::Color, move || color),
                     );
             } else {
-                // A thumbnail has room for the triangle alone. The words are its name, and
-                // the card's title line says the call is not encrypted for everyone. A line
-                // of its own under the name made this one tile taller than the others.
+                // A thumbnail has room for the mark alone. The words are its name, and the
+                // card's title line says the call is not encrypted for everyone. A line of
+                // its own under the name made this one tile taller than the others. The
+                // struck lock, as the room's header has it: a bare triangle read as some
+                // error, not as the encryption.
                 row = row.child(icon_marker(
-                    MdIcon::outlined("warning", outlined::ICON_WARNING),
+                    MdIcon::outlined("no_encryption", outlined::ICON_NO_ENCRYPTION),
                     &words,
                     crate::theme::caution(t),
                 ));
@@ -158,6 +165,26 @@ fn label(
         }
     }
     boxed(row)
+}
+
+/// How many marks other than the speaking one stand beside the name under the tile `id`:
+/// the muted microphone, a device that does not encrypt, and a volume the user changed.
+fn tile_marks(call: &PanelCall, id: &TileId) -> usize {
+    let (user, device, audio) = match id {
+        TileId::Own => return 0,
+        TileId::Person { user, device } => (user, device, gacast_core::CallAudio::Microphone),
+        TileId::Screen { user, device } => (user, device, gacast_core::CallAudio::Screen),
+    };
+    let Some(p) = call
+        .participants
+        .iter()
+        .find(|p| p.user.as_str() == user && p.device == *device)
+    else {
+        return 0;
+    };
+    let changed = !super::call_volume::heard(call, &p.user, audio).is_default();
+    let person = matches!(id, TileId::Person { .. });
+    usize::from(person && p.muted) + usize::from(person && !p.encrypted) + usize::from(changed)
 }
 
 /// What the line under a tile leaves room for.
@@ -386,16 +413,15 @@ fn picture_tile(
     )
 }
 
-/// The video grid of the open call: screen shares first and large, then one tile per device,
-/// ours first: the mirrored picture while our camera is on, our avatar while it is off.
-/// Without any picture it is a grid of avatars. A tile the user clicked is the one large tile,
-/// and every other one, screens too, is a thumbnail under or beside it. A click on any tile
-/// makes it the large one; a click on the large one gives every tile its own size again.
-/// `None` when there is nobody and nothing to show.
-pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
-    if call.participants.is_empty() && !has_video(call) {
-        return None;
-    }
+/// The tiles of a call: the large ones, the others, and the sizes the window gives them.
+struct Arrangement {
+    large: Vec<TileId>,
+    small: Vec<TileId>,
+    sizes: crate::stage::Stage,
+}
+
+/// Which tiles of `call` are large and which small, and their sizes.
+fn arrange(call: &PanelCall) -> Arrangement {
     // Ours is one device of ours. Another device of the same user is a participant like any
     // other. While our device is not known, the user decides.
     let mine =
@@ -446,6 +472,43 @@ pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
         Some(stage) => crate::stage::layout(stage, count, shared),
         None => crate::stage::stacked(call.stacked, count, shared),
     };
+    Arrangement {
+        large,
+        small,
+        sizes,
+    }
+}
+
+/// Whether the call stacked over the chat is too crowded for its card's share of the height:
+/// a large tile does not fit beside or over the people, so all of them are small. The card
+/// starts folded then, as in a window too low for a row of thumbnails.
+pub(super) fn crowded(call: &PanelCall) -> bool {
+    call.layout == RoomLayout::Stacked && arrange(call).sizes.together
+}
+
+/// The video grid of the open call: screen shares first and large, then one tile per device,
+/// ours first: the mirrored picture while our camera is on, our avatar while it is off.
+/// Without any picture it is a grid of avatars. A tile the user clicked is the one large tile,
+/// and every other one, screens too, is a thumbnail under or beside it. A click on any tile
+/// makes it the large one; a click on the large one gives every tile its own size again.
+/// `None` when there is nobody and nothing to show.
+pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
+    if call.participants.is_empty() && !has_video(call) {
+        return None;
+    }
+    let Arrangement {
+        mut large,
+        mut small,
+        sizes,
+    } = arrange(call);
+    // A box too small for a large tile has it as the first tile of the grid.
+    if sizes.together {
+        large.append(&mut small);
+        small = large;
+        large = Vec::new();
+    }
+    let shared = !large.is_empty();
+    let theater = matches!(call.layout, RoomLayout::Theater { .. });
     let (tile, per_row) = (sizes.tile, sizes.per_row);
     // Stacked over the chat, and in theater mode, the people stand beside a large tile, not
     // under it: the sizes say where they go.
@@ -516,7 +579,10 @@ pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
     } else {
         boxed(column.child(people))
     };
-    if theater {
+    // Over the chat too the tiles are one block in the middle of the card: at its left, a
+    // block whose tiles are as high as the card's share allows left a band of the card empty
+    // at its right.
+    if theater || call.layout == RoomLayout::Stacked {
         return Some(boxed(
             Row::new()
                 .justify(Justify::Center)
@@ -624,10 +690,15 @@ fn tile_view(
     let own = call.participants.iter().find(|p| mine(p));
     // Someone else's tile has a volume button at the end of its line, and the name gives it
     // room.
-    // A tile narrower than a thumbnail keeps its line for the name: its menu still opens
-    // with a right click or the menu key.
-    let volume =
-        super::call_volume::menu(ui, call, id).filter(|_| size.0 > size::thumb_h() + space::xl());
+    // A tile keeps the button, the way to the person's volume the pointer finds, while its
+    // name keeps room beside it and the marks: the speaking mark goes first (see `label`).
+    // A tile too narrow for both keeps its line for the name: its menu still opens with a
+    // right click or the menu key.
+    let marks = tile_marks(call, id) as f32 * (size::glyph_nav() + space::s());
+    let volume = super::call_volume::menu(ui, call, id).filter(|_| {
+        size.0 >= size::thumb_h()
+            && size.0 - more_edge() - space::xs() - marks >= crate::theme::tile_name_least()
+    });
     let room = Room {
         reserve: if volume.is_some() {
             more_edge() + space::xs()
@@ -719,7 +790,7 @@ fn tile_view(
     // The picture and the line under it, as the tile has them.
     let (width, height) = (ringed(size.0), ringed(size.1) + space::xs() + label_line());
     let (click_ui, clicked) = (ui.clone(), id.clone());
-    // A tile too narrow for "Not encrypted" beside the name shows the triangle alone: its
+    // A tile too narrow for "Not encrypted" beside the name shows the struck lock alone: its
     // tooltip says it in words.
     let unencrypted = size.0 <= size::thumb_w() + size::thumb_h()
         && match id {

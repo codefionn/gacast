@@ -804,6 +804,50 @@ fn the_qr_steps_fit_the_docked_panel_at_every_width() {
     }
 }
 
+// ---- a call stacked over the chat in a small window ----
+
+/// A window of `width` by `height`.
+fn sized(ui: &Ui, sim: &mut Simulator, width: f32, height: f32) {
+    ui.set_window_size(width, height);
+    sim.resize(width, height);
+    settle(ui, sim);
+}
+
+/// A call with a shared screen in a window too low for a large tile over the people: the card
+/// starts folded, and opened it keeps the composer inside the window. The large screen as wide
+/// as the card pushed the composer out of the window at 720 by 560.
+#[test]
+fn a_small_window_keeps_the_composer_inside_it_with_the_call_open() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) =
+        start_with(fixtures::signed_in_in_video_call(), StillPictures::call());
+    open_bob(&ui, &mut sim);
+    sized(&ui, &mut sim, 720.0, 560.0);
+    assert!(has_button(&sim, "Expand call"), "{:?}", button_names(&sim));
+    click(&ui, &mut sim, Role::Button, "Expand call");
+    assert!(has_button(&sim, "Collapse call"));
+    let field = rect_of(&sim, Role::MultilineTextInput, "Message");
+    assert!(field.y + field.height <= 560.0, "{field:?}");
+    let card = rect_of(&sim, Role::Image, &video::screen_tile("Bob"));
+    assert!(card.y + card.height < field.y, "{card:?} {field:?}");
+}
+
+/// With the room list gone, the folded card has the call's controls: the call bar went with
+/// the list, and nothing on screen muted the microphone or left the call.
+#[test]
+fn a_folded_card_without_the_call_bar_has_the_controls() {
+    let _guard = serial();
+    let (ui, mut sim, sink) =
+        start_with(fixtures::signed_in_in_video_call(), StillPictures::call());
+    open_bob(&ui, &mut sim);
+    sized(&ui, &mut sim, 628.0, 480.0);
+    assert!(has_button(&sim, "Expand call"), "{:?}", button_names(&sim));
+    assert!(has_button(&sim, calls::MUTE) || has_button(&sim, calls::UNMUTE));
+    sink.clear();
+    click(&ui, &mut sim, Role::Button, calls::LEAVE);
+    assert_eq!(sink.commands(), vec![Command::LeaveCall]);
+}
+
 // ---- theater mode, a larger tile and one tile in the whole window ----
 
 fn image_rect(sim: &Simulator, name: &str) -> schnellui::scene::Rect {

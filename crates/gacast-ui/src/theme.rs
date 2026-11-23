@@ -247,25 +247,6 @@ pub fn mark_tint(t: &Theme, accent: Color, ground: Color) -> (Color, Color) {
     (fill, t.text)
 }
 
-/// Fill and glyph of a call control the user turned off: muted, deafened, the camera off. A
-/// solid disc in the muted text's grey with the glyph in the surface's color, in every layout:
-/// it stands out from the neutral discs of what is on, and it is not red, which is Leave's
-/// alone. A red "off" beside the red pill had the two fight for the eye.
-#[must_use]
-pub fn off_tint(t: &Theme) -> (Color, Color) {
-    let fill = t.text_muted;
-    let ink = if schnellui::widgets::contrast_ratio(t.surface, fill) >= 4.5 {
-        t.surface
-    } else if schnellui::widgets::contrast_ratio(Color::WHITE, fill)
-        >= schnellui::widgets::contrast_ratio(t.text, fill)
-    {
-        Color::WHITE
-    } else {
-        t.text
-    };
-    (fill, ink)
-}
-
 /// How much of the hang-up red the fill of a muted control has in a dark layout, of 255.
 const OFF_TINT_DARK: u8 = 0x70;
 
@@ -2794,13 +2775,6 @@ pub fn level_ink(t: &Theme) -> Color {
     t.positive
 }
 
-/// The least width of an extension's panel card: a dialog's, so a card with one short line
-/// still has room for the extension's name and the link back to its permissions.
-#[must_use]
-pub fn ext_panel_least() -> f32 {
-    size::dialog()
-}
-
 // ---- end calls additions ----
 // ---- timeline additions ----
 
@@ -3833,6 +3807,17 @@ pub fn page_beside() -> f32 {
 const PAGE_BESIDE_PANEL: f32 = 400.0;
 
 // ---- end resp r3 additions ----
+
+// ---- calls r4 additions ----
+
+/// The least width a name under a call tile keeps beside its marks and its volume button: a
+/// few letters and the ellipsis. A tile narrower than that drops the button, not the name.
+#[must_use]
+pub fn tile_name_least() -> f32 {
+    2.0 * size::glyph_nav()
+}
+
+// ---- end calls r4 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

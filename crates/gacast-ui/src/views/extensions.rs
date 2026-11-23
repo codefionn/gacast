@@ -201,28 +201,24 @@ fn extension_card(ui: &Ui, t: &Theme, key: &ExtensionsKey, info: &ExtensionInfo)
         title = title.child(muted(t, ui.f("ext.version", &[("version", &info.version)])));
     }
     let (remove_ui, id) = (ui.clone(), info.id.clone());
-    // Remove ends the extension's head line, red words with no outline, before the switch
+    // Remove ends the extension's head line, red words with no outline, after the switch
     // and a wide gap away from it, so a click meant for one does not land on the other. On
     // a line of its own under the permissions, an outlined red button left a dead band in
-    // every extension.
+    // every extension. At the end it stands in one column in every card: before the switch
+    // it moved right in a card that has none.
     let remove = super::echo::remove_button(
         t,
         crate::views::common::button(ui.f("ext.remove", &[("name", &name)]))
             .display(ui.t("ext.remove_word"))
             .on_click(move || remove_ui.dispatch(Command::RemoveExtension { id: id.clone() })),
     );
-    let mut actions = Row::new()
-        .gap(space::s())
-        .align(Align::Center)
-        .child(remove);
+    let mut actions = Row::new().gap(space::s()).align(Align::Center);
     // An extension that cannot load has no switch.
     if !invalid {
         let toggle_ui = ui.clone();
         let id = info.id.clone();
-        // The word stands before the switch, so the switch ends the row at the card's
-        // padding, as every switch of Settings does.
+        // The word stands before the switch, as it does beside every switch of Settings.
         actions = actions
-            .child(Column::new().width(space::l()))
             .child(Text::new(ui.t("ext.enabled")).size(text::body()))
             .child(with_label(
                 Switch::new(info.enabled).on_toggle(move |on| {
@@ -234,8 +230,10 @@ fn extension_card(ui: &Ui, t: &Theme, key: &ExtensionsKey, info: &ExtensionInfo)
                     toggle_ui.dispatch(command);
                 }),
                 ui.f("ext.enable", &[("name", &name)]),
-            ));
+            ))
+            .child(Column::new().width(space::l()));
     }
+    let actions = actions.child(remove);
     let mut details = Column::new().gap(space::s()).align(Align::Stretch).child(
         Row::new()
             .gap(space::m())
@@ -794,18 +792,15 @@ pub(super) fn panel_pane(
                                                 right: size::SCROLLBAR,
                                                 ..EdgeInsets::default()
                                             })
-                                            // As wide as what the extension put in it,
-                                            // not the pane: a page-wide card around a line
-                                            // and a button was mostly empty.
+                                            // As wide as the page, as every card of
+                                            // Settings is: a card as wide as its words
+                                            // stood alone at the page's left.
                                             .child(
-                                                Row::new().align(Align::Start).child(
-                                                    Surface::new()
-                                                        .padding(space::l())
-                                                        .radius(size::CARD_RADIUS)
-                                                        .surface(t.surface)
-                                                        .min_width(crate::theme::ext_panel_least())
-                                                        .child(body),
-                                                ),
+                                                Surface::new()
+                                                    .padding(space::l())
+                                                    .radius(size::CARD_RADIUS)
+                                                    .surface(t.surface)
+                                                    .child(body),
                                             ),
                                         )),
                                 ),
