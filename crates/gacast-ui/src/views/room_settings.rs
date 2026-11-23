@@ -18,7 +18,7 @@ use super::common::{
     with_label, with_role,
 };
 use crate::theme::{GROW, SHRINK, dialog_body, dialog_form, size, space, text};
-use crate::ui::{AnyViewRef, DropdownRef, RoomSettingsKey, Ui};
+use crate::ui::{AnyViewRef, DropdownRef, RoomSettingsFootKey, RoomSettingsKey, Ui};
 
 /// Names the tests look for.
 pub mod names {
@@ -143,12 +143,11 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
         }
     }
     let loading = panel.settings.is_none();
-    let mut height =
-        crate::theme::room_form_height(crate::theme::dialog_window(ui.inner.window.get().1));
-    // The note over Discard and Save takes its line from the form.
-    if !loading && (key.unsaved.0 || key.unsaved.1) {
-        height -= crate::theme::room_form_note();
-    }
+    // The note over the buttons always takes its line from the form, so the dialog keeps
+    // its height when typing makes the note change.
+    let height =
+        crate::theme::room_form_height(crate::theme::dialog_window(ui.inner.window.get().1))
+            - crate::theme::room_form_note();
     let scroll = super::common::scroll_edges(
         t.surface,
         Scroll::new()
@@ -175,10 +174,21 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
                 .align(Align::Stretch)
                 .child(Flex::new().max_height(height).child(scroll)),
         ))
-        .child(footer(ui, t, key, loading));
+        .child(foot(ui, t, loading));
     super::common::dialog_frame(ui, t, title, body, move || {
         dismiss_ui.dismiss_room_settings()
     })
+}
+
+/// The dialog's foot in a region of its own: typing changes what it says without building the
+/// form again, so the field keeps the keyboard.
+fn foot(ui: &Ui, t: &Theme, loading: bool) -> AnyView {
+    let key = ui.room_settings_foot_key().unwrap_or(RoomSettingsFootKey {
+        loading,
+        ..RoomSettingsFootKey::default()
+    });
+    let reference = ui.inner.regions.room_settings_foot.begin(key.clone());
+    boxed(AnyViewRef::new(reference, footer(ui, t, &key)))
 }
 
 /// The dialog's foot. Every choice is saved the moment it is made; only typed words wait. While
@@ -186,9 +196,9 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
 /// in Done's place, so there is one way to send words and one to drop them. Save keeps the
 /// dialog open, so a refusal shows under its field. Before the settings are there, Cancel is
 /// the way out.
-fn footer(ui: &Ui, t: &Theme, key: &RoomSettingsKey, loading: bool) -> AnyView {
+pub(super) fn footer(ui: &Ui, t: &Theme, key: &RoomSettingsFootKey) -> AnyView {
     let close_ui = ui.clone();
-    if loading {
+    if key.loading {
         return dialog_footer(
             dialog_body(),
             None,
@@ -199,47 +209,48 @@ fn footer(ui: &Ui, t: &Theme, key: &RoomSettingsKey, loading: bool) -> AnyView {
         );
     }
     let (name, topic) = key.unsaved;
-    if !name && !topic {
-        return dialog_footer(
+    // The note has a line of its own over the buttons: beside them the German one had
+    // room for a word a line and ran out of the dialog. With nothing typed it says how the
+    // other choices are kept, so the line is always there and nothing moves.
+    let note = ui.t(match (name, topic) {
+        (true, true) => "room_settings.unsaved_both",
+        (true, false) => "room_settings.unsaved_name",
+        (false, true) => "room_settings.unsaved_topic",
+        (false, false) => "room_settings.saved_at_once",
+    });
+    let buttons = if !name && !topic {
+        dialog_footer(
             dialog_body(),
             None,
             vec![boxed(
                 button(ui.t("room_settings.done")).on_click(move || close_ui.close_room_settings()),
             )],
-        );
-    }
-    let note = ui.t(match (name, topic) {
-        (true, true) => "room_settings.unsaved_both",
-        (true, false) => "room_settings.unsaved_name",
-        _ => "room_settings.unsaved_topic",
-    });
-    // A field whose words are on their way has nothing more to send: Save waits for it.
-    let saving = &key.panel.saving;
-    let idle = (name && !saving.contains(&SettingsField::Name))
-        || (topic && !saving.contains(&SettingsField::Topic));
-    let (save_ui, discard_ui) = (ui.clone(), ui.clone());
-    // The note has a line of its own over the buttons: beside them the German one had
-    // room for a word a line and ran out of the dialog.
-    let buttons = dialog_footer(
-        dialog_body(),
-        None,
-        vec![
-            boxed(
-                cancel_button(ui.t("room_settings.discard")).on_click(move || {
-                    discard_ui.discard_room_drafts();
-                }),
-            ),
-            boxed(
-                button(ui.t("room_settings.save"))
-                    .on_click(move || {
-                        if idle {
-                            save_ui.save_room_drafts();
-                        }
-                    })
-                    .disabled(!idle),
-            ),
-        ],
-    );
+        )
+    } else {
+        // A field whose words are on their way has nothing more to send: Save waits for it.
+        let idle = key.idle;
+        let (save_ui, discard_ui) = (ui.clone(), ui.clone());
+        dialog_footer(
+            dialog_body(),
+            None,
+            vec![
+                boxed(
+                    cancel_button(ui.t("room_settings.discard")).on_click(move || {
+                        discard_ui.discard_room_drafts();
+                    }),
+                ),
+                boxed(
+                    button(ui.t("room_settings.save"))
+                        .on_click(move || {
+                            if idle {
+                                save_ui.save_room_drafts();
+                            }
+                        })
+                        .disabled(!idle),
+                ),
+            ],
+        )
+    };
     boxed(
         Column::new()
             .gap(space::xs())

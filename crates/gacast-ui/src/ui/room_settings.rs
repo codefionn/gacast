@@ -33,8 +33,6 @@ pub(crate) struct RoomSettingsKey {
     pub spaces_open: bool,
     /// Counts undone edits, so an undo builds the dialog again.
     pub undone: u64,
-    /// The name and the topic hold typed words the room does not have yet.
-    pub unsaved: (bool, bool),
     /// The server has room versions with the knock and the restricted join rule.
     pub knock: bool,
     pub restricted: bool,
@@ -44,7 +42,35 @@ pub(crate) struct RoomSettingsKey {
     pub avatar_ready: bool,
 }
 
+/// The foot of the room settings dialog: what it says and offers follows the typing in its
+/// own region, so the field being typed in keeps the keyboard.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RoomSettingsFootKey {
+    /// The settings are not there yet: Cancel is the way out.
+    pub loading: bool,
+    /// The name and the topic hold typed words the room does not have yet.
+    pub unsaved: (bool, bool),
+    /// Something typed is not on its way yet, so Save has work to do.
+    pub idle: bool,
+}
+
 impl Ui {
+    /// The foot of the open room settings dialog, `None` while it is closed.
+    pub(crate) fn room_settings_foot_key(&self) -> Option<RoomSettingsFootKey> {
+        let (loading, saving) = self.with_state(|s| {
+            let panel = s.room_settings.as_ref().filter(|p| p.open)?;
+            Some((panel.settings.is_none(), panel.saving.clone()))
+        })?;
+        let unsaved = self.room_drafts_unsaved();
+        let idle = (unsaved.0 && !saving.contains(&gacast_core::SettingsField::Name))
+            || (unsaved.1 && !saving.contains(&gacast_core::SettingsField::Topic));
+        Some(RoomSettingsFootKey {
+            loading,
+            unsaved,
+            idle,
+        })
+    }
+
     /// Opens the settings dialog of the open room, with nothing typed.
     pub fn open_room_settings(&self) {
         let Some(room) = self.inner.timeline_room.borrow().clone() else {
@@ -259,12 +285,7 @@ impl Ui {
                 ))
             })?;
         let space = self.settings_space(&panel, &spaces);
-        // Typing that changes whether a field differs from the room builds the dialog again,
-        // so its foot follows.
-        self.inner.sig.room_drafts_changed.get();
-        let unsaved = self.room_drafts_unsaved();
         Some(RoomSettingsKey {
-            unsaved,
             space,
             spaces_open: self.inner.room_settings_drafts.borrow().spaces_open,
             undone: self.inner.room_settings_drafts.borrow().undone,

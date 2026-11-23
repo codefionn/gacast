@@ -1850,6 +1850,7 @@ room_settings.no_rights_space = "Nur Moderatoren und Admins können die Einstell
 room_settings.done = "Fertig"
 room_settings.unsaved_name = "Der Name ist noch nicht gespeichert."
 room_settings.unsaved_topic = "Das Thema ist noch nicht gespeichert."
+room_settings.saved_at_once = "Jede Auswahl wird sofort gespeichert."
 room_settings.unsaved_both = "Name und Thema sind noch nicht gespeichert."
 room_settings.save = "Speichern"
 room_settings.discard = "Verwerfen"

@@ -405,6 +405,45 @@ fn binary_lists_scenarios_and_runs_one_with_check() {
     let _ = std::fs::remove_dir_all(out);
 }
 
+/// Typing in the room settings changes what the foot says without building the form again,
+/// so the field keeps the keyboard and the next key lands in it.
+#[test]
+fn the_room_settings_name_keeps_the_keyboard_while_typing() {
+    let _guard = serial();
+    on_big_stack(|| {
+        use gacast_ui::names::room_settings;
+        use schnellui::UiKey;
+        use schnellui::a11y::Role;
+
+        let mut built = build(Scenario::SpaceSettings).expect("space settings");
+        let field = built
+            .app
+            .find_widget(Role::TextInput, Some(room_settings::SPACE_NAME))
+            .expect("the name field");
+        built.app.pointer_focus(Some(field));
+        gacast_ui::scenario::settle(&built.ui, &mut built.app);
+        for _ in 0..3 {
+            built.app.dispatch_key(UiKey::Space { shift: false });
+            gacast_ui::scenario::settle(&built.ui, &mut built.app);
+        }
+        let field = built
+            .app
+            .find_widget(Role::TextInput, Some(room_settings::SPACE_NAME))
+            .expect("the name field");
+        assert_eq!(
+            built.app.focused_widget(),
+            Some(field),
+            "the field keeps the keyboard"
+        );
+        let tree = schnellui::a11y::dump_tree(built.app.scene());
+        let json = serde_json::to_string(&tree).expect("json");
+        assert!(
+            json.contains("Rust Lang   "),
+            "every key landed in the field"
+        );
+    });
+}
+
 fn on_big_stack(f: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
         .stack_size(16 << 20)

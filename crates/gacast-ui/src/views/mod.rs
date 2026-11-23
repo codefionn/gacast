@@ -208,6 +208,12 @@ pub(crate) fn space_rows(ui: &Ui, key: &SpaceRowsKey) -> AnyView {
     boxed(themed(move |t| space_children::rows_view(&ui, t, &key)))
 }
 
+/// The foot of the room settings dialog, as a replacement view.
+pub(crate) fn room_settings_foot(ui: &Ui, key: &crate::ui::RoomSettingsFootKey) -> AnyView {
+    let (ui, key) = (ui.clone(), key.clone());
+    boxed(themed(move |t| room_settings::footer(&ui, t, &key)))
+}
+
 /// The rooms of an extension's room picker, as a replacement view.
 pub(crate) fn ext_rows(ui: &Ui, key: &crate::ui::PickerRowsKey) -> AnyView {
     let (ui, key) = (ui.clone(), key.clone());

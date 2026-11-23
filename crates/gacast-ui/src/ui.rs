@@ -67,7 +67,7 @@ pub(crate) use power_levels::PowerKey;
 mod room_list;
 mod room_settings;
 pub(crate) use room_list::{EXPLORE_SEARCH_FOCUS, ROOM_FILTER_FOCUS};
-pub(crate) use room_settings::{RoomSettingsDrafts, RoomSettingsKey};
+pub(crate) use room_settings::{RoomSettingsDrafts, RoomSettingsFootKey, RoomSettingsKey};
 mod search;
 mod settings_nav;
 mod threads;
@@ -1952,6 +1952,8 @@ pub(crate) struct Regions {
     pub space_rows: Region<crate::views::SpaceRowsKey>,
     /// The rooms of an extension's room picker, keyed by what its filter leaves.
     pub ext_rows: Region<PickerRowsKey>,
+    /// The foot of the room settings dialog, keyed by what is typed and not saved.
+    pub room_settings_foot: Region<RoomSettingsFootKey>,
     /// The pinned messages at the top of the open room.
     pub pinned_bar: Region<PinsKey>,
     /// The replaced-room banner and the link to the older room, keyed by what they show.
@@ -2598,6 +2600,7 @@ impl Ui {
                 invite_rows: Region::new(),
                 space_rows: Region::new(),
                 ext_rows: Region::new(),
+                room_settings_foot: Region::new(),
                 pinned_bar: Region::new(),
                 tombstone_bar: Region::new(),
                 timeline_empty: Region::new(),
@@ -4380,6 +4383,17 @@ impl Ui {
                 reference,
                 views::ext_rows(self, &rows),
                 "gacast extension picker rows",
+            ));
+        }
+        // The room settings' foot follows the typing the same way.
+        if overlay_key.room_settings.is_some()
+            && let Some(foot) = self.room_settings_foot_key()
+            && let Some(reference) = inner.regions.room_settings_foot.update(&foot)
+        {
+            out.push(SubtreeReplacement::new(
+                reference,
+                views::room_settings_foot(self, &foot),
+                "gacast room settings foot",
             ));
         }
         // The picker's rooms follow its filter and ticks the same way.

@@ -1854,6 +1854,7 @@ room_settings.no_rights_space = "Only moderators and admins can change this spac
 room_settings.done = "Done"
 room_settings.unsaved_name = "The name is not saved yet."
 room_settings.unsaved_topic = "The topic is not saved yet."
+room_settings.saved_at_once = "Each choice is saved as you make it."
 room_settings.unsaved_both = "The name and topic are not saved yet."
 room_settings.save = "Save"
 room_settings.discard = "Discard"
