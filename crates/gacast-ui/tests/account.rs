@@ -200,7 +200,7 @@ fn an_sso_account_has_no_old_password_and_confirms_in_the_browser() {
     let url = "https://synapse.test/_matrix/client/v3/auth/m.login.sso/fallback/web?session=abc";
     apply(&ui, &mut sim, Event::PasswordBrowserUrl { url: url.into() });
     assert!(mentions(&sim, url));
-    assert!(mentions(&sim, "Confirm the change in your browser."));
+    assert!(mentions(&sim, "Waiting for the browser."));
     assert_eq!(
         field_names(&sim),
         Vec::<&str>::new(),

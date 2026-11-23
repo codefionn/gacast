@@ -56,8 +56,12 @@ pub mod names {
     #[must_use]
     pub fn method_line(method: Option<&str>, has_passphrase: bool) -> String {
         match (method, has_passphrase) {
-            (Some("Fingerprint"), _) => "Unlocks with your fingerprint.".to_owned(),
-            (Some(name), _) => format!("Unlocks with {name}."),
+            (Some("Fingerprint"), false) => "Unlocks with your fingerprint.".to_owned(),
+            (Some("Fingerprint"), true) => {
+                "Unlocks with your fingerprint or your lock passphrase.".to_owned()
+            }
+            (Some(name), false) => format!("Unlocks with {name}."),
+            (Some(name), true) => format!("Unlocks with {name} or your lock passphrase."),
             (None, true) => PASSPHRASE_ONLY.to_owned(),
             (None, false) => NO_METHOD.to_owned(),
         }
@@ -92,11 +96,16 @@ fn method_action(ui: &Ui, method: &Message) -> String {
 fn method_line(ui: &Ui, method: Option<&Message>, has_passphrase: bool) -> String {
     match (method, has_passphrase) {
         // A fingerprint is a common noun: in the middle of the line it has a small letter in
-        // English. The other methods are product names.
-        (Some(name), _) if name.id() == "lock.method.fingerprint" => {
+        // English. The other methods are product names. With a lock passphrase as well, the
+        // line names it as the other way in, so it does not read as a second step.
+        (Some(name), false) if name.id() == "lock.method.fingerprint" => {
             ui.t("lock.unlock_fingerprint")
         }
-        (Some(name), _) => ui.f("lock.unlock_with", &[("name", &ui.m(name))]),
+        (Some(name), true) if name.id() == "lock.method.fingerprint" => {
+            ui.t("lock.unlock_fingerprint_or_passphrase")
+        }
+        (Some(name), false) => ui.f("lock.unlock_with", &[("name", &ui.m(name))]),
+        (Some(name), true) => ui.f("lock.unlock_with_or_passphrase", &[("name", &ui.m(name))]),
         (None, true) => ui.t("lock.passphrase_only"),
         (None, false) => ui.t("lock.no_method"),
     }

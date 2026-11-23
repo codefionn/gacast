@@ -580,20 +580,19 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
                         move || busy
                     }),
             );
-            // In the attention color: it takes the verification away. It comes last, in the
-            // group under the gap.
+            // Outlined in the plain ink: it only takes back a verification that no longer
+            // holds, and in red under the red Ignore the two read as one pair of equally
+            // dangerous actions. It comes last, in the group under the gap.
             let mut taken = Column::new().gap(space::s()).align(Align::Start).child(
-                crate::views::common::danger(
-                    t,
-                    crate::views::common::button(ui.f("home.withdraw_named", &[("user", &user)]))
-                        .display(ui.t("home.withdraw"))
-                        .width(wide)
-                        .on_click(move || {
-                            withdraw_ui.dispatch(Command::WithdrawVerification {
-                                user: withdraw_user.clone(),
-                            });
-                        }),
-                ),
+                crate::views::common::button(ui.f("home.withdraw_named", &[("user", &user)]))
+                    .display(ui.t("home.withdraw"))
+                    .width(wide)
+                    .appearance(ButtonAppearance::Outline)
+                    .on_click(move || {
+                        withdraw_ui.dispatch(Command::WithdrawVerification {
+                            user: withdraw_user.clone(),
+                        });
+                    }),
             );
             if let Some(error) = &d.withdraw_error {
                 taken = taken.child(error_line(t, &ui.why(error)));
@@ -622,9 +621,16 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
                 let (verify_ui, verify_user) = (ui.clone(), d.user.clone());
                 // Until their identity is known there is nothing to verify yet.
                 let busy = d.busy || d.identity.is_none();
+                // Filled, unless the person is ignored: Unignore in the note above is then the
+                // one filled action, the step this state is about.
                 let button = Column::new().gap(space::xs()).align(Align::Start).child(
                     crate::views::common::button(ui.f("people.verify", &[("name", &d.name)]))
                         .width(wide)
+                        .appearance(if d.ignored {
+                            ButtonAppearance::Outline
+                        } else {
+                            ButtonAppearance::Solid
+                        })
                         .on_click(move || {
                             verify_ui.dispatch(Command::RequestUserVerification {
                                 user: verify_user.clone(),
@@ -650,13 +656,16 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
             .on_click(move || message_ui.message_user(&message_user)),
     );
     let actions = actions.child(change_role(ui, d));
-    // What takes something away (or gives it back) stands apart under a gap.
-    let mut apart = Column::new()
-        .gap(space::s())
-        .align(Align::Stretch)
-        .child(ignore_button(ui, t, d));
-    if let Some(last) = last {
-        apart = apart.child(last);
+    // What takes something away stands apart under a gap. Unignore gives something back and
+    // stands in the note that says the person is ignored.
+    let mut apart = Column::new().gap(space::s()).align(Align::Stretch);
+    if !d.ignored {
+        apart = apart.child(ignore_button(ui, t, d));
+    }
+    match last {
+        Some(last) => apart = apart.child(last),
+        None if d.ignored => return actions,
+        None => {}
     }
     actions.child(
         Pad::insets(EdgeInsets {
@@ -684,8 +693,15 @@ fn change_role(ui: &Ui, d: &UserDock) -> AnyView {
 
 /// The note that the person is ignored. The state is a note on the muted ground of an inset
 /// panel, across the panel as the buttons under it are, with the mark of hidden things: a
-/// loose left-aligned line under the centred name read as a stray caption.
+/// loose left-aligned line under the centred name read as a stray caption. Unignore stands in
+/// it, filled: it is the step this state is about, and an outlined button at the foot of the
+/// stack read as the least of the actions.
 fn ignored_note(ui: &Ui, t: &Theme, d: &UserDock) -> AnyView {
+    let words = Column::new()
+        .gap(space::s())
+        .align(Align::Start)
+        .child(super::common::body_wrapped(ui.t("ignore.ignored_note")))
+        .child(ignore_button(ui, t, d));
     boxed(
         crate::views::common::inset_panel(t)
             .width(panel_column(d))
@@ -706,14 +722,15 @@ fn ignored_note(ui: &Ui, t: &Theme, d: &UserDock) -> AnyView {
                             .shrink(crate::theme::SHRINK)
                             .basis(space::none())
                             .min_width(space::none())
-                            .child(super::common::body_wrapped(ui.t("ignore.ignored_note"))),
+                            .child(words),
                     ),
             ),
     )
 }
 
-/// Ignore, in the attention color as every action that takes something away, or Unignore,
-/// outlined. Both ask first.
+/// Ignore, in the attention color as every action that takes something away, across the
+/// panel, or Unignore, filled and as wide as its words, in the note of an ignored person.
+/// Both ask first.
 fn ignore_button(ui: &Ui, t: &Theme, d: &UserDock) -> AnyView {
     let (key, word) = if d.ignored {
         ("ignore.unignore", "ignore.unignore_word")
@@ -723,13 +740,14 @@ fn ignore_button(ui: &Ui, t: &Theme, d: &UserDock) -> AnyView {
     let (ignore_ui, ignore_user, ignore) = (ui.clone(), d.user.clone(), !d.ignored);
     let button = crate::views::common::button(ui.f(key, &[("name", &d.name)]))
         .display(ui.t(word))
-        .width(panel_column(d))
-        .appearance(ButtonAppearance::Outline)
         .on_click(move || ignore_ui.open_ignore(&ignore_user, ignore));
     if d.ignored {
         boxed(button)
     } else {
-        boxed(crate::views::common::danger(t, button))
+        boxed(crate::views::common::danger(
+            t,
+            button.width(panel_column(d)),
+        ))
     }
 }
 

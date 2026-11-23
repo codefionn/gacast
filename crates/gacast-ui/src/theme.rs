@@ -4168,6 +4168,34 @@ pub fn mark_target() -> f32 {
 
 // ---- end timeline r4 additions ----
 
+// ---- settings r5 additions ----
+
+/// Width of the check code field of a QR sign-in or device link: two large digits and the
+/// field's padding, so the field reads as a slot for a code and not for a sentence.
+#[must_use]
+pub fn check_code_field() -> f32 {
+    size::row() * 2.0
+}
+
+/// Text size of the digits in the check code field: large, so the code is easy to hold
+/// against the one on the other screen.
+#[must_use]
+pub fn check_code_text() -> f32 {
+    text::title()
+}
+
+/// Text size of a settings card's title: a step over the lead size, so the bold labels of
+/// the fields and switches inside the card stay under it.
+#[must_use]
+pub fn settings_card_title() -> f32 {
+    text::lead() * SETTINGS_TITLE_STEP
+}
+
+/// How much larger a settings card's title is than the lead size.
+const SETTINGS_TITLE_STEP: f32 = 1.125;
+
+// ---- end settings r5 additions ----
+
 #[cfg(test)]
 mod gate_scale_tests {
     use super::gate_scale;

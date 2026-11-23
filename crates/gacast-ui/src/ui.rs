@@ -3011,6 +3011,12 @@ impl Ui {
         }
     }
 
+    /// A server's refusal as its plain words and, apart, what the server said in its own.
+    /// `None` for a message that is no server error with a Matrix code.
+    pub(crate) fn refusal_parts(&self, message: &Message) -> Option<(String, Option<String>)> {
+        i18n::server_error_parts(&self.inner.locale.borrow(), message)
+    }
+
     /// The text of an optional message, empty for none.
     pub(crate) fn said(&self, message: Option<&Message>) -> String {
         message.map(|m| self.m(m)).unwrap_or_default()

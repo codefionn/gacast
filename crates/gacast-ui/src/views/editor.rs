@@ -351,7 +351,9 @@ fn color_row(
             "layout.contrast",
             &[
                 ("ratio", &ui.decimal(pair.ratio)),
-                ("ground", &ui.t(&format!("layout.color.{}", pair.ground))),
+                // Where the color stands, in words ("selected rows"), not the name of the
+                // ground's own color row, which read as jargon in a sentence.
+                ("ground", &ui.t(&format!("layout.ground.{}", pair.ground))),
             ],
         );
         // Red is for a pair Save refuses. A pair that is only hard to read is a caution in

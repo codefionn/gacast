@@ -14,6 +14,7 @@ use super::common::{
 use super::trust;
 use crate::theme::{GROW, size, space, text};
 use crate::ui::{AnyViewRef, ExportKey, IdentityKey, PasswordKey, Ui, sync_mode_id, sync_note_id};
+use schnellui_icons_md::{MdIcon, outlined};
 
 /// Names the e2e tests click and read.
 pub mod names {
@@ -319,33 +320,62 @@ fn password_about(ui: &Ui, sign_in: SignIn) -> String {
     })
 }
 
-/// The address of a page the browser shows with a copy button at its end, and the button
-/// that opens the page again, outlined: it is the fallback while the card waits.
+/// The address of a page the browser shows, and two buttons for it, both outlined since they
+/// are fallbacks while the card waits: Open again, and Copy link. Copy stands beside Open
+/// again, where the next try is, and not across the card at the end of the line.
 fn page_link(ui: &Ui, t: &Theme, url: &str) -> (AnyView, AnyView) {
     let (open_ui, link) = (ui.clone(), url.to_owned());
-    let again = crate::views::common::button(ui.t("password.open_again"))
-        .appearance(ButtonAppearance::Outline)
-        .on_click(move || (open_ui.inner.opener.borrow())(&link));
-    let slot = super::login::copy_slot();
+    let (copy_ui, copied, slot) = (ui.clone(), url.to_owned(), super::login::copy_slot());
+    let mark = slot.clone();
+    let buttons = Row::new()
+        .gap(space::s())
+        .child(
+            crate::views::common::button(ui.t("password.open_again"))
+                .appearance(ButtonAppearance::Outline)
+                .on_click(move || (open_ui.inner.opener.borrow())(&link)),
+        )
+        .child(
+            crate::views::common::button(ui.t("copy.link"))
+                .appearance(ButtonAppearance::Outline)
+                .on_click(move || {
+                    mark.set(0);
+                    copy_ui.copy_text(&copied);
+                }),
+        );
+    let ink = t.text;
     (
         boxed(
             Column::new()
                 .gap(space::xs())
                 .align(Align::Stretch)
-                // The link on one line that ends in an ellipsis, with its copy button at the
-                // end, as the browser sign-in shows it: a session URL wrapped over the card
-                // was a wall of characters nobody reads. The copy button takes all of it.
+                // The link on one line that ends in an ellipsis: a session URL wrapped over
+                // the card was a wall of characters nobody reads. Copy link takes all of it.
                 .child(with_label(
-                    super::login::address_line_one(
-                        t,
-                        url,
-                        super::login::copy_icon(ui, t, "copy.link", url, &slot, 0),
-                    ),
+                    Row::new()
+                        .gap(space::s())
+                        .align(Align::Center)
+                        .child(
+                            MdIcon::outlined("link", outlined::ICON_LINK)
+                                .size(size::glyph())
+                                .color(t.text_muted),
+                        )
+                        .child(
+                            Flex::new()
+                                .grow(GROW)
+                                .basis(space::none())
+                                .min_width(space::none())
+                                .child(
+                                    Text::new(url.to_owned())
+                                        .size(text::body())
+                                        .ellipsis()
+                                        .reactive_attr(Attribute::Color, move || ink),
+                                ),
+                        ),
                     ui.t("login.link"),
                 ))
                 .child(super::login::copy_note(ui, t, &slot, 0)),
         ),
-        boxed(again),
+        boxed(buttons),
     )
 }
 

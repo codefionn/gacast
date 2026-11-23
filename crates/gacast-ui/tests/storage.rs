@@ -114,9 +114,10 @@ fn a_set_passphrase_is_changed_with_the_current_one() {
 fn remove_asks_for_the_current_passphrase_and_confirms_before_it_sends() {
     let _guard = serial();
     let (ui, mut sim, sink) = open_card(fixtures::signed_in_with_storage(true));
-    click(&ui, &mut sim, Role::Button, storage::REMOVE);
-    assert!(mentions(&sim, "Enter the current storage passphrase."));
+    // Remove waits for the current passphrase, as Change does.
+    assert!(disabled(&sim, storage::REMOVE));
     type_into(&ui, &mut sim, storage::CURRENT, "old passphrase");
+    assert!(!disabled(&sim, storage::REMOVE));
     click(&ui, &mut sim, Role::Button, storage::REMOVE);
     assert!(mentions(&sim, "Click Remove again to confirm."));
     assert!(sink.commands().is_empty());

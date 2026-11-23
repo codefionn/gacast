@@ -313,7 +313,10 @@ fn session_row(
         .child(subdued(t, seen));
     details = action_lines(ui, t, details, &own);
     boxed(
+        // With a hairline in every theme: on a light card the muted ground alone is hardly a
+        // step off white, and the tiles ran into one another.
         crate::views::common::inset_panel(t)
+            .outline(t.outline)
             .padding(space::m())
             .radius(size::ROW_RADIUS)
             .child(

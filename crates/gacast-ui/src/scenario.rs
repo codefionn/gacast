@@ -1202,6 +1202,8 @@ fn link_device() -> Result<Built, String> {
             (Role::Button, names::link::CANCEL),
         ],
     )?;
+    let title = built.ui.t("link.title");
+    scroll_card_to_top(&mut built, &title)?;
     Ok(built)
 }
 
@@ -2150,6 +2152,8 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
             settle(&built.ui, &mut built.app);
             type_into(&built.ui, &mut built.app, names::login::CHECK_CODE, "47")?;
             scroll_until(&mut built, &[(Role::Button, names::link::CANCEL)])?;
+            let title = built.ui.t("link.title");
+            scroll_card_to_top(&mut built, &title)?;
             Ok(built)
         }
         Scenario::LoginError => {
@@ -2634,6 +2638,14 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
             scroll_until(&mut built, &[(Role::Switch, names::trust::DEHYDRATION)])?;
             let title = built.ui.t("trust.recovery_title");
             scroll_card_to_top(&mut built, &title)?;
+            // The page ends before Recovery reaches the top, so the pane's edge would cut
+            // through a session tile: it falls in the air over the tile of Alice's phone
+            // instead, and that tile shows whole.
+            frame_label(
+                &mut built,
+                "Alice's phone",
+                crate::theme::space::m() + crate::theme::space::m(),
+            )?;
             Ok(built)
         }
         Scenario::VerificationIncoming => {
@@ -3115,6 +3127,9 @@ fn build_rest(scenario: Scenario) -> Result<Built, String> {
                 }
             }
             scroll_until(&mut built, &controls)?;
+            // The card starts under the bar, whole, as the first card of a page does.
+            let title = built.ui.t("lock.card");
+            scroll_card_to_top(&mut built, &title)?;
             Ok(built)
         }
         Scenario::SettingsSecurityStorage => storage_card_scenario(true),
@@ -3152,7 +3167,14 @@ fn build_rest(scenario: Scenario) -> Result<Built, String> {
         }
         Scenario::LayoutEditor | Scenario::LayoutEditorNarrow => layout_editor_scenario(scenario),
         Scenario::LayoutImportError => {
-            let mut built = open_settings(fixtures::signed_in_with_spaces(), SettingsTab::General)?;
+            // A build that looks for releases, as most do: the refusal offers the check.
+            let mut core = fixtures::signed_in_with_spaces();
+            core.apply(Event::Update(gacast_core::UpdateReport::Loaded {
+                supported: true,
+                check: true,
+                auto: false,
+            }));
+            let mut built = open_settings(core, SettingsTab::General)?;
             built.ui.apply_event(Event::LayoutFilePicked(Ok(
                 r#"{"gacast_layout": 2, "name": "From the future"}"#.to_owned(),
             )));
@@ -3383,6 +3405,8 @@ fn identity_scenario(scenario: Scenario) -> Result<Built, String> {
             (Role::Button, names::profile::SAVE_NAME),
         ],
     )?;
+    let title = built.ui.t("identity.title");
+    scroll_card_to_top(&mut built, &title)?;
     Ok(built)
 }
 
@@ -3450,11 +3474,9 @@ fn account_extra_scenario(scenario: Scenario) -> Result<Built, String> {
                     op: PendingOp::DeactivateAccount,
                     error: None,
                 });
-            } else {
-                // Erase stays off: the larger loss is the user's own choice.
-                let id = find(&built.app, Role::PasswordInput, names::account::PASSWORD)?;
-                built.app.set_text_value(id, "my password");
             }
+            // A password account: the dialog as it opens. Erase stays off, the larger loss is
+            // the user's own choice, and Deactivate waits for the password.
             settle(&built.ui, &mut built.app);
         }
         Scenario::SettingsAccountEmailSending
@@ -4202,10 +4224,10 @@ fn notice_removed_scenario() -> Result<Built, String> {
 }
 
 /// The version a scenario's update check finds.
-const UPDATE_VERSION: &str = "9.1.0";
+const UPDATE_VERSION: &str = "0.2.0";
 
 /// The release page of [`UPDATE_VERSION`].
-const UPDATE_PAGE: &str = "https://github.com/codefionn/gacast/releases/tag/v9.1.0";
+const UPDATE_PAGE: &str = "https://github.com/codefionn/gacast/releases/tag/v0.2.0";
 
 /// The Updates card and the update notices. Each starts from what the app reports.
 #[inline(never)]
@@ -4840,9 +4862,14 @@ fn check_moderation(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(),
             need_text(tree, "Posting the same link again and again")
         }
         Scenario::MemberBanFailed => {
-            need_text(tree, &names::moderation::ban("Dave"))?;
+            // The title says what failed, the body why, and the server's words apart.
             need_text(tree, &names::moderation::failed_ban("Dave"))?;
-            need_text(tree, "The server does not allow you to do this.")
+            need_text(tree, "The server does not allow you to do this.")?;
+            need_text(tree, "The server said: You don't have permission to ban.")?;
+            if has_text(tree, "Ban Dave?") {
+                return Err("a refused ban still asks Ban Dave?".to_owned());
+            }
+            Ok(())
         }
         Scenario::MemberUnbanSending => {
             need_text(tree, &names::moderation::unban("Mallory"))?;
@@ -4858,9 +4885,10 @@ fn check_moderation(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(),
             need(tree, "menu_item", names::members::REPORT_ROOM)
         }
         Scenario::ReportRoomFailed => {
-            need_text(tree, names::moderation::REPORT_ROOM)?;
+            // The title says what failed; the body says why, and the server's words apart.
             need_text(tree, names::moderation::REPORT_FAILED)?;
-            need_text(tree, "This server does not support this.")
+            need_text(tree, "This server does not support this.")?;
+            need_text(tree, "The server said: Unrecognized request.")
         }
         _ => Ok(()),
     }
@@ -4998,27 +5026,37 @@ fn scroll_until(built: &mut Built, shown: &[(Role, &str)]) -> Result<(), String>
     Ok(())
 }
 
-/// Scrolls the settings page on from where `scroll_until` leaves it, in small steps, until the
-/// card titled `title` starts near the top of the pane, under the fade. The card's help lines
-/// then show under its control instead of sitting at the pane's bottom edge. A page that ends
-/// first stops there.
+/// Scrolls the settings page on from where `scroll_until` leaves it until the card titled
+/// `title` starts where the first card of a page at its top does: whole, with its edge in
+/// sight and nothing of the card above it. The cut of the pane then falls between two cards,
+/// not through a title or a button. A page that ends first stops there.
 fn scroll_card_to_top(built: &mut Built, title: &str) -> Result<(), String> {
     scroll_until(built, &[(Role::Label, title)])?;
+    frame_label(
+        built,
+        title,
+        crate::theme::space::m() + crate::theme::space::l(),
+    )
+}
+
+/// Scrolls the settings page so the label `label` starts `inset` under the pane's top edge,
+/// or as near to that as the page's ends allow. The wheel moves the page by its pixels, so a
+/// few turns settle it exactly.
+fn frame_label(built: &mut Built, label: &str, inset: f32) -> Result<(), String> {
     let point = schnellui::scene::Point {
         x: size::sidebar() + size::content() / 2.0,
         y: f32::from(u16::try_from(HEIGHT / 2).unwrap_or(0)),
     };
-    let step = EXTENSIONS_SCROLL_STEP / f32::from(u8::try_from(EXTENSIONS_FINE).unwrap_or(1));
     let page = built.ui.t("settings.page");
-    let margin = crate::theme::settings_fade() + crate::theme::space::m() + step;
-    for _ in 0..EXTENSIONS_SCROLL_STEPS * EXTENSIONS_FINE {
+    for _ in 0..FRAME_TURNS {
         let pane = full_rect(&built.app, Role::ScrollView, Some(&page))?;
-        let top = full_rect(&built.app, Role::Label, Some(title))?;
-        if top.y - pane.y <= margin {
+        let top = full_rect(&built.app, Role::Label, Some(label))?;
+        let off = top.y - pane.y - inset;
+        if off.abs() < FRAME_SLACK {
             break;
         }
         let before = pane_offset(&built.ui, &built.app);
-        built.app.dispatch_wheel_at(point, step);
+        built.app.dispatch_wheel_at(point, off);
         settle(&built.ui, &mut built.app);
         if pane_offset(&built.ui, &built.app) == before {
             break;
@@ -5026,6 +5064,12 @@ fn scroll_card_to_top(built: &mut Built, title: &str) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// The most turns `frame_label` takes.
+const FRAME_TURNS: usize = 6;
+
+/// How far off `frame_label` may leave a label: under a pixel.
+const FRAME_SLACK: f32 = 0.5;
 
 /// Scrolls the fields of the New room dialog to their end, so the founders and the switches of
 /// the advanced options show. The wheel turns over the middle of the window, where the dialog is.
@@ -6492,7 +6536,7 @@ fn check_layout_editor(
         "layout.contrast",
         &[
             ("ratio", &ui.decimal(pair.ratio)),
-            ("ground", &ui.t(&format!("layout.color.{}", pair.ground))),
+            ("ground", &ui.t(&format!("layout.ground.{}", pair.ground))),
         ],
     );
     need_text(tree, &ui.f("layout.contrast_warn", &[("line", &line)]))?;
@@ -6538,6 +6582,8 @@ fn check_layout_import_error(tree: &a11y::A11yTreeDump, built: &Built) -> Result
     let ui = &built.ui;
     need_text(tree, &ui.f("layout.error.version", &[("version", &2u64)]))?;
     need(tree, "button", &ui.t("layout.import_button"))?;
+    // The way out of the refusal stands beside it.
+    need(tree, "button", &ui.t("layout.error.check_updates"))?;
     if !ui.custom_layouts().is_empty() {
         return Err("a refused file made a layout".to_owned());
     }
@@ -8024,7 +8070,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::NoticeUpdateAvailable => {
             need_home_page(&tree)?;
-            need_text(&tree, "gacast 9.1.0 is available")?;
+            need_text(&tree, "gacast 0.2.0 is available")?;
             need(
                 &tree,
                 "button",
@@ -8044,7 +8090,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::NoticeUpdateInstalled => {
             need_home_page(&tree)?;
-            need_text(&tree, "gacast 9.1.0 is installed")?;
+            need_text(&tree, "gacast 0.2.0 is installed")?;
             need_text(&tree, "Restart gacast to use it.")?;
             check_update_notice(scenario, &tree, &built.ui)?;
             no_dialog(&tree)
@@ -9147,7 +9193,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need_tabs(&tree, SettingsTab::Lock)?;
             need_text(&tree, names::lock::CARD)?;
             need(&tree, "switch", names::lock::SWITCH)?;
-            need_text(&tree, "Unlocks with your fingerprint.")?;
+            need_text(&tree, &names::lock::method_line(Some("Fingerprint"), true))?;
             let last_idle = names::lock::idle_label(60);
             lock_card_shows(built, &lock_card_controls(&last_idle))?;
             need(&tree, "group", names::lock::IDLE)?;
@@ -9218,6 +9264,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need_text(&tree, "This cannot be undone")?;
             need(&tree, "password_input", names::account::PASSWORD)?;
             need(&tree, "button", names::account::CONFIRM)?;
+            need_disabled_as(&tree, "button", names::account::CONFIRM)?;
             if built.ui.erase() {
                 return Err("Erase my messages is on before the user chose it".to_owned());
             }
@@ -9266,13 +9313,13 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             check_tabs(&tree, built, SettingsTab::General)?;
             need_text(&tree, "Updates")?;
             if scenario == Scenario::SettingsUpdates {
-                need_text(&tree, "gacast 9.1.0 is available.")?;
+                need_text(&tree, "gacast 0.2.0 is available.")?;
                 need(&tree, "button", names::settings::CHECK_UPDATES)?;
                 need(&tree, "button", names::settings::INSTALL_UPDATE)?;
                 need(&tree, "switch", names::settings::UPDATE_CHECK)?;
                 need(&tree, "switch", names::settings::UPDATE_AUTO)?;
             } else {
-                need_text(&tree, "This build does not check for updates.")?;
+                need_text(&tree, &built.ui.t("settings.updates.unsupported"))?;
                 if has_button(&tree, names::settings::CHECK_UPDATES) {
                     return Err("a build without updates offers Check now".to_owned());
                 }

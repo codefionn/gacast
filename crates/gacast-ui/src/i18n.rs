@@ -222,6 +222,34 @@ fn plain_server_error(locale: &Locale, raw: &str) -> Option<String> {
     }
 }
 
+/// A server's refusal in two parts: what it means in plain words, and what the server said in
+/// its own words when it said more than its code. `None` for a message that is no server
+/// error with a Matrix code. A dialog whose title already says what failed shows the two on
+/// lines of their own instead of one run-on sentence.
+#[must_use]
+pub fn server_error_parts(
+    locale: &Locale,
+    message: &gacast_core::Message,
+) -> Option<(String, Option<String>)> {
+    if message.id() != "err.external" {
+        return None;
+    }
+    let raw = message.args().iter().find_map(|(name, arg)| match arg {
+        Arg::Text(raw) if *name == "error" => Some(raw),
+        _ => None,
+    })?;
+    let (code, said) = server_code(raw)?;
+    let key = format!("err.code.{code}");
+    let plain = text(locale, &key);
+    let plain = if plain == key {
+        text(locale, "err.code.fallback")
+    } else {
+        plain
+    };
+    let said = (!said.is_empty() && !said.eq_ignore_ascii_case(code)).then(|| said.to_owned());
+    Some((plain, said))
+}
+
 /// Server codes that give the same answer however often the user asks again.
 const FINAL_CODES: [&str; 3] = ["M_FORBIDDEN", "M_UNRECOGNIZED", "M_GUEST_ACCESS_FORBIDDEN"];
 

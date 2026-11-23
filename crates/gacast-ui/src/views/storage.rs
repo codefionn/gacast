@@ -46,25 +46,39 @@ pub(super) fn status(glyph: MdIcon, words: String, color: schnellui::scene::Colo
 
 /// The way to drop the passphrase, apart from Change under a rule: it takes the protection
 /// away, so it says what that costs before the button. The first click asks again under the
-/// button; the second removes it. It uses the current passphrase typed above.
+/// button; the second removes it. It uses the current passphrase typed above, so it stays
+/// greyed while that field is empty, as Change does: a click then could only end in a refusal.
 fn remove_part(
     ui: &Ui,
     t: &schnellui::widgets::Theme,
     body: Form,
     remove_ui: Ui,
     by_remove: schnellui::signal::Signal<bool>,
+    has_current: schnellui::signal::Signal<bool>,
 ) -> Form {
     let (local, said_ui) = (ui.inner.sig.storage_local, ui.clone());
     body.child(super::common::part_rule())
         .child(super::common::label_line(ui.t("storage.remove_title")))
         .child(muted_wrapped(t, ui.t("storage.remove_about")))
-        .child(Row::new().child(crate::views::common::danger(
-            t,
-            crate::views::common::button(ui.t("storage.remove")).on_click(move || {
-                by_remove.set(true);
-                remove_ui.remove_storage_passphrase();
-            }),
-        )))
+        // The red outline of `danger`, around a button whose greying follows the field.
+        .child(
+            Row::new().child(schnellui::widgets::ThemeProvider::new(
+                schnellui::widgets::Theme {
+                    text: t.attention,
+                    outline: t.attention,
+                    ..*t
+                },
+                crate::views::common::button(ui.t("storage.remove"))
+                    .appearance(schnellui::widgets::ButtonAppearance::Outline)
+                    .on_click(move || {
+                        if has_current.get() {
+                            by_remove.set(true);
+                            remove_ui.remove_storage_passphrase();
+                        }
+                    })
+                    .reactive_attr(Attribute::Disabled, move || !has_current.get()),
+            )),
+        )
         .child(super::create::collapsing(
             error_dynamic(t, move || {
                 if by_remove.get() {
@@ -101,6 +115,8 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &StorageKey) -> 
     // Which button spoke last. Remove's question and refusals stand under Remove, in its own
     // part of the card, and the form's under Change.
     let by_remove = schnellui::signal::create_signal(false);
+    // Whether the current passphrase field has text: Remove needs only that one.
+    let has_current = schnellui::signal::create_signal(false);
     // A form, so Enter in a field sets or changes the passphrase as the button does.
     let enter_ui = ui.clone();
     let mut body = Form::new()
@@ -146,6 +162,9 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &StorageKey) -> 
                             current_ui.inner.sig.storage_local.set(None);
                         }
                         current_ui.inner.forms.borrow_mut().storage_current = v.to_owned();
+                        if has_current.get() == v.is_empty() {
+                            has_current.set(!v.is_empty());
+                        }
                         mark_storage_ready(&current_ui, has);
                     }),
             )),
@@ -222,7 +241,7 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &StorageKey) -> 
         move || ready.get(),
     ));
     if has {
-        body = remove_part(ui, t, body, remove_ui, by_remove);
+        body = remove_part(ui, t, body, remove_ui, by_remove, has_current);
     }
     boxed(settings_card(
         t,

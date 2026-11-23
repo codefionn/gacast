@@ -10,8 +10,8 @@ use schnellui::widgets::{
 };
 
 use super::common::{
-    body_wrapped, boxed, button, danger, error_line, muted_wrapped, settings_card, status_line,
-    titled, with_label,
+    body_wrapped, boxed, button, danger, error_line, muted_wrapped, settings_card, titled,
+    with_label,
 };
 use crate::theme::{dialog_body, size, space, text};
 use crate::ui::{DeactivateKey, ThreePidKey, Ui};
@@ -75,8 +75,10 @@ pub(super) fn deactivate_dialog(ui: &Ui, t: &Theme, key: &DeactivateKey) -> AnyV
                 // address, and a copy button at the line's end.
                 let slot = super::login::copy_slot();
                 let copy = super::login::copy_icon(ui, t, "copy.link", url, &slot, 0);
+                // A spinner with the line: gacast waits for the page and signs out once the
+                // account is gone, so the step is still running, not done.
                 body = body
-                    .child(status_line(t, &ui.t("deactivate.managed")))
+                    .child(super::common::loading_line(t, ui.t("deactivate.managed")))
                     .child(
                         Column::new()
                             .gap(space::xs())

@@ -1427,7 +1427,13 @@ pub(crate) fn settings_card(
                         Column::new()
                             .gap(space::xs())
                             .align(Align::Stretch)
-                            .child(Text::new(title).size(text::lead()).bold())
+                            // A size step over the bold labels of the fields and switches in
+                            // the card, so those do not read as heavy as the title.
+                            .child(
+                                Text::new(title)
+                                    .size(crate::theme::settings_card_title())
+                                    .bold(),
+                            )
                             .child(muted_wrapped(t, about)),
                     )
                     .child(body),

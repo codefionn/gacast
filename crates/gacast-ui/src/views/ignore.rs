@@ -108,7 +108,11 @@ pub(super) fn ignore_dialog(ui: &Ui, t: &Theme, key: &IgnoreKey) -> AnyView {
             "ignore.unignore_word",
         )
     };
-    let title = ui.f(title_key, &[("name", &key.name)]);
+    let title = super::moderation::title_for(
+        &key.state,
+        ui.f(title_key, &[("name", &key.name)]),
+        &ui.t("moderation.failed"),
+    );
     let (cancel_ui, confirm_ui, dismiss_ui) = (ui.clone(), ui.clone(), ui.clone());
     let body = Column::new()
         .gap(space::m())

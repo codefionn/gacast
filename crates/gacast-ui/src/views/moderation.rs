@@ -20,14 +20,15 @@ pub mod names {
     pub const REPORT_FAILED: &str = "The report could not be sent";
     pub const MODERATION_FAILED: &str = "The action failed.";
 
-    /// The headline of a ban the server refused.
+    /// The headline of a ban the server refused, and the dialog's title once it refused for
+    /// good.
     pub fn failed_ban(name: &str) -> String {
-        format!("{name} could not be banned.")
+        format!("{name} could not be banned")
     }
 
     /// The headline of an unban the server refused.
     pub fn failed_unban(name: &str) -> String {
-        format!("The ban on {name} could not be lifted.")
+        format!("The ban on {name} could not be lifted")
     }
 
     /// The dialog's title, which is also its confirm button.
@@ -269,7 +270,49 @@ pub(super) fn blocked(state: &DialogState) -> bool {
     }
 }
 
+/// Whether the server refused in a way that asking again cannot change.
+pub(super) fn refused(state: &DialogState) -> bool {
+    matches!(state, DialogState::Failed(why) if crate::i18n::final_refusal(why))
+}
+
+/// A dialog's title: its question while it asks, and what failed once the server refused for
+/// good. "Ban Dave?" over a refusal still asked a question nobody could answer any more.
+pub(super) fn title_for(state: &DialogState, ask: String, failed: &str) -> String {
+    if refused(state) {
+        failed.trim_end_matches('.').to_owned()
+    } else {
+        ask
+    }
+}
+
+/// Why the server refused for good, under a title that already says what failed: its plain
+/// words in the body's ink, then what the server said in its own words, muted, as a detail.
+/// One run-on sentence said the same thing twice.
+fn refusal(ui: &Ui, t: &Theme, why: &gacast_core::Message) -> AnyView {
+    let mut lines = Column::new()
+        .gap(space::xs())
+        .align(schnellui::widgets::Align::Stretch);
+    match ui.refusal_parts(why) {
+        Some((plain, said)) => {
+            lines = lines.child(body_wrapped(plain));
+            if let Some(said) = said {
+                lines = lines.child(super::common::muted_wrapped(
+                    t,
+                    ui.f(
+                        "dialog.server_said",
+                        &[("said", &super::common::full_stop(&said))],
+                    ),
+                ));
+            }
+        }
+        None => lines = lines.child(body_wrapped(ui.why(why))),
+    }
+    boxed(lines)
+}
+
 /// The status of a dialog under its field: on the way, or refused with the server's words.
+/// After a refusal for good the title says what failed (see [`title_for`]), so the body
+/// only says why.
 pub(super) fn state_lines(
     ui: &Ui,
     t: &Theme,
@@ -291,6 +334,9 @@ pub(super) fn state_lines(
                 ));
         }
         // What failed and the server's reason as one block, not a red and a grey line.
+        DialogState::Failed(why) if crate::i18n::final_refusal(why) => {
+            body = body.child(refusal(ui, t, why));
+        }
         DialogState::Failed(why) => body = body.child(error_with_cause(t, &failed, &ui.why(why))),
     }
     body
@@ -379,15 +425,28 @@ pub(super) fn moderation_dialog(ui: &Ui, t: &Theme, key: &ModerationKey) -> AnyV
         ),
     };
     // The title asks, as every confirmation does; the button says what it does.
-    let ask = ui.f(ask_key, &[("name", &key.name)]);
+    // The headline names what failed and whom.
+    let failed = ui.f(
+        match key.action {
+            ModerationAction::Kick => "moderation.failed_kick",
+            ModerationAction::Ban => "moderation.failed_ban",
+            ModerationAction::Unban => "moderation.failed_unban",
+        },
+        &[("name", &key.name)],
+    );
+    let ask = title_for(&key.state, ui.f(ask_key, &[("name", &key.name)]), &failed);
     let title = ui.f(title_key, &[("name", &key.name)]);
     let (input_ui, submit_ui, cancel_ui, confirm_ui, dismiss_ui) =
         (ui.clone(), ui.clone(), ui.clone(), ui.clone(), ui.clone());
-    let body = Column::new()
+    let mut body = Column::new()
         .align(schnellui::widgets::Align::Stretch)
         .gap(space::m())
-        .width(dialog_body())
-        .child(body_wrapped(ui.f(about_key, &[("name", &key.name)])))
+        .width(dialog_body());
+    // What the step would do matters only while it can still happen.
+    if !refused(&key.state) {
+        body = body.child(body_wrapped(ui.f(about_key, &[("name", &key.name)])));
+    }
+    let body = body
         .child(reason_field(
             ui.t("moderation.reason"),
             ui.moderation_reason(),
@@ -395,21 +454,7 @@ pub(super) fn moderation_dialog(ui: &Ui, t: &Theme, key: &ModerationKey) -> AnyV
             move |typed| input_ui.set_moderation_reason(typed),
             move || submit_ui.confirm_moderation(),
         ))
-        .child(state_lines(
-            ui,
-            t,
-            &key.state,
-            "moderation.sending",
-            // The headline names what failed and whom.
-            ui.f(
-                match key.action {
-                    ModerationAction::Kick => "moderation.failed_kick",
-                    ModerationAction::Ban => "moderation.failed_ban",
-                    ModerationAction::Unban => "moderation.failed_unban",
-                },
-                &[("name", &key.name)],
-            ),
-        ))
+        .child(state_lines(ui, t, &key.state, "moderation.sending", failed))
         .child(buttons(
             ui,
             title.clone(),
@@ -456,13 +501,17 @@ pub(super) fn report_dialog(ui: &Ui, t: &Theme, key: &ReportKey) -> AnyView {
     } else {
         (ui.t("report.message_title"), ui.t("report.about_message"))
     };
+    let title = title_for(&key.state, title, &ui.t("report.failed"));
     let (input_ui, submit_ui, cancel_ui, confirm_ui, dismiss_ui) =
         (ui.clone(), ui.clone(), ui.clone(), ui.clone(), ui.clone());
     let mut body = Column::new()
         .align(schnellui::widgets::Align::Stretch)
         .gap(space::m())
-        .width(dialog_body())
-        .child(body_wrapped(about));
+        .width(dialog_body());
+    // Where the report goes matters only while it can still be sent.
+    if !refused(&key.state) {
+        body = body.child(body_wrapped(about));
+    }
     if let Some(subject) = &key.subject {
         body = body.child(subject_quote(t, subject));
     }

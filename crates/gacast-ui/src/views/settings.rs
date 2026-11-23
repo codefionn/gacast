@@ -382,11 +382,12 @@ fn labelled_switch(
     on: bool,
     command: fn(bool) -> Command,
 ) -> AnyView {
-    labelled_switch_if(ui, key, name, on, true, command)
+    labelled_switch_if(ui, key, name, on, true, command, None)
 }
 
 /// [`labelled_switch`] that is off and muted unless `enabled`: a setting that depends on
-/// another one that is off.
+/// another one that is off. A `hint` stands under the label, beside the switch it explains,
+/// as the help of every other described switch does.
 fn labelled_switch_if(
     ui: &Ui,
     key: &'static str,
@@ -394,6 +395,7 @@ fn labelled_switch_if(
     on: bool,
     enabled: bool,
     command: fn(bool) -> Command,
+    hint: Option<String>,
 ) -> AnyView {
     let toggle_ui = ui.clone();
     let switch = AnyViewRef::new(
@@ -407,17 +409,33 @@ fn labelled_switch_if(
         ),
     );
     let words = name;
+    // With a hint the switch stands beside the bold name, however many lines follow.
+    let align = if hint.is_some() {
+        Align::Start
+    } else {
+        Align::Center
+    };
     boxed(
         Row::new()
             .gap(space::m())
-            .align(Align::Center)
+            .align(align)
             .child(switch)
             .child(super::common::themed(move |t| {
                 // Off, the label is muted and of normal weight, as the faded switch is.
                 let ink = if enabled { t.text } else { t.text_muted };
                 let label = Text::new(words.clone()).size(text::body());
                 let label = if enabled { label.bold() } else { label };
-                boxed(label.reactive_attr(Attribute::Color, move || ink))
+                let label = boxed(label.reactive_attr(Attribute::Color, move || ink));
+                match &hint {
+                    Some(hint) => boxed(
+                        Column::new()
+                            .gap(space::xs())
+                            .align(Align::Stretch)
+                            .child(label)
+                            .child(super::common::muted_wrapped(t, hint.clone())),
+                    ),
+                    None => label,
+                }
             })),
     )
 }
@@ -426,7 +444,7 @@ fn labelled_switch_if(
 /// whether those show what the message says. The lock screen hides both whatever is set.
 fn notifications_card(ui: &Ui, t: &Theme) -> AnyView {
     let settings = ui.with_state(|s| s.notifications);
-    let mut body = Column::new()
+    let body = Column::new()
         .gap(space::m())
         .align(Align::Stretch)
         .child(labelled_switch(
@@ -436,7 +454,8 @@ fn notifications_card(ui: &Ui, t: &Theme) -> AnyView {
             settings.enabled,
             Command::SetNotifications,
         ))
-        // What a notification shows matters only while notifications show.
+        // What a notification shows matters only while notifications show. The switch says
+        // under its name why it is off, or, on, what turning it off hides.
         .child(labelled_switch_if(
             ui,
             names::NOTIFICATION_CONTENT,
@@ -444,16 +463,12 @@ fn notifications_card(ui: &Ui, t: &Theme) -> AnyView {
             settings.show_content,
             settings.enabled,
             Command::SetNotificationContent,
+            Some(ui.t(if settings.enabled {
+                "settings.notifications.content_hint"
+            } else {
+                "settings.notifications.content_off"
+            })),
         ));
-    // The switch that is off says why it is; on, what turning it off hides.
-    body = body.child(super::common::muted_wrapped(
-        t,
-        ui.t(if settings.enabled {
-            "settings.notifications.content_hint"
-        } else {
-            "settings.notifications.content_off"
-        }),
-    ));
     settings_card(
         t,
         ui.t("settings.notifications.title"),
@@ -693,6 +708,7 @@ pub(crate) fn update_card(ui: &Ui, t: &Theme, u: &UpdateState) -> AnyView {
             u.auto,
             u.check,
             Command::SetAutoUpdate,
+            None,
         ));
     settings_card(t, title, ui.t("settings.updates.about"), body)
 }
@@ -935,6 +951,30 @@ fn layout_note(ui: &Ui, t: &Theme) -> Option<AnyView> {
     Some(match ui.layout_note() {
         LayoutNote::None => return None,
         LayoutNote::Imported(name) => status_line(t, &ui.f("layout.imported", &[("name", &name)])),
+        // A layout from a newer gacast: the way out is an update, so the line offers the check
+        // right beside it instead of leaving the user to find the Updates card further down.
+        LayoutNote::Refused(error @ crate::layouts::LayoutError::Version(_))
+            if ui.update_key().supported =>
+        {
+            let check_ui = ui.clone();
+            boxed(
+                Row::new()
+                    .gap(space::s())
+                    .align(Align::Center)
+                    .child(
+                        Flex::new()
+                            .shrink(SHRINK)
+                            .min_width(space::none())
+                            .child(error_line(t, &ui.layout_error_text(&error))),
+                    )
+                    .child(
+                        crate::views::common::link_action(crate::views::common::button(
+                            ui.t("layout.error.check_updates"),
+                        ))
+                        .on_click(move || check_ui.dispatch(Command::CheckForUpdates)),
+                    ),
+            )
+        }
         LayoutNote::Refused(error) => error_line(t, &ui.layout_error_text(&error)),
         LayoutNote::Failed(message) => error_line(t, &ui.why(&message)),
         LayoutNote::Exported { path, copied } => {

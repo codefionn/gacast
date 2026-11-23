@@ -157,18 +157,8 @@ pub(super) fn captioned(label: String, field: impl View) -> AnyView {
     )
 }
 
-/// A one-line text field of such a form. `label` is its accessible name: the caption over it
-/// shows it.
-fn plain_field(
-    label: String,
-    width: f32,
-    value: &str,
-    on_input: impl FnMut(&str) + 'static,
-) -> AnyView {
-    hinted_field(label, None, width, value, on_input)
-}
-
-/// A [`plain_field`] that shows `hint` while it is empty: an example of what goes in.
+/// A one-line text field of such a form that shows `hint` while it is empty: an example of
+/// what goes in. `label` is its accessible name: the caption over it shows it.
 fn hinted_field(
     label: String,
     hint: Option<String>,
@@ -1079,13 +1069,17 @@ pub(super) fn check_code_form(ui: &Ui, message: &str, t: &Theme, link: bool) -> 
         ui.t("login.check_code"),
         AnyViewRef::new(
             ui.kept_ref(FOCUS_CHECK_CODE),
-            plain_field(
+            // Narrow, with the digits as large as a title: the code is held against the one
+            // on the other screen, so it reads at a glance.
+            with_label(
+                TextInput::new(value)
+                    .width(crate::theme::check_code_field())
+                    .text_size(crate::theme::check_code_text())
+                    .height(size::field())
+                    .on_input(move |v| {
+                        edit_ui.inner.forms.borrow_mut().check_code = v.to_owned();
+                    }),
                 ui.t("login.check_code"),
-                crate::theme::code_field(),
-                &value,
-                move |v| {
-                    edit_ui.inner.forms.borrow_mut().check_code = v.to_owned();
-                },
             ),
         ),
     ));

@@ -37,7 +37,7 @@ pub mod names {
     pub const IMPORTING: &str = "Importing room keys…";
     pub const WRONG_PASSPHRASE: &str =
         "Incorrect passphrase. Enter the passphrase used when exporting this file.";
-    pub const BAD_FILE: &str = "This file is not a room key export.";
+    pub const BAD_FILE: &str = "This file is not a room key export. Choose a file saved with Export room keys, in gacast or another Matrix app.";
 
     pub fn imported(imported: u64, total: u64) -> String {
         format!("Imported {imported} new room keys (out of {total} in the file).")

@@ -392,7 +392,10 @@ fn open_card(core: Core) -> (Ui, Simulator, RecordingSink) {
 fn the_card_shows_the_method_and_the_idle_choice() {
     let _guard = serial();
     let (_ui, sim, _sink) = open_card(fixtures::signed_in_with_lock());
-    assert!(mentions(&sim, "Unlocks with your fingerprint."));
+    assert!(mentions(
+        &sim,
+        &lock::method_line(Some("Fingerprint"), true)
+    ));
     assert!(sim.has_state(Role::Switch, Some(lock::SWITCH), "checked"));
     for minutes in gacast_core::IDLE_CHOICES {
         let name = lock::idle_label(minutes);
