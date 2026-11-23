@@ -357,11 +357,11 @@ fn state_block(
     state_air(column)
 }
 
-/// A small filled label beside a row's name: a thin tint of the accent with the words
-/// stepped toward the text color until they read on it, as a member's badge has. The accent
-/// on the selection's fill was 3.8:1.
-fn pill(t: &Theme, words: String) -> AnyView {
-    let (fill, ink) = crate::theme::mark_tint(t, t.accent, t.page);
+/// A small filled label beside a row's name: a thin tint of `hue` with the words stepped
+/// toward the text color until they read on it, as a member's badge has. The accent on the
+/// selection's fill was 3.8:1.
+fn pill(t: &Theme, hue: schnellui::scene::Color, words: String) -> AnyView {
+    let (fill, ink) = crate::theme::mark_tint(t, hue, t.page);
     boxed(
         Panel::new()
             .no_outline()
@@ -397,11 +397,13 @@ fn row(ui: &Ui, t: &Theme, key: &HierarchyKey, room: &SpaceChild) -> AnyView {
         .gap(space::s())
         .align(Align::Center)
         .child(Text::new(shown.clone()).size(text::body()).bold());
+    // Space is a kind, in the accent as Explore marks it; Suggested is the space's advice,
+    // in the quiet grey, so the two pills on one row are not one state twice.
     if room.suggested {
-        title = title.child(pill(t, ui.t("hierarchy.suggested")));
+        title = title.child(pill(t, t.text_muted, ui.t("hierarchy.suggested")));
     }
     if room.is_space {
-        title = title.child(pill(t, ui.t("explore.space")));
+        title = title.child(pill(t, t.accent, ui.t("explore.space")));
     }
     let kind = ui.t(if room.is_space {
         "explore.space"
@@ -584,7 +586,6 @@ fn skeleton_row(t: &Theme, index: usize) -> AnyView {
                 Pad::insets(EdgeInsets {
                     left: space::s(),
                     right: space::s(),
-                    bottom: space::m(),
                     ..EdgeInsets::default()
                 })
                 .child(
@@ -607,7 +608,10 @@ fn skeleton_row(t: &Theme, index: usize) -> AnyView {
                                 .child(bar(topic)),
                         ),
                 ),
-            ),
+            )
+            // The rule the loaded rows have under them, so the list keeps its look when the
+            // rooms come.
+            .child(Divider::new()),
     )
 }
 

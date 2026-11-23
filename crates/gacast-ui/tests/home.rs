@@ -45,7 +45,7 @@ fn opening_the_page_marks_the_notices_read_and_new_ones_arrive_read() {
     ));
     common::settle(&ui, &mut sim);
     assert_eq!(ui.with_state(|s| s.unread_notices()), 0);
-    assert!(button_names(&sim).contains(&names::home::join("Latecomers")));
+    assert!(button_names(&sim).contains(&names::home::accept_invite("Latecomers")));
     assert!(
         sim.find(Role::Button, Some(&fixtures::homeserver_button()))
             .is_ok()
@@ -60,7 +60,7 @@ fn every_kind_has_a_card_with_its_actions() {
     for want in [
         names::trust::ACCEPT.to_owned(),
         names::trust::DECLINE.to_owned(),
-        names::home::join("rust-newcomers"),
+        names::home::accept_invite("rust-newcomers"),
         names::home::decline_invite("rust-newcomers"),
         names::home::withdraw("@bob:synapse.test"),
         names::home::verify_again("@bob:synapse.test"),
@@ -89,7 +89,7 @@ fn card_actions_send_their_commands() {
             Command::CancelVerification,
         ),
         (
-            names::home::join("rust-newcomers"),
+            names::home::accept_invite("rust-newcomers"),
             Command::AcceptInvite { room: room.clone() },
         ),
         (
@@ -204,7 +204,7 @@ fn a_notice_goes_when_its_action_is_no_longer_possible() {
     common::settle(&ui, &mut sim);
     let buttons = button_names(&sim);
     assert!(!buttons.contains(&names::trust::ACCEPT.to_owned()));
-    assert!(!buttons.contains(&names::home::join("rust-newcomers")));
+    assert!(!buttons.contains(&names::home::accept_invite("rust-newcomers")));
 }
 
 #[test]

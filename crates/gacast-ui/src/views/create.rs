@@ -774,7 +774,14 @@ pub(super) fn new_room_dialog(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
             // sit on the edge of the scroll area.
             .child(
                 Pad::insets(EdgeInsets {
-                    top: air,
+                    // A space's form opens with its line about spaces, which stands as far
+                    // under the title's rule as every dialog's first line does. Packed closer,
+                    // it read as stuck to the rule.
+                    top: if key.shape.kind == RoomKind::Space {
+                        space::m()
+                    } else {
+                        air
+                    },
                     bottom: air,
                     ..EdgeInsets::default()
                 })

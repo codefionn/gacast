@@ -657,8 +657,11 @@ pub(crate) struct MainSlot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MainKey {
     /// No room is open. `dms` is true in direct messages, where the panel asks for a chat.
+    /// `empty` is true while the list beside it has no room at all, so the pane says how to
+    /// start rather than asking for a pick.
     Welcome {
         dms: bool,
+        empty: bool,
         back: bool,
         forward: bool,
     },
@@ -1354,7 +1357,6 @@ pub(crate) struct TailKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HomeAccount {
     pub id: AccountId,
-    pub host: String,
     pub active: bool,
 }
 
@@ -1836,6 +1838,9 @@ pub(crate) enum RootKey {
         message: String,
         pending: bool,
     },
+    /// A sign-in page under the storage passphrase prompt: the page stays empty, so the
+    /// sign-in card does not stick out around the dialog as if it were asked for too.
+    Veiled,
     /// Step 2: the methods the server offers. `starting` is a browser or
     /// device flow that has not shown its page yet.
     Methods {
@@ -5143,6 +5148,7 @@ impl Ui {
         };
         let pending = sig.login_pending.get();
         let pass_open = self.inner.lock_pass_open.get();
+        let veiled = self.inner.passphrase.borrow().is_some();
         self.with_state(|s| {
             let auth = |message: String| match &s.auth {
                 AuthState::Ready => RootKey::Shell,
@@ -5222,7 +5228,11 @@ impl Ui {
                     auth: page,
                 };
             }
-            auth(message)
+            let page = auth(message);
+            if veiled && page != RootKey::Shell {
+                return RootKey::Veiled;
+            }
+            page
         })
     }
 
@@ -5537,7 +5547,6 @@ impl Ui {
                     .iter()
                     .map(|a| HomeAccount {
                         id: a.id.clone(),
-                        host: host(&a.homeserver).to_owned(),
                         active: active.as_ref() == Some(&a.id),
                     })
                     .collect(),
@@ -5781,11 +5790,13 @@ impl Ui {
             Selection::Room(id) => MainKey::Room(id.clone(), layout),
             Selection::Dms => MainKey::Welcome {
                 dms: true,
+                empty: visible_rooms(s).is_empty(),
                 back,
                 forward,
             },
             Selection::Homeserver | Selection::Space(_) => MainKey::Welcome {
                 dms: false,
+                empty: visible_rooms(s).is_empty(),
                 back,
                 forward,
             },

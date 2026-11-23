@@ -3259,6 +3259,9 @@ fn setup_scenario(scenario: Scenario) -> Result<Built, String> {
     let (step, mut built) = match scenario {
         Scenario::SetupLanguage => {
             let (ui, app, sink) = fresh(Core::new());
+            // A first run follows the system's language until the user picks one. The
+            // system here speaks English, so the screen stays the same for every machine.
+            ui.set_language(Language::System, Some("en"));
             (gacast_core::SetupStep::Language, Built { ui, app, sink })
         }
         Scenario::SetupAppearance | Scenario::SetupNarrow => {
@@ -5887,7 +5890,9 @@ fn build_tags_tombstone(scenario: Scenario) -> Result<Built, String> {
                 });
             }
             settle(&ui, &mut app);
-            let id = find(&app, Role::Button, "async-wg")?;
+            // The menu of the last row, low priority at the list's foot, so it opens under
+            // the list and leaves the favourite's group in view.
+            let id = find(&app, Role::Button, "general")?;
             app.dispatch_action(&ActionRequest {
                 action: Action::ShowContextMenu,
                 target_tree: TreeId::ROOT,
@@ -5966,8 +5971,9 @@ fn check_tags_tombstone(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result
                     return Err(format!("the value of {room} is {value:?}, not {words}"));
                 }
             }
-            need_named(tree, names::rooms::UNFAVOURITE)?;
-            need_named(tree, names::rooms::LOW_PRIORITY)?;
+            // The menu is the one of general, the low priority row.
+            need_named(tree, names::rooms::FAVOURITE)?;
+            need_named(tree, names::rooms::NOT_LOW_PRIORITY)?;
             Ok(())
         }
         Scenario::RoomTombstone => {
@@ -5990,12 +5996,13 @@ fn build_push_rules(scenario: Scenario) -> Result<Built, String> {
     if scenario == Scenario::RoomListMuted {
         let (ui, mut app, sink) = fresh(fixtures::signed_in_with_spaces());
         click(&ui, &mut app, Role::Button, "Rust Lang")?;
+        // The last row, so its menu opens under the list and every row stays in view.
         ui.apply_event(Event::RoomNotificationModeChanged {
-            room: fixtures::room_id("general"),
+            room: fixtures::room_id("async"),
             mode: Some(gacast_core::NotificationMode::Mute),
         });
         settle(&ui, &mut app);
-        let id = find(&app, Role::Button, "general")?;
+        let id = find(&app, Role::Button, "async-wg")?;
         app.dispatch_action(&ActionRequest {
             action: Action::ShowContextMenu,
             target_tree: TreeId::ROOT,
@@ -6813,7 +6820,7 @@ fn check_in(scenario: Scenario, built: &Built) -> Result<(), String> {
             for name in [
                 ui.t("notice.verify.accept_name"),
                 ui.t("notice.verify.decline_name"),
-                ui.f("home.join_named", &[("room", &"rust-newcomers")]),
+                ui.f("home.accept_invite_named", &[("room", &"rust-newcomers")]),
                 ui.f("home.decline_invite", &[("room", &"rust-newcomers")]),
                 ui.f("home.withdraw_named", &[("user", &bob)]),
                 ui.f("home.verify_again_named", &[("user", &bob)]),
@@ -7033,7 +7040,8 @@ fn need_disabled(tree: &a11y::A11yTreeDump, name: &str) -> Result<(), String> {
 /// The scenario's assertions, read from the a11y tree. They read the English names, so a screen
 /// in another language gets the checks of `check_in`.
 pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
-    if built.ui.language() != Language::En {
+    // A screen that follows an English system is in English too.
+    if built.ui.locale() != i18n::resolve(Language::En, None) {
         return check_in(scenario, built);
     }
     let tree = a11y::dump_tree(built.app.scene());
@@ -7408,10 +7416,10 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
                 ));
             }
             // Two avatars, the four Material icons of the rail, the settings gear mark on the
-            // profile icon, and the plus of the list header.
-            if nodes.iter().filter(|n| n.role == "image").count() != 8 {
+            // profile icon, the plus of the list header and the mark of the quiet main pane.
+            if nodes.iter().filter(|n| n.role == "image").count() != 9 {
                 return Err(
-                    "expected two avatar images, four rail icons, profile settings mark and the plus"
+                    "expected two avatar images, four rail icons, profile settings mark, the plus and the pane's mark"
                         .to_owned(),
                 );
             }
@@ -8043,7 +8051,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             for name in [
                 names::trust::ACCEPT.to_owned(),
                 names::trust::DECLINE.to_owned(),
-                names::home::join("rust-newcomers"),
+                names::home::accept_invite("rust-newcomers"),
                 names::home::decline_invite("rust-newcomers"),
                 names::home::withdraw("@bob:synapse.test"),
                 names::home::verify_again("@bob:synapse.test"),

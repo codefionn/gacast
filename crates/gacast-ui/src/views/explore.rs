@@ -385,6 +385,39 @@ fn clear_search(ui: Ui, searched: std::rc::Rc<dyn Fn() -> bool>) -> AnyView {
     )
 }
 
+/// The disc of a room with no name: the avatar's colors from its id, with the room mark where
+/// the initials would be.
+fn unnamed_mark(t: &Theme, seed: &str) -> AnyView {
+    let edge = size::message_avatar();
+    let ink = crate::theme::avatar_ink(t, seed);
+    boxed(
+        schnellui::widgets::Stack::new()
+            .size(edge, edge)
+            .child(
+                schnellui::widgets::Panel::new()
+                    .width(edge)
+                    .height(edge)
+                    .no_outline()
+                    .radius(size::ROUND)
+                    .surface(crate::theme::avatar_tint(t, seed)),
+            )
+            .child(
+                Column::new()
+                    .size(edge, edge)
+                    .align(Align::Center)
+                    .justify(schnellui::widgets::Justify::Center)
+                    .child(
+                        schnellui_icons_md::MdIcon::outlined(
+                            "tag",
+                            schnellui_icons_md::outlined::ICON_TAG,
+                        )
+                        .size(size::glyph())
+                        .color(ink),
+                    ),
+            ),
+    )
+}
+
 fn title(room: &PublicRoom) -> String {
     room.name
         .clone()
@@ -451,16 +484,6 @@ fn public_row(ui: &Ui, id: &RoomId) -> AnyView {
             .gap(space::xs())
             .align(Align::Stretch)
             .child(name_row);
-        // A room with no name and no alias: its id is all that says which room it is, so it
-        // shows under the name before the user joins something they cannot tell apart.
-        if shown != name {
-            details = details.child(
-                Text::new(name.clone())
-                    .size(text::caption())
-                    .wrap(WrapMode::Anywhere)
-                    .reactive_attr(Attribute::Color, move || color),
-            );
-        }
         let kind = ui.t(if room.is_space {
             "explore.space"
         } else {
@@ -475,6 +498,16 @@ fn public_row(ui: &Ui, id: &RoomId) -> AnyView {
                 .reactive_attr(Attribute::Color, move || color),
             ui.f("explore.kind", &[("kind", &kind), ("members", &members)]),
         ));
+        // A room with no name and no alias: its id is all that says which room it is, so it
+        // shows where a topic would, after the count that every row has second.
+        if shown != name {
+            details = details.child(
+                Text::new(name.clone())
+                    .size(text::caption())
+                    .wrap(WrapMode::Anywhere)
+                    .reactive_attr(Attribute::Color, move || color),
+            );
+        }
         // A room without a topic has no topic line: words there read as a topic of their
         // own, and an empty line left the name off the avatar's middle.
         if let Some(topic) = room.topic.clone().filter(|s| !s.trim().is_empty()) {
@@ -494,12 +527,13 @@ fn public_row(ui: &Ui, id: &RoomId) -> AnyView {
                 Row::new()
                     .gap(space::m())
                     .align(Align::Center)
-                    .child(super::common::avatar(
-                        t,
-                        room.id.as_str(),
-                        &shown,
-                        size::message_avatar(),
-                    ))
+                    // Initials of "Unnamed room" would name nothing: such a room gets the
+                    // room mark in its disc instead.
+                    .child(if shown == name {
+                        super::common::avatar(t, room.id.as_str(), &shown, size::message_avatar())
+                    } else {
+                        unnamed_mark(t, room.id.as_str())
+                    })
                     .child(
                         Flex::new()
                             .grow(GROW)

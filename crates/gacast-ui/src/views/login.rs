@@ -607,6 +607,9 @@ pub(super) fn methods(
     let mut any = can_register;
     // Ways in that are one button each. They come first, over the password form.
     let mut others = false;
+    // The quieter ways, links each, which stand together at the card's foot with Change
+    // server: one link under the other, with no gap between them beyond their own height.
+    let mut quiet: Vec<AnyView> = Vec::new();
     for method in methods {
         others |= !matches!(method, LoginMethod::Password | LoginMethod::Register(_));
         match method {
@@ -685,7 +688,7 @@ pub(super) fn methods(
                 let (ui_a, srv) = (ui.clone(), server.to_owned());
                 // A link, as Change server is: signing in from another device is the quieter
                 // way, so the main way and Create account stand out as the two choices.
-                form = form.child(
+                quiet.push(boxed(
                     crate::views::common::link_action(crate::views::common::button(
                         ui.t("login.device_grant"),
                     ))
@@ -697,13 +700,13 @@ pub(super) fn methods(
                         });
                     })
                     .reactive_attr(Attribute::Disabled, move || pending.get()),
-                );
+                ));
             }
             LoginMethod::Qr => {
                 any = true;
                 let (ui_a, srv) = (ui.clone(), server.to_owned());
                 // A link too, for the same reason as the device sign-in above.
-                form = form.child(
+                quiet.push(boxed(
                     crate::views::common::link_action(crate::views::common::button(
                         ui.t("login.qr"),
                     ))
@@ -716,7 +719,7 @@ pub(super) fn methods(
                         });
                     })
                     .reactive_attr(Attribute::Disabled, move || pending.get()),
-                );
+                ));
             }
             LoginMethod::Password => {
                 any = true;
@@ -760,21 +763,29 @@ pub(super) fn methods(
     }
     // A password sign-in on its way cannot be stopped (the core refuses to cancel it), so
     // the link that would leave it is not shown greyed out: it comes back with the answer.
-    if busy && password_form {
-        return boxed(form);
-    }
-    // The other way out is a link under the buttons at the form's left edge, as the lock
-    // screen's is.
-    boxed(
-        form.child(link_row(
+    if !(busy && password_form) {
+        // The other way out is a link under the buttons at the form's left edge, as the lock
+        // screen's is.
+        quiet.push(boxed(
             crate::views::common::link_action(
                 crate::views::common::button(ui.t("login.change_server"))
                     .side_pad(space::none())
                     .on_click(move || change_server(&change_ui)),
             )
             .reactive_attr(Attribute::Disabled, move || pending.get()),
-        )),
-    )
+        ));
+    }
+    if quiet.is_empty() {
+        return boxed(form);
+    }
+    let mut links = Column::new()
+        .gap(space::none())
+        .width(form_body())
+        .align(Align::Start);
+    for link in quiet {
+        links = links.child(link);
+    }
+    boxed(form.child(links))
 }
 
 /// Username, password, Create account and Sign in of a password server.

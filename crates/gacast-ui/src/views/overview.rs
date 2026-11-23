@@ -537,6 +537,10 @@ fn room_row(ui: &Ui, t: &Theme, room: &OverviewRoom, width: u32) -> AnyView {
     }
     if let Some(time) = &room.time {
         row = row.meta(time.clone());
+    } else if room.unread > 0 || room.marked {
+        // No time over the count: an empty one keeps the count on the address's line, where
+        // the rooms with a time have it. Alone it stood at the name's line.
+        row = row.meta(" ".to_owned());
     }
     if room.unread == 0 && room.marked {
         // The dot the list beside the page has for a room set aside.

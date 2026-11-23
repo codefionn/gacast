@@ -253,12 +253,12 @@ fn mounted_icons_show_initials_without_avatar_and_an_image_with_one() {
     );
     let images = nodes.iter().filter(|n| n.role == "image").count();
     // Two avatars, the Material icons of home, DMs, Explore and Add, the settings gear mark
-    // on the profile icon, and the plus that makes a room in the list header. The filter field
-    // has no glyph: it spans the row.
+    // on the profile icon, the plus that makes a room in the list header, and the mark of the
+    // main pane that has no chat open. The filter field has no glyph: it spans the row.
     assert_eq!(
         images,
-        2 + 4 + 1 + 1,
-        "two avatars, four rail icons, profile settings mark and the plus"
+        2 + 4 + 1 + 1 + 1,
+        "two avatars, four rail icons, profile settings mark, the plus and the pane's mark"
     );
 }
 

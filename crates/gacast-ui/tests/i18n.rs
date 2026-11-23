@@ -205,8 +205,8 @@ fn the_english_names_of_the_tests_are_what_en_toml_says() {
     // The names that carry an argument.
     let (ui, _sim, _sink) = start(fixtures::signed_in_with_spaces());
     assert_eq!(
-        ui.f("home.join_named", &[("room", &"r")]),
-        names::home::join("r")
+        ui.f("home.accept_invite_named", &[("room", &"r")]),
+        names::home::accept_invite("r")
     );
     assert_eq!(
         ui.f("home.decline_invite", &[("room", &"r")]),

@@ -98,12 +98,35 @@ fn view(ui: &Ui, t: &Theme, url: &str, preview: &LinkPreview) -> AnyView {
                 .basis(size::FILE_CARD)
                 .min_width(space::none())
                 .child(
+                    // A bar of the accent down the card's left edge marks it as the link's
+                    // card, apart from the message's own words: the faint outline alone
+                    // barely set it off the timeline.
                     Panel::new()
-                        .padding(space::s())
+                        .padding(space::none())
                         .radius(size::ROW_RADIUS)
                         .outline(t.separator)
                         .surface(t.surface_muted)
-                        .child(content),
+                        .child(
+                            Row::new()
+                                .align(Align::Stretch)
+                                .child(
+                                    Panel::new()
+                                        .width(space::xs())
+                                        .no_outline()
+                                        .radius(size::ROW_RADIUS)
+                                        .surface(t.accent),
+                                )
+                                .child(
+                                    Flex::new()
+                                        .grow(GROW)
+                                        .shrink(SHRINK)
+                                        .basis(space::none())
+                                        .min_width(space::none())
+                                        .child(
+                                            schnellui::widgets::Pad::all(space::s()).child(content),
+                                        ),
+                                ),
+                        ),
                 ),
         ),
     )

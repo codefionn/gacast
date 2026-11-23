@@ -264,7 +264,6 @@ fn section(
         } else {
             ui.why(error)
         };
-        column = column.child(error_line(t, &said));
         // A refused name or topic stays in its field, so Enter can send it again. Undo puts
         // the room's value back, so the field does not keep words the room does not have.
         let typed = {
@@ -276,16 +275,30 @@ fn section(
             }
         };
         if typed {
-            // An outlined button under the error, at the field's left edge: as a bold link
-            // it read as one more line of the error.
+            // An outlined button at the error's end, on its line: the refusal and the way
+            // back from it read as one thing. Under the error it was one more row of the
+            // form. The words take the room that is left and wrap.
             let (undo_ui, name) = (ui.clone(), field == SettingsField::Name);
             column = column.child(
-                Row::new().align(Align::Center).child(
-                    button(ui.t("room_settings.undo"))
-                        .appearance(schnellui::widgets::ButtonAppearance::Outline)
-                        .on_click(move || undo_ui.undo_room_draft(name)),
-                ),
+                Row::new()
+                    .gap(space::m())
+                    .align(Align::Center)
+                    .child(
+                        schnellui::widgets::Flex::new()
+                            .grow(crate::theme::GROW)
+                            .shrink(crate::theme::SHRINK)
+                            .basis(space::none())
+                            .min_width(space::none())
+                            .child(error_line(t, &said)),
+                    )
+                    .child(
+                        button(ui.t("room_settings.undo"))
+                            .appearance(schnellui::widgets::ButtonAppearance::Outline)
+                            .on_click(move || undo_ui.undo_room_draft(name)),
+                    ),
             );
+        } else {
+            column = column.child(error_line(t, &said));
         }
     }
     // The name and the topic save when the keyboard leaves them. Going into another section

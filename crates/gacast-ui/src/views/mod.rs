@@ -433,7 +433,11 @@ fn sign_in_page(ui: &Ui, key: RootKey, place: login::Place) -> AnyView {
         } => boxed(themed(move |t| {
             login::qr(&ui, t, &phase, &message, scan.as_ref(), place)
         })),
-        RootKey::Shell | RootKey::Lock { .. } | RootKey::Setup { .. } => common::nothing(),
+        // Under the storage passphrase prompt the page is empty: the prompt comes first,
+        // and the card around it read as a second thing to fill in.
+        RootKey::Shell | RootKey::Lock { .. } | RootKey::Setup { .. } | RootKey::Veiled => {
+            common::nothing()
+        }
     }
 }
 
@@ -613,7 +617,12 @@ pub(crate) fn main_pane(ui: &Ui, slot: &MainSlot) -> AnyView {
     let key = slot.key.clone();
     let pane = boxed(themed(move |t| {
         let pane = match &key {
-            MainKey::Welcome { dms, back, forward } => welcome(&ui, t, *dms, *back, *forward),
+            MainKey::Welcome {
+                dms,
+                empty,
+                back,
+                forward,
+            } => welcome(&ui, t, *dms, *empty, *back, *forward),
             MainKey::Overview(key) => overview::overview(&ui, t, key),
             MainKey::Home(home) => home::home(&ui, t, home),
             MainKey::Room(_, layout) => timeline::timeline(&ui, t, *layout),
@@ -672,15 +681,18 @@ pub(crate) fn main_pane(ui: &Ui, slot: &MainSlot) -> AnyView {
     }
 }
 
-/// What shows while no room is open: a short line, the one filled button and two outline
-/// buttons of its width under it, in a block in the middle of the pane. The sync state is a quiet caption at the
-/// bottom, and only while there is something to say: a sync that is up to date says nothing.
-/// The panel where no room is open: what to do next. In the direct messages a new chat is the
-/// filled button and the line asks for a chat; elsewhere public rooms come first.
+/// The panel where no room is open. With nothing in the list beside it, it is a welcome: a
+/// line that says how to start, the one filled button and two outline buttons of its width
+/// under it, in a block in the middle of the pane. In the direct messages a new chat is the
+/// filled button; elsewhere public rooms come first. With rooms in the list it is quiet: a
+/// muted mark, a line that asks for a pick and one outline button, as the rail and the list's
+/// own + already hold the other ways in. The sync state is a quiet caption at the bottom, and
+/// only while there is something to say: a sync that is up to date says nothing.
 fn welcome(
     ui: &Ui,
     t: &schnellui::widgets::Theme,
     dms: bool,
+    empty: bool,
     back: bool,
     forward: bool,
 ) -> AnyView {
@@ -699,6 +711,92 @@ fn welcome(
                 .child(settings::nav_buttons(ui, t, back, forward)),
         );
     }
+    let shape = |label: &str, main: bool| {
+        let b = common::button(ui.t(label)).width(crate::theme::welcome_action());
+        if main {
+            b
+        } else {
+            b.appearance(schnellui::widgets::ButtonAppearance::Outline)
+        }
+    };
+    let explore = move |b: schnellui::widgets::Button| {
+        b.on_click(move || explore_ui.dispatch(Command::OpenExplore))
+    };
+    let dm = move |b: schnellui::widgets::Button| b.on_click(move || dm_ui.open_new_dm());
+    let block = if empty {
+        Column::new()
+            .align(Align::Center)
+            .gap(space::l())
+            .child(
+                Column::new()
+                    .align(Align::Center)
+                    .gap(space::s())
+                    .child(common::heading(ui.t("welcome.title")))
+                    .child(common::muted_dynamic_wrapped(
+                        t,
+                        TextAlign::Center,
+                        move || {
+                            // A filter that matches nothing hides the rooms: they are
+                            // still there to pick.
+                            let none = rooms.get() == 0 && rooms_ui.room_filter().is_empty();
+                            rooms_ui.t(if none {
+                                "welcome.empty"
+                            } else if dms {
+                                "welcome.pick_dm"
+                            } else {
+                                "welcome.pick"
+                            })
+                        },
+                    )),
+            )
+            // The ways to get a room, in words: the rail's icons say the same with none. One
+            // of them is the filled button, and the other two are outline buttons under it,
+            // all three one gap apart.
+            .child({
+                let explore = explore(shape("welcome.explore", !dms));
+                let add = shape("welcome.add", false).on_click(move || add_ui.open_add());
+                let dm = dm(shape("welcome.dm", dms));
+                let column = Column::new().align(Align::Center).gap(space::s());
+                if dms {
+                    column.child(dm).child(explore).child(add)
+                } else {
+                    column.child(explore).child(add).child(dm)
+                }
+            })
+    } else {
+        // A returning user picks from the list: no welcome, one way to something new.
+        let (title, line, action) = if dms {
+            ("welcome.none_open_dm", "welcome.pick_dm", "welcome.dm")
+        } else {
+            ("welcome.none_open", "welcome.pick", "welcome.explore")
+        };
+        let button = shape(action, false);
+        let button = if dms { dm(button) } else { explore(button) };
+        let mark = if dms {
+            schnellui_icons_md::MdIcon::outlined("forum", schnellui_icons_md::outlined::ICON_FORUM)
+        } else {
+            schnellui_icons_md::MdIcon::outlined("tag", schnellui_icons_md::outlined::ICON_TAG)
+        };
+        Column::new()
+            .align(Align::Center)
+            .gap(space::l())
+            .child(
+                Column::new()
+                    .align(Align::Center)
+                    .gap(space::s())
+                    .child(mark.size(crate::theme::welcome_mark()).color(muted))
+                    .child(
+                        schnellui::widgets::Text::new(ui.t(title))
+                            .size(crate::theme::text::lead())
+                            .bold(),
+                    )
+                    .child({
+                        let line = ui.t(line);
+                        common::muted_dynamic_wrapped(t, TextAlign::Center, move || line.clone())
+                    }),
+            )
+            .child(button)
+    };
     boxed(
         page.child(
             Flex::new().grow(GROW).basis(space::none()).child(
@@ -714,57 +812,7 @@ fn welcome(
                             // over the list.
                             .fit_parent()
                             .align(Align::Center)
-                            .gap(space::l())
-                            .child(
-                                Column::new()
-                                    .align(Align::Center)
-                                    .gap(space::s())
-                                    .child(common::heading(ui.t("welcome.title")))
-                                    .child(common::muted_dynamic_wrapped(
-                                        t,
-                                        TextAlign::Center,
-                                        move || {
-                                            // A filter that matches nothing hides the
-                                            // rooms: they are still there to pick.
-                                            let none = rooms.get() == 0
-                                                && rooms_ui.room_filter().is_empty();
-                                            rooms_ui.t(if none {
-                                                "welcome.empty"
-                                            } else if dms {
-                                                "welcome.pick_dm"
-                                            } else {
-                                                "welcome.pick"
-                                            })
-                                        },
-                                    )),
-                            )
-                            // The ways to get a room, in words: the rail's icons say the
-                            // same with none. One of them is the filled button, and the
-                            // other two are outline buttons under it, all three one gap
-                            // apart.
-                            .child({
-                                let shape = |label: &str, main: bool| {
-                                    let b = common::button(ui.t(label))
-                                        .width(crate::theme::welcome_action());
-                                    if main {
-                                        b
-                                    } else {
-                                        b.appearance(schnellui::widgets::ButtonAppearance::Outline)
-                                    }
-                                };
-                                let explore = shape("welcome.explore", !dms)
-                                    .on_click(move || explore_ui.dispatch(Command::OpenExplore));
-                                let add =
-                                    shape("welcome.add", false).on_click(move || add_ui.open_add());
-                                let dm =
-                                    shape("welcome.dm", dms).on_click(move || dm_ui.open_new_dm());
-                                let column = Column::new().align(Align::Center).gap(space::s());
-                                if dms {
-                                    column.child(dm).child(explore).child(add)
-                                } else {
-                                    column.child(explore).child(add).child(dm)
-                                }
-                            }),
+                            .child(block),
                     ),
             ),
         )

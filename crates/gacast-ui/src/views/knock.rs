@@ -7,7 +7,7 @@ use schnellui::widgets::{
     ThemeProvider, View as _,
 };
 
-use super::common::{body_wrapped, boxed, button, danger, error_line, muted_wrapped, status_line};
+use super::common::{body_wrapped, boxed, button, danger, error_line, muted_wrapped};
 use crate::theme::{dialog_body, size, space, text};
 use crate::ui::Ui;
 
@@ -203,7 +203,14 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KnockKey) -> AnyView {
     let pending = key.state == KnockState::Pending;
     let sending = key.state == KnockState::Sending;
     if pending {
-        body = body.child(status_line(t, &ui.t("knock.pending")));
+        // What happens next is the dialog's news now: in the text color, not the muted grey
+        // of a side note.
+        body = body.child(
+            schnellui::widgets::Text::new(ui.t("knock.pending"))
+                .size(text::body())
+                .wrap(schnellui::widgets::WrapMode::Word)
+                .role(schnellui::a11y::Role::Status),
+        );
     } else {
         body = body.child(body_wrapped(ui.t("knock.about"))).child(
             TextInput::new(ui.knock_reason())
@@ -265,7 +272,19 @@ pub(super) fn requests(ui: &Ui, t: &Theme, key: &RequestsKey, width: u32) -> Any
     let mut column = Column::new()
         .gap(space::xs())
         .align(Align::Stretch)
-        .child(super::common::label_line(ui.t("knock.requests")));
+        // How many wait, in a quiet pill beside the heading, so a long list says its length
+        // before it is scrolled.
+        .child(
+            Row::new()
+                .gap(space::s())
+                .align(Align::Center)
+                .child(super::common::label_line(ui.t("knock.requests")))
+                .child(super::explore::pill(
+                    t,
+                    t.text_muted,
+                    key.list.requests.len().to_string(),
+                )),
+        );
     let can_answer = key.list.can_invite || key.list.can_kick;
     for (index, request) in key.list.requests.iter().enumerate() {
         // A rule between two requests, so the buttons above it plainly belong to the person

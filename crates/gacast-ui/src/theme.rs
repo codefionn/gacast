@@ -4401,6 +4401,14 @@ pub fn echo_progress_h() -> f32 {
 }
 
 // ---- end calls r6 additions ----
+// ---- onboarding r6 additions ----
+/// Edge of the muted mark over the line of the quiet pane where no room is open: twice a
+/// glyph, so it reads as a picture of the pane's purpose and not as a button.
+#[must_use]
+pub fn welcome_mark() -> f32 {
+    2.0 * size::glyph()
+}
+// ---- end onboarding r6 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

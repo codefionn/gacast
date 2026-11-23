@@ -39,8 +39,9 @@ pub mod names {
     pub const DISMISS: &str = "Dismiss";
 
     // Each card's buttons say what they act on, so several cards stay apart.
-    pub fn join(room: &str) -> String {
-        format!("{JOIN} {room}")
+    /// The Accept button of the invitation to `room`.
+    pub fn accept_invite(room: &str) -> String {
+        format!("{ACCEPT} invite to {room}")
     }
     pub fn decline_invite(room: &str) -> String {
         format!("{DECLINE} invite to {room}")
@@ -217,15 +218,12 @@ fn accounts(ui: &Ui, t: &Theme, list: &[HomeAccount]) -> AnyView {
                             .reactive_attr(Attribute::Color, move || ink),
                     ),
             );
-        let mut words = Column::new()
-            .gap(space::none())
-            .align(Align::Start)
-            .child(
-                Text::new(account.id.as_str().to_owned())
-                    .size(text::body())
-                    .bold(),
-            )
-            .child(muted(t, account.host.clone()));
+        // The user id names the server already, so no line under it repeats it.
+        let mut words = Column::new().gap(space::none()).align(Align::Start).child(
+            Text::new(account.id.as_str().to_owned())
+                .size(text::body())
+                .bold(),
+        );
         if account.active {
             let color = t.positive;
             words = words.child(
@@ -252,13 +250,9 @@ fn accounts(ui: &Ui, t: &Theme, list: &[HomeAccount]) -> AnyView {
             } else {
                 ui.t("home.switch")
             })
-            // Go to chats is the card's task, filled as each card's own task is; Switch to
-            // another account stays outlined.
-            .appearance(if account.active {
-                ButtonAppearance::Solid
-            } else {
-                ButtonAppearance::Outline
-            })
+            // Outlined on every row: the notices over the card hold the page's filled
+            // buttons, and Go to chats is a way out of the page, not a task on it.
+            .appearance(ButtonAppearance::Outline)
             .on_click(move || pick_ui.dispatch(Command::SwitchAccount(id.clone())));
         let button: AnyView = if account.active {
             boxed(with_value(button, ui.t("home.active")))
@@ -300,8 +294,9 @@ fn accounts(ui: &Ui, t: &Theme, list: &[HomeAccount]) -> AnyView {
         // so the rows line up.
         let row = Row::new()
             .gap(space::m())
-            // The mark and the row's button stand at the top, by the name.
-            .align(Align::Start)
+            // The mark, the words and the row's button share one middle: an account that is
+            // one line, its id, stands level with its mark.
+            .align(Align::Center)
             .child(mark)
             .child(Flex::new().grow(GROW).child(words))
             .child(button);
@@ -407,9 +402,10 @@ fn notice_card(ui: &Ui, t: &Theme, n: &HomeNotice) -> AnyView {
             let (join_room, decline_room) = (room.clone(), room.clone());
             actions = actions
                 .child(
+                    // Accept, as the invitations in the direct messages say it.
                     action(
-                        ui.f("home.join_named", &[("room", name)]),
-                        ui.t("home.join"),
+                        ui.f("home.accept_invite_named", &[("room", name)]),
+                        ui.t("home.accept"),
                         false,
                     )
                     .disabled(in_flight)

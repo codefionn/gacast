@@ -540,6 +540,9 @@ pub(super) fn space_items(
     if menu.mode != gacast_core::SpaceMode::NoRooms {
         items.push(ContextMenuItem::separator());
         items.push(item("rooms.mark_read", Ui::mark_space_read));
+        // A rule under it too: right over the heading, Mark as read read as one of the
+        // notification choices.
+        items.push(ContextMenuItem::separator());
         items.push(ContextMenuItem::heading(ui.t("spaces.notify_heading")));
         for (own, key) in [
             (None, "rooms.notify.default"),
@@ -671,7 +674,22 @@ fn space_rows(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
         };
     }
     // The rooms under the spaces have a caption of their own, so they do not read as spaces.
-    boxed(rows.child(caption(ui.t("spaces.rooms_heading"))))
+    // It has no air of its own under it: the column's gap to the list is that air, so the
+    // first room stands as far under it as the first space under "Spaces".
+    boxed(
+        rows.child(
+            Pad::insets(EdgeInsets {
+                bottom: space::none(),
+                ..EdgeInsets::all(space::s())
+            })
+            .child(
+                Text::new(ui.t("spaces.rooms_heading"))
+                    .size(text::caption())
+                    .bold()
+                    .reactive_attr(Attribute::Color, move || muted),
+            ),
+        ),
+    )
 }
 
 /// Browse rooms of the space beside its title: the rooms of its hierarchy, joined or not.

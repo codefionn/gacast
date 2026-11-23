@@ -294,9 +294,11 @@ pub(super) fn invite_rows(ui: &Ui, t: &Theme, key: &InviteRowsKey) -> AnyView {
                 let chevron = Row::new()
                     .align(Align::Center)
                     .child(
+                        // A full glyph in the text color: small and grey, its thin strokes
+                        // came out near 2:1.
                         MdIcon::outlined("chevron_right", outlined::ICON_CHEVRON_RIGHT)
-                            .size(size::glyph_small())
-                            .color(t.text_muted),
+                            .size(size::glyph())
+                            .color(t.text),
                     )
                     .child(Column::new().width(space::s()));
                 list = list.child(

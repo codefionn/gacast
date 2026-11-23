@@ -160,9 +160,15 @@ pub(super) fn screen(ui: &Ui, t: &Theme, key: &RootKey) -> AnyView {
                                 top: space::s(),
                                 ..EdgeInsets::default()
                             })
-                            .child(footer(
-                                buttons(ui, step, *again, account.is_some(), auth.is_some()),
-                                step == SetupStep::SignIn && auth.is_some(),
+                            // The buttons span the step on every step, sign-in included, so the
+                            // way forward (Next, Sign in later, Finish) stands at the one place
+                            // at the column's right edge.
+                            .child(buttons(
+                                ui,
+                                step,
+                                *again,
+                                account.is_some(),
+                                auth.is_some(),
                             )),
                         )
                         .child(room()),
@@ -194,23 +200,6 @@ pub(super) fn screen(ui: &Ui, t: &Theme, key: &RootKey) -> AnyView {
                     ),
             ),
     )
-}
-
-/// The step's buttons under it. Beside a sign-in page they end where its form ends: the form
-/// is narrower than the column, and buttons at the column's far edge read as a second layout
-/// beside the form's.
-fn footer(buttons: AnyView, beside_form: bool) -> AnyView {
-    if beside_form {
-        boxed(
-            Row::new().align(Align::Start).child(
-                Row::new()
-                    .width(crate::theme::form_body())
-                    .child(Flex::new().grow(GROW).basis(space::none()).child(buttons)),
-            ),
-        )
-    } else {
-        buttons
-    }
 }
 
 /// Back, Next and what else the step offers.
@@ -338,13 +327,16 @@ fn language_step(ui: &Ui, t: &Theme) -> AnyView {
         })
         .collect();
     let label = ui.t("setup.step.language");
+    // The card is as wide as the sign-in form of step 3: across the column, three short rows
+    // left most of it empty.
     step_body(
         t,
         ui.t("setup.language.about"),
-        card_grow(
+        boxed(Row::new().align(Align::Start).child(super::common::card(
             t,
+            size::form(),
             radio_list_keyed(ui, t, LANGUAGE_GROUP, &label, true, choices),
-        ),
+        ))),
     )
 }
 
