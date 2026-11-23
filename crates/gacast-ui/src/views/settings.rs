@@ -164,12 +164,17 @@ fn entry(
             })
             .child({
                 // The selected entry has the fill of a selected room row, so the two lists
-                // show one selection.
+                // show one selection; a dark one lifted until it reads on the tabs' ground.
                 let mut stack = Stack::new().min_height(size::tab());
                 if on {
+                    let ground = if in_list {
+                        crate::theme::list_surface(t)
+                    } else {
+                        t.page
+                    };
                     let plate = Panel::new()
                         .radius(size::ROW_RADIUS)
-                        .surface(crate::theme::selected_nav_fill(t));
+                        .surface(crate::theme::nav_plate(t, ground));
                     // Where the fill is hardly a step off the list, an accent edge holds
                     // the selection, as on the room list.
                     let plate = match crate::theme::selected_row_edge(t) {

@@ -106,12 +106,26 @@ fn a_wide_window_puts_settings_where_a_room_stands() {
     }
 }
 
+/// At 1100 the room list stays beside a room and an open side panel, so another room is one
+/// click away while the search results are open.
+#[test]
+fn a_panel_keeps_the_list_at_1100() {
+    let _guard = serial();
+    let (ui, mut sim) = open_help(1100.0, 700.0);
+    click(&ui, &mut sim, Role::Button, names::search::BUTTON);
+    assert!(
+        sim.find(Role::TextInput, Some("Filter rooms")).is_ok(),
+        "the list stays beside the room and the search panel at 1100"
+    );
+    assert!(sim.find(Role::Button, Some("Show rooms")).is_err());
+}
+
 /// A side panel that takes the room list's place leaves a way back to the list in view: the
 /// room's header gets the button that shows it, and the button opens the list again.
 #[test]
 fn a_panel_that_folds_the_list_leaves_the_show_list_button() {
     let _guard = serial();
-    let (ui, mut sim) = open_help(1100.0, 700.0);
+    let (ui, mut sim) = open_help(1000.0, 700.0);
     assert!(
         sim.find(Role::Button, Some("Show rooms")).is_err(),
         "the list shows beside the room"
@@ -120,7 +134,7 @@ fn a_panel_that_folds_the_list_leaves_the_show_list_button() {
     assert!(
         sim.find(Role::Button, Some("Filter rooms")).is_err()
             || sim.find(Role::TextInput, Some("Filter rooms")).is_err(),
-        "the search panel takes the list's place at 1100"
+        "the search panel takes the list's place at 1000"
     );
     click(&ui, &mut sim, Role::Button, "Show rooms");
     assert!(

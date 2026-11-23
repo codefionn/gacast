@@ -30,12 +30,55 @@ pub(crate) fn show_list_button(ui: &Ui, t: &Theme) -> AnyView {
         crate::ui::ListCtx::Space(id) => ("rooms.show_list", Command::SelectSpace(id)),
         _ => ("rooms.show_list", Command::SelectHomeserver),
     };
+    // The header is built again when this changes (`HeaderKey::list_news`).
+    let news = ui.with_state(|s| match &s.selection {
+        gacast_core::Selection::Room(open) => crate::ui::list_news(s, open),
+        _ => false,
+    });
     let ui = ui.clone();
-    super::common::header_icon_button(
+    let button = super::common::header_icon_button(
         t,
         ui.t(label),
         MdIcon::outlined("menu", outlined::ICON_MENU),
         move || ui.dispatch(go.clone()),
+    );
+    if !news {
+        return button;
+    }
+    // With the list folded away, a dot at the button's top right corner says another room has
+    // something new, as the rail's dot does for a server. It is ringed in the header's ground,
+    // so it stands off the glyph. Only drawn: the rows say what is new once the list shows.
+    let dot = crate::theme::rail_news_dot();
+    let ringed = crate::theme::rail_news_ringed();
+    let picture = |color, edge: f32| {
+        let (rgba, width, height) = crate::pictures::disc(color, edge);
+        super::common::with_role(
+            schnellui::widgets::Image::from_rgba(width, height, rgba).size(edge, edge),
+            schnellui::a11y::Role::Group,
+        )
+    };
+    boxed(
+        Stack::new()
+            .size(size::ACTION, size::ACTION)
+            .child(button)
+            .child(
+                Row::new()
+                    .size(size::ACTION, size::ACTION)
+                    .justify(Justify::End)
+                    .align(Align::Start)
+                    .child(
+                        Stack::new()
+                            .size(ringed, ringed)
+                            .child(picture(t.page, ringed))
+                            .child(
+                                Column::new()
+                                    .size(ringed, ringed)
+                                    .align(Align::Center)
+                                    .justify(Justify::Center)
+                                    .child(picture(t.accent, dot)),
+                            ),
+                    ),
+            ),
     )
 }
 
@@ -290,28 +333,41 @@ pub(super) fn shown_while(
 ) -> AnyView {
     let (off, tall, wide, ink) = (shows.clone(), shows.clone(), shows.clone(), shows);
     // A cap and not a size, so a shown button keeps the width of its words. The toolkit
-    // still draws the words of a button capped to nothing, so they have no size until then.
-    boxed(
-        button
-            .reactive_attr(Attribute::Disabled, move || !off())
-            .reactive_attr(Attribute::FontSize, move || {
-                if ink() {
-                    text::control()
-                } else {
-                    space::none()
-                }
-            })
-            .reactive_attr(Attribute::MaxHeight, move || {
-                if tall() { size::field() } else { space::none() }
-            })
-            .reactive_attr(Attribute::MaxWidth, move || {
-                if wide() {
-                    size::dialog()
-                } else {
-                    space::none()
-                }
-            }),
-    )
+    // still draws the words of a button capped to nothing, so they have no size until then,
+    // and even then a speck of them stood at the window's corner on a dark page. Hidden, the
+    // button is disabled, and a disabled bare label is the muted ink faded toward the
+    // surface: with both clear it is no ink at all. A new font size writes the words in the
+    // text color, which here is the link's accent, so a shown button reads as a link.
+    boxed(themed(move |t| {
+        boxed(ThemeProvider::new(
+            Theme {
+                text_muted: crate::theme::CLEAR,
+                surface: crate::theme::CLEAR,
+                text: t.accent,
+                ..*t
+            },
+            button
+                .reactive_attr(Attribute::FontSize, move || {
+                    if ink() {
+                        text::control()
+                    } else {
+                        space::none()
+                    }
+                })
+                .reactive_attr(Attribute::MaxHeight, move || {
+                    if tall() { size::field() } else { space::none() }
+                })
+                .reactive_attr(Attribute::MaxWidth, move || {
+                    if wide() {
+                        size::dialog()
+                    } else {
+                        space::none()
+                    }
+                })
+                // Last, so it colors the words the font size wrote anew in the text color.
+                .reactive_attr(Attribute::Disabled, move || !off()),
+        ))
+    }))
 }
 
 /// The filter above the rows: a field as wide as the rows and, while it holds text, the button

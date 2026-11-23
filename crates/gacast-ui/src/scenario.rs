@@ -8482,10 +8482,14 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
                 Role::MultilineTextInput,
                 Some(names::composer::INPUT),
             )?;
+            // The room's pane is what the rail and the list leave left of the panel: its
+            // timeline is narrower by the pane's own margins.
             let timeline = rect_of(&built.app, Role::ScrollView, Some("Timeline"))?;
-            if timeline.width < size::main_comfortable() {
+            let pane = panel.x - size::sidebar() - size::room_list();
+            if pane < size::main_comfortable() - 0.5 || timeline.x + timeline.width > panel.x {
                 return Err(format!(
-                    "the timeline {timeline:?} is narrower than {} beside the panel",
+                    "the room ({pane} px, timeline {timeline:?}) is narrower than {} beside \
+                     the panel",
                     size::main_comfortable()
                 ));
             }

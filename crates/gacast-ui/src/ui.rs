@@ -1254,6 +1254,8 @@ pub(crate) struct HeaderKey {
     pub no_nav: bool,
     /// The room list folded away in this window: the header has a button that shows it.
     pub list_folded: bool,
+    /// Another room of that folded list has something new: the button carries a dot.
+    pub list_news: bool,
     /// The open room, its tag and its notification mode: the entries of the room's menu.
     pub room: Option<gacast_core::RoomId>,
     pub tag: Option<gacast_core::RoomTag>,
@@ -5975,6 +5977,7 @@ impl Ui {
                     crowded: false,
                     no_nav: false,
                     list_folded: false,
+                    list_news: false,
                     room: None,
                     tag: None,
                     mode: None,
@@ -6005,6 +6008,7 @@ impl Ui {
                 crowded: false,
                 no_nav: false,
                 list_folded,
+                list_news: list_folded && list_news(s, id),
                 room: Some(id.clone()),
                 tag: gacast_core::tag_of(s, id),
                 mode: gacast_core::room_mode(s, id),
@@ -7591,6 +7595,18 @@ pub(crate) fn in_no_space(s: &AppState, room: &RoomSummary) -> bool {
             .parent_spaces
             .iter()
             .any(|p| Some(p) != main && s.spaces.iter().any(|space| space.id == *p))
+}
+
+/// Whether a room of the list other than `open` asks for attention: an invite, or something
+/// new in a room that is not muted. The button that shows a folded list then carries a dot.
+pub(crate) fn list_news(s: &AppState, open: &RoomId) -> bool {
+    visible_rooms(s).iter().any(|r| {
+        r.id != *open
+            && (r.is_invited()
+                || ((r.unread > 0 || r.marked_unread)
+                    && gacast_core::room_mode(s, &r.id)
+                        != Some(gacast_core::NotificationMode::Mute)))
+    })
 }
 
 pub(crate) fn visible_rooms(s: &AppState) -> Vec<RoomSummary> {

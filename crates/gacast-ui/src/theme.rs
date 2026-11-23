@@ -42,8 +42,10 @@ pub const QR_PAPER: Color = Color::rgb(0xFF, 0xFF, 0xFF);
 
 /// What a dialog lays over a dark window: black. A scrim in the text color would lighten a
 /// dark window. Strong enough that its bright parts, a video tile or a filled button, drop
-/// well under the dialog. The views take [`scrim`], which picks by the theme.
-pub const SCRIM: Color = Color::rgba(0x00, 0x00, 0x00, 0xC4);
+/// well under the dialog. The views take [`scrim`], which picks by the theme. At 77% the
+/// words behind a dialog still read about as clearly as the dialog's own, whose navy card is
+/// close to the dimmed page; at 85% they recede and the card's edge stands out.
+pub const SCRIM: Color = Color::rgba(0x00, 0x00, 0x00, 0xD8);
 /// What a dialog lays over a light window: the rail's own ink, so the page behind turns a dim
 /// blue-grey and the rail stays as dark as it was. A lighter navy lifted the rail, which then
 /// looked lit behind the dialog. The renderer mixes in linear light, where 88% leaves a white
@@ -1150,8 +1152,11 @@ tokens! {
         /// the panel.
         main_beside_dock = 320.0;
         /// The width a room keeps beside a docked panel while the room list still shows. A
-        /// window with less hides the list, so the messages are not squeezed into a strip.
-        main_comfortable = 480.0;
+        /// window with less hides the list, so the messages are not squeezed into a strip. At
+        /// 480 the list went away in a window of 1100, and moving to another room while the
+        /// search results or the members were open took two more clicks; 440 still holds a
+        /// line of about 55 letters and the header's buttons.
+        main_comfortable = 440.0;
         /// Width of one emoji cell in the verification panel: four of them and their gaps fill
         /// the docked panel's column.
         emoji_cell = 64.0;
@@ -4292,7 +4297,9 @@ pub fn kind_choice() -> f32 {
 /// and a half of its choices above the buttons.
 #[must_use]
 pub fn dialog_edge_for(window_h: f32) -> f32 {
-    if window_h > 0.0 && window_h < DIALOG_TOP_FROM {
+    if window_h > 0.0 && window_h <= DIALOG_TIGHT_UNDER {
+        DIALOG_EDGE_TIGHT
+    } else if window_h > 0.0 && window_h < DIALOG_TOP_FROM {
         DIALOG_EDGE_SHORT
     } else {
         DIALOG_EDGE
@@ -4322,6 +4329,7 @@ pub fn selected_list_rows(base: Theme) -> Theme {
         interactions: InteractionStates {
             hover: InteractionStyle {
                 background: Some(wash),
+                border: Some(base.outline),
                 ..rows.interactions.hover
             },
             ..rows.interactions
@@ -4461,12 +4469,12 @@ pub fn poll_lost_wash(t: &Theme) -> Color {
 // ---- resp r6 additions ----
 /// The side panel's width in a window `window_w` wide before the room has its whole column
 /// beside it ([`dock_for`]): [`size::dock`] and a fifth of what the window has past
-/// [`size::dock_beside`]. At a flat 320 up to about 1500 pixels a thread reply wrapped every
+/// [`dock_grows_from`]. At a flat 320 up to about 1500 pixels a thread reply wrapped every
 /// few words and the search row was tight at 1280, while the room beside it had over 600.
 /// About 350 at 1280; from about 1580 the spare width past the room's column is more.
 #[must_use]
 pub fn dock_grown(window_w: f32) -> f32 {
-    size::dock() + (window_w - size::dock_beside()).max(space::none()) / DOCK_GROWTH
+    size::dock() + (window_w - dock_grows_from()).max(space::none()) / DOCK_GROWTH
 }
 /// See [`dock_grown`]: the panel takes one pixel of every this many.
 const DOCK_GROWTH: f32 = 5.0;
@@ -4581,6 +4589,64 @@ pub fn add_rooms_list(rows: usize) -> f32 {
 pub const LINK_CARD: f32 = 400.0;
 
 // ---- end onboarding r7 additions ----
+// ---- resp r7 additions ----
+
+/// The fill of the selected entry of the Settings tab list. In a dark layout the selection's
+/// navy was 1.7:1 on the page the tabs stand on, and the entry read as a dim smudge beside its
+/// accent bar: it is lifted toward the accent until it reaches [`NAV_PLATE_STEP`] on `ground`,
+/// while its words keep 7:1. Elsewhere it is the room list's (`selected_nav_fill`).
+#[must_use]
+pub fn nav_plate(t: &Theme, ground: Color) -> Color {
+    use schnellui::widgets::contrast_ratio;
+    let base = selected_nav_fill(t);
+    if !is_dark(t) || is_high_contrast(t) || contrast_ratio(base, ground) >= NAV_PLATE_STEP {
+        return base;
+    }
+    let steps = 20_u32;
+    let toward = |a: u8, b: u8, step: u32| {
+        ((u32::from(a) * (steps - step) + u32::from(b) * step) / steps) as u8
+    };
+    let mut best = base;
+    for step in 1..=steps {
+        let fill = Color::rgb(
+            toward(base.r, t.accent.r, step),
+            toward(base.g, t.accent.g, step),
+            toward(base.b, t.accent.b, step),
+        );
+        if contrast_ratio(t.text, fill) < NAV_PLATE_TEXT {
+            break;
+        }
+        best = fill;
+        if contrast_ratio(fill, ground) >= NAV_PLATE_STEP {
+            break;
+        }
+    }
+    best
+}
+/// See [`nav_plate`].
+const NAV_PLATE_STEP: f32 = 2.1;
+/// See [`nav_plate`].
+const NAV_PLATE_TEXT: f32 = 6.5;
+
+/// The window height up to which a dialog keeps only [`DIALOG_EDGE_TIGHT`] above and under
+/// it (see `dialog_edge_for`). In a window of 480 or 600 the New room form showed half of its
+/// join choices, and every pixel of the form's height counts there.
+const DIALOG_TIGHT_UNDER: f32 = 600.0;
+/// See [`DIALOG_TIGHT_UNDER`]: the dialog's shadow still shows between it and the edge.
+const DIALOG_EDGE_TIGHT: f32 = 8.0;
+
+/// The window width from which the side panel grows past [`size::dock`] ([`dock_grown`]):
+/// where the room beside the list and the panel has [`ROOM_BEFORE_DOCK_GROWS`]. The list stays
+/// from `size::dock_beside()` on with a narrower room; the room gets the first pixels past
+/// that, not the panel.
+#[must_use]
+pub fn dock_grows_from() -> f32 {
+    size::sidebar() + size::room_list() + ROOM_BEFORE_DOCK_GROWS + size::dock()
+}
+/// See [`dock_grows_from`]: a line of about 60 letters.
+const ROOM_BEFORE_DOCK_GROWS: f32 = 480.0;
+
+// ---- end resp r7 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {
