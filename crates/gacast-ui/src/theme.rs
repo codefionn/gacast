@@ -1403,7 +1403,7 @@ pub const fn light() -> Theme {
         component_interactions: components(ACCENT_LIGHT, text),
         text_selection: Color::rgb(0xB9, 0xC4, 0xF5),
         // Pale, so the muted label of a disabled filled button still reads on it.
-        disabled: Color::rgb(0xDF, 0xE2, 0xEB),
+        disabled: Color::rgb(0xE6, 0xE8, 0xEF),
         // 5.6:1 on the page: at 4.6:1 the small "Encrypted" under a room's name only just
         // passed.
         positive: Color::rgb(0x15, 0x70, 0x42),
@@ -1434,7 +1434,7 @@ pub const fn dark() -> Theme {
         interactions: interactions(ACCENT_DARK, text, wash),
         component_interactions: components(ACCENT_DARK, text),
         text_selection: Color::rgb(0x34, 0x41, 0x8A),
-        disabled: Color::rgb(0x45, 0x4B, 0x66),
+        disabled: Color::rgb(0x3C, 0x42, 0x5E),
         positive: Color::rgb(0x3F, 0xB9, 0x6E),
         // 5:1 on the cards, so a 13 px warning under a call tile reads.
         attention: Color::rgb(0xF0, 0x76, 0x6F),

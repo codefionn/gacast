@@ -1161,7 +1161,11 @@ fn header_actions(key: &HeaderKey) -> f32 {
         widths.extend([size::ACTION, size::ACTION]);
     }
     if let Some(count) = key.members.filter(|_| !key.crowded) {
-        let digits = if count == 0 { 0 } else { count.to_string().len() };
+        let digits = if count == 0 {
+            0
+        } else {
+            count.to_string().len()
+        };
         widths.push(crate::theme::counted_action(digits));
         if key.can_invite {
             widths.push(size::ACTION);
@@ -5624,9 +5628,8 @@ impl Ui {
             // Search and Threads fold into the room's menu too where the buttons would leave
             // the name less than its least width: in a narrow pane a direct message with a
             // call and its person's button showed its name as "...".
-            key.folded |= bare.is_some_and(|pane| {
-                pane < crate::theme::header_keeps(header_actions(&key))
-            });
+            key.folded |=
+                bare.is_some_and(|pane| pane < crate::theme::header_keeps(header_actions(&key)));
             // Where that is not enough, Members and Invite fold next. Last, Back and Forward
             // give way, so the name never shrinks to "...". Both on the bare pane as well: a
             // panel that opens must not take away the button that opened it.
