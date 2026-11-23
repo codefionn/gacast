@@ -180,6 +180,24 @@ pub(super) fn timeline(ui: &Ui, t: &Theme, layout: RoomLayout) -> AnyView {
             .child(super::common::centered(size::reading(), view)),
         )
     };
+    // In theater mode the call has the whole pane, as `stage::theater_box` sizes its tiles
+    // for: the room's column would cut the tiles off at its edges. The bar above it goes
+    // as wide, so the two keep one edge.
+    let theater = matches!(layout, RoomLayout::Theater { .. });
+    let full = |view: AnyView| -> AnyView {
+        boxed(
+            schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                right: size::GUTTER,
+                ..schnellui::layout::EdgeInsets::default()
+            })
+            .child(view),
+        )
+    };
+    let call = if theater {
+        full(boxed(call))
+    } else {
+        edged(boxed(call))
+    };
     let (banner, write) = (edged(boxed(banner)), edged(boxed(write)));
     let pins = edged(boxed(pins));
     let tombstone = edged(boxed(tombstone));
@@ -277,12 +295,16 @@ pub(super) fn timeline(ui: &Ui, t: &Theme, layout: RoomLayout) -> AnyView {
             .gap(space::s())
             // The bar keeps the strip of the scrollbar inside itself, so its column is that
             // much wider and its words start where the messages start.
-            .child(super::common::centered(
-                size::reading() + size::GUTTER,
-                head,
-            ))
+            .child(if theater {
+                boxed(head)
+            } else {
+                boxed(super::common::centered(
+                    size::reading() + size::GUTTER,
+                    head,
+                ))
+            })
             .child(above_messages(
-                vec![edged(boxed(call)), banner, tombstone, pins],
+                vec![call, banner, tombstone, pins],
                 messages,
             ))
             .child(rule())
