@@ -382,9 +382,27 @@ fn form(ui: &Ui, t: &Theme, key: &PowerKey) -> Column {
         return form;
     }
     // A rule between the member's role and the room's requirements: two groups, not one.
-    form = form
-        .child(schnellui::widgets::Divider::new())
-        .child(label_line(ui.t("power.requirements")));
+    // The heading names the column of numbers at its right, so the fields read as levels:
+    // bare numbers under "Minimum level required to" left the user to guess what they were.
+    form = form.child(schnellui::widgets::Divider::new()).child(
+        schnellui::widgets::Row::new()
+            .gap(space::s())
+            .align(schnellui::widgets::Align::End)
+            .child(
+                schnellui::widgets::Flex::new()
+                    .grow(crate::theme::GROW)
+                    .shrink(crate::theme::SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(label_line(ui.t("power.requirements"))),
+            )
+            .child(
+                Column::new()
+                    .width(crate::theme::level_field())
+                    .min_width(crate::theme::level_field())
+                    .child(label_line(ui.t("power.level_column"))),
+            ),
+    );
     // The rows of the requirements stand closer than the form's groups.
     let mut rows = Column::new()
         .gap(space::s())

@@ -504,16 +504,12 @@ fn dehydration_row(ui: &Ui, t: &Theme, key: &RecoveryKey) -> AnyView {
                 ),
             ))
             .child({
-                // A server without the feature: the name is muted and of normal weight, as
-                // the faded switch is, so the row does not read as a switch that is merely
-                // off. The line under it says why it cannot be turned on.
+                // A server without the feature: the name is of normal weight, so the row does
+                // not read as a switch that is merely off, but in the text color: muted beside
+                // the faded switch it read as a broken row. Only the switch fades; the line
+                // under it says why it cannot be turned on.
                 let title = if unsupported {
-                    let muted = t.text_muted;
-                    boxed(
-                        Text::new(name)
-                            .size(text::body())
-                            .reactive_attr(Attribute::Color, move || muted),
-                    )
+                    boxed(Text::new(name).size(text::body()))
                 } else {
                     boxed(Text::new(name).size(text::body()).bold())
                 };
@@ -612,13 +608,32 @@ fn request_banner(ui: &Ui, t: &Theme, name: &str, own: bool) -> AnyView {
         .width(banner_list_body())
         .gap(space::s())
         .align(Align::Stretch)
-        // In the text color, as the same request's card on Home has it: a title in the
-        // accent read as a link.
-        .child(marker_body(
-            MdIcon::outlined("shield", outlined::ICON_SHIELD),
-            title,
-            t.text,
-        ))
+        // The title in the text color, as the same request's card on Home has it: a title in
+        // the accent read as a link. A step larger than the list's rows, with the shield in
+        // the accent, so the card reads as a request and not as one more selected row.
+        .child(
+            Row::new()
+                .gap(space::s())
+                .align(Align::Center)
+                .child(
+                    MdIcon::outlined("shield", outlined::ICON_SHIELD)
+                        .size(size::glyph())
+                        .color(t.accent),
+                )
+                .child(
+                    Flex::new()
+                        .grow(GROW)
+                        .shrink(crate::theme::SHRINK)
+                        .basis(space::none())
+                        .min_width(space::none())
+                        .child(
+                            Text::new(title)
+                                .size(text::lead())
+                                .bold()
+                                .wrap(WrapMode::Word),
+                        ),
+                ),
+        )
         .child(muted_wrapped(
             t,
             ui.t(if own {
@@ -1562,6 +1577,7 @@ fn dock_panel(
         .child(head)
         .child(Divider::new())
         .child(body);
+    let buttons_shown = buttons.is_some();
     if let Some(buttons) = buttons {
         column = column.child(buttons);
     }
@@ -1577,8 +1593,12 @@ fn dock_panel(
             .align(Align::Center)
             .justify(if aside.is_some() {
                 Justify::SpaceBetween
-            } else {
+            } else if buttons_shown {
                 Justify::End
+            } else {
+                // A step that only waits has no answers above: Cancel alone at the line's end
+                // stood far from the words it ends, so it starts under them.
+                Justify::Start
             });
         if let Some(aside) = aside {
             line = line.child(aside);

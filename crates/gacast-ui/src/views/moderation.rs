@@ -195,8 +195,16 @@ impl Ui {
     pub(crate) fn report_key(&self) -> Option<ReportKey> {
         let d = self.with_state(|s| s.report.clone())?;
         let subject = match &d.target {
+            // "Room: help", not a lone bold "help": a bare name in the box did not say what
+            // it was.
             ReportTarget::Room => Some(ReportSubject {
-                head: self.with_state(|s| crate::ui::room_name_of(s, &d.room)),
+                head: self.f(
+                    "report.subject_room",
+                    &[(
+                        "name",
+                        &self.with_state(|s| crate::ui::room_name_of(s, &d.room)),
+                    )],
+                ),
                 words: String::new(),
             }),
             ReportTarget::Event(event) => self

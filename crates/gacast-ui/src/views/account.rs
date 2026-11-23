@@ -267,9 +267,12 @@ fn list(ui: &Ui, t: &Theme, key: &ThreePidKey, mut column: Column) -> Column {
                 ),
             );
         }
-        Some(list) if list.is_empty() => {
+        // While a link waits to be confirmed, "nothing is linked" over "your server sent a
+        // link" read as two answers that disagree: the pending address says it alone.
+        Some(list) if list.is_empty() && matches!(key.email, EmailStep::Idle) => {
             column = column.child(muted_wrapped(t, ui.t("threepid.none")));
         }
+        Some(list) if list.is_empty() => {}
         Some(list) => {
             for (at, id) in list.iter().enumerate() {
                 // A hairline between addresses, so each reads as its own row with its Remove.
@@ -440,6 +443,23 @@ fn add_email(ui: &Ui, t: &Theme, key: &ThreePidKey, mut column: Column) -> Colum
                             .on_click(move || cancel_ui.cancel_email()),
                     ),
             );
+            // A greyed Confirm email alone did not say what it waits for: the line under it
+            // does, until the password field has text.
+            let waits = ui.t("threepid.need_password");
+            column = column.child(super::create::collapsing(
+                super::common::muted_dynamic_wrapped(
+                    t,
+                    schnellui::widgets::TextAlign::Start,
+                    move || {
+                        if filled.get().1 {
+                            String::new()
+                        } else {
+                            waits.clone()
+                        }
+                    },
+                ),
+                move || filled.get().1,
+            ));
         }
     }
     column

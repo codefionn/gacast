@@ -207,8 +207,13 @@ fn group_view(
     let mut column = Column::new().align(Align::Stretch).child(row);
     if open {
         let mut list = Column::new().gap(space::xs()).align(Align::Stretch);
+        // In the text color: the libraries are what the group lists, and muted under their
+        // license they read as a note about it.
         for library in members {
-            list = list.child(muted(t, library.member_name()));
+            list = list.child(
+                schnellui::widgets::Text::new(library.member_name())
+                    .size(crate::theme::text::body()),
+            );
         }
         column = column.child(
             // A step in from the license's own words, so the libraries read as its children

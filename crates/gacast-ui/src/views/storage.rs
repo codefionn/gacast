@@ -154,6 +154,10 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &StorageKey) -> 
             Row::new().child(crate::views::common::named_caption(
                 ui.t("storage.current"),
                 PasswordInput::new(String::new())
+                    // Change and Remove both ask for it: the empty field says so, so it does
+                    // not read as the first field of Change alone. In the field, not on a line
+                    // under it: the card fits the window's height whole.
+                    .hint(ui.t("storage.current_hint"))
                     .text_size(text::body())
                     .height(size::field())
                     .width(crate::theme::settings_field())

@@ -4151,13 +4151,13 @@ fn verify_panel_scenario(scenario: Scenario) -> Result<Built, String> {
 #[inline(never)]
 fn verify_panel_sending_scenario() -> Result<Built, String> {
     let mut built = people_room(false)?;
-    // Verify from Bob's panel, as a person does. No answer comes back.
-    click(
-        &built.ui,
-        &mut built.app,
-        Role::Button,
-        &names::people::show("Bob"),
-    )?;
+    // Verify from Bob's panel, as a person does. No answer comes back. The panel opens as from
+    // the member list: opened from Bob's name in the timeline, his message keeps its tint
+    // while the panel has the keyboard, and the shot showed that tint over the room's top.
+    built
+        .ui
+        .dispatch(Command::OpenUserPanel(fixtures::user_id("bob")));
+    settle(&built.ui, &mut built.app);
     click(
         &built.ui,
         &mut built.app,
@@ -4180,9 +4180,17 @@ fn verify_panel_wait_scenario(scenario: Scenario) -> Result<Built, String> {
 #[inline(never)]
 fn verify_panel_starting_scenario() -> Result<Built, String> {
     let mut built = people_room(false)?;
-    for name in [names::people::show("Bob"), names::people::verify("Bob")] {
-        click(&built.ui, &mut built.app, Role::Button, &name)?;
-    }
+    // Bob's panel as from the member list, as in the sending step.
+    built
+        .ui
+        .dispatch(Command::OpenUserPanel(fixtures::user_id("bob")));
+    settle(&built.ui, &mut built.app);
+    click(
+        &built.ui,
+        &mut built.app,
+        Role::Button,
+        &names::people::verify("Bob"),
+    )?;
     built
         .ui
         .apply_event(Event::VerificationChanged(Some(fixtures::user_flow(
@@ -5274,7 +5282,7 @@ fn check_identity(
         }
         _ => {
             need_text(tree, "Profile changes are off")?;
-            need_text(tree, "me.png could not be read as an image")?;
+            need_text(tree, "The picture \"me.png\" could not be read")?;
             if has_text(tree, names::profile::SAVING_NAME) {
                 return Err("a refused name is not saving".to_owned());
             }

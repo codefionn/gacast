@@ -5,14 +5,14 @@
 
 use gacast_core::{Command, KeyDirection, KeyStep, KeyTransfer, Message, Strength};
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Form, PasswordInput, Row, Spacer, Theme,
-    View as _,
+    Align, AnyView, Attribute, ButtonAppearance, Checkbox, Column, Form, PasswordInput, Row,
+    Spacer, TextInput, Theme, View as _,
 };
 use zeroize::Zeroizing;
 
 use super::common::{
     body_wrapped, boxed, button, error_dynamic, error_line, label_line, muted_wrapped,
-    named_caption, nothing, settings_card, success_line,
+    named_caption, nothing, settings_card,
 };
 use crate::theme::{dialog_body, size, space, text};
 use crate::ui::Ui;
@@ -54,6 +54,9 @@ pub mod names {
 pub(crate) struct KeyForm {
     pub passphrase: Zeroizing<String>,
     pub confirm: Zeroizing<String>,
+    /// The passphrase fields show their text, so the user can check what they typed before
+    /// a key file goes out under it.
+    pub shown: bool,
 }
 
 /// Which field of the dialog the user typed into.
@@ -70,6 +73,8 @@ pub(crate) struct KeyDialogKey {
     pub direction: KeyDirection,
     pub transfer: KeyTransfer,
     pub error: Option<Message>,
+    /// Show passphrase is ticked: the fields are built again as plain text fields.
+    pub shown: bool,
 }
 
 impl Ui {
@@ -131,6 +136,11 @@ impl Ui {
         if local.peek(|now| *now != said) {
             local.set(said);
         }
+    }
+
+    /// Shows or hides the text of the passphrase fields.
+    pub fn show_key_passphrase(&self, shown: bool) {
+        self.inner.key_form.borrow_mut().shown = shown;
     }
 
     /// Opens the save dialog (export) or the open dialog (import) for the key file.
@@ -202,12 +212,14 @@ impl Ui {
 
     /// The room key dialog that shows.
     pub(crate) fn key_dialog_key(&self) -> Option<KeyDialogKey> {
+        let shown = self.inner.key_form.borrow().shown;
         self.with_state(|s| {
             let direction = s.keys.dialog?;
             Some(KeyDialogKey {
                 direction,
                 transfer: s.keys.clone(),
                 error: s.errors.get(&direction.op()).cloned(),
+                shown,
             })
         })
     }
@@ -235,7 +247,7 @@ pub(super) fn card(ui: &Ui, t: &Theme) -> AnyView {
 }
 
 /// A passphrase field under the caption that names it. Enter submits, as the button does.
-fn field(ui: &Ui, field: KeyField, name: String, running: bool) -> AnyView {
+fn field(ui: &Ui, field: KeyField, name: String, running: bool, shown: bool) -> AnyView {
     let input_ui = ui.clone();
     let local = ui.inner.sig.dialog_local;
     // A file that did not open with the passphrase marks the passphrase field too.
@@ -252,24 +264,94 @@ fn field(ui: &Ui, field: KeyField, name: String, running: bool) -> AnyView {
             KeyField::Confirm => form.confirm.to_string(),
         }
     };
-    named_caption(
-        name,
-        PasswordInput::new(typed)
-            .text_size(text::body())
-            .height(size::field())
-            .width(dialog_body())
-            .on_input(move |v| input_ui.set_key_field(field, v))
-            .reactive_attr(Attribute::Disabled, move || running)
-            // The field a refusal is about wears the error outline.
-            .reactive_attr(Attribute::Invalid, move || {
-                refused
-                    || local.get().is_some_and(|m| match field {
-                        KeyField::Passphrase => {
-                            matches!(m.id(), "passphrase.need" | "passphrase.short")
-                        }
-                        KeyField::Confirm => m.id() == "passphrase.differ",
-                    })
-            }),
+    let invalid = move || {
+        refused
+            || local.get().is_some_and(|m| match field {
+                KeyField::Passphrase => {
+                    matches!(m.id(), "passphrase.need" | "passphrase.short")
+                }
+                KeyField::Confirm => m.id() == "passphrase.differ",
+            })
+    };
+    // Shown, the same field as plain text: what was typed stays, the dots go.
+    let input: AnyView = if shown {
+        boxed(
+            TextInput::new(typed)
+                .text_size(text::body())
+                .height(size::field())
+                .width(dialog_body())
+                .on_input(move |v| input_ui.set_key_field(field, v))
+                .reactive_attr(Attribute::Disabled, move || running)
+                .reactive_attr(Attribute::Invalid, invalid),
+        )
+    } else {
+        boxed(
+            PasswordInput::new(typed)
+                .text_size(text::body())
+                .height(size::field())
+                .width(dialog_body())
+                .on_input(move |v| input_ui.set_key_field(field, v))
+                .reactive_attr(Attribute::Disabled, move || running)
+                // The field a refusal is about wears the error outline.
+                .reactive_attr(Attribute::Invalid, invalid),
+        )
+    };
+    named_caption(name, input)
+}
+
+/// Show passphrase: a box under the passphrase fields that shows what they hold, so a typo
+/// is caught before the file is written or read with it.
+fn show_box(ui: &Ui, shown: bool) -> AnyView {
+    let (toggle_ui, label) = (ui.clone(), ui.t("keys.show"));
+    boxed(
+        Row::new()
+            .gap(space::s())
+            .align(Align::Center)
+            .child(
+                Checkbox::new(shown)
+                    .name(label.clone())
+                    .on_toggle(move |on| toggle_ui.show_key_passphrase(on)),
+            )
+            .child(schnellui::widgets::Text::new(label).size(text::body())),
+    )
+}
+
+/// What the finished dialog did, in bold beside the check mark: it is the dialog's answer, and
+/// in body weight under the file's path it read as one more line of help.
+fn done_line(t: &Theme, words: String) -> AnyView {
+    let (mark, ink) = (t.positive, t.text);
+    boxed(
+        Row::new()
+            .gap(space::xs())
+            .align(Align::Start)
+            .min_height(size::status_line())
+            .child(
+                schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                    top: size::error_mark_drop(),
+                    ..schnellui::layout::EdgeInsets::default()
+                })
+                .child(
+                    schnellui_icons_md::MdIcon::outlined(
+                        "check_circle",
+                        schnellui_icons_md::outlined::ICON_CHECK_CIRCLE,
+                    )
+                    .size(size::glyph_small())
+                    .color(mark),
+                ),
+            )
+            .child(
+                schnellui::widgets::Flex::new()
+                    .shrink(crate::theme::SHRINK)
+                    .min_width(space::none())
+                    .child(
+                        schnellui::widgets::Text::new(words)
+                            .size(text::body())
+                            .bold()
+                            .wrap(schnellui::widgets::WrapMode::Word)
+                            .role(schnellui::a11y::Role::Status)
+                            .reactive_attr(Attribute::Color, move || ink),
+                    ),
+            ),
     )
 }
 
@@ -341,7 +423,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
             ),
             _ => body,
         };
-        let body = body.child(success_line(t, words)).child(
+        let body = body.child(done_line(t, words)).child(
             Row::new()
                 .gap(space::s())
                 .width(dialog_body())
@@ -392,6 +474,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
         KeyField::Passphrase,
         ui.t("keys.passphrase"),
         running,
+        key.shown,
     ));
     if export {
         let (strength, hint_ui) = (ui.inner.sig.key_strength, ui.clone());
@@ -415,7 +498,18 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
                     }),
                 )
             })
-            .child(field(ui, KeyField::Confirm, ui.t("keys.confirm"), running));
+            .child(field(
+                ui,
+                KeyField::Confirm,
+                ui.t("keys.confirm"),
+                running,
+                key.shown,
+            ));
+    }
+    // While the keys go the fields are fixed: nothing left to check, and the box's line pushed
+    // Close out of a short window.
+    if !running {
+        body = body.child(show_box(ui, key.shown));
     }
     // No refusal, no line: an empty one reads as a hole between the fields and the buttons.
     // The form's line and the refusal of the last try are one block under the fields, so a

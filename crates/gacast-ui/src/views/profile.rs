@@ -470,6 +470,11 @@ pub(super) fn password_card(ui: &Ui, t: &Theme, key: &PasswordKey) -> AnyView {
         }
         (step, sign_in) => {
             let changing = ui.t("password.changing");
+            let missing = ui.t(if sign_in == SignIn::Password {
+                "password.missing"
+            } else {
+                "password.missing_new"
+            });
             // The fields start empty, so the button starts with nothing to send.
             let with_current = sign_in == SignIn::Password;
             mark_password_ready(ui, with_current);
@@ -556,9 +561,15 @@ pub(super) fn password_card(ui: &Ui, t: &Theme, key: &PasswordKey) -> AnyView {
                                     .child(
                                         Column::new()
                                             .align(Align::Stretch)
+                                            // A greyed Change password alone did not say
+                                            // what it waits for: the line beside it does
+                                            // until every field has text, as the
+                                            // passphrase cards' lines do.
                                             .child(muted_dynamic(t, move || {
                                                 if pending_line.get() {
                                                     changing.clone()
+                                                } else if !ready.get() {
+                                                    missing.clone()
                                                 } else {
                                                     String::new()
                                                 }
