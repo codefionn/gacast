@@ -1037,7 +1037,14 @@ impl View for DialogPin {
                     .a11y(id)
                     .and_then(|a| a.name.clone())
                     .unwrap_or_default();
-                let top = rect.y - ground.y;
+                // A dialog that grew past the stage's foot since it was pinned (its content came
+                // in after it opened) moves up until its foot is in view again. The stage is
+                // already inside the window's edge.
+                let mut top = rect.y - ground.y;
+                let over = top + rect.height - ground.height;
+                if over > space::none() {
+                    top = (top - over).max(space::none());
+                }
                 tops.push((name, top, measured));
                 if let Some(mut style) = ctx.layout.container_style(id) {
                     style.anchor = Some(schnellui::scene::Point {
