@@ -293,7 +293,12 @@ fn the_screen_share_is_the_large_first_tile_and_tiles_say_who_speaks_and_is_mute
     let screen = rect(&video::screen_tile("Bob"));
     let camera = rect(&video::camera_tile("Carol"));
     assert!(screen.width > camera.width && screen.height > camera.height);
-    assert!(screen.y < camera.y, "the screen comes first");
+    // People stand under the screen or beside it, whichever gives them bigger tiles: either
+    // way the screen comes first in reading order.
+    assert!(
+        screen.y < camera.y || (screen.y <= camera.y && screen.x < camera.x),
+        "the screen comes first"
+    );
     // Alice's own entry is her preview, not a remote tile.
     assert!(has_image(&sim, video::OWN_CAMERA));
     assert!(!has_image(&sim, &video::camera_tile("Alice")));
