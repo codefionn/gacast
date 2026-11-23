@@ -5308,6 +5308,14 @@ impl Ui {
             })
     }
 
+    /// Whether the call bar at the foot of the room list column is on screen. Where it is not
+    /// (a call that fills the window, a list that gave its place away), the call's card has
+    /// the controls, so mute and leave are in reach at every width.
+    pub(crate) fn call_bar_shown(&self) -> bool {
+        let slot = self.list_slot();
+        !matches!(slot.key, ListKey::Hidden { in_call: false }) && slot.yields.is_none()
+    }
+
     /// The window width under which the room list gives its place to an open docked panel.
     fn list_yields(&self) -> Breakpoint {
         if self.main_is_idle() {
@@ -5790,10 +5798,10 @@ impl Ui {
         let stacked_screen = crate::stage::stacked_screen(window, docked);
         let stacked_room = crate::stage::stacked_room(window, docked);
         let focus = self.focused_tile();
-        let bar = if layout.fills() {
-            self.call_bar_key().call
-        } else {
+        let bar = if self.call_bar_shown() {
             None
+        } else {
+            self.call_bar_key().call
         };
         self.with_state(|s| {
             let call = match (&s.selection, &s.active_call) {

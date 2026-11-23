@@ -106,6 +106,13 @@ fn a_clip_that_does_not_decode_falls_back_to_the_file() {
         result: Err(Message::new("err.audio_decode")),
     });
     settle(&ui, &mut sim);
+    // One short line with the way on; the reason waits behind Details, as a video's does.
+    assert!(mentions(&sim, "This audio can't play here"));
+    assert!(!mentions(
+        &sim,
+        "The file is in a format gacast cannot play"
+    ));
+    click(&ui, &mut sim, Role::Button, "Details");
     assert!(mentions(&sim, "The file is in a format gacast cannot play"));
     assert_eq!(count(&sim, names::PLAY), 1);
     assert_eq!(
@@ -229,7 +236,8 @@ fn wave_bars(sim: &Simulator) -> Vec<(schnellui::scene::WidgetId, f32, schnellui
 }
 
 /// Progress of a playing voice message colors its bars in place: the played share in the
-/// accent, the rest muted, with the same bar nodes before and after.
+/// accent, the rest in the muted ink thinned over the card, with the same bar nodes before and
+/// after.
 #[test]
 fn progress_colors_the_waveform_bars_in_place() {
     let _guard = serial();
@@ -263,7 +271,8 @@ fn progress_colors_the_waveform_bars_in_place() {
         let bars = wave_bars(&sim);
         assert_eq!(bars.len(), bars_n, "one waveform with all its bars");
         let played = bars.iter().filter(|b| b.2 == theme.accent).count();
-        let unplayed = bars.iter().filter(|b| b.2 == theme.text_muted).count();
+        let rest = gacast_ui::theme::wave_rest(&theme, theme.surface_muted);
+        let unplayed = bars.iter().filter(|b| b.2 == rest).count();
         let want = (0..bars_n)
             .filter(|i| (*i as f32 + 0.5) / bars_n as f32 <= share)
             .count();

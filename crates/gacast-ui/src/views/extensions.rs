@@ -247,6 +247,11 @@ fn extension_card(ui: &Ui, t: &Theme, key: &ExtensionsKey, info: &ExtensionInfo)
         details = details.child(muted_wrapped(t, info.description.clone()));
     }
     details = details.child(status_row(ui, t, info));
+    // An extension that cannot load can only go, so the card says what helps besides
+    // Remove: a version that works with this app.
+    if invalid {
+        details = details.child(muted_wrapped(t, ui.t("ext.invalid_hint")));
+    }
     if let Some(error) = &info.last_error {
         details = details.child(error_line(
             t,

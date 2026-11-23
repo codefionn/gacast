@@ -179,6 +179,20 @@ fn speaker_name(ui: &Ui, speaker: Speaker) -> String {
     })
 }
 
+/// One group of what the setup measured: its name in bold over its lines in the muted ink.
+/// Every group has a name, so the readings stand apart and none reads as part of the one
+/// before it.
+fn group(heading: String, lines: Vec<AnyView>) -> AnyView {
+    let mut column = Column::new()
+        .gap(space::xs())
+        .align(Align::Stretch)
+        .child(Text::new(heading).size(text::body()).bold());
+    for line in lines {
+        column = column.child(line);
+    }
+    boxed(column)
+}
+
 fn speaker_line(ui: &Ui, t: &Theme, s: &SpeakerEcho) -> AnyView {
     let words = if s.heard {
         ui.f(
@@ -193,17 +207,7 @@ fn speaker_line(ui: &Ui, t: &Theme, s: &SpeakerEcho) -> AnyView {
     } else {
         ui.t("echo.not_heard")
     };
-    boxed(
-        Column::new()
-            .gap(space::xs())
-            .align(Align::Stretch)
-            .child(
-                Text::new(speaker_name(ui, s.speaker))
-                    .size(text::body())
-                    .bold(),
-            )
-            .child(muted_wrapped(t, words)),
-    )
+    group(speaker_name(ui, s.speaker), vec![muted_wrapped(t, words)])
 }
 
 fn round_line(ui: &Ui, n: usize, r: &EchoRound) -> String {
@@ -299,46 +303,60 @@ fn details_toggle(ui: &Ui, t: &Theme, open: bool) -> AnyView {
     )
 }
 
-/// What the setup measured: each speaker's echo, the room's noise, how echo cancellation is
-/// set up, and the check rounds.
+/// What the setup measured, in named groups: each speaker's echo, the room's noise, how echo
+/// cancellation is set up, and the check rounds. One line under them says how to read the
+/// decibels.
 fn measured(ui: &Ui, t: &Theme, p: &EchoProfile) -> AnyView {
     let mut body = Column::new().gap(space::m()).align(Align::Stretch);
     for s in &p.speakers {
         body = body.child(speaker_line(ui, t, s));
     }
-    let mut details = Column::new()
-        .gap(space::xs())
-        .align(Align::Stretch)
-        .child(muted(t, ui.f("echo.noise", &[("db", &p.noise_dbfs)])));
+    body = body.child(group(
+        ui.t("echo.group.room"),
+        vec![muted(t, ui.f("echo.noise", &[("db", &p.noise_dbfs)]))],
+    ));
     if p.heard() {
         let tuning = &p.tuning;
-        details = details
-            .child(muted_wrapped(
-                t,
-                match tuning.delay_ms {
-                    Some(delay) => ui.f(
-                        "echo.tuning",
-                        &[("delay", &delay), ("length", &tuning.length_ms)],
-                    ),
-                    None => ui.f("echo.tuning_auto", &[("length", &tuning.length_ms)]),
-                },
-            ))
-            .child(muted_wrapped(
-                t,
-                ui.t(match tuning.suppression {
-                    ..0 => "echo.suppression.light",
-                    0 => "echo.suppression.normal",
-                    1 => "echo.suppression.strong",
-                    _ => "echo.suppression.strongest",
-                }),
-            ));
-        for (n, r) in p.rounds.iter().enumerate() {
-            details = details.child(muted_wrapped(t, round_line(ui, n, r)));
+        body = body.child(group(
+            ui.t("echo.group.tuning"),
+            vec![
+                muted_wrapped(
+                    t,
+                    match tuning.delay_ms {
+                        Some(delay) => ui.f(
+                            "echo.tuning",
+                            &[("delay", &delay), ("length", &tuning.length_ms)],
+                        ),
+                        None => ui.f("echo.tuning_auto", &[("length", &tuning.length_ms)]),
+                    },
+                ),
+                muted_wrapped(
+                    t,
+                    ui.t(match tuning.suppression {
+                        ..0 => "echo.suppression.light",
+                        0 => "echo.suppression.normal",
+                        1 => "echo.suppression.strong",
+                        _ => "echo.suppression.strongest",
+                    }),
+                ),
+            ],
+        ));
+        let rounds = p
+            .rounds
+            .iter()
+            .enumerate()
+            .map(|(n, r)| muted_wrapped(t, round_line(ui, n, r)))
+            .collect::<Vec<_>>();
+        if !rounds.is_empty() {
+            body = body.child(group(ui.t("echo.group.checks"), rounds));
         }
     } else {
-        details = details.child(muted_wrapped(t, ui.t("echo.no_rounds")));
+        body = body.child(group(
+            ui.t("echo.group.checks"),
+            vec![muted_wrapped(t, ui.t("echo.no_rounds"))],
+        ));
     }
-    boxed(body.child(details))
+    boxed(body.child(muted_wrapped(t, ui.t("echo.db_note"))))
 }
 
 /// The profile of the devices in use: a verdict with Remove at its end, and what the setup

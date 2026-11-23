@@ -2824,7 +2824,9 @@ fn build_rest(scenario: Scenario) -> Result<Built, String> {
             scroll_until(
                 &mut built,
                 &[
-                    (Role::Label, calls::METER_GATE),
+                    // The meter is a named group: as a label it was never found, and the
+                    // page scrolled past it to its foot.
+                    (Role::Group, calls::METER_GATE),
                     (Role::Slider, calls::GATE_THRESHOLD),
                 ],
             )?;
@@ -7685,7 +7687,9 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::RoomAudioFailed => {
             need_text(&tree, "standup-notes.ogg")?;
-            need_text(&tree, "The file is in a format gacast cannot play")?;
+            need_text(&tree, "This audio can't play here.")?;
+            // The reason waits behind Details, as a video's does.
+            need(&tree, "button", "Details")?;
             need(&tree, "button", &names::message::save("standup-notes.ogg"))
         }
         Scenario::RoomVideoIdle => {

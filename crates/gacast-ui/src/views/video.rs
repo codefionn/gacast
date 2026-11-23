@@ -975,6 +975,11 @@ pub(super) fn scan_view_within(ui: &Ui, t: &Theme, key: &ScanKey, room: f32) -> 
     if let Some(refusal) = &key.refusal {
         column = column.child(error_line(t, &ui.why(refusal)));
     }
+    // While the camera runs, a line under the picture says the scanner is at work: a picture
+    // alone did not say whether anything was looking at it.
+    if key.error.is_none() && key.refusal.is_none() && !key.video.cameras.is_empty() {
+        column = column.child(super::common::loading_line(t, ui.t("video.scan_looking")));
+    }
     boxed(column.child(camera_picker(ui, t, &key.video)))
 }
 

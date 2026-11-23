@@ -3552,6 +3552,59 @@ pub fn glyph_line_drop() -> f32 {
 }
 
 // ---- end settings r2 additions ----
+// ---- calls r2 additions ----
+
+/// How much of the muted ink the unplayed bars of a voice message's waveform have over the
+/// card, of 255, in a light layout and in a dark one. In full muted ink the unplayed bars were
+/// about as light as the accent of the played ones in a dark layout, and progress was hard to
+/// read.
+const WAVE_REST: u8 = 0x80;
+const WAVE_REST_DARK: u8 = 0x60;
+
+/// The unplayed bars of a voice message's waveform on `ground`, the card's fill: the muted
+/// ink thinned over it, so the played bars in the accent stand clear of them.
+#[must_use]
+pub fn wave_rest(t: &Theme, ground: Color) -> Color {
+    let alpha = if is_dark(t) {
+        WAVE_REST_DARK
+    } else {
+        WAVE_REST
+    };
+    let ink = t.text_muted;
+    laid_over(Color::rgba(ink.r, ink.g, ink.b, alpha), ground)
+}
+
+/// A theme in which a slider draws nothing of its own on `ground`: track, fill and thumb in
+/// the ground's color. The seek bar of a voice message lies under its waveform, which shows
+/// the position, and still takes the pointer and the keyboard. Its focus ring keeps a color
+/// that stands out on every ground.
+#[must_use]
+pub fn bare_slider(t: &Theme, ground: Color) -> Theme {
+    use schnellui::widgets::{InteractionComponent, InteractionState, InteractionStyle};
+    // The ring the slider wears in `t`, resolved before the accent turns into the ground:
+    // the toolkit derives a ring from the accent.
+    let mut ring = t.interaction_style(InteractionComponent::Toggle, InteractionState::Focus);
+    if ring == InteractionStyle::NONE {
+        ring.border = Some(t.focus_color());
+    }
+    let states = t.component_interactions.toggle.unwrap_or(t.interactions);
+    Theme {
+        media: ground,
+        outline: ground,
+        accent: ground,
+        text: ground,
+        component_interactions: schnellui::widgets::ComponentInteractions {
+            toggle: Some(schnellui::widgets::InteractionStates {
+                focus: ring,
+                ..states
+            }),
+            ..t.component_interactions
+        },
+        ..*t
+    }
+}
+
+// ---- end calls r2 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

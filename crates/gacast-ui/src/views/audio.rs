@@ -34,23 +34,47 @@ pub(super) fn audio(ui: &Ui, t: &Theme, item: &TimelineItem, audio: &AudioAttach
         return super::message::file(ui, t, item, &audio.file);
     };
     if let Some(why) = ui.audio_failed(media) {
-        let mut column = Column::new()
-            .gap(space::xs())
-            .align(Align::Stretch)
-            .child(super::message::file(ui, t, item, &audio.file));
-        let words = ui.f(
-            "message.reasoned",
-            &[
-                ("what", &ui.t("message.audio_failed")),
-                ("why", &ui.why(&why)),
-            ],
+        // As a video that does not play: one short line with the way on, saving it for
+        // another player, and why it did not play behind Details.
+        let shown = schnellui::signal::create_signal(false);
+        let (reason, ink) = (ui.why(&why), t.text_muted);
+        let words = move || {
+            if shown.get() {
+                reason.clone()
+            } else {
+                String::new()
+            }
+        };
+        let line = Row::new()
+            .gap(space::s())
+            .align(Align::Center)
+            .child(note(
+                MdIcon::outlined("error", outlined::ICON_ERROR),
+                ui.t("message.audio_failed_save"),
+                t.attention,
+            ))
+            .child(
+                super::common::inline_button(ui.t("timeline.details"))
+                    .appearance(schnellui::widgets::ButtonAppearance::Link)
+                    .text_size(text::caption())
+                    .on_click(move || shown.set(!shown.peek(|s| *s))),
+            );
+        return boxed(
+            Column::new()
+                .gap(space::xs())
+                .align(Align::Stretch)
+                .child(super::message::file(ui, t, item, &audio.file))
+                .child(line)
+                .child(super::create::collapsing(
+                    boxed(
+                        Text::dynamic(words)
+                            .size(text::caption())
+                            .wrap(WrapMode::Word)
+                            .reactive_attr(Attribute::Color, move || ink),
+                    ),
+                    move || !shown.get(),
+                )),
         );
-        column = column.child(note(
-            MdIcon::outlined("error", outlined::ICON_ERROR),
-            words,
-            t.attention,
-        ));
-        return boxed(column);
     }
     let clip = ui.audio_clip(&item.id);
     let muted = t.text_muted;
@@ -257,6 +281,19 @@ pub(super) fn seek_bar(
         Attribute::Value,
     );
     let bars = wave_bars(waveform, size::AUDIO_BARS, now);
+    // Under a waveform the slider draws nothing: its track ran through the bars as a grey
+    // line and its thumb covered the first of them. The bars in the accent show how far the
+    // clip has played; the slider still takes the pointer and the keyboard, and its ring
+    // marks the position while it has the keyboard.
+    let ground = t.surface_muted;
+    let slider = schnellui::widgets::ThemeProvider::new(
+        if bars.is_empty() {
+            *t
+        } else {
+            crate::theme::bare_slider(t, ground)
+        },
+        slider,
+    );
     if bars.is_empty() {
         return boxed(
             Row::new()
@@ -268,7 +305,7 @@ pub(super) fn seek_bar(
         .fill()
         .gap(size::audio_bar_gap())
         .align(Align::Center);
-    let (played, unplayed) = (t.accent, t.text_muted);
+    let (played, unplayed) = (t.accent, crate::theme::wave_rest(t, ground));
     let count = bars.len();
     for (i, bar) in bars.into_iter().enumerate() {
         let color = if bar.played { played } else { unplayed };

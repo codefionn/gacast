@@ -5,8 +5,8 @@ use gacast_core::{CallParticipant, CallPhase, Command, MicTestPhase, VoiceGate, 
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
     Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Dropdown, DropdownOption, Flex,
-    Justify, Pad, Panel, Row, Slider, Stack, Switch, Text, Theme, ThemeProvider, View as _,
-    WrapMode,
+    Justify, Pad, Panel, Row, Slider, Stack, Switch, Text, Theme, ThemeProvider, TooltipSide,
+    View as _, WrapMode,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -363,7 +363,17 @@ fn control(
     clear: f32,
     on_click: impl FnMut() + 'static,
 ) -> AnyView {
-    control_over(t, name, tip, glyph, tone, disabled, clear, None, on_click)
+    control_over(
+        t,
+        name,
+        tip,
+        glyph,
+        tone,
+        disabled,
+        (clear, TooltipSide::Above),
+        None,
+        on_click,
+    )
 }
 
 /// The tooltip of a toggle: what a click does, then how it stands now.
@@ -425,7 +435,8 @@ fn level_fill(ui: &Ui, t: &Theme) -> AnyView {
     boxed(Pad::all(size::call_glyph_inset()).child(steps))
 }
 
-/// [`control`] with a layer over the icon.
+/// [`control`] with a layer over the icon, and its tooltip on `side` of it, `clear` further
+/// off than the usual gap.
 #[allow(clippy::too_many_arguments)]
 fn control_over(
     t: &Theme,
@@ -434,7 +445,7 @@ fn control_over(
     glyph: MdIcon,
     tone: Tone,
     disabled: bool,
-    clear: f32,
+    (clear, side): (f32, TooltipSide),
     layer: Option<AnyView>,
     on_click: impl FnMut() + 'static,
 ) -> AnyView {
@@ -495,6 +506,7 @@ fn control_over(
                 crate::views::common::button(name)
                     .icon_only()
                     .tooltip(tip)
+                    .tooltip_side(side)
                     // Above the control. In the dock `clear` lifts it over the state line,
                     // which it covered.
                     .tooltip_gap(clear)
@@ -653,6 +665,14 @@ fn toggles(ui: &Ui, t: &Theme, call: &BarCall, clear: f32) -> Row {
     } else {
         share.clone()
     };
+    // The dock's first control is a step from the rail: a tooltip centred over it ran across
+    // the rail's buttons. There it stands right of the control, level with it, inside the
+    // list's column. In a card the row is in the middle, and above has room.
+    let first = if clear > space::none() {
+        (space::none(), TooltipSide::After)
+    } else {
+        (clear, TooltipSide::Above)
+    };
     Row::new()
         .gap(space::s())
         .align(Align::Center)
@@ -667,7 +687,7 @@ fn toggles(ui: &Ui, t: &Theme, call: &BarCall, clear: f32) -> Row {
             },
             off(muted),
             false,
-            clear,
+            first,
             // A muted microphone sends nothing, so it shows no level.
             (!muted).then(|| level_fill(ui, t)),
             move || mute_ui.dispatch(Command::SetMuted(!muted)),
