@@ -312,7 +312,9 @@ pub(super) fn requests(ui: &Ui, t: &Theme, key: &RequestsKey, width: u32) -> Any
             column = column.child(deny_reason(ui, t, &name, &request.user, busy, width));
             continue;
         }
-        let mut actions = Row::new().gap(space::s()).child(Spacer::new());
+        // The answers start under the name, past the avatar, as what they said does: at the
+        // panel's far edge they stood apart from the person they answer.
+        let mut actions = Row::new().gap(space::s());
         if key.list.can_kick {
             let (deny_ui, user) = (ui.clone(), request.user.clone());
             actions = actions.child(boxed(danger(
@@ -345,7 +347,14 @@ pub(super) fn requests(ui: &Ui, t: &Theme, key: &RequestsKey, width: u32) -> Any
             );
         }
         if can_answer {
-            column = column.child(actions);
+            column = column.child(
+                schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                    left: space::s() + size::row_mark() + space::s(),
+                    bottom: space::xs(),
+                    ..schnellui::layout::EdgeInsets::default()
+                })
+                .child(actions),
+            );
         }
     }
     if !can_answer {

@@ -119,7 +119,12 @@ fn warnings(t: &Theme, lines: Vec<(String, String)>) -> AnyView {
     let mark = crate::theme::caution(t);
     let ink = t.text;
     let mut words = Column::new().gap(space::s()).align(Align::Stretch);
-    for (lead, line) in lines {
+    for (index, (lead, line)) in lines.into_iter().enumerate() {
+        // A rule between two warnings, so the second reads as a warning of its own and not
+        // as the end of the first.
+        if index > 0 {
+            words = words.child(schnellui::widgets::Divider::new());
+        }
         words = words.child(
             Column::new()
                 .gap(space::none())

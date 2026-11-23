@@ -627,10 +627,11 @@ pub(super) fn methods(
                 any = true;
                 let (ui_a, srv) = (ui.clone(), server.to_owned());
                 // The button says what happens, the line under it where: the issuer's host
-                // on the button made a long, technical label of the one main action.
+                // on the button made a long, technical label of the one main action. The
+                // line keeps a small step off the button, so it reads as the button's note.
                 form = form.child(
                     Column::new()
-                        .gap(space::xs())
+                        .gap(space::s())
                         .align(Align::Stretch)
                         .child(
                             crate::views::common::button(ui.t("login.continue_browser"))

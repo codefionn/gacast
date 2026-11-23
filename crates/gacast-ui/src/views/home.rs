@@ -457,9 +457,8 @@ fn notice_card(ui: &Ui, t: &Theme, n: &HomeNotice) -> AnyView {
                             });
                         }),
                     )
-                    // A wider gap before the action that takes something away, so a slip
-                    // off Verify again does not land on it.
-                    .child(Column::new().width(space::xs()))
+                    // The row's own gap, as every card's buttons have it: the red outline
+                    // already sets the action that takes something away apart.
                     .child(crate::views::common::danger(
                         t,
                         action(

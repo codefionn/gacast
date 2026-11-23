@@ -921,11 +921,11 @@ fn a_space_has_the_same_menu_in_the_list_and_in_the_sidebar() {
             "Invite",
             "Copy link",
             "Space settings",
-            "Pin to sidebar",
             "Default notifications",
             "All messages",
             "Mentions and keywords",
             "Mute",
+            "Pin to sidebar",
             "Leave space"
         ]
     );

@@ -449,8 +449,11 @@ fn a_dialog_shows_only_the_error_of_its_own_submit() {
 fn invites_name_the_inviter_and_accept_or_decline() {
     let _guard = serial();
     let (ui, mut sim, sink) = start(fixtures::signed_in_with_invites());
-    assert!(mentions(&sim, "Invited by @erin:synapse.test"));
-    assert!(mentions(&sim, "Invited by @frank:synapse.test"));
+    // A direct message's invite comes from the person it is with: the line under their name
+    // is their user id, not "Invited by" the same person.
+    assert!(mentions(&sim, "@erin:synapse.test"));
+    assert!(mentions(&sim, "@frank:synapse.test"));
+    assert!(!mentions(&sim, "Invited by @erin:synapse.test"));
     // An invited row is not a room to open.
     let buttons = common::button_names(&sim);
     assert_eq!(buttons.iter().filter(|b| *b == "Accept").count(), 2);
@@ -485,8 +488,8 @@ fn accepting_turns_the_invite_row_into_a_room_row() {
         value: fixtures::room("dm-erin", "Erin", true, 0, &[]),
     }));
     settle(&ui, &mut sim);
-    assert!(!mentions(&sim, "Invited by @erin:synapse.test"));
-    assert!(mentions(&sim, "Invited by @frank:synapse.test"));
+    assert!(!mentions(&sim, "@erin:synapse.test"));
+    assert!(mentions(&sim, "@frank:synapse.test"));
     assert!(common::button_names(&sim).contains(&"Erin".to_owned()));
 }
 

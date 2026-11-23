@@ -498,6 +498,9 @@ pub(super) fn space_items(
         ContextMenuItem::new(ui.t(words)).on_select(move || act(&ui2, &id))
     };
     let (browse_ui, browse_id, browse_name) = (ui.clone(), space.clone(), name.to_owned());
+    // What the space holds first, then how it notifies, then its place in the sidebar, then
+    // Leave. Pin and Move up and down were in the middle, between Space settings and the
+    // notifications, and read as actions on the space's content.
     let mut items = vec![
         item("rooms.mark_read", Ui::mark_space_read),
         ContextMenuItem::new(ui.t("hierarchy.browse")).on_select(move || {
@@ -516,16 +519,6 @@ pub(super) fn space_items(
     }
     items.push(item("spaces.copy_link", Ui::copy_space_link));
     items.push(item("spaces.settings", Ui::open_space_settings));
-    let mut place: Vec<ContextMenuItem> = menu
-        .pinned
-        .map(|pinned| pin_item(ui, space, pinned))
-        .into_iter()
-        .collect();
-    place.extend(moves);
-    if !place.is_empty() {
-        items.push(ContextMenuItem::separator());
-        items.extend(place);
-    }
     // A space with none of its rooms joined has no notifications to set.
     if menu.mode != gacast_core::SpaceMode::NoRooms {
         items.push(ContextMenuItem::separator());
@@ -543,6 +536,16 @@ pub(super) fn space_items(
                     .on_select(move || ui2.set_space_mode(&id, own)),
             );
         }
+    }
+    let mut place: Vec<ContextMenuItem> = menu
+        .pinned
+        .map(|pinned| pin_item(ui, space, pinned))
+        .into_iter()
+        .collect();
+    place.extend(moves);
+    if !place.is_empty() {
+        items.push(ContextMenuItem::separator());
+        items.extend(place);
     }
     items.push(ContextMenuItem::separator());
     let (leave_ui, id) = (ui.clone(), space.clone());
@@ -1172,7 +1175,7 @@ fn stands_out(unread: u32, marked_unread: bool, muted: bool) -> bool {
 /// What the pill of a room the user marked as unread and has no count holds. It is drawn in
 /// the pill's own color, so the pill shows as a plain dot: an en space is about as wide as a
 /// digit, so the dot is as round and as large as the pill of a count.
-const MARKED_DOT: &str = "\u{2002}";
+pub(super) const MARKED_DOT: &str = "\u{2002}";
 
 /// Between a row's marks and its time.
 const MARK_GAP: &str = " \u{b7} ";
@@ -1350,11 +1353,14 @@ fn invite_row(
     // The invite to a direct message comes from the person it is with, whose name is the
     // row's title already. Their user id says who they are: a display name is anyone's to
     // pick, and "Erin" invited by "Erin Example" said nothing new.
-    let inviter = match &room.dm_peer {
-        Some(peer) if room.is_dm => peer.as_str(),
-        _ => inviter,
+    // The line under the name is then the id alone: "Erin, Invited by @erin" named the same
+    // person twice. The buttons' tooltip still says who invited.
+    let (inviter, line) = match &room.dm_peer {
+        Some(peer) if room.is_dm => (peer.as_str(), Some(peer.as_str().to_owned())),
+        _ => (inviter, None),
     };
     let by = ui.f("notice.invite.by", &[("inviter", &inviter)]);
+    let line = line.unwrap_or_else(|| by.clone());
     let mut words = Column::new()
         .gap(space::none())
         .align(Align::Stretch)
@@ -1365,7 +1371,7 @@ fn invite_row(
                 .ellipsis(),
         )
         .child(
-            Text::new(by.clone())
+            Text::new(line)
                 .size(text::caption())
                 .ellipsis()
                 .reactive_attr(Attribute::Color, move || muted),

@@ -3910,8 +3910,9 @@ fn check_thread(
     Ok(())
 }
 
-/// What the filter scenario types: "help" has it, "general" and "async-wg" do not.
-const FILTER_TERM: &str = "HEL";
+/// What the filter scenario types: "help" has it, "general" and "async-wg" do not. Lower case,
+/// as people type a filter: in capitals the shot read as a field that changed the input.
+const FILTER_TERM: &str = "hel";
 /// A filter that no fixture room matches.
 const FILTER_NO_MATCH: &str = "pottery";
 /// What the search scenario looks for.
@@ -4157,7 +4158,7 @@ fn notice_removed_scenario() -> Result<Built, String> {
     built.ui.apply_event(Event::RemovedFromRoom {
         room: fixtures::room_id("help"),
         name: "help".to_owned(),
-        by: "Alice".to_owned(),
+        by: "Carol".to_owned(),
         reason: Some("spamming the hall".to_owned()),
         banned: false,
     });
@@ -7843,8 +7844,8 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::DmInvites => {
             // The DM's partner is named by their user id, under their name.
-            need_text(&tree, "Invited by @erin:synapse.test")?;
-            need_text(&tree, "Invited by @frank:synapse.test")?;
+            need_text(&tree, "@erin:synapse.test")?;
+            need_text(&tree, "@frank:synapse.test")?;
             let count = |name: &str| {
                 flat(&tree)
                     .into_iter()
@@ -7974,7 +7975,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::NoticeRemovedFromRoom => {
             need_home_page(&tree)?;
-            need_text(&tree, "Alice removed you from help")?;
+            need_text(&tree, "Carol removed you from \"help\"")?;
             need_text(&tree, "Reason: spamming the hall")?;
             no_dialog(&tree)
         }

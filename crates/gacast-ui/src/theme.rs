@@ -3807,6 +3807,59 @@ pub fn page_beside() -> f32 {
 const PAGE_BESIDE_PANEL: f32 = 400.0;
 
 // ---- end resp r3 additions ----
+// ---- onboarding r4 additions ----
+
+/// How much of the accent the fill of a chosen layout card in the setup wizard has, of 255.
+const CHOSEN_CARD: u8 = 0x1A;
+/// The same on a dark surface, where a thin wash of a light accent hardly shows.
+const CHOSEN_CARD_DARK: u8 = 0x2E;
+
+/// The fill of the chosen layout card in the setup wizard: a faint wash of the accent laid
+/// over the surface, so the card's preview keeps its own colors.
+#[must_use]
+pub fn chosen_card(t: &Theme) -> Color {
+    let alpha = if is_dark(t) {
+        CHOSEN_CARD_DARK
+    } else {
+        CHOSEN_CARD
+    };
+    laid_over(
+        Color::rgba(t.accent.r, t.accent.g, t.accent.b, alpha),
+        t.surface,
+    )
+}
+
+/// How many grey rows Browse rooms shows while its first page is on its way.
+pub const SKELETON_ROWS: usize = 4;
+/// Lengths of the name and topic bars of the grey rows, one pair a row, so the rows differ.
+const SKELETON_WIDTHS: [(f32, f32); 4] = [
+    (160.0, 280.0),
+    (110.0, 220.0),
+    (190.0, 300.0),
+    (130.0, 180.0),
+];
+
+/// The fill of a grey row's disc and bars: the faint wash of the text a row under the pointer
+/// has, laid thicker so it shows on the page.
+#[must_use]
+pub fn skeleton(t: &Theme) -> Color {
+    let wash = row_tint(t);
+    laid_over(wash, laid_over(wash, t.page))
+}
+
+/// The height of a grey row's bar: about the height of a line's small letters.
+#[must_use]
+pub fn skeleton_bar() -> f32 {
+    (text::body() * 0.75).round()
+}
+
+/// The name and topic bar lengths of the grey row `index`.
+#[must_use]
+pub fn skeleton_widths(index: usize) -> (f32, f32) {
+    SKELETON_WIDTHS[index % SKELETON_WIDTHS.len()]
+}
+
+// ---- end onboarding r4 additions ----
 
 // ---- calls r4 additions ----
 
@@ -3926,13 +3979,6 @@ pub const NAV_WORD: usize = 12;
 #[must_use]
 pub fn settings_tab_air() -> f32 {
     space::xs() / 2.0
-}
-
-/// The check inside the setup step's chosen-card badge: the badge's glyph less two hairlines of
-/// ring on each side.
-#[must_use]
-pub fn chosen_check() -> f32 {
-    size::glyph() - 4.0 * size::HAIRLINE
 }
 
 // ---- Room list, rail, overview and room header (fix1-B) ----

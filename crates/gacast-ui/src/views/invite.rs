@@ -53,6 +53,23 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &InviteKey) -> AnyView {
             .justify(schnellui::widgets::Justify::Center)
             .min_height(crate::theme::invite_picker())
             .child(preview(ui, t, picked));
+        if key.error.is_none() {
+            // What Send invite does, in words, so the button is not a leap.
+            step = step.child(
+                Column::new()
+                    .width(dialog_body())
+                    .align(Align::Stretch)
+                    .child(
+                        Text::new(ui.f(
+                            "invite.will_get",
+                            &[("name", &picked.shown_name()), ("room", &key.room_name)],
+                        ))
+                        .size(text::body())
+                        .wrap(WrapMode::Word)
+                        .align(TextAlign::Center),
+                    ),
+            );
+        }
         if key.sending {
             step = step.child(super::common::loading_line(t, ui.t("invite.sending")));
         }
@@ -75,12 +92,20 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &InviteKey) -> AnyView {
         // After a refusal that asking again cannot change, Send goes and a filled Close takes
         // its place, as in every dialog; Back still picks someone else.
         let refused = key.error.as_ref().is_some_and(crate::i18n::final_refusal);
-        buttons = buttons.child(
-            button(ui.t("invite.back"))
-                .appearance(ButtonAppearance::Outline)
-                .disabled(sending)
-                .on_click(move || back_ui.clear_invitee()),
-        );
+        // A role that may not invite may not invite anyone else either, so Back to the
+        // search goes too, and Close is the one way on.
+        let barred = key
+            .error
+            .as_ref()
+            .is_some_and(super::room_settings::forbidden);
+        if !barred {
+            buttons = buttons.child(
+                button(ui.t("invite.back"))
+                    .appearance(ButtonAppearance::Outline)
+                    .disabled(sending)
+                    .on_click(move || back_ui.clear_invitee()),
+            );
+        }
         buttons = if refused {
             let shut_ui = close_ui.clone();
             buttons.child(button(ui.t("dialog.close")).on_click(move || shut_ui.close_invite()))
@@ -232,6 +257,7 @@ pub(super) fn invite_rows(ui: &Ui, t: &Theme, key: &InviteRowsKey) -> AnyView {
             list = list.child(muted_wrapped(t, ui.t("invite.no_match")));
         }
         UserSearch::Found(found) => {
+            let (pick_fill, pick_ink) = crate::theme::mark_tint(t, t.accent, t.surface);
             for p in found {
                 let (pick_ui, user) = (ui.clone(), p.user.clone());
                 let name = p.shown_name().to_owned();
@@ -252,8 +278,11 @@ pub(super) fn invite_rows(ui: &Ui, t: &Theme, key: &InviteRowsKey) -> AnyView {
                     .leading_mark_text(text::body())
                     .title_size(text::body())
                     .meta_size(text::caption())
-                    // Says at the row's end what a click does: the row is the button.
+                    // Says at the row's end what a click does: the row is the button. A chip in
+                    // a wash of the accent, so the word reads as the row's action and not as
+                    // a grey note.
                     .trailing(ui.t("invite.pick"))
+                    .trailing_pill_ink(pick_fill, pick_ink)
                     .trailing_centered()
                     .on_click(move || pick_ui.pick_invitee(&user));
                 let row = if id_only {

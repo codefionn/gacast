@@ -187,19 +187,30 @@ pub(super) fn hierarchy(ui: &Ui, t: &Theme, key: &HierarchyKey) -> AnyView {
         page = page.child(muted(t, status));
     }
     if !h.loaded {
-        page = page.child(state_air(super::common::loading_line(
-            t,
-            ui.t("hierarchy.loading"),
-        )));
+        // The loading line stands where the count will, over grey rows in the shape of the
+        // list, so the page has its layout before the rooms come and nothing jumps.
+        page = page.child(super::common::loading_line(t, ui.t("hierarchy.loading")));
+        rows = Column::new().gap(space::none()).align(Align::Stretch);
+        for index in 0..crate::theme::SKELETON_ROWS {
+            rows = rows.child(skeleton_row(t, index));
+        }
     } else if h.failed() {
-        // What failed, why, and Retry as a button under it: a red line with a small link at
-        // its end was the whole page.
+        // What failed, what to do and Retry as a button under it: a red line with a small
+        // link at its end was the whole page. A connection that failed says to check it, and
+        // the system's words stay under that in small print for whoever needs them.
         let retry = ui.clone();
+        let (about, detail) = match key.error.as_ref() {
+            Some(error) if error.id() == "err.connect" => {
+                (Some(ui.t("hierarchy.failed_connect")), Some(ui.why(error)))
+            }
+            Some(error) => (Some(ui.why(error)), None),
+            None => (None, None),
+        };
         page = page.child(state_block(
             t,
             MdIcon::outlined("cloud_off", outlined::ICON_CLOUD_OFF),
             ui.t("hierarchy.failed"),
-            key.error.as_ref().map(|e| ui.why(e)),
+            (about, detail),
             vec![boxed(
                 crate::views::common::button(ui.t("hierarchy.retry"))
                     .appearance(ButtonAppearance::Outline)
@@ -229,11 +240,14 @@ pub(super) fn hierarchy(ui: &Ui, t: &Theme, key: &HierarchyKey) -> AnyView {
             t,
             MdIcon::outlined("meeting_room", outlined::ICON_MEETING_ROOM),
             ui.t("hierarchy.none"),
-            Some(ui.t(if editor.is_some() {
-                "hierarchy.none_editor"
-            } else {
-                "hierarchy.none_about"
-            })),
+            (
+                Some(ui.t(if editor.is_some() {
+                    "hierarchy.none_editor"
+                } else {
+                    "hierarchy.none_about"
+                })),
+                None,
+            ),
             buttons,
         ));
     }
@@ -284,13 +298,13 @@ fn state_air(view: impl schnellui::widgets::View) -> AnyView {
 }
 
 /// A state of the whole list: a large mark, a bold line that says what is the case, a muted
-/// line that says why or what to do, and the buttons that act on it, centered under each
-/// other.
+/// line that says why or what to do, the system's own words in small print, and the buttons
+/// that act on it, centered under each other.
 fn state_block(
     t: &Theme,
     mark: MdIcon,
     head: String,
-    about: Option<String>,
+    (about, detail): (Option<String>, Option<String>),
     buttons: Vec<AnyView>,
 ) -> AnyView {
     let muted = t.text_muted;
@@ -310,6 +324,15 @@ fn state_block(
         column = column.child(
             Text::new(about)
                 .size(text::body())
+                .wrap(WrapMode::Word)
+                .align(schnellui::widgets::TextAlign::Center)
+                .reactive_attr(Attribute::Color, move || muted),
+        );
+    }
+    if let Some(detail) = detail {
+        column = column.child(
+            Text::new(detail)
+                .size(text::caption())
                 .wrap(WrapMode::Word)
                 .align(schnellui::widgets::TextAlign::Center)
                 .reactive_attr(Attribute::Color, move || muted),
@@ -526,6 +549,57 @@ fn row(ui: &Ui, t: &Theme, key: &HierarchyKey, room: &SpaceChild) -> AnyView {
                 ),
             )
             .child(Divider::new()),
+    )
+}
+
+/// A grey row in the shape of a room's row while the first page is on its way: a disc where the
+/// picture goes and bars where the name and the topic go. It is only drawn. Each row's bars
+/// have their own lengths, so the rows read as a list and not as one block.
+fn skeleton_row(t: &Theme, index: usize) -> AnyView {
+    let fill = crate::theme::skeleton(t);
+    let bar = |width: f32| {
+        Panel::new()
+            .width(width)
+            .height(crate::theme::skeleton_bar())
+            .radius(size::ROUND)
+            .no_outline()
+            .surface(fill)
+    };
+    let (name, topic) = crate::theme::skeleton_widths(index);
+    let edge = size::message_avatar();
+    boxed(
+        Column::new()
+            .gap(space::m())
+            .align(Align::Stretch)
+            .child(Column::new().height(space::none()))
+            .child(
+                Pad::insets(EdgeInsets {
+                    left: space::s(),
+                    right: space::s(),
+                    bottom: space::m(),
+                    ..EdgeInsets::default()
+                })
+                .child(
+                    Row::new()
+                        .gap(space::m())
+                        .align(Align::Start)
+                        .child(
+                            Panel::new()
+                                .width(edge)
+                                .height(edge)
+                                .radius(size::ROUND)
+                                .no_outline()
+                                .surface(fill),
+                        )
+                        .child(
+                            Column::new()
+                                .gap(space::s())
+                                .align(Align::Start)
+                                .child(bar(name))
+                                .child(bar(topic)),
+                        ),
+                ),
+            ),
     )
 }
 

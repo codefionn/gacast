@@ -25,8 +25,9 @@ pub mod names {
     pub const CONTINUES: &str = "This room continues an older room";
     /// The button that opens the old room's history.
     pub const OPEN_OLD: &str = "Open the old room";
-    /// What the composer says in a replaced room.
-    pub const COMPOSER: &str = "This room has been upgraded. Send new messages in the new room.";
+    /// What the composer says in a replaced room. The bar over the timeline says why and
+    /// leads to the new room, so this line only says what the user cannot do.
+    pub const COMPOSER: &str = "New messages can't be sent here.";
 }
 
 /// What the bar shows for the open room.

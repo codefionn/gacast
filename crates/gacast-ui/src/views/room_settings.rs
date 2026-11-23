@@ -341,12 +341,16 @@ fn section(
             }
         };
         if typed {
+            // An outlined button under the error, at the field's left edge: as a bold link
+            // it read as one more line of the error.
             let (undo_ui, name) = (ui.clone(), field == SettingsField::Name);
-            column = column.child(super::login::link_row(super::common::link_action(
-                button(ui.t("room_settings.undo"))
-                    .side_pad(space::none())
-                    .on_click(move || undo_ui.undo_room_draft(name)),
-            )));
+            column = column.child(
+                Row::new().align(Align::Center).child(
+                    button(ui.t("room_settings.undo"))
+                        .appearance(schnellui::widgets::ButtonAppearance::Outline)
+                        .on_click(move || undo_ui.undo_room_draft(name)),
+                ),
+            );
         }
     }
     boxed(column)

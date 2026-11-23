@@ -87,12 +87,9 @@ pub(super) fn search_bar(ui: &Ui, t: &Theme) -> AnyView {
                         .justify(Justify::End)
                         .align(Align::Center)
                         .child(if searching {
-                            crate::views::common::icon_button(
-                                t,
-                                ui.t("explore.search_clear"),
-                                MdIcon::outlined("close", outlined::ICON_CLOSE),
-                                move || clear_ui.clear_explore_search(),
-                            )
+                            clear_button(t, ui.t("explore.search_clear"), move || {
+                                clear_ui.clear_explore_search();
+                            })
                         } else {
                             // Until a search is on, the field's end shows what it is for, as
                             // the emoji picker's search does.
@@ -335,6 +332,36 @@ fn empty_state(ui: &Ui, t: &Theme) -> AnyView {
     )
 }
 
+/// The button that drops the search, at the field's end where the search glyph was: as small
+/// and as grey as that glyph, so the field's end does not change weight when a search starts.
+/// The pointer still has the whole square to hit.
+fn clear_button(t: &Theme, name: String, on_click: impl FnMut() + 'static) -> AnyView {
+    boxed(
+        Stack::new()
+            .size(size::ACTION, size::field())
+            .child(
+                Row::new()
+                    .size(size::ACTION, size::field())
+                    .justify(Justify::Center)
+                    .align(Align::Center)
+                    .child(
+                        MdIcon::outlined("close", outlined::ICON_CLOSE)
+                            .size(size::glyph_small())
+                            .color(t.text_muted),
+                    ),
+            )
+            .child(
+                super::common::button(name.clone())
+                    .icon_only()
+                    .tooltip(name)
+                    .appearance(schnellui::widgets::ButtonAppearance::Ghost)
+                    .width(size::ACTION)
+                    .height(size::field())
+                    .on_click(on_click),
+            ),
+    )
+}
+
 /// The empty directory's Clear search, while a search found nothing.
 fn clear_search(ui: Ui, searched: std::rc::Rc<dyn Fn() -> bool>) -> AnyView {
     let label = ui.t("explore.show_all");
@@ -402,6 +429,10 @@ fn public_row(ui: &Ui, id: &RoomId) -> AnyView {
         } else if ui.with_state(|s| s.rooms.iter().any(|r| r.id == room.id && r.is_invited())) {
             // An invite answers with Accept: the pill says why the button is not Join.
             name_row = name_row.child(pill(t, crate::theme::caution(t), ui.t("explore.invited")));
+        } else if room.knock && ui.with_state(|s| s.knocked.contains(&room.id)) {
+            // A request that waits is a state, as Joined and Invited are, so it is a pill
+            // too. The button at the row's end opens what was sent.
+            name_row = name_row.child(pill(t, t.text_muted, ui.t("knock.requested")));
         }
         let mut details = Column::new()
             .gap(space::xs())
@@ -552,7 +583,7 @@ fn knock_button(ui: &Ui, room: &PublicRoom, name: &str) -> AnyView {
     let (label, shown) = if asked {
         (
             ui.f("knock.requested_named", &[("room", &name)]),
-            ui.t("knock.requested"),
+            ui.t("knock.view_request"),
         )
     } else {
         (
@@ -561,18 +592,14 @@ fn knock_button(ui: &Ui, room: &PublicRoom, name: &str) -> AnyView {
         )
     };
     let (open_ui, room) = (ui.clone(), room.clone());
-    // Ask to join is this room's Join, outlined as Join is. Once asked there is nothing to
-    // do but wait: the button turns into plain words, which still open the preview that says
-    // the request waits. Outlined, it read as one more thing to click.
+    // Ask to join is this room's Join, outlined as Join is. Once asked, the pill beside the
+    // name says the request waits, and the button opens what was sent. As plain words in
+    // the button's place, "Requested" read as a disabled label.
     boxed(
         crate::views::common::button(label)
             .display(shown)
             .width(crate::theme::button_min())
-            .appearance(if asked {
-                schnellui::widgets::ButtonAppearance::Ghost
-            } else {
-                schnellui::widgets::ButtonAppearance::Outline
-            })
+            .appearance(schnellui::widgets::ButtonAppearance::Outline)
             .on_click(move || open_ui.open_knock(room.clone())),
     )
 }

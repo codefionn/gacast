@@ -161,12 +161,9 @@ pub(super) fn screen(ui: &Ui, t: &Theme, key: &RootKey) -> AnyView {
                                 top: space::s(),
                                 ..EdgeInsets::default()
                             })
-                            .child(buttons(
-                                ui,
-                                step,
-                                *again,
-                                account.is_some(),
-                                auth.is_some(),
+                            .child(footer(
+                                buttons(ui, step, *again, account.is_some(), auth.is_some()),
+                                step == SetupStep::SignIn && auth.is_some(),
                             )),
                         )
                         .child(room()),
@@ -198,6 +195,24 @@ pub(super) fn screen(ui: &Ui, t: &Theme, key: &RootKey) -> AnyView {
                     ),
             ),
     )
+}
+
+/// The step's buttons under it. Beside a sign-in page they end where its form ends: the form
+/// is narrower than the column, and buttons at the column's far edge read as a second layout
+/// beside the form's.
+fn footer(buttons: AnyView, beside_form: bool) -> AnyView {
+    if beside_form {
+        boxed(
+            Row::new().align(Align::Start).child(
+                Row::new()
+                    .width(crate::theme::form_body())
+                    .justify(Justify::End)
+                    .child(buttons),
+            ),
+        )
+    } else {
+        buttons
+    }
 }
 
 /// Back, Next and what else the step offers.
@@ -514,38 +529,10 @@ fn system_short(ui: &Ui) -> String {
     )
 }
 
-/// The mark in the corner of the chosen card: a check on a disc of the accent, as unmistakable
-/// as the thicker outline it backs up, and seen without telling two outline widths apart.
-fn chosen_badge(t: &Theme) -> AnyView {
-    let (fill, ink) = crate::theme::strong_fill(t.accent);
-    let edge = size::glyph();
-    boxed(
-        Stack::new()
-            .size(edge, edge)
-            .child(
-                Panel::new()
-                    .width(edge)
-                    .height(edge)
-                    .radius(size::ROUND)
-                    .no_outline()
-                    .surface(fill),
-            )
-            .child(
-                Pad::all(size::HAIRLINE + size::HAIRLINE).child(
-                    schnellui_icons_md::MdIcon::outlined(
-                        "check",
-                        schnellui_icons_md::outlined::ICON_CHECK,
-                    )
-                    .size(crate::theme::chosen_check())
-                    .color(ink),
-                ),
-            ),
-    )
-}
-
 /// One card: the name (after the radio's mark) and a preview of the layout. The chosen card has
-/// an outline in the accent color and a check in its corner. `(dark, on, size)`: whether the system is dark, whether the
-/// card is the chosen one, and whether it shows a size and not a set of colors.
+/// a thicker outline in the accent color and a faint wash of it. `(dark, on, size)`: whether the
+/// system is dark, whether the card is the chosen one, and whether it shows a size and not a
+/// set of colors.
 fn layout_card(
     ui: &Ui,
     t: &Theme,
@@ -561,16 +548,11 @@ fn layout_card(
         ui.t("layout.preview.confirm"),
     );
     let make = Box::new(move || preview(&colors, &layout, strings, !sized));
-    // The chosen card: a thicker outline in the accent color and a faint tint of it, the one
-    // behind a message whose actions show. The outline says which card is chosen, the tint
-    // only backs it up. The tint is laid over the surface here, so the fill is opaque: a
-    // translucent one over the frame would take the frame's color.
+    // The chosen card: a thicker outline in the accent color and a faint wash of it, with the
+    // filled radio. A grey wash muted the preview, so the chosen card looked switched off, and
+    // a check badge beside the radio said the same thing a fourth time.
     let (outline, frame, surface) = if on {
-        (
-            t.accent,
-            size::BADGE_RING,
-            crate::theme::laid_over(crate::theme::row_tint(t), t.surface),
-        )
+        (t.accent, size::BADGE_RING, crate::theme::chosen_card(t))
     } else {
         // The outline every field has: in the text's grey a grid of idle cards drew the eye
         // more than the chosen one.
@@ -592,8 +574,8 @@ fn layout_card(
                         Stack::new()
                             .fill()
                             .height(size::radio_row())
-                            .child({
-                                let row = Row::new()
+                            .child(
+                                Row::new()
                                     .fill()
                                     .height(size::radio_row())
                                     .align(Align::Center)
@@ -605,13 +587,8 @@ fn layout_card(
                                         .child(
                                             Text::new(name.to_owned()).size(text::body()).bold(),
                                         ),
-                                    );
-                                if on {
-                                    row.child(Spacer::new()).child(chosen_badge(t))
-                                } else {
-                                    row
-                                }
-                            })
+                                    ),
+                            )
                             .child(radio),
                     )
                     // In the middle of the room under the name: a smaller preview in a row of
@@ -789,6 +766,10 @@ fn done_step(ui: &Ui, t: &Theme, account: Option<&str>) -> AnyView {
     let (layout, size_name) = match &choice {
         LayoutChoice::Builtin(id) if super::settings::is_size(*id) => {
             (layout_name(ui, LayoutId::Light), layout_name(ui, *id))
+        }
+        // The words of the card that was picked: "System (Light)".
+        LayoutChoice::Builtin(LayoutId::System) => {
+            (system_short(ui), ui.t("appearance.size.standard"))
         }
         _ => (
             layout_choice_name(ui, &choice),

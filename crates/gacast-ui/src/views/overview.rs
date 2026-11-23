@@ -1,6 +1,6 @@
 //! The main pane while a server or a space is open and no room is: its spaces and its rooms,
-//! to pick from. The list column beside it shows the same rooms; here they have the room to
-//! say more.
+//! to pick from. The list column beside it shows the same rooms with what was said last; here
+//! a room says what the list does not: its address and whether it is encrypted.
 
 use gacast_core::Command;
 use schnellui::layout::EdgeInsets;
@@ -22,7 +22,9 @@ pub(super) fn overview(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
         ui.inner.overview_scroll.set(space::none());
         ui.inner.overview_of.replace(key.id.clone());
     }
-    let mut body = Column::new().gap(space::xl()).align(Align::Stretch);
+    // The sections stand as far apart as the list beside the page has its groups, so the two
+    // read as one layout.
+    let mut body = Column::new().gap(space::l()).align(Align::Stretch);
     if !key.spaces.is_empty() {
         let mut rows = Column::new().align(Align::Stretch);
         for space in &key.spaces {
@@ -56,8 +58,16 @@ pub(super) fn overview(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
                 t,
                 ui.f("overview.no_match", &[("filter", &key.filter)]),
             ))
-            .child(super::rooms::clear_filter(ui, || true));
-        body = body.child(section(t, ui.t("spaces.rooms_heading"), count, boxed(line)));
+            .child({
+                let clear_ui = ui.clone();
+                super::common::link_action(button(ui.t("rooms.show_all")))
+                    .side_pad(space::none())
+                    .on_click(move || {
+                        clear_ui.clear_room_filter();
+                    })
+            });
+        // "0 of 3" beside the caption only repeated the line under it.
+        body = body.child(section(t, ui.t("spaces.rooms_heading"), None, boxed(line)));
     } else if key.spaces.is_empty() {
         body = body.child(super::common::muted(t, ui.t("rooms.none_in_space")));
     }
@@ -464,33 +474,58 @@ fn space_row(ui: &Ui, t: &Theme, space: &HomeSpace, width: u32) -> AnyView {
     )
 }
 
+/// A room of the page. The list beside it has what was said last, so here the line under
+/// the name says what the list does not: the room's address and whether it is encrypted.
+/// A room with a call names who is in it, as the list does.
 fn room_row(ui: &Ui, t: &Theme, room: &OverviewRoom, width: u32) -> AnyView {
     let kept = format!("overview/{}", room.id.as_str());
     let (click_ui, target) = (ui.clone(), room.id.clone());
     let mut row = row(t, &room.name, room.id.as_str(), room.unread, width)
+        .title_bold(room.unread > 0 || room.marked)
         .on_click(move || click_ui.dispatch(Command::SelectRoom(target.clone())));
     if let Some(thumb) = &room.avatar {
         let (rgba, width, height) = crate::ui::avatars::round_face(thumb, size::row_mark());
         row = row.leading_mark_picture(width, height, rgba);
     }
-    // Who is in the call, else what was said last.
+    let mut said = Vec::new();
     if room.in_call > 0 {
         let marker = super::calls::row_marker(ui, room.in_call);
+        said.push(marker.clone());
         row = row
             .height(crate::theme::row_title())
-            .subtitle(marker.clone())
-            .subtitle_color(t.positive)
-            .value(marker);
-    } else if let Some(line) = &room.line {
-        row = row
-            .height(crate::theme::row_title())
-            .subtitle(line.clone())
-            .value(line.clone());
+            .subtitle(marker)
+            .subtitle_color(t.positive);
+    } else {
+        let lock = ui.t(if room.encrypted {
+            "timeline.encrypted"
+        } else {
+            "timeline.not_encrypted"
+        });
+        let line = match &room.alias {
+            Some(alias) => ui.f("overview.facts", &[("first", alias), ("rest", &lock)]),
+            None => lock,
+        };
+        said.push(line.clone());
+        row = row.height(crate::theme::row_title()).subtitle(line);
     }
     if let Some(time) = &room.time {
         row = row.meta(time.clone());
     }
-    finish(ui, t, &kept, row)
+    if room.unread == 0 && room.marked {
+        // The dot the list beside the page has for a room set aside.
+        let (dot, _) = crate::theme::strong_fill(t.accent);
+        let marked = ui.t("rooms.marked_unread");
+        said.push(marked.clone());
+        row = row
+            .trailing(super::rooms::MARKED_DOT)
+            .trailing_pill_ink(dot, dot)
+            .tooltip(marked);
+    }
+    let mut value = said.remove(0);
+    for part in said {
+        value = ui.f("overview.facts", &[("first", &value), ("rest", &part)]);
+    }
+    finish(ui, t, &kept, row.value(value))
 }
 
 /// The pin at the end of a row whose space is pinned to the sidebar, over the row and as

@@ -316,7 +316,7 @@ fn invites_sit_above_the_chats_with_labelled_answers() {
     let flat = flatten(&tree);
     let invite = flat
         .iter()
-        .position(|n| n.name.as_deref().is_some_and(|s| s.contains("Invited by")))
+        .position(|n| n.role == "button" && n.name.as_deref() == Some(names::invites::ACCEPT))
         .expect("an invite");
     let chat = flat
         .iter()

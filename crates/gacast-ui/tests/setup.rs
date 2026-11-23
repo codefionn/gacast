@@ -166,7 +166,8 @@ fn sign_in_later_lands_on_done_and_open_gacast_finishes() {
     assert!(mentions(&sim, "Language"));
     assert!(mentions(&sim, "English"));
     assert!(mentions(&sim, "Appearance"));
-    assert!(mentions(&sim, "Follow the system"));
+    // In the words of the card that was picked.
+    assert!(mentions(&sim, "System (Light)"));
     click(&ui, &mut sim, Role::Button, "Open gacast");
     assert!(ui.with_state(|s| s.setup.is_none()));
     assert!(sink.commands().contains(&Command::FinishSetup));

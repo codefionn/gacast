@@ -561,6 +561,11 @@ pub(crate) struct OverviewRoom {
     /// What was said last, and when.
     pub line: Option<String>,
     pub time: Option<String>,
+    /// The room's main address, `#name:server`.
+    pub alias: Option<String>,
+    pub encrypted: bool,
+    /// The user marked it as unread.
+    pub marked: bool,
 }
 
 /// A space as the homeserver's list shows it.
@@ -5690,6 +5695,9 @@ impl Ui {
                     .preview
                     .as_deref()
                     .map(|preview| self.preview_time(preview.timestamp_ms)),
+                alias: room.alias.clone(),
+                encrypted: room.encrypted,
+                marked: room.marked_unread,
             })
             .collect();
         // The head is the open space's, or on the homeserver its main space's.
