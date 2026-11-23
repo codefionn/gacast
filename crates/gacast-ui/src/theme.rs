@@ -1437,8 +1437,9 @@ pub const fn dark() -> Theme {
         text_selection: Color::rgb(0x34, 0x41, 0x8A),
         disabled: Color::rgb(0x3C, 0x42, 0x5E),
         positive: Color::rgb(0x3F, 0xB9, 0x6E),
-        // 5:1 on the cards, so a 13 px warning under a call tile reads.
-        attention: Color::rgb(0xF0, 0x76, 0x6F),
+        // 5:1 on the cards, so a 13 px warning under a call tile reads, and 4.5:1 or more on
+        // the raised rows inside a card ("Not verified" under a session).
+        attention: Color::rgb(0xF5, 0x86, 0x80),
         media: Color::rgb(0x3A, 0x40, 0x60),
         page: Color::rgb(0x17, 0x1C, 0x36),
         shape: SHAPE,
