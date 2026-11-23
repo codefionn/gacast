@@ -6,8 +6,8 @@ use schnellui::a11y::Role;
 use schnellui::layout::EdgeInsets;
 use schnellui::scene::ComponentRef;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, Button, ButtonAppearance, Column, Dialog, Divider, Flex, Justify,
-    Pad, Panel, Responsive, ResponsiveQuery, Row, Scroll, Spacer, Stack, Tab, TabAppearance, Text,
+    Align, AnyView, Attribute, Button, ButtonAppearance, Column, Divider, Flex, Justify, Pad,
+    Panel, Responsive, ResponsiveQuery, Row, Scroll, Spacer, Stack, Tab, TabAppearance, Text,
     Theme, ThemeProvider, View, WrapMode,
 };
 use schnellui_icons_md::{MdIcon, outlined};
@@ -123,15 +123,12 @@ fn entry(
     };
     let narrow = ResponsiveQuery::viewport().max_width(size::NARROW_MAX);
     let label = ui.tab_label(tab);
-    // The narrow strip shows the tab's own label, wrapped over two lines where it has two
-    // words: a shorter word there ("Alerts" for Notifications) named the page otherwise than
-    // the bar over it. Only a word too long for the strip, as German compounds are, falls
-    // back on the short form in the catalog.
-    let fits = |words: &str| {
-        words
-            .split_whitespace()
-            .all(|word| word.chars().count() <= crate::theme::NAV_WORD)
-    };
+    // The narrow strip shows the tab's own label where it fits on one line: a shorter word
+    // there ("Alerts" for Notifications) named the page otherwise than the bar over it. A
+    // label too long for one line ("Audio and calls", German compounds) uses the short form
+    // in the catalog, so every entry of the strip is one line high and the icons keep one
+    // rhythm.
+    let fits = |words: &str| words.chars().count() <= crate::theme::NAV_WORD;
     let short = match tab {
         _ if fits(&label) => label.clone(),
         SettingsTab::Audio => ui.t("settings.tab_short.audio"),
@@ -175,7 +172,9 @@ fn entry(
                     // Where the fill is hardly a step off the list, an accent edge holds
                     // the selection, as on the room list.
                     let plate = match crate::theme::selected_row_edge(t) {
-                        Some(edge) => plate.outline(edge).frame(size::HAIRLINE),
+                        Some(edge) => plate
+                            .outline(edge)
+                            .frame(crate::theme::selected_edge_width(t)),
                         None => plate.no_outline(),
                     };
                     stack = stack.child(plate);
@@ -997,14 +996,8 @@ pub(super) fn layout_dialog(ui: &Ui, t: &Theme, ask: &LayoutAsk) -> AnyView {
         ));
     let _ = t;
     boxed(
-        Dialog::new(title.clone())
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
+        crate::views::common::dialog_shell(ui, t, title.clone())
             .persistent()
-            .width(size::dialog())
-            .padding(space::l())
             .child(titled(title, body))
             .on_dismiss(move || dismiss_ui.layout_ask_dismiss()),
     )
@@ -1241,7 +1234,26 @@ pub(super) fn settings(
     if let Some(tabs) = tabs {
         row = row.child(tabs);
     }
-    boxed(
+    // In a wide pane the tab list and the page stand together in its middle: with the list
+    // at the pane's left edge and the page centred on its own, a gap of hundreds of pixels
+    // parted them and they read as two unrelated things. The footer of the layout editor
+    // ends where the page does.
+    let group = |row: Row| {
+        Row::new()
+            .fill()
+            .justify(Justify::Center)
+            .align(Align::Stretch)
+            .child(
+                Flex::new()
+                    .grow(GROW)
+                    .shrink(SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .max_width(crate::theme::settings_group())
+                    .child(row),
+            )
+    };
+    boxed(group(
         row.child(
             Flex::new().grow(GROW).basis(space::none()).child(
                 Column::new()
@@ -1262,7 +1274,7 @@ pub(super) fn settings(
                     ),
             ),
         ),
-    )
+    ))
 }
 
 /// The bar over a page and the rule the page scrolls under. Both end where the cards end,

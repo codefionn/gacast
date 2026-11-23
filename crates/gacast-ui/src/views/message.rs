@@ -9,8 +9,8 @@ use gacast_core::{
 use schnellui::a11y::Role;
 use schnellui::scene::Color;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Dialog, Flex, Image, Justify,
-    LoadingSpinner, Pad, Panel, Row, Spacer, Stack, Text, Theme, View, WrapMode,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Flex, Image, Justify, LoadingSpinner, Pad,
+    Panel, Row, Spacer, Stack, Text, Theme, View, WrapMode,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -1535,13 +1535,7 @@ pub(super) fn delete_dialog(ui: &Ui, t: &Theme, ask: &DeleteAsk) -> AnyView {
             )),
     );
     boxed(
-        Dialog::new(ui.t("message.delete_title"))
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
-            .width(size::dialog())
-            .padding(space::l())
+        crate::views::common::dialog_shell(ui, t, ui.t("message.delete_title"))
             .child(titled(ui.t("message.delete_title"), body))
             .on_dismiss(move || dismiss_ui.close_delete_message()),
     )

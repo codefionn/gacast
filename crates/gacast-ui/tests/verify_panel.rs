@@ -7,6 +7,7 @@ use common::{button_names, click, mentions, serial, settle, start};
 use gacast_core::{
     Command, Event, ListDiff, PendingOp, Selection, Verification, VerificationPhase,
 };
+use gacast_ui::theme::size;
 use gacast_ui::{RecordingSink, SettingsTab, Ui, fixtures, names};
 use schnellui::UiKey;
 use schnellui::a11y::Role;
@@ -347,7 +348,7 @@ fn a_new_incoming_request_does_not_reuse_the_open_panel() {
 /// list and the room as they are, and the panel lies over the room's right side. Below 720 px
 /// the list and the room both give their place to the panel. The panel is never squeezed.
 #[test]
-fn the_panel_takes_the_rooms_place_and_the_lists_below_720_px() {
+fn the_list_steps_aside_first_and_then_the_room() {
     let _guard = serial();
     let (ui, mut sim, sink) = open_room();
     accept(&ui, &mut sim, &sink, emoji_flow());
@@ -369,9 +370,11 @@ fn the_panel_takes_the_rooms_place_and_the_lists_below_720_px() {
         }
     };
 
-    // From 1048 everything fits: the rail (64), the list (264), a room of 400 and the panel
-    // (320).
-    for width in [1048.0_f32, 1100.0, 1280.0] {
+    // From dock_beside everything fits: the rail, the list, a room of main_comfortable and
+    // the panel (320).
+    let all = size::dock_beside().ceil();
+    let room_beside = gacast_ui::theme::room_beside().ceil();
+    for width in [all, 1280.0] {
         sim.resize(width, 700.0);
         settle(&ui, &mut sim);
         assert!(mentions(&sim, MESSAGE), "{width}");
@@ -386,20 +389,26 @@ fn the_panel_takes_the_rooms_place_and_the_lists_below_720_px() {
         assert!((region.width - 320.0).abs() < 1.0, "{width}: {region:?}");
     }
 
-    // From 720 to 1047 the list stays and the panel takes the room's place right of it.
-    for width in [1047.0_f32, 967.0, 848.0, 760.0, 720.0] {
+    // Under that the list steps aside, so the room keeps its width beside the panel.
+    for width in [all - 1.0, 967.0, 848.0, room_beside] {
         sim.resize(width, 700.0);
         settle(&ui, &mut sim);
-        assert!(!mentions(&sim, MESSAGE), "{width}");
-        let list = rect(&sim, Role::Button, "help");
+        assert!(mentions(&sim, MESSAGE), "{width}");
+        assert!(sim.find(Role::Button, Some("help")).is_err(), "{width}");
+        let rail = rect(&sim, Role::Button, names::sidebar::PROFILE);
+        let composer = rect(&sim, Role::MultilineTextInput, names::composer::INPUT);
         let region = right_edge(&sim, width);
-        assert!(region.x >= list.x + list.width, "{width}: {region:?}");
+        assert!(composer.x >= rail.x + rail.width, "{width}: {composer:?}");
+        assert!(
+            composer.x + composer.width <= region.x + 0.5,
+            "{width}: {composer:?} runs under {region:?}"
+        );
         assert!(region.width >= 320.0 - 0.5, "{width}: {region:?}");
         controls_fit(&sim, width);
     }
 
-    // Below 720 the list and the room go: the rail and the panel.
-    for width in [719.0_f32, 644.0, 560.0, 480.0, 400.0] {
+    // Under room_beside the room goes too: the rail and the panel.
+    for width in [room_beside - 1.0, 719.0, 644.0, 560.0, 480.0, 400.0] {
         sim.resize(width, 700.0);
         settle(&ui, &mut sim);
         assert!(!mentions(&sim, MESSAGE), "{width}");
@@ -418,7 +427,7 @@ fn the_panel_takes_the_rooms_place_and_the_lists_below_720_px() {
     assert!(mentions(&sim, MESSAGE));
 
     // The list beside the panel still takes the pointer.
-    sim.resize(900.0, 700.0);
+    sim.resize(1280.0, 700.0);
     settle(&ui, &mut sim);
     click(&ui, &mut sim, Role::Button, "general");
     assert!(ui.with_state(|s| s.selection == Selection::Room(fixtures::room_id("general"))));

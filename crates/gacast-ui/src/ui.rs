@@ -603,6 +603,10 @@ pub(crate) enum Breakpoint {
     PaneFits,
     /// `size::dock_beside()`
     DockBeside,
+    /// `theme::room_beside()`
+    RoomBeside,
+    /// `theme::page_beside()`
+    PageBeside,
 }
 
 impl Breakpoint {
@@ -613,6 +617,8 @@ impl Breakpoint {
             Breakpoint::ListAlone => size::list_alone(),
             Breakpoint::PaneFits => size::pane_fits(),
             Breakpoint::DockBeside => size::dock_beside(),
+            Breakpoint::RoomBeside => crate::theme::room_beside(),
+            Breakpoint::PageBeside => crate::theme::page_beside(),
         }
     }
 }
@@ -1401,9 +1407,10 @@ pub(crate) struct OverlayKey {
     pub deactivate: Option<DeactivateKey>,
     /// The app is locked: no dialog shows.
     pub locked: bool,
-    /// The window's height while a dialog is open: a dialog stands a share of it under the
-    /// window's top, and the forms of some (new room, room settings, roles) grow with it.
-    pub tall: Option<u32>,
+    /// The window's size while a dialog is open: a dialog stands a share of its height under
+    /// the window's top, in the middle of its width, and the forms of some (new room, room
+    /// settings, roles) grow with its height.
+    pub window: Option<(u32, u32)>,
 }
 
 /// The edit history dialog: the message, whose it is, and how far its versions loaded.
@@ -1737,7 +1744,7 @@ impl OverlayKey {
             keys: None,
             deactivate: None,
             locked: true,
-            tall: None,
+            window: None,
         }
     }
 
@@ -1958,7 +1965,7 @@ pub(crate) struct Regions {
     /// The mention list above the thread composer, keyed like the room composer's.
     pub thread_mentions: Region<composer::MentionKey>,
     /// The search fields of Explore, keyed by a counter and by whether a search is on.
-    pub explore_search: Region<(u64, bool)>,
+    pub explore_search: Region<(u64, bool, u32)>,
     /// The spinner line of Explore while it loads, searches or joins: its words, or `None`.
     pub explore_loading: Region<Option<String>>,
     /// The trust and identity banners under the room header.
@@ -5232,9 +5239,9 @@ impl Ui {
             key: self.list_key(),
             // A window that has the width keeps its list built, so focus in it survives the
             // panel opening.
-            yields: Some(self.list_yields())
-                .filter(|under| self.inner.window.get().0 < under.width())
-                .filter(|_| self.dock_key().is_open()),
+            yields: self
+                .list_yields()
+                .filter(|under| self.inner.window.get().0 < under.width()),
         }
     }
 
@@ -5388,17 +5395,72 @@ impl Ui {
         !matches!(slot.key, ListKey::Hidden { in_call: false }) && slot.yields.is_none()
     }
 
-    /// The window width under which the room list gives its place to an open docked panel.
-    fn list_yields(&self) -> Breakpoint {
+    /// Whether the main pane shows a room.
+    fn room_is_open(&self) -> bool {
+        !self.inner.home_open.get()
+            && self.with_state(|s| matches!(s.selection, Selection::Room(_)))
+    }
+
+    /// The window width under which the room list gives its place, `None` where it keeps it.
+    /// A room in a narrow window takes the list's place: beside the list its lines wrapped
+    /// after a few words. The room's Back and the server's entry in the rail bring the list
+    /// back. Beside a room and an open panel the list goes first, so the room keeps
+    /// `size::main_comfortable()` beside the panel. Elsewhere the list gives way only to an
+    /// open panel.
+    fn list_yields(&self) -> Option<Breakpoint> {
+        self.list_yields_docked(self.dock_key().is_open())
+    }
+
+    /// [`Ui::list_yields`] with a side panel open or not.
+    fn list_yields_docked(&self, docked: bool) -> Option<Breakpoint> {
         if self.main_is_idle() {
-            Breakpoint::ListAlone
+            docked.then_some(Breakpoint::ListAlone)
+        } else if self.room_is_open() {
+            Some(if docked {
+                Breakpoint::DockBeside
+            } else {
+                Breakpoint::Narrow
+            })
         } else {
-            Breakpoint::Narrow
+            docked.then_some(Breakpoint::Narrow)
         }
     }
 
-    /// Where an open side panel sits in this window. Beside a room or a page it needs
-    /// `size::dock_beside()`. Under that it takes the pane's place and the room list stays.
+    /// The width the room list takes in this window: none where it gave its place away.
+    fn list_taken(&self) -> f32 {
+        self.list_taken_docked(self.dock_key().is_open())
+    }
+
+    /// [`Ui::list_taken`] with a side panel open or not.
+    fn list_taken_docked(&self, docked: bool) -> f32 {
+        use crate::theme::{size, space};
+        let width = self.inner.window.get().0;
+        // A page that has the window to itself (Explore, Settings, Home) has no list at all.
+        if matches!(self.list_key(), ListKey::Hidden { in_call: false })
+            || self
+                .list_yields_docked(docked)
+                .is_some_and(|under| width < under.width())
+        {
+            space::none()
+        } else {
+            size::room_list()
+        }
+    }
+
+    /// The width the room list takes in this window with no panel open: the room's header
+    /// plans its buttons on it, so a panel that opens does not fold away the button that
+    /// opened it.
+    fn list_taken_bare(&self) -> f32 {
+        use crate::theme::{size, space};
+        if self.room_is_open() && self.inner.window.get().0 < size::NARROW {
+            space::none()
+        } else {
+            size::room_list()
+        }
+    }
+
+    /// Where an open side panel sits in this window. Beside a room it needs
+    /// `theme::room_beside()`, beside a page `theme::page_beside()`. Under that it takes the pane's place and the room list stays.
     pub(crate) fn dock_place(&self) -> DockPlace {
         if self.main_gone() {
             DockPlace::Alone
@@ -5411,8 +5473,13 @@ impl Ui {
     fn main_yields(&self) -> Breakpoint {
         if self.main_is_idle() {
             Breakpoint::PaneFits
+        } else if self.room_is_open() {
+            // The list gave its place first (`list_yields`).
+            Breakpoint::RoomBeside
         } else {
-            Breakpoint::DockBeside
+            // A page (Settings, a space's overview) keeps its narrower least width beside the
+            // panel: at the room's it gave way to the panel in a window of 1100.
+            Breakpoint::PageBeside
         }
     }
 
@@ -5440,7 +5507,7 @@ impl Ui {
         } else {
             0.0
         };
-        width - size::sidebar() - size::room_list() - dock
+        width - size::sidebar() - self.list_taken() - dock
     }
 
     /// How wide a mention suggestion row of `field` may be: the picker's width, and in the
@@ -5465,13 +5532,9 @@ impl Ui {
     fn dock_inner(&self, cap: f32) -> u32 {
         use crate::theme::{size, space};
         let width = self.inner.window.get().0;
+        // Only an open panel has a width inside it.
         let dock = if self.main_gone() {
-            let list = if width < self.list_yields().width() {
-                space::none()
-            } else {
-                size::room_list()
-            };
-            width - size::sidebar() - list
+            width - size::sidebar() - self.list_taken_docked(true)
         } else {
             size::dock()
         };
@@ -5656,7 +5719,7 @@ impl Ui {
         // panel must not fold away the button that opened it.
         let bare = pane.map(|_| {
             use crate::theme::size;
-            self.inner.window.get().0 - size::sidebar() - size::room_list()
+            self.inner.window.get().0 - size::sidebar() - self.list_taken_bare()
         });
         self.with_state(|s| {
             let Selection::Room(id) = &s.selection else {
@@ -6571,16 +6634,21 @@ impl Ui {
             keys: self.key_dialog_key(),
             deactivate: self.deactivate_key(),
             locked: false,
-            tall: None,
+            window: None,
         };
-        // A dialog stands a share of the window's height under its top, and the forms of
-        // some are as tall as the window allows: any open dialog follows the height.
+        // A dialog stands a share of the window's height under its top, in the middle of its
+        // width, and the forms of some are as tall as the window allows: any open dialog
+        // follows the window's size.
         let closed = OverlayKey {
             locked: false,
             ..OverlayKey::locked()
         };
         if key != closed {
-            key.tall = Some(self.inner.window.get().1.max(0.0).floor() as u32);
+            let (width, height) = self.inner.window.get();
+            key.window = Some((
+                width.max(0.0).floor() as u32,
+                height.max(0.0).floor() as u32,
+            ));
         }
         key
     }

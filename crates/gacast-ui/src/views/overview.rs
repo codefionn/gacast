@@ -119,17 +119,21 @@ pub(super) fn overview(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
 fn head(ui: &Ui, t: &Theme, key: &OverviewKey, title: &str) -> AnyView {
     let about = &key.head;
     let muted = t.text_muted;
+    // The name keeps a readable width: where it and the pin button do not fit on one line,
+    // the button wraps under the name. Beside a long button in a narrow pane the name was
+    // only "...".
     let mut words = Column::new().gap(space::xs()).align(Align::Stretch).child(
         Row::new()
             .gap(space::s())
             .align(Align::Center)
             .min_height(size::ACTION)
+            .wrap()
             .child(
                 Flex::new()
                     .grow(GROW)
                     .shrink(SHRINK)
                     .basis(space::none())
-                    .min_width(space::none())
+                    .min_width(crate::theme::HEADER_TITLE_MIN)
                     .child(
                         Text::new(title.to_owned())
                             .size(text::title())

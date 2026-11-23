@@ -10,7 +10,7 @@ use gacast_core::{
 use schnellui::a11y::Role;
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, Button, ButtonAppearance, Column, Dialog, Divider, Flex, Justify,
+    Align, AnyView, Attribute, Button, ButtonAppearance, Column, Divider, Flex, Justify,
     LoadingSpinner, Pad, Panel, PasswordInput, Row, Spacer, Switch, Text, Theme, View as _,
     WrapMode,
 };
@@ -824,14 +824,8 @@ pub(super) fn sign_out_dialog(ui: &Ui, t: &Theme, device: &str) -> AnyView {
                 )),
         ));
     boxed(
-        Dialog::new(ui.t("trust.sign_out_title"))
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
+        crate::views::common::dialog_shell(ui, t, ui.t("trust.sign_out_title"))
             .persistent()
-            .width(size::dialog())
-            .padding(space::l())
             .child(titled(ui.t("trust.sign_out_title"), body))
             .on_dismiss(move || dismiss_ui.close_sign_out()),
     )
@@ -897,14 +891,8 @@ pub(super) fn recover_dialog(ui: &Ui, t: &Theme) -> AnyView {
                 ),
         ));
     boxed(
-        Dialog::new(ui.t("trust.enter_key"))
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
+        crate::views::common::dialog_shell(ui, t, ui.t("trust.enter_key"))
             .persistent()
-            .width(size::dialog())
-            .padding(space::l())
             .child(titled(ui.t("trust.enter_key"), body))
             .on_dismiss(move || dismiss_ui.close_recover()),
     )
@@ -986,14 +974,8 @@ pub(super) fn recovery_key_dialog(ui: &Ui, t: &Theme) -> AnyView {
             )],
         ));
     boxed(
-        Dialog::new(ui.t("trust.key_title"))
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
+        crate::views::common::dialog_shell(ui, t, ui.t("trust.key_title"))
             .persistent()
-            .width(size::dialog())
-            .padding(space::l())
             .child(titled(ui.t("trust.key_title"), body))
             .on_dismiss(move || dismiss_ui.dismiss_recovery_key()),
     )

@@ -9,8 +9,8 @@ use gacast_core::{
 };
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Dialog, Flex, ListRow, Pad,
-    Panel as Surface, Row, Scroll, Stack, Switch, Text, TextInput, Theme, View as _, WrapMode,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Flex, ListRow, Pad, Panel as Surface, Row,
+    Scroll, Stack, Switch, Text, TextInput, Theme, View as _, WrapMode,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -480,13 +480,7 @@ pub(super) fn picker_dialog(ui: &Ui, t: &Theme, key: &PickerKey) -> AnyView {
             )],
         ));
     boxed(
-        Dialog::new(ui.t("ext.picker_title"))
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
-            .width(size::dialog())
-            .padding(space::l())
+        crate::views::common::dialog_shell(ui, t, ui.t("ext.picker_title"))
             .child(titled(ui.t("ext.picker_title"), body))
             .on_dismiss(move || dismiss_ui.close_room_picker()),
     )
@@ -675,14 +669,8 @@ pub(super) fn confirm_dialog(ui: &Ui, t: &Theme, key: &ConfirmKey) -> AnyView {
             ],
         ));
     boxed(
-        Dialog::new(ui.t("ext.confirm_title"))
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
+        crate::views::common::dialog_shell(ui, t, ui.t("ext.confirm_title"))
             .persistent()
-            .width(size::dialog())
-            .padding(space::l())
             .child(titled(ui.t("ext.confirm_title"), body))
             .on_dismiss(move || dismiss_ui.cancel_grant()),
     )

@@ -115,7 +115,9 @@ pub(super) fn screen(ui: &Ui, t: &Theme, key: &RootKey) -> AnyView {
             .label(ui.t("setup.page"))
             .scrollbar(true)
             // A cut card fades, as every scroll area's edge does, so it reads as more below.
-            .edge_fade(t.page, crate::theme::fade_height())
+            // As tall as a Settings page's: a card cut over the buttons thins out over more than
+            // its frame, so it reads as going on under them.
+            .edge_fade(t.page, crate::theme::settings_fade())
             .fit_width()
             // In a narrow window the step scrolls: a strip beside it keeps the cards clear
             // of the bar. A wide window shows the whole step, and its right edge is the

@@ -3,8 +3,8 @@
 
 use gacast_core::{Poll, PollDialogState, PollField, PollKind, TimelineItem};
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Dialog, Flex, Panel, Row, Scroll, Stack,
-    Text, Theme, View as _, WrapMode,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Flex, Panel, Row, Scroll, Stack, Text,
+    Theme, View as _, WrapMode,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -579,13 +579,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PollKey) -> AnyView {
         ],
     ));
     boxed(
-        Dialog::new(ui.t("poll.title"))
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
-            .width(size::dialog())
-            .padding(space::l())
+        crate::views::common::dialog_shell(ui, t, ui.t("poll.title"))
             .child(titled(ui.t("poll.title"), body))
             .on_dismiss(move || dismiss_ui.close_poll_dialog()),
     )

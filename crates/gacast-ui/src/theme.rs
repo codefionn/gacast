@@ -358,9 +358,13 @@ pub fn selected_row_fill(t: &Theme) -> Option<Color> {
 pub fn selected_row_edge(t: &Theme) -> Option<Color> {
     use schnellui::widgets::contrast_ratio;
     let fill = selected_nav_fill(t);
-    // Only where the fill had to be lifted (high contrast): elsewhere the fill and the accent
-    // bar at the row's left edge mark it, as in the light layout, and a dark-only frame made
-    // the two layouts show the selection differently.
+    // High contrast frames the selected row in its text color: its navy fill was hard to see
+    // on the black list. Elsewhere only where the fill had to be lifted: the fill and the
+    // accent bar at the row's left edge mark it, as in the light layout, and a dark-only
+    // frame made the two layouts show the selection differently.
+    if is_high_contrast(t) {
+        return Some(t.text);
+    }
     (is_dark(t)
         && selected_row_fill(t).is_some()
         && contrast_ratio(fill, list_surface(t)) < SELECTED_ROW_EDGE)
@@ -1164,7 +1168,7 @@ tokens! {
         main_beside_dock = 320.0;
         /// The width a room keeps beside a docked panel while the room list still shows. A
         /// window with less hides the list, so the messages are not squeezed into a strip.
-        main_comfortable = 400.0;
+        main_comfortable = 480.0;
         /// Width of one emoji cell in the verification panel: four of them and their gaps fill
         /// the docked panel's column.
         emoji_cell = 64.0;
@@ -1455,6 +1459,10 @@ pub const fn high_contrast() -> Theme {
     let text = Color::rgb(0xFF, 0xFF, 0xFF);
     let accent = Color::rgb(0xA9, 0xBA, 0xFF);
     let wash = Color::rgb(0x1A, 0x24, 0x70);
+    // The keyboard's ring is yellow, the focus color of high contrast schemes: in the
+    // accent it looked as it does in Dark, and it was one more pale blue line beside the
+    // selection's.
+    let ring = HC_FOCUS;
     Theme {
         text,
         // A step under white, so a placeholder does not read as typed text, and still 7:1 on
@@ -1467,8 +1475,13 @@ pub const fn high_contrast() -> Theme {
         accent,
         on_accent: Color::rgb(0x00, 0x00, 0x00),
         selection: wash,
-        interactions: interactions(accent, text, wash),
-        component_interactions: components(accent, text),
+        interactions: with_ring(interactions(accent, text, wash), ring),
+        component_interactions: ComponentInteractions {
+            button: Some(with_ring(button_interactions(accent, text), ring)),
+            filled_button: Some(with_ring(filled_button_interactions(accent, text), ring)),
+            editable: Some(with_ring(editable_interactions(accent, text), ring)),
+            ..ComponentInteractions::NONE
+        },
         text_selection: Color::rgb(0x34, 0x48, 0xB8),
         // Dark enough that the muted label of a button that is off reads on it at 5:1: in
         // this layout a disabled label stays readable, and the dim fill says it is off.
@@ -2399,11 +2412,13 @@ pub fn room_filter() -> f32 {
 pub fn welcome_action() -> f32 {
     size::settings_tabs() + 1.5 * size::field()
 }
-/// Width of the column of a page that has the pane to itself, Home and Explore: the head, the
-/// cards, the search row and the list all take it, so both pages start at one left edge.
+/// Width of the column of a page that has the pane to itself, Home, Explore and a server's
+/// page: the head, the cards, the search row and the list all take it. It is the room's and
+/// Settings' column too, so every page of the pane starts at one left edge: at 640 pixels
+/// against the room's 800 the edge jumped from page to page in a wide window.
 #[must_use]
 pub fn page_column() -> f32 {
-    size::content()
+    size::reading()
 }
 
 /// Most width of the Explore page: the page column and the strip its list keeps free for
@@ -2796,7 +2811,7 @@ pub fn ext_panel_least() -> f32 {
 #[must_use]
 pub fn forward_list(window_h: f32) -> f32 {
     let row = size::field();
-    let room = window_h - 2.0 * dialog_top(window_h) - 10.0 * row;
+    let room = dialog_window(window_h) - 2.0 * DIALOG_EDGE - 10.0 * row;
     let tall = room.clamp(size::dialog_list(), 320.0_f32.max(size::dialog_list()));
     (tall / row).floor() * row
 }
@@ -3700,6 +3715,124 @@ pub fn room_form_note() -> f32 {
 }
 
 // ---- end onboarding r3 additions ----
+// ---- resp r3 additions ----
+
+/// The room the toolkit keeps between a dialog and the window's sides and bottom.
+#[must_use]
+pub fn dialog_edge() -> f32 {
+    DIALOG_EDGE
+}
+
+/// Where a dialog of `width` stands in a window of `window` (width, height), from the corner
+/// inside [`dialog_edge`]: in the middle of the width, [`dialog_top`] under the top. With
+/// the most height it may take there, so its buttons never fall off the window's bottom.
+#[must_use]
+pub fn dialog_place(window: (f32, f32), width: f32) -> (f32, f32, f32) {
+    let (w, h) = window;
+    let stage = (w - 2.0 * DIALOG_EDGE).max(0.0);
+    let left = ((stage - width.min(stage)) / 2.0).floor();
+    let top = dialog_top(h) - DIALOG_EDGE;
+    let most = (h - dialog_top(h) - DIALOG_EDGE).max(0.0);
+    (left, top, most)
+}
+
+/// Window width under which a room and an open side panel no longer fit beside the rail with
+/// [`ROOM_BESIDE_PANEL`] for the room: the panel takes the room's place. Above it the
+/// room list steps aside first (under `size::dock_beside()`), so the messages keep their
+/// width instead of the list.
+#[must_use]
+pub fn room_beside() -> f32 {
+    size::sidebar() + ROOM_BESIDE_PANEL + size::dock()
+}
+
+/// The least width of a room beside an open side panel once the room list stepped aside: a
+/// message line of about 50 letters and the header's buttons.
+const ROOM_BESIDE_PANEL: f32 = 400.0;
+
+/// The most width of Settings in a wide pane: the tab list, its gap and the page with the
+/// strips of its scrollbar. The two stand together in the middle of the pane.
+#[must_use]
+pub fn settings_group() -> f32 {
+    size::settings_tabs() + space::l() + size::reading() + size::SCROLLBAR + size::GUTTER
+}
+
+/// What the row of Explore's search has beside the name field: the Server field, Search and
+/// a small gap before each.
+#[must_use]
+pub fn explore_search_rest() -> f32 {
+    explore_server() + button_min() + 2.0 * space::s()
+}
+
+/// The least width of Explore's name field beside the Server field and Search: a narrower
+/// field puts them on a line of their own under it.
+#[must_use]
+pub fn explore_search_least() -> f32 {
+    size::dock()
+}
+
+/// The keyboard focus ring of the high contrast layout: a bright yellow, 15:1 on its black.
+pub const HC_FOCUS: Color = Color::rgb(0xFF, 0xE0, 0x3D);
+
+/// `t` with the high contrast keyboard ring [`HC_FOCUS`] in every interaction that has one.
+#[must_use]
+pub fn with_hc_ring(mut t: Theme) -> Theme {
+    t.interactions = with_ring(t.interactions, HC_FOCUS);
+    let parts = &mut t.component_interactions;
+    for states in [
+        &mut parts.button,
+        &mut parts.filled_button,
+        &mut parts.editable,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        *states = with_ring(*states, HC_FOCUS);
+    }
+    t
+}
+
+/// `states` with the keyboard focus ring in `ring`.
+#[must_use]
+pub const fn with_ring(states: InteractionStates, ring: Color) -> InteractionStates {
+    InteractionStates {
+        focus: InteractionStyle::border(ring),
+        ..states
+    }
+}
+
+/// Whether `t` is a high contrast layout: a dark one whose outlines stand out from the list
+/// at 7 to 1 or more, where every other layout keeps them quiet.
+#[must_use]
+pub fn is_high_contrast(t: &Theme) -> bool {
+    is_dark(t) && schnellui::widgets::contrast_ratio(t.outline, list_surface(t)) >= HC_OUTLINE
+}
+
+/// The contrast of the outline on the list from which a layout counts as high contrast.
+const HC_OUTLINE: f32 = 7.0;
+
+/// The width of the frame [`selected_row_edge`] draws: two hairlines in high contrast, so the
+/// selection reads at a glance, one elsewhere.
+#[must_use]
+pub fn selected_edge_width(t: &Theme) -> f32 {
+    if is_high_contrast(t) {
+        2.0 * size::HAIRLINE
+    } else {
+        size::HAIRLINE
+    }
+}
+
+/// Window width under which an open side panel takes a page's place (Settings, a space's
+/// overview): the rail, the room list, a page of [`PAGE_BESIDE_PANEL`] and the panel. A page
+/// reads in less width than a room's messages.
+#[must_use]
+pub fn page_beside() -> f32 {
+    size::sidebar() + size::room_list() + PAGE_BESIDE_PANEL + size::dock()
+}
+
+/// The least width of a page beside an open side panel.
+const PAGE_BESIDE_PANEL: f32 = 400.0;
+
+// ---- end resp r3 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {
@@ -3776,11 +3909,12 @@ pub fn auth_edge() -> f32 {
     space::l()
 }
 
-/// The fade at the top and bottom of a Settings page, a step taller than a list's: a card
-/// title that scrolls under the bar thins out instead of being cut through its letters.
+/// The fade at the top and bottom of a Settings page, twice a list's: a card title that
+/// scrolls under the bar thins out instead of being cut through its letters. At a step
+/// taller the tops of the letters still showed under the bar's rule.
 #[must_use]
 pub fn settings_fade() -> f32 {
-    space::xl()
+    space::xxl()
 }
 
 /// Air under the last card of a Settings page, so its last row of buttons clears the fade and
@@ -3790,16 +3924,17 @@ pub fn settings_page_end() -> f32 {
     space::xl()
 }
 
-/// Width of the narrow Settings tab strip when it shows the tabs' full labels: room for one
-/// word of up to [`NAV_WORD`] letters in the caption size, so "Notifications" keeps its name.
+/// Width of the narrow Settings tab strip when it shows the tabs' labels: room for a label of
+/// about [`NAV_WORD`] letters on one line in the caption size.
 #[must_use]
 pub fn settings_tabs_words() -> f32 {
     size::settings_tabs_narrow() + space::l()
 }
 
-/// The longest word, in letters, a narrow Settings tab shows whole. A label with a longer
-/// word (German compounds) uses the catalog's short form.
-pub const NAV_WORD: usize = 13;
+/// The longest label, in letters, a narrow Settings tab shows as it is. A longer one ("Audio
+/// and calls", German compounds such as "Erweiterungen", whose wide letters ran past the
+/// strip at 13) uses the catalog's short form, so no entry wraps to a second line.
+pub const NAV_WORD: usize = 12;
 
 /// The air over the icon and under the words of a narrow Settings tab, so a label on two lines
 /// does not touch the pill's edges.
@@ -3875,42 +4010,46 @@ pub fn dimmed(t: &Theme) -> Theme {
 }
 
 // ---------------------------------------------------------------------------------------
-// Dialog placement. A dialog stands a fixed share of the window's height under its top edge
-// and grows downward, so a line that appears in it (an error, a status) does not move its
-// title and its buttons under the pointer, as re-centering on every change of height did.
+// Dialog placement, one rule for every dialog. A dialog stands a fixed share of the window's
+// height under its top edge and grows downward, so a line that appears in it (an error, a
+// status) does not move its title and its buttons under the pointer, as re-centering on every
+// change of height did. A short window keeps only [`DIALOG_EDGE`] above it: at 700 pixels the
+// large layout's tall dialogs needed every pixel to show their buttons. Each pixel of height
+// past [`DIALOG_TOP_FROM`] adds a share to the room above, so a tall window opens the dialog
+// under the room's header and not glued to the top edge. Under the dialog only
+// [`DIALOG_EDGE`] stays free: a tall dialog grows down to there and not further.
 // ---------------------------------------------------------------------------------------
 
-/// The share of the window's height above a dialog.
-const DIALOG_TOP_SHARE: f32 = 0.1;
+/// The window height up to which a dialog keeps only [`DIALOG_EDGE`] above it.
+const DIALOG_TOP_FROM: f32 = 640.0;
+/// The share of each pixel of height past [`DIALOG_TOP_FROM`] that goes above a dialog: 78
+/// pixels at 900, 132 at 1080.
+const DIALOG_TOP_SHARE: f32 = 0.3;
 /// The least room between a dialog and the window's edges: what the toolkit left before.
 const DIALOG_EDGE: f32 = 24.0;
-/// The most room above a dialog: in a very tall window it still opens near the top.
-const DIALOG_TOP_MAX: f32 = 72.0;
-/// The tallest dialog whose content does not scroll (Share location with a failure, Roles at
-/// its warning): a window too short to give it [`DIALOG_TOP_MAX`] above and below gives it
-/// less, down to [`DIALOG_EDGE`], so its buttons never fall off the window's bottom.
-const DIALOG_TALL: f32 = 652.0;
+/// The most room above a dialog: in a very tall window it still opens in the upper part.
+const DIALOG_TOP_MAX: f32 = 144.0;
 
-/// The room between the window's edges and a dialog in a window `window_h` high. The toolkit
-/// keeps it at every edge, so it is also the air under a dialog as tall as the window allows.
-/// An unknown height (nothing drawn yet) gets the least.
+/// The room above a dialog in a window `window_h` high. An unknown height (nothing drawn
+/// yet) gets the least.
 #[must_use]
 pub fn dialog_top(window_h: f32) -> f32 {
     if window_h <= 0.0 {
         return DIALOG_EDGE;
     }
-    (window_h * DIALOG_TOP_SHARE)
-        .min((window_h - DIALOG_TALL) / 2.0)
+    ((window_h - DIALOG_TOP_FROM) * DIALOG_TOP_SHARE)
+        .round()
         .clamp(DIALOG_EDGE, DIALOG_TOP_MAX)
 }
 
 /// The window height a dialog whose form grows with the window may plan with: the window less
-/// the extra room [`dialog_top`] keeps above and below the dialog, so the dialog still ends
-/// above the window's bottom edge. Give it to [`room_form_height`].
+/// the extra room [`dialog_top`] keeps above the dialog, so the dialog with
+/// [`DIALOG_EDGE`] above and below it still ends above the window's bottom edge. Give it to
+/// [`room_form_height`].
 #[must_use]
 pub fn dialog_window(window_h: f32) -> f32 {
     if window_h <= 0.0 {
         return window_h;
     }
-    window_h - 2.0 * (dialog_top(window_h) - DIALOG_EDGE)
+    window_h - (dialog_top(window_h) - DIALOG_EDGE)
 }

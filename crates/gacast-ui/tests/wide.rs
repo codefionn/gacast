@@ -72,7 +72,9 @@ fn the_smallest_window_keeps_the_room_inside_it() {
     let (width, height) = theme::window_min();
     let (_ui, sim) = open_help(width, height);
     let field = rect(&sim, Role::MultilineTextInput, names::composer::INPUT);
-    let (left, right) = pane(width);
+    // So small a window gives the room the list's place.
+    let (_, right) = pane(width);
+    let left = size::sidebar() + theme::space::l();
     assert!(field.x >= left, "{field:?}");
     assert!(field.x + field.width <= right, "{field:?}");
 }
@@ -87,10 +89,15 @@ fn a_wide_window_keeps_settings_in_a_column_in_the_middle() {
     open_tab(&ui, &mut sim, SettingsTab::General);
     let close = rect(&sim, Role::Button, names::settings::CLOSE);
     let tabs = rect(&sim, Role::TabList, names::settings::TABS);
-    // The page right of the tabs, less the pane's padding and the strips of the scrollbar.
-    let left = tabs.x + tabs.width + theme::space::l();
-    let right = width - theme::space::l() - size::SCROLLBAR - size::GUTTER;
-    let column_right = (left + right + size::reading()) / 2.0;
+    // The tabs and the page stand together in the middle of the pane right of the rail: as
+    // much room left of the tabs as right of the page's scrollbar strips.
+    let group = theme::settings_group();
+    let group_left = size::sidebar() + (width - size::sidebar() - group) / 2.0;
+    assert!(
+        (tabs.x - group_left).abs() <= 1.0,
+        "{tabs:?} should start at {group_left}"
+    );
+    let column_right = group_left + group - size::SCROLLBAR - size::GUTTER;
     assert!(
         (close.x + close.width - column_right).abs() <= 1.0,
         "{close:?} should end at {column_right}"

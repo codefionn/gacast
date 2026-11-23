@@ -1065,9 +1065,19 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
         } else if room.marked_unread {
             // No count to show: a plain round dot in the accent where the count would be says
             // the user set the room aside. It is the pill of a count with nothing written in
-            // it: a white dot inside the pill looked like a broken badge.
+            // it: a white dot inside the pill looked like a broken badge. A dot alone does not
+            // say what it means, so the row's tooltip does, after the presence words of a
+            // direct message when it has them.
             let (dot, _) = crate::theme::strong_fill(t.accent);
-            row = row.trailing(MARKED_DOT).trailing_pill_ink(dot, dot);
+            let marked = ui.t("rooms.marked_unread");
+            let tip = match &presence_words {
+                Some(words) => format!("{words}{MARK_GAP}{marked}"),
+                None => marked,
+            };
+            row = row
+                .trailing(MARKED_DOT)
+                .trailing_pill_ink(dot, dot)
+                .tooltip(tip);
         }
         // The list has no gap of its own, so each row brings the space under it.
         // The open room has the accent bar at its left edge, as the rail's and the settings
@@ -1099,7 +1109,7 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
                     .padding(space::none())
                     .radius(size::ROW_RADIUS)
                     .outline(edge)
-                    .frame(size::HAIRLINE)
+                    .frame(crate::theme::selected_edge_width(t))
                     .surface(crate::theme::selected_nav_fill(t))
                     .child(row),
             ),

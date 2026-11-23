@@ -272,12 +272,12 @@ fn the_narrow_list_has_icons_only_with_the_labels_as_names() {
         list.width <= gacast_ui::theme::settings_tabs_words() + 1.0,
         "{list:?}"
     );
-    // Each icon has its label under it, so no tooltip is needed. The label is the tab's own,
-    // wrapped, not a shorter word for it.
+    // Each icon has its label under it, so no tooltip is needed. A label too long for one
+    // line under the icon shows its short form; the tab keeps its whole name.
     assert!(
         flatten(&sim.tree())
             .into_iter()
-            .any(|n| n.role == "label" && n.name.as_deref() == Some("Audio and calls")),
+            .any(|n| n.role == "label" && n.name.as_deref() == Some("Audio")),
         "the narrow list paints its labels"
     );
     let id = sim.find(Role::Tab, Some("Security")).unwrap();

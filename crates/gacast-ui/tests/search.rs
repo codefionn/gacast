@@ -180,6 +180,10 @@ fn the_header_button_closes_the_panel_and_another_room_drops_it() {
     click(&ui, &mut sim, Role::Button, names::search::BUTTON);
     assert_eq!(ui.with_state(|s| s.side_panel.clone()), None);
     click(&ui, &mut sim, Role::Button, names::search::BUTTON);
+    // Wide enough for the list beside the room and the panel: under that the list steps
+    // aside for them.
+    sim.resize(1280.0, 700.0);
+    settle(&ui, &mut sim);
     click(&ui, &mut sim, Role::Button, "help");
     assert_eq!(ui.with_state(|s| s.side_panel.clone()), None);
     assert_eq!(ui.with_state(|s| s.room_search.clone()), None);

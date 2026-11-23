@@ -673,10 +673,10 @@ impl Scenario {
         match self {
             Scenario::SettingsNarrow | Scenario::SetupNarrow => (NARROW_WIDTH, HEIGHT),
             Scenario::VerifyPanelNarrow => (PANEL_NARROW_WIDTH, HEIGHT),
-            Scenario::MemberListCompact
-            | Scenario::ThreadPanelCompact
+            Scenario::MemberListCompact => (COMPACT_WIDTH, HEIGHT),
+            Scenario::ThreadPanelCompact
             | Scenario::ThreadListCompact
-            | Scenario::RoomSearchCompact => (COMPACT_WIDTH, HEIGHT),
+            | Scenario::RoomSearchCompact => (ALONE_WIDTH, HEIGHT),
             Scenario::CallWide
             | Scenario::CallTheater
             | Scenario::CallTheaterNoChat
@@ -1000,6 +1000,9 @@ pub const PANEL_NARROW_WIDTH: u32 = 480;
 /// A window between `size::NARROW` and `size::dock_beside()`: the width `scripts/dev.sh` opens
 /// on a tiled half of a screen.
 pub const COMPACT_WIDTH: u32 = 848;
+/// A window too small for the room beside an open side panel (`theme::room_beside()`) and
+/// wider than `size::NARROW`: the panel takes the room's place.
+pub const ALONE_WIDTH: u32 = 760;
 /// Window size of `call-wide`, over the width where the chat moves beside the call.
 pub const WIDE_WIDTH: u32 = 1600;
 pub const WIDE_HEIGHT: u32 = 900;
@@ -5510,7 +5513,7 @@ fn check_people(
             // The room carries the same warning as a banner, where the room shows beside the
             // panel.
             let (width, _) = Scenario::UserPanelViolation.size();
-            if width as f32 >= size::dock_beside() {
+            if width as f32 >= crate::theme::room_beside() {
                 need_text(tree, "Bob's identity changed")?;
             }
             if has_button(tree, &names::people::verify("Bob")) {
@@ -5521,18 +5524,10 @@ fn check_people(
         Scenario::MemberListCompact => {
             let panel = rect_of(&built.app, Role::Group, Some(names::people::MEMBER_PANEL))?;
             let (width, _) = Scenario::MemberListCompact.size();
-            // The room list stays and the panel takes the room's place right of it, with all
-            // the width that is left.
-            let list = rect_of(&built.app, Role::Button, Some("general"))?;
-            if panel.x < list.x + list.width || panel.x + panel.width > width as f32 + 0.5 {
-                return Err(format!(
-                    "the member list {panel:?} covers the list or leaves the window"
-                ));
-            }
-            if find_by_role_name(tree, "multiline_text_input", Some(names::composer::INPUT))
-                .is_some()
-            {
-                return Err("the room still shows beside the panel".to_owned());
+            // The room list steps aside, and the room keeps its width beside the panel.
+            panel_shares(tree, width)?;
+            if panel.x + panel.width > width as f32 + 0.5 {
+                return Err(format!("the member list {panel:?} leaves the window"));
             }
             Ok(())
         }
@@ -5564,9 +5559,8 @@ fn check_people(
             )?;
             let (width, _) = Scenario::MemberList.size();
             if (width as f32) < size::dock_beside() {
-                // Under a layout with larger sizes the list takes the room's place, with the
-                // room list and the rail beside it.
-                need(tree, "button", "help")?;
+                // Under a layout with larger sizes the room list steps aside for the panel.
+                panel_shares(tree, width)?;
                 if panel.x + panel.width > width as f32 + 0.5 {
                     return Err(format!("the member list {panel:?} leaves the window"));
                 }
@@ -5616,6 +5610,27 @@ fn check_people(
     }
 }
 
+/// How the room list and the room share a window `width` wide with an open side panel (see
+/// `Ui::list_yields`): both stay from `size::dock_beside()`, the room alone stays from
+/// `theme::room_beside()`, and under that the panel has the width beside the rail.
+fn panel_shares(tree: &a11y::A11yTreeDump, width: u32) -> Result<(), String> {
+    let width = width as f32;
+    let list = has_button(tree, "general");
+    let room =
+        find_by_role_name(tree, "multiline_text_input", Some(names::composer::INPUT)).is_some();
+    let (want_list, want_room) = (
+        width >= size::dock_beside(),
+        width >= crate::theme::room_beside(),
+    );
+    if list != want_list || room != want_room {
+        return Err(format!(
+            "at {width} px the room list shows: {list} (expected {want_list}), the room: \
+             {room} (expected {want_room})"
+        ));
+    }
+    Ok(())
+}
+
 /// The user panel is a labelled group at the right edge of the open room, with the person's
 /// name and id, the Devices section and a Close button. Returns its rect.
 fn user_panel_basics(tree: &a11y::A11yTreeDump, app: &App) -> Result<Rect, String> {
@@ -5626,12 +5641,8 @@ fn user_panel_basics(tree: &a11y::A11yTreeDump, app: &App) -> Result<Rect, Strin
     need_text(tree, names::people::DEVICES)?;
     let (width, _) = Scenario::UserPanel.size();
     if (width as f32) < size::dock_beside() {
-        // Under a layout with larger sizes the panel takes the room's place, and the room list
-        // and the rail stay.
-        need(tree, "button", "help")?;
-        if has_text(tree, "Did the new Synapse image come up") {
-            return Err("the room shows beside the panel under dock_beside()".to_owned());
-        }
+        // Under a layout with larger sizes the room list steps aside for the panel.
+        panel_shares(tree, width)?;
         if panel.x + panel.width > width as f32 + 0.5 {
             return Err(format!("the panel {panel:?} leaves the window"));
         }
@@ -8008,12 +8019,9 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need_text(&tree, "Sending verification request…")?;
             let (width, _) = Scenario::VerifyPanelSending.size();
             if (width as f32) < size::dock_beside() {
-                // Under a layout with larger sizes the panel takes the room's place, as in
-                // VerifyPanelEmoji: the room list and the rail stay.
-                need(&tree, "button", "help")?;
-                if has_text(&tree, "Did the new Synapse image come up") {
-                    return Err("the room shows beside the panel under dock_beside()".to_owned());
-                }
+                // Under a layout with larger sizes the room list steps aside for the panel, as
+                // in VerifyPanelEmoji.
+                panel_shares(&tree, width)?;
             } else {
                 need(&tree, "button", &names::people::members(5))?;
                 need_text(&tree, "Did the new Synapse image come up")?;
@@ -8325,14 +8333,10 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             let (width, _) = Scenario::VerifyPanelEmoji.size();
             if (width as f32) < size::dock_beside() {
                 // A layout with larger sizes (Large) makes this window narrower than
-                // `size::dock_beside()`: the panel takes the pane's place, and the room list and
-                // the rail stay.
-                need(&tree, "button", "help")?;
+                // `size::dock_beside()`: the room list steps aside for the panel, and the rail
+                // stays.
                 need(&tree, "button", names::sidebar::PROFILE)?;
-                if has_text(&tree, "Did the new Synapse image come up") {
-                    return Err("the room shows beside the panel under dock_beside()".to_owned());
-                }
-                return Ok(());
+                return panel_shares(&tree, width);
             }
             // The room stays: its timeline and composer and the rail, and the panel is a
             // region of its own at the right edge. The room list stays: this window is

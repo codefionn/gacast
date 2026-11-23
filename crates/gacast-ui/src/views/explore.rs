@@ -48,6 +48,7 @@ pub(super) fn search_bar(ui: &Ui, t: &Theme) -> AnyView {
     let (enter_term, enter_server, go_ui, clear_ui) =
         (ui.clone(), ui.clone(), ui.clone(), ui.clone());
     let home_shown = home.clone();
+    let name_width = ui.explore_name_width() as f32;
     // An empty Server field searches the homeserver, so its host is the hint.
     let server_hint = if home.is_empty() {
         ui.t("explore.server")
@@ -64,14 +65,14 @@ pub(super) fn search_bar(ui: &Ui, t: &Theme) -> AnyView {
         .child(super::common::captioned(
             ui.t("explore.search_caption"),
             Stack::new()
-                .size(crate::theme::explore_search(), size::field())
+                .size(name_width, size::field())
                 .child(AnyViewRef::new(
                     ui.kept_ref(crate::ui::EXPLORE_SEARCH_FOCUS),
                     TextInput::new(term)
                         .hint(ui.t("explore.search"))
                         .text_size(text::body())
                         .height(size::field())
-                        .width(crate::theme::explore_search())
+                        .width(name_width)
                         .on_input(move |typed| {
                             typed.clone_into(&mut term_ui.inner.forms.borrow_mut().explore_term);
                         })
@@ -82,7 +83,7 @@ pub(super) fn search_bar(ui: &Ui, t: &Theme) -> AnyView {
                 // the field.
                 .child(
                     Row::new()
-                        .size(crate::theme::explore_search(), size::field())
+                        .size(name_width, size::field())
                         .justify(Justify::End)
                         .align(Align::Center)
                         .child(if searching {

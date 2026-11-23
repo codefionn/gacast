@@ -227,8 +227,34 @@ impl Ui {
         self.with_state(|s| !s.explore.term.is_empty() || s.explore.server.is_some())
     }
 
-    pub(crate) fn explore_search_key(&self) -> (u64, bool) {
-        (self.inner.explore_serial.get(), self.explore_searching())
+    pub(crate) fn explore_search_key(&self) -> (u64, bool, u32) {
+        (
+            self.inner.explore_serial.get(),
+            self.explore_searching(),
+            self.explore_name_width(),
+        )
+    }
+
+    /// Width of Explore's name field in this window: the page column less the Server field
+    /// and Search where all three fit on one line. Where they do not, Server and Search wrap
+    /// under it and the field takes the column's whole width, so the row and the list under it
+    /// share one right edge.
+    pub(crate) fn explore_name_width(&self) -> u32 {
+        use crate::theme::{size, space};
+        let column = crate::theme::page_column();
+        // No window yet: the column's own width.
+        let column = if self.inner.window.get().0 > 0.0 {
+            column.min(self.main_pane_width() - size::GUTTER - 2.0 * space::l())
+        } else {
+            column
+        };
+        let beside = column - crate::theme::explore_search_rest();
+        let width = if beside >= crate::theme::explore_search_least() {
+            beside
+        } else {
+            column
+        };
+        width.max(space::none()).floor() as u32
     }
 
     /// The search fields of Explore, when a search or a clear changed them.

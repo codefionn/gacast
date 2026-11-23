@@ -106,6 +106,11 @@ fn put_theme(l: &mut Layout, mut t: schnellui::widgets::Theme) {
     // The hover and focus colors follow the accent, the text and the selection.
     t.interactions = interactions(t.accent, t.text, t.selection);
     t.component_interactions = components(t.accent, t.text);
+    // A high contrast layout keeps the yellow keyboard ring of the built-in one, so a copy of
+    // it and a file made from it show focus as it does.
+    if crate::theme::is_high_contrast(&t) {
+        t = crate::theme::with_hc_ring(t);
+    }
     l.colors = ThemeMode::Fixed(t);
 }
 

@@ -236,7 +236,7 @@ impl Ui {
             }
             // The room list is gone: the pane has all the window right of the rail.
             super::RoomLayout::Theater { .. } | super::RoomLayout::Full => {
-                self.main_pane_width() + size::room_list() - size::GUTTER - 2.0 * space::l()
+                self.main_pane_width() + self.list_taken() - size::GUTTER - 2.0 * space::l()
             }
         };
         column.max(space::none()).floor() as u32

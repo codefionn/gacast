@@ -955,24 +955,35 @@ pub(crate) fn action_lines(
 }
 
 /// A modal dialog as every dialog of the app is built, without its content: undecorated (see
-/// [`titled`]), over the scrim, scoped to the overlay, `size::dialog()` wide. It stands a
-/// share of the window's height under the window's top and grows downward
-/// (`theme::dialog_top`): a centered dialog moved its buttons under the pointer whenever a
-/// line appeared or went.
+/// [`titled`]), over the scrim, scoped to the overlay, `size::dialog()` wide. Every dialog
+/// stands at one place: in the middle of the window's width, a share of its height under its
+/// top, growing downward to the window's bottom edge (`theme::dialog_place`). A centered
+/// dialog moved its buttons under the pointer whenever a line appeared or went, and one at the
+/// window's top covered the name of the room it acts on.
 pub(crate) fn dialog_shell(
     ui: &crate::ui::Ui,
     t: &Theme,
     title: impl Into<std::borrow::Cow<'static, str>>,
 ) -> schnellui::widgets::Dialog {
-    schnellui::widgets::Dialog::new(title)
+    let window = ui.inner.window.get();
+    let dialog = schnellui::widgets::Dialog::new(title)
         .undecorated()
         .backdrop(crate::theme::scrim(t))
         .modal()
         .non_fixed()
-        .position(schnellui::widgets::DialogPosition::Top)
-        .viewport_inset(crate::theme::dialog_top(ui.inner.window.get().1))
         .width(size::dialog())
-        .padding(space::l())
+        .padding(space::l());
+    if window.0 <= space::none() || window.1 <= space::none() {
+        // Nothing drawn yet: the toolkit's own top placement until the window has a size.
+        return dialog
+            .position(schnellui::widgets::DialogPosition::Top)
+            .viewport_inset(crate::theme::dialog_edge());
+    }
+    let (left, top, most) = crate::theme::dialog_place(window, size::dialog());
+    dialog
+        .viewport_inset(crate::theme::dialog_edge())
+        .at(left, top)
+        .max_height(most)
 }
 
 /// A whole dialog: [`dialog_shell`] with `title` over its rule and `body` under it. Escape

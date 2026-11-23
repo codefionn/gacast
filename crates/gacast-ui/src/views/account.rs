@@ -5,8 +5,8 @@
 
 use gacast_core::{DeactivateStep, EmailStep, Medium, SignIn, ThreePid};
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Dialog, Flex, PasswordInput, Row, Spacer,
-    Switch, Text, TextInput, Theme, View as _, WrapMode,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Flex, PasswordInput, Row, Spacer, Switch,
+    Text, TextInput, Theme, View as _, WrapMode,
 };
 
 use super::common::{
@@ -180,14 +180,8 @@ pub(super) fn deactivate_dialog(ui: &Ui, t: &Theme, key: &DeactivateKey) -> AnyV
             .child(confirm),
     );
     boxed(
-        Dialog::new(title.clone())
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
+        crate::views::common::dialog_shell(ui, t, title.clone())
             .persistent()
-            .width(size::dialog())
-            .padding(space::l())
             .child(titled(title, body))
             .on_dismiss(move || dismiss_ui.close_deactivate()),
     )

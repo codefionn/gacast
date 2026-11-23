@@ -216,7 +216,8 @@ pub(super) fn screen(t: &Theme, body: impl View) -> AnyView {
 /// from the top of a centred place, the short first card sat high in a tall window and at the
 /// top of a short one with most of the window empty below it. In a window too short for the
 /// place, the room over the card and the place's empty foot give way alike, so the card stays
-/// in the middle until the window is not much taller than it.
+/// in the middle until the window is not much taller than it. The place never gives way past
+/// the card itself, so a tall card moves up instead of running off the window's foot.
 pub(super) fn screen_in(t: &Theme, slot: (f32, f32), body: impl View) -> AnyView {
     let (slot, typical) = slot;
     let room = || {
@@ -249,7 +250,10 @@ pub(super) fn screen_in(t: &Theme, slot: (f32, f32), body: impl View) -> AnyView
                 Flex::new()
                     .basis(slot)
                     .shrink(crate::theme::SHRINK)
-                    .min_height(space::none())
+                    // No least height of its own: the place gives way down to the card's
+                    // height and no further, so a short window takes the rest from the room
+                    // over the card. With none at all, a card with an error ran past the
+                    // window's bottom edge at 700 pixels.
                     .child(
                         Column::new()
                             .align(Align::Center)

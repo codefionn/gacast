@@ -7,8 +7,8 @@
 
 use gacast_core::{CallParticipant, Command, ScreenSource, VideoSettings, space_initials};
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Dialog, Flex, Justify, Pad, Panel, Row,
-    Stack, Theme, View as _,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Flex, Justify, Pad, Panel, Row, Stack,
+    Theme, View as _,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -1298,14 +1298,8 @@ pub(super) fn screen_picker(ui: &Ui, t: &Theme, sources: &[ScreenSource]) -> Any
             ],
         ));
     boxed(
-        Dialog::new(ui.t("video.picker_title"))
-            .undecorated()
-            .backdrop(crate::theme::scrim(t))
-            .modal()
-            .non_fixed()
+        crate::views::common::dialog_shell(ui, t, ui.t("video.picker_title"))
             .persistent()
-            .width(size::dialog())
-            .padding(space::l())
             .child(titled(ui.t("video.picker_title"), body)),
     )
 }
