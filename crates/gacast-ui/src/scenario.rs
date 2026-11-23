@@ -6026,9 +6026,18 @@ fn check_tags_tombstone(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result
                     return Err(format!("the value of {room} is {value:?}, not {words}"));
                 }
             }
-            // The menu is the one of general, the low priority row.
+            // The menu is the one of general, the low priority row: its tag is checked, as
+            // its notification mode is.
             need_named(tree, names::rooms::FAVOURITE)?;
-            need_named(tree, names::rooms::NOT_LOW_PRIORITY)?;
+            let checked = |name: &str| {
+                flat(tree).iter().any(|n| {
+                    n.name.as_deref() == Some(name)
+                        && n.state.iter().any(|s| s == "selected" || s == "checked")
+                })
+            };
+            if !checked(names::rooms::LOW_PRIORITY) || checked(names::rooms::FAVOURITE) {
+                return Err("the menu does not check Low priority alone".to_owned());
+            }
             Ok(())
         }
         Scenario::RoomTombstone => {
@@ -8269,7 +8278,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         Scenario::SpaceHierarchy => {
             need_text(&tree, "Rooms in Rust Lang")?;
             // The server has more pages: the count says it is what was read so far.
-            need_text(&tree, "4 rooms and spaces so far")?;
+            need_text(&tree, "Showing 4 rooms and spaces")?;
             need_text(&tree, "Suggested")?;
             need(&tree, "button", &names::hierarchy::open("general"))?;
             need(&tree, "button", &names::hierarchy::browse("Rust Embedded"))?;

@@ -9,7 +9,7 @@ use schnellui::widgets::{
 
 use schnellui_icons_md::{MdIcon, outlined};
 
-use super::common::{body_wrapped, boxed, button, error_line, muted_wrapped, with_label};
+use super::common::{boxed, button, error_line, muted_wrapped, with_label};
 use crate::theme::{dialog_body, size, space, text};
 use crate::ui::{AnyViewRef, InviteKey, InviteRowsKey, Ui};
 
@@ -29,7 +29,7 @@ pub mod names {
     pub const FAILED: &str = "The invite could not be sent";
 
     pub fn title(room: &str) -> String {
-        format!("Invite to {room}")
+        format!("Invite to \"{room}\"")
     }
 }
 
@@ -122,8 +122,10 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &InviteKey) -> AnyView {
         let input_ui = ui.clone();
         let rows_key = ui.invite_rows_key();
         let rows = ui.inner.regions.invite_rows.begin(rows_key.clone());
+        // What to type is said in the list until a search fills it: a paragraph over the
+        // field made this step taller than the preview, so the dialog jumped between steps,
+        // and left the list a blank box under one line.
         body = body
-            .child(body_wrapped(ui.t("invite.about")))
             .child(
                 TextInput::new(ui.invite_text())
                     .hint(ui.t("invite.field"))

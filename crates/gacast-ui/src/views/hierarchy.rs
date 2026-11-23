@@ -136,7 +136,7 @@ pub(super) fn hierarchy(ui: &Ui, t: &Theme, key: &HierarchyKey) -> AnyView {
     // middle (`state_block`); the count is a caption over the rows.
     let empty = h.loaded && h.rooms.is_empty() && h.next.is_none() && key.error.is_none();
     // While the server has more pages the count is only what was read so far: "4 rooms and
-    // spaces" over a Show more claimed a total it did not know.
+    // spaces" over a Show more claimed a total it did not know, so it says what is shown.
     let status = (h.loaded && !h.failed() && !empty).then(|| {
         let words = if h.next.is_some() {
             "hierarchy.count_so_far"
@@ -321,9 +321,11 @@ fn state_block(
         .gap(space::s())
         .align(Align::Center)
         .child(mark.size(crate::theme::state_mark()).color(muted))
+        // The head a step over the body text, so it reads as the state's title and not as a
+        // bold line of it.
         .child(
             Text::new(head)
-                .size(text::body())
+                .size(text::lead())
                 .bold()
                 .wrap(WrapMode::Word)
                 .align(schnellui::widgets::TextAlign::Center),
@@ -404,6 +406,11 @@ fn row(ui: &Ui, t: &Theme, key: &HierarchyKey, room: &SpaceChild) -> AnyView {
     }
     if room.is_space {
         title = title.child(pill(t, t.accent, ui.t("explore.space")));
+    }
+    // A joined room says so as Explore's rows do: Open beside Join looked alike, and nothing
+    // else told the two apart.
+    if key.joined(room) {
+        title = title.child(pill(t, t.positive, ui.t("explore.joined")));
     }
     let kind = ui.t(if room.is_space {
         "explore.space"

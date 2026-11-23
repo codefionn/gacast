@@ -664,7 +664,12 @@ fn notice_card(ui: &Ui, t: &Theme, n: &HomeNotice) -> AnyView {
             MdIcon::outlined("check_circle", outlined::ICON_CHECK_CIRCLE),
             t.positive,
         ),
-        NoticeKind::VerificationRequest { .. } | NoticeKind::SessionNotVerified => {
+        // A request waits for an answer: its shield is in the accent, as on its card in the
+        // direct messages.
+        NoticeKind::VerificationRequest { .. } => {
+            (MdIcon::outlined("shield", outlined::ICON_SHIELD), t.accent)
+        }
+        NoticeKind::SessionNotVerified => {
             (MdIcon::outlined("shield", outlined::ICON_SHIELD), t.text)
         }
     };
@@ -696,6 +701,10 @@ fn notice_card(ui: &Ui, t: &Theme, n: &HomeNotice) -> AnyView {
         column = column.child(error_line(t, &ui.why(error)));
     }
     column = column.child(actions);
+    // A verification request looks as it does in the direct messages: a tint of the accent
+    // with an edge in it. It is the same request in both places, and a plain card here read
+    // as a different kind of notice.
+    let request = matches!(n.kind, NoticeKind::VerificationRequest { .. });
     let card: AnyView = if warning {
         boxed(
             Panel::new()
@@ -703,6 +712,16 @@ fn notice_card(ui: &Ui, t: &Theme, n: &HomeNotice) -> AnyView {
                 .radius(size::CARD_RADIUS)
                 .surface(crate::theme::attention_surface(t))
                 .outline(t.attention)
+                .child(column),
+        )
+    } else if request {
+        let (fill, _) = crate::theme::mark_tint(t, t.accent, t.surface);
+        boxed(
+            Panel::new()
+                .padding(space::l())
+                .radius(size::CARD_RADIUS)
+                .surface(fill)
+                .outline(t.accent)
                 .child(column),
         )
     } else {

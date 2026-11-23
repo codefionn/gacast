@@ -337,29 +337,17 @@ fn section(
             }
         };
         if typed {
-            // An outlined button at the error's end, on its line: the refusal and the way
-            // back from it read as one thing. Under the error it was one more row of the
-            // form. The words take the room that is left and wrap.
+            // The refusal takes the field's whole width, so it reads in one line, and the
+            // way back from it stands under it at the field's right end, where the buttons
+            // beside fields stand. Beside the words the button squeezed them into a narrow
+            // column of two lines.
             let (undo_ui, name) = (ui.clone(), field == SettingsField::Name);
-            // The button's top is the error's: centered on two lines of error it stood
-            // between them and looked out of place.
-            column = column.child(
-                Row::new()
-                    .gap(space::m())
-                    .align(Align::Start)
-                    .child(
-                        schnellui::widgets::Flex::new()
-                            .grow(crate::theme::GROW)
-                            .shrink(crate::theme::SHRINK)
-                            .basis(space::none())
-                            .min_width(space::none())
-                            .child(error_line(t, &said)),
-                    )
-                    .child(
-                        button(ui.t("room_settings.undo"))
-                            .appearance(schnellui::widgets::ButtonAppearance::Outline)
-                            .on_click(move || undo_ui.undo_room_draft(name)),
-                    ),
+            column = column.child(error_line(t, &said)).child(
+                Row::new().justify(schnellui::widgets::Justify::End).child(
+                    button(ui.t("room_settings.undo"))
+                        .appearance(schnellui::widgets::ButtonAppearance::Outline)
+                        .on_click(move || undo_ui.undo_room_draft(name)),
+                ),
             );
         } else {
             column = column.child(error_line(t, &said));
@@ -835,14 +823,19 @@ fn join_section(ui: &Ui, t: &Theme, key: &RoomSettingsKey, s: &RoomSettings) -> 
     // dropdown asked a question that changed nothing, so it shows with that rule alone.
     // Someone who may not change the rule reads the space in the rule's own line.
     if offer_space && restricted_now && panel.allowed(SettingsField::JoinRule) {
-        // What the dropdown picks, in its caption, and when it counts, under it: "Space"
-        // alone did not say what the choice was for.
-        column = column
+        // What the dropdown picks, in its caption: "Space" alone did not say what the choice
+        // was for. It stands in under the radios' words, as part of the Space members choice
+        // it only shows with, so it needs no line that says when it counts.
+        column = column.child(
+            Pad::insets(EdgeInsets {
+                left: crate::theme::radio_text_indent(),
+                ..EdgeInsets::default()
+            })
             .child(super::common::captioned(
                 ui.t("room_settings.space"),
                 space_dropdown(ui, key, on && key.restricted),
-            ))
-            .child(muted_wrapped(t, ui.t("room_settings.space_about")));
+            )),
+        );
     }
     if s.join_rule == JoinRule::Other {
         column = column.child(muted_wrapped(t, ui.t("room_settings.join_other")));
@@ -873,7 +866,7 @@ fn space_dropdown(ui: &Ui, key: &RoomSettingsKey, on: bool) -> AnyView {
         .open(key.spaces_open && on)
         .text_size(text::body())
         .min_height(size::field())
-        .min_width(dialog_form())
+        .min_width(crate::theme::dialog_form_indented())
         .placeholder(current)
         .on_toggle(move || {
             if on {
@@ -1072,20 +1065,44 @@ fn alias_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings
     }
     let draft = ui.inner.room_settings_drafts.borrow().alias.clone();
     let input_ui = ui.clone();
+    let suggested = Some(alias_from(&s.name))
+        .filter(|a| !a.is_empty())
+        .unwrap_or_else(|| ui.t("room_settings.alias_hint"));
+    // The whole address the field makes stands under it, "#" and server and all, and follows
+    // what is typed, as the sign-up's user id does: the field holds only the middle part, and
+    // a rule of allowed signs under it read as punctuation.
+    let typed = ui.inner.sig.alias_draft;
+    typed.set(draft.trim().to_owned());
+    let (said_ui, server, example, ink) = (
+        ui.clone(),
+        s.server.clone(),
+        suggested.clone(),
+        t.text_muted,
+    );
     column = column
-        .child(alias_row(
-            ui,
-            Some(alias_from(&s.name))
-                .filter(|a| !a.is_empty())
-                .unwrap_or_else(|| ui.t("room_settings.alias_hint")),
-            &draft,
-            on,
-            move |v| input_ui.edit_room_settings(|d| v.clone_into(&mut d.alias)),
-        ))
-        .child(muted_wrapped(
-            t,
-            ui.f("room_settings.alias_format", &[("server", &s.server)]),
-        ));
+        .child(alias_row(ui, suggested, &draft, on, move |v| {
+            input_ui.edit_room_settings(|d| v.clone_into(&mut d.alias));
+            typed.set(v.trim().to_owned());
+        }))
+        .child(
+            Text::dynamic(move || {
+                let local = typed.get();
+                if local.is_empty() {
+                    said_ui.f(
+                        "room_settings.alias_example",
+                        &[("address", &format!("#{example}:{server}"))],
+                    )
+                } else {
+                    said_ui.f(
+                        "room_settings.alias_typed",
+                        &[("address", &format!("#{local}:{server}"))],
+                    )
+                }
+            })
+            .size(text::body())
+            .wrap(WrapMode::Word)
+            .reactive_attr(Attribute::Color, move || ink),
+        );
     section(
         ui,
         t,

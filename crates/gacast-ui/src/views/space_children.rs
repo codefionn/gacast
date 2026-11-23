@@ -54,6 +54,8 @@ pub(crate) struct SpaceRowsKey {
     pub busy: bool,
     /// How many rooms are ticked, also those the filter hides.
     pub chosen: u64,
+    /// How many rooms the picker offers with no filter.
+    pub offered: usize,
 }
 
 impl Ui {
@@ -169,6 +171,7 @@ impl Ui {
                     none_at_all: true,
                     busy: false,
                     chosen: 0,
+                    offered: 0,
                 };
             };
             SpaceRowsKey {
@@ -186,6 +189,7 @@ impl Ui {
                 none_at_all: space_candidates(&s.rooms, &d.space, "").is_empty(),
                 busy: d.state == DialogState::Sending,
                 chosen: d.selected.len() as u64,
+                offered: space_candidates(&s.rooms, &d.space, "").len(),
             }
         })
     }
@@ -555,6 +559,22 @@ pub(super) fn rows_view(ui: &Ui, t: &Theme, key: &SpaceRowsKey) -> AnyView {
                 hover.set(0);
             }
         }));
+    }
+    // While the filter hides some rooms, how many it leaves of all, under the last one, as
+    // the room list's filter says it: one room over an empty box did not say whether the
+    // others were gone or only hidden.
+    if key.rooms.len() < key.offered {
+        let said = ui.f(
+            "space_children.shown",
+            &[("shown", &key.rooms.len()), ("all", &key.offered)],
+        );
+        list = list.child(
+            Column::new()
+                .width(crate::theme::dialog_body())
+                .align(Align::Center)
+                .child(Column::new().height(space::s()))
+                .child(super::common::muted(t, said)),
+        );
     }
     boxed(list)
 }

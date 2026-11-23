@@ -48,35 +48,8 @@ pub(super) fn screen(ui: &Ui, t: &Theme, key: &RootKey) -> AnyView {
         SetupStep::SignIn => sign_in_step(ui, t, account.as_deref(), auth.as_deref()),
         SetupStep::Done => done_step(ui, t, account.as_deref()),
     };
-    // One dot per step after the words: filled up to the step that shows, which is a
-    // longer pill, so the step you are on stands out from the ones done.
-    let mut dots = Row::new().gap(space::xs()).align(Align::Center);
-    for n in 0..SetupStep::COUNT {
-        // The steps to come are rings in the muted text color: filled grey dots read as
-        // heavy as the blue ones, and the outline's grey was barely 3:1.
-        let current = n + 1 == step.number();
-        let dot = Panel::new()
-            .width(if current { space::l() } else { space::s() })
-            .height(space::s())
-            .radius(size::ROUND);
-        // A ring is a grey dot with a dot of the page's color in it: a panel's outline is a
-        // fill under its surface, so a clear surface showed a full grey dot.
-        dots = dots.child(if n < step.number() {
-            dot.no_outline().surface(t.accent)
-        } else {
-            dot.no_outline()
-                .surface(t.text_muted)
-                .padding(size::HAIRLINE)
-                .child(
-                    Panel::new()
-                        .width(crate::theme::step_dot_hole())
-                        .height(crate::theme::step_dot_hole())
-                        .radius(size::ROUND)
-                        .no_outline()
-                        .surface(t.page),
-                )
-        });
-    }
+    // "Step n of 4" alone says where the step stands: dots after it said it a second time,
+    // and at the size of a word's dot they read as decoration.
     let words = Column::new()
         .gap(space::xs())
         .align(Align::Stretch)
@@ -90,8 +63,7 @@ pub(super) fn screen(ui: &Ui, t: &Theme, key: &RootKey) -> AnyView {
                         "setup.indicator",
                         &[("n", &step.number()), ("total", &SetupStep::COUNT)],
                     ),
-                ))
-                .child(dots),
+                )),
         )
         .child(
             // One line: schnellui draws a wrapping text in the regular face, and a step's
@@ -160,26 +132,16 @@ pub(super) fn screen(ui: &Ui, t: &Theme, key: &RootKey) -> AnyView {
                                 top: space::s(),
                                 ..EdgeInsets::default()
                             })
-                            // The buttons span the step, so the way forward (Next, Finish)
-                            // stands at the column's right edge. Under a sign-in form they
-                            // are as wide as the form: across the column Back and Sign in
-                            // later stood far off the fields they belong to.
-                            .child({
-                                let row =
-                                    buttons(ui, step, *again, account.is_some(), auth.is_some());
-                                if step == SetupStep::SignIn && auth.is_some() {
-                                    boxed(
-                                        Row::new().align(Align::Start).child(
-                                            Column::new()
-                                                .width(crate::theme::form_body())
-                                                .align(Align::Stretch)
-                                                .child(row),
-                                        ),
-                                    )
-                                } else {
-                                    row
-                                }
-                            }),
+                            // The buttons span the step on every step, the sign-in step too, so
+                            // the way forward (Next, Sign in later, Finish) stands at the
+                            // column's right edge and the footer does not jump between steps.
+                            .child(buttons(
+                                ui,
+                                step,
+                                *again,
+                                account.is_some(),
+                                auth.is_some(),
+                            )),
                         )
                         .child(room()),
                 ),

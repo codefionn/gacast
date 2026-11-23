@@ -45,8 +45,11 @@ pub(super) fn overview(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
     });
     if !key.rooms.is_empty() {
         let mut rows = Column::new().align(Align::Stretch);
+        // Where one room is muted, every row keeps the room for its bell at the end, so the
+        // times and counts of all rows stand in one column.
+        let quiet = key.rooms.iter().any(|room| room.muted);
         for room in &key.rooms {
-            rows = rows.child(room_row(ui, t, room, key.width));
+            rows = rows.child(room_row(ui, t, room, key.width, quiet));
         }
         body = body.child(section(t, ui.t("spaces.rooms_heading"), count, boxed(rows)));
     } else if !key.filter.is_empty() && key.all_rooms > 0 {
@@ -54,9 +57,24 @@ pub(super) fn overview(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
         // room, under the filter it is about. Here one muted line at the caption's edge says
         // why the section is empty: the same empty state again, centered under a caption at
         // the left, read as a second, different state.
-        let line = super::common::muted_wrapped(
-            t,
-            ui.n("overview.filter_hides", key.all_rooms as u64, &[]),
+        // The way back to every room stands under the line, as it does under the list's own
+        // empty state: the line alone said what was wrong and not what to do.
+        let clear_ui = ui.clone();
+        let line = boxed(
+            Column::new()
+                .gap(space::xs())
+                .align(Align::Start)
+                .child(super::common::muted_wrapped(
+                    t,
+                    ui.n("overview.filter_hides", key.all_rooms as u64, &[]),
+                ))
+                .child(super::common::link_action(
+                    button(ui.t("rooms.show_all"))
+                        .side_pad(space::none())
+                        .on_click(move || {
+                            clear_ui.clear_room_filter();
+                        }),
+                )),
         );
         // "0 of 3" beside the caption only repeated the line under it.
         body = body.child(section(t, ui.t("spaces.rooms_heading"), None, line));
@@ -154,34 +172,38 @@ fn head(ui: &Ui, t: &Theme, key: &OverviewKey, title: &str) -> AnyView {
             .wrap(WrapMode::Word)
             .reactive_attr(Attribute::Color, move || muted),
     );
-    // Back and forward stand in the row of the picture and the name, level with the name,
-    // as they stand before the title of Explore: on a row of their own they floated over
-    // the page.
+    // The actions stand in the column of the name, under what it holds, so the head has
+    // one left edge for its words and buttons. Under the arrows they started left of the
+    // picture, out of line with everything over them.
+    let words = words.child(
+        Pad::insets(EdgeInsets {
+            top: space::s(),
+            ..EdgeInsets::default()
+        })
+        .child(actions(ui, key, title)),
+    );
+    // Back and forward stand in the row of the picture and the name, as they stand before
+    // the title of Explore: on a row of their own they floated over the page. They are
+    // centred on the picture, as the arrows of Explore are on its title.
     boxed(
-        Column::new()
-            .gap(space::m())
-            .align(Align::Stretch)
+        Row::new()
+            .gap(space::l())
+            .align(Align::Start)
             .child(
                 Row::new()
-                    .gap(space::l())
-                    .align(Align::Start)
-                    .child(
-                        Row::new()
-                            .height(size::ACTION)
-                            .align(Align::Center)
-                            .child(super::settings::nav_buttons(ui, t, key.back, key.forward)),
-                    )
-                    .child(face(t, key, title))
-                    .child(
-                        Flex::new()
-                            .grow(GROW)
-                            .shrink(SHRINK)
-                            .basis(space::none())
-                            .min_width(space::none())
-                            .child(words),
-                    ),
+                    .height(crate::theme::overview_face())
+                    .align(Align::Center)
+                    .child(super::settings::nav_buttons(ui, t, key.back, key.forward)),
             )
-            .child(actions(ui, key, title)),
+            .child(face(t, key, title))
+            .child(
+                Flex::new()
+                    .grow(GROW)
+                    .shrink(SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(words),
+            ),
     )
 }
 
@@ -487,8 +509,9 @@ fn space_row(ui: &Ui, t: &Theme, space: &HomeSpace, width: u32) -> AnyView {
 
 /// A room of the page. The list beside it has what was said last, so here the line under
 /// the name says what the list does not: the room's address and whether it is encrypted.
-/// A room with a call names who is in it, as the list does.
-fn room_row(ui: &Ui, t: &Theme, room: &OverviewRoom, width: u32) -> AnyView {
+/// A room with a call names who is in it, as the list does. `quiet`: some room of the page is
+/// muted, so this row keeps the room for the bell at its end too.
+fn room_row(ui: &Ui, t: &Theme, room: &OverviewRoom, width: u32, quiet: bool) -> AnyView {
     let kept = format!("overview/{}", room.id.as_str());
     let (click_ui, target) = (ui.clone(), room.id.clone());
     let mut row = row(t, &room.name, room.id.as_str(), room.unread, width)
@@ -496,13 +519,13 @@ fn room_row(ui: &Ui, t: &Theme, room: &OverviewRoom, width: u32) -> AnyView {
         .on_click(move || click_ui.dispatch(Command::SelectRoom(target.clone())));
     // A muted room is quiet here as in the list beside the page: its count in a quiet pill,
     // and the struck bell at its end.
-    if room.muted {
-        if room.unread > 0 {
-            let (color, ink) = crate::theme::mark_tint(t, t.text_muted, t.page);
-            row = row
-                .trailing(badge(room.unread))
-                .trailing_pill_ink(color, ink);
-        }
+    if room.muted && room.unread > 0 {
+        let (color, ink) = crate::theme::mark_tint(t, t.text_muted, t.page);
+        row = row
+            .trailing(badge(room.unread))
+            .trailing_pill_ink(color, ink);
+    }
+    if quiet {
         row = row.end_room(size::glyph_small() + space::s());
     }
     if let Some(thumb) = &room.avatar {

@@ -90,14 +90,10 @@ pub mod list_names {
     pub const MARK_READ: &str = "Mark as read";
     /// The value of a marked room's row with no message line.
     pub const MARKED_UNREAD: &str = "Marked as unread";
-    /// The room row's menu entry that makes a room a favourite.
+    /// The room row's menu entry that makes a room a favourite, checked while it is one.
     pub const FAVOURITE: &str = "Favourite";
-    /// The room row's menu entry of a favourite.
-    pub const UNFAVOURITE: &str = "Remove from favourites";
-    /// The room row's menu entry that moves a room to the bottom.
+    /// The room row's menu entry that moves a room to the bottom, checked while it is there.
     pub const LOW_PRIORITY: &str = "Low priority";
-    /// The room row's menu entry of a low priority room.
-    pub const NOT_LOW_PRIORITY: &str = "Remove low priority";
     /// The room row's menu entries of its notification mode.
     pub const NOTIFY_DEFAULT: &str = "Default notifications";
     pub const NOTIFY_ALL: &str = "All messages";
@@ -330,7 +326,7 @@ pub(super) fn shown_while(
     button: schnellui::widgets::Button,
     shows: impl Fn() -> bool + Clone + 'static,
 ) -> AnyView {
-    let (off, tall, wide, ink) = (shows.clone(), shows.clone(), shows.clone(), shows);
+    let (off, tall, wide) = (shows.clone(), shows.clone(), shows);
     // A cap and not a size, so a shown button keeps the width of its words. The toolkit
     // still draws the words of a button capped to nothing, so they have no size until then,
     // and even then a speck of them stood at the window's corner on a dark page. Hidden, the
@@ -346,13 +342,6 @@ pub(super) fn shown_while(
                 ..*t
             },
             button
-                .reactive_attr(Attribute::FontSize, move || {
-                    if ink() {
-                        text::control()
-                    } else {
-                        space::none()
-                    }
-                })
                 .reactive_attr(Attribute::MaxHeight, move || {
                     if tall() { size::field() } else { space::none() }
                 })
@@ -1258,31 +1247,30 @@ fn tagged_value(ui: &Ui, tag: Option<gacast_core::RoomTag>, value: String) -> St
     }
 }
 
-/// The room row's tag entries: "Favourite" and "Low priority", each saying "Remove" when the
-/// room has that tag. Setting one takes the other away.
+/// The room row's tag entries: "Favourite" and "Low priority", the room's tag checked as its
+/// notification mode is, so the menu shows state one way. A click on the checked one takes the
+/// tag away. Setting one takes the other away.
 pub(super) fn tag_items(
     ui: &Ui,
     room: &gacast_core::RoomId,
     tag: Option<gacast_core::RoomTag>,
 ) -> Vec<ContextMenuItem> {
     use gacast_core::RoomTag::{Favourite, LowPriority};
-    let item = |own: gacast_core::RoomTag, set: &str, unset: &str| {
+    let item = |own: gacast_core::RoomTag, words: &str| {
         let on = tag == Some(own);
         let (ui2, id) = (ui.clone(), room.clone());
-        ContextMenuItem::new(ui.t(if on { unset } else { set })).on_select(move || {
-            ui2.dispatch(Command::SetRoomTag {
-                room: id.clone(),
-                tag: (!on).then_some(own),
-            });
-        })
+        ContextMenuItem::new(ui.t(words))
+            .selected(on)
+            .on_select(move || {
+                ui2.dispatch(Command::SetRoomTag {
+                    room: id.clone(),
+                    tag: (!on).then_some(own),
+                });
+            })
     };
     vec![
-        item(Favourite, "rooms.tag.favourite", "rooms.tag.unfavourite"),
-        item(
-            LowPriority,
-            "rooms.tag.low_priority",
-            "rooms.tag.not_low_priority",
-        ),
+        item(Favourite, "rooms.tag.favourite"),
+        item(LowPriority, "rooms.tag.low_priority"),
     ]
 }
 

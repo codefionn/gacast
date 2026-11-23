@@ -212,20 +212,25 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KnockKey) -> AnyView {
                 .role(schnellui::a11y::Role::Status),
         );
     } else {
-        body = body.child(body_wrapped(ui.t("knock.about"))).child(
-            TextInput::new(ui.knock_reason())
-                .hint(ui.t("knock.reason"))
-                .text_size(text::body())
-                .height(size::field())
-                .width(dialog_body())
-                .on_input(move |typed| input_ui.set_knock_reason(typed))
-                .on_submit(move || {
-                    if !sending {
-                        submit_ui.send_knock();
-                    }
-                })
-                .reactive_attr(Attribute::Disabled, move || sending),
-        );
+        // The field has its caption over it, as every field of the app has: with only a
+        // hint inside it, typed words left the field with nothing to say what it is for.
+        body = body
+            .child(body_wrapped(ui.t("knock.about")))
+            .child(super::common::named_caption(
+                ui.t("knock.reason"),
+                TextInput::new(ui.knock_reason())
+                    .hint(ui.t("knock.reason_hint"))
+                    .text_size(text::body())
+                    .height(size::field())
+                    .width(dialog_body())
+                    .on_input(move |typed| input_ui.set_knock_reason(typed))
+                    .on_submit(move || {
+                        if !sending {
+                            submit_ui.send_knock();
+                        }
+                    })
+                    .reactive_attr(Attribute::Disabled, move || sending),
+            ));
     }
     match &key.state {
         KnockState::Editing | KnockState::Pending => {}
@@ -387,6 +392,9 @@ pub(super) fn requests(ui: &Ui, t: &Theme, key: &RequestsKey, width: u32) -> Any
     if let Some(why) = &key.error {
         column = column.child(error_line(t, &ui.why(why)));
     }
+    // A rule under the last request, as between two of them, so the members' caption under
+    // it starts a section of its own and is not read as one more request.
+    column = column.child(schnellui::widgets::Divider::new());
     boxed(column)
 }
 

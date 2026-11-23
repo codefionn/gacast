@@ -2553,11 +2553,6 @@ pub fn ringed(inner: f32) -> f32 {
 pub fn focus_reach() -> f32 {
     schnellui::widgets::FOCUS_RING_W + schnellui::widgets::FOCUS_RING_GAP
 }
-/// The page-colored middle of a setup step dot still to come: the dot less its hairline ring.
-#[must_use]
-pub fn step_dot_hole() -> f32 {
-    space::s() - 2.0 * size::HAIRLINE
-}
 /// Inner size of a picture `outer` across in a ring that stands `inset` in from its edge.
 #[must_use]
 pub fn framed_inner(outer: f32, inset: f32) -> f32 {
@@ -3976,14 +3971,16 @@ const SKELETON_WIDTHS: [(f32, f32); 4] = [
 ];
 
 /// The fill of a grey row's disc and bars: the faint wash of the text a row under the pointer
-/// has, laid three times so it shows on the page. Twice it was 1.4:1 and the rows read as
-/// blank, so the loading line over them looked like the only thing on the page.
+/// has, laid three times so it shows on the page, then a share of that over the page. Twice
+/// it was 1.4:1 and the rows read as blank, so the loading line over them looked like the
+/// only thing on the page; three times in full the bars were a heavy grey beside the light
+/// rows they stand for.
 #[must_use]
 pub fn skeleton(t: &Theme) -> Color {
     let wash = row_tint(t);
-    laid_over(wash, laid_over(wash, laid_over(wash, t.page)))
+    let full = laid_over(wash, laid_over(wash, laid_over(wash, t.page)));
+    laid_over(Color::rgba(full.r, full.g, full.b, SKELETON_SHARE), t.page)
 }
-
 /// The height of a grey row's bar: about the height of a line's small letters.
 #[must_use]
 pub fn skeleton_bar() -> f32 {
@@ -4871,6 +4868,32 @@ pub fn stage_controls(base: Theme) -> Theme {
     }
 }
 // ---- end calls r8 additions ----
+
+// ---- onboarding r9 additions ----
+/// The corner of a gate card (sign-in, lock, storage passphrase): the toolkit's dialog corner,
+/// so the cards drawn as dialogs and as pages look alike.
+#[must_use]
+pub fn gate_radius(t: &Theme) -> f32 {
+    t.shape.radius(GATE_RADIUS, f32::MAX).min(GATE_RADIUS_MOST)
+}
+/// The classic corner of a dialog in the toolkit.
+const GATE_RADIUS: f32 = 12.0;
+/// The toolkit's largest dialog corner.
+const GATE_RADIUS_MOST: f32 = 16.0;
+/// How much of the three washes a grey row's bars keep over the page, out of 255.
+const SKELETON_SHARE: u8 = 0xC0;
+/// How far the words of a radio list stand in from its edge: the air before the dot, the dot
+/// and the gap after it. A control that belongs to one choice stands in this far under it.
+#[must_use]
+pub fn radio_text_indent() -> f32 {
+    space::s() + size::RADIO + space::s()
+}
+/// Width of a dialog form's control that stands in under a radio choice.
+#[must_use]
+pub fn dialog_form_indented() -> f32 {
+    dialog_form() - radio_text_indent()
+}
+// ---- end onboarding r9 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

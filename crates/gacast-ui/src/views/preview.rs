@@ -100,36 +100,16 @@ fn view(ui: &Ui, t: &Theme, url: &str, preview: &LinkPreview) -> AnyView {
                 .basis(crate::theme::LINK_CARD)
                 .min_width(space::none())
                 .child(
-                    // A bar of the accent down the card's left edge marks it as the link's
-                    // card, apart from the message's own words. Its edge is the outline every
-                    // field has: the separator's faint line left a card with no picture
-                    // reading as a quote with no frame.
+                    // The card's frame alone sets it apart from the message's words: the
+                    // outline every field has, on the muted surface. The separator's faint
+                    // line left a card with no picture reading as a quote with no frame, and
+                    // an accent bar inside the frame drew a second edge on its left.
                     Panel::new()
-                        .padding(space::none())
+                        .padding(space::s())
                         .radius(size::ROW_RADIUS)
                         .outline(t.outline)
                         .surface(t.surface_muted)
-                        .child(
-                            Row::new()
-                                .align(Align::Stretch)
-                                .child(
-                                    Panel::new()
-                                        .width(space::xs())
-                                        .no_outline()
-                                        .radius(size::ROW_RADIUS)
-                                        .surface(t.accent),
-                                )
-                                .child(
-                                    Flex::new()
-                                        .grow(GROW)
-                                        .shrink(SHRINK)
-                                        .basis(space::none())
-                                        .min_width(space::none())
-                                        .child(
-                                            schnellui::widgets::Pad::all(space::s()).child(content),
-                                        ),
-                                ),
-                        ),
+                        .child(content),
                 ),
         ),
     )

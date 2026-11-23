@@ -395,11 +395,11 @@ fn a_message_can_carry_a_message_and_it_is_translated_with_it() {
     let m = Message::new("lock.mismatch").with("method", Message::new("lock.method.fingerprint"));
     assert_eq!(
         say(Language::En, &m),
-        "Fingerprint did not match. Try again."
+        "Fingerprint did not match. Press Unlock to try again."
     );
     assert_eq!(
         say(Language::De, &m),
-        "Fingerabdruck stimmt nicht überein. Versuch es noch einmal."
+        "Fingerabdruck stimmt nicht überein. Drücke auf Entsperren, um es noch einmal zu versuchen."
     );
 }
 

@@ -10,8 +10,8 @@ use schnellui::widgets::{
 use schnellui_icons_md::{MdIcon, outlined};
 
 use super::common::{
-    boxed, card, error_line, heading, muted, muted_dynamic, muted_wrapped, qr_image_ui,
-    status_line, with_label,
+    boxed, error_line, heading, muted, muted_dynamic, muted_wrapped, qr_image_ui, status_line,
+    with_label,
 };
 use super::video;
 use crate::format::host;
@@ -243,13 +243,24 @@ pub(super) fn screen_in(t: &Theme, slot: (f32, f32), body: impl View) -> AnyView
                     // height and no further, so a short window takes the rest from the room
                     // over the card. With none at all, a card with an error ran past the
                     // window's bottom edge at 700 pixels.
-                    .child(
-                        Column::new()
-                            .align(Align::Center)
-                            .child(card(t, size::form(), body)),
-                    ),
+                    .child(Column::new().align(Align::Center).child(gate_card(t, body))),
             )
             .child(room()),
+    )
+}
+
+/// The card of a gate screen: raised off the page with the corner and the shadow of a dialog,
+/// as the storage passphrase prompt is, which is a dialog. The sign-in, lock and passphrase
+/// cards are one flow, and a flat card beside a raised one read as two styles.
+fn gate_card(t: &Theme, body: impl View) -> AnyView {
+    boxed(
+        Panel::new()
+            .width(size::form())
+            .padding(space::l())
+            .radius(crate::theme::gate_radius(t))
+            .surface(t.surface)
+            .shadow()
+            .child(body),
     )
 }
 
@@ -598,10 +609,9 @@ pub(super) fn methods(
     let pending = ui.inner.sig.login_pending;
     let mut form = form_column();
     if place == Place::Window {
-        // The wizard's step has the mark and this title already.
-        form = form
-            .child(app_mark(t))
-            .child(heading(ui.t("login.sign_in")));
+        // The wizard's step has the mark and a title already. The title is the first step's,
+        // so the card does not read as another screen once the server is known.
+        form = form.child(app_mark(t)).child(heading(ui.t("login.title")));
     }
     form = form.child(muted_wrapped(
         t,
@@ -1355,9 +1365,11 @@ fn signup_form(
     let name = ui.inner.sig.signup_name;
     name.set(forms.username.trim().to_owned());
     let (id_ui, id_host, id_ink) = (ui.clone(), host(server).to_owned(), t.text_muted);
+    // The id stands a little further under the field than a caption over one, so its line
+    // does not touch the field's edge, and still nearer the field than the next caption.
     form = form.child(
         Column::new()
-            .gap(space::xs())
+            .gap(space::s())
             .align(Align::Stretch)
             .child(captioned(
                 ui.t("login.username"),

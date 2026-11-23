@@ -439,6 +439,8 @@ pub(crate) struct Sig {
     pub login_ready: Signal<bool>,
     /// The username as the sign-up form holds it, for the id shown under the field.
     pub signup_name: Signal<String>,
+    /// What is typed in the room settings' new address field, for the address under it.
+    pub alias_draft: Signal<String>,
     /// The address field of Add a space has text: Join waits for it.
     pub add_typed: Signal<bool>,
     /// The new room's founder field has text, so Add founder has something to add.
@@ -2498,6 +2500,7 @@ impl Ui {
             password_ready: create_signal(false),
             login_ready: create_signal(false),
             signup_name: create_signal(String::new()),
+            alias_draft: create_signal(String::new()),
             add_typed: create_signal(false),
             founder_typed: create_signal(false),
             call_server_changed: create_signal(false),

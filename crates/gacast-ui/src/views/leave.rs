@@ -30,7 +30,7 @@ pub mod names {
     pub const PRIVATE_SPACE: &str = "This space is not public.";
 
     pub fn title(room: &str) -> String {
-        format!("Leave {room}?")
+        format!("Leave \"{room}\"?")
     }
 }
 
@@ -53,22 +53,8 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
         }
         Some(rights) => {
             // A card in the body color, not a thin amber line: it has to be read before the
-            // red button under it. Both warnings share one card: two amber cards stacked
-            // weighed more than the question. Each leads with what it means in bold, then one
-            // short line of why and what to do: paragraphs of plain text took long to read.
-            let mut lines = Vec::new();
-            if rights.last_admin {
-                lines.push((
-                    ui.t("leave.last_admin_title"),
-                    words("leave.last_admin", "leave.last_admin_space"),
-                ));
-            }
-            if !rights.public {
-                lines.push((
-                    ui.t("leave.private_title"),
-                    words("leave.private", "leave.private_space"),
-                ));
-            }
+            // red button under it. Each leads with what it means in bold, then one short line
+            // of why and what to do: paragraphs of plain text took long to read.
             // A room's last admin gets the way to the member list right in the warning, so
             // handing the room over is one click and not a hunt. A space has no member list
             // of its own to open.
@@ -86,13 +72,23 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
                         }),
                 )
             });
-            // Only that coming back needs an invite: a plain note on the muted ground. In
-            // the amber of the last-admin warning it weighed as much as losing the room.
-            if lines.len() == 1 && !rights.last_admin {
-                let (lead, line) = lines.remove(0);
-                body = body.child(note(t, lead, line));
-            } else if !lines.is_empty() {
-                body = body.child(warnings(t, lines, hand_over));
+            // Only being the last admin is a warning, in amber. That coming back needs an
+            // invite is a plain note on the muted ground, for a room and a space alike, also
+            // under the warning: inside the amber it weighed as much as losing the room.
+            if rights.last_admin {
+                body = body.child(warning(
+                    t,
+                    ui.t("leave.last_admin_title"),
+                    words("leave.last_admin", "leave.last_admin_space"),
+                    hand_over,
+                ));
+            }
+            if !rights.public {
+                body = body.child(note(
+                    t,
+                    ui.t("leave.private_title"),
+                    words("leave.private", "leave.private_space"),
+                ));
             }
         }
     }
@@ -144,41 +140,36 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
     super::common::dialog_frame(ui, t, title, body, move || dismiss_ui.close_leave_room())
 }
 
-/// One warning card with a short bold lead and a line under it per warning, built as
-/// `common::warning_panel` is: the mark once at the top. `action` goes under the first
-/// warning's line, as the way to do what it asks.
-fn warnings(t: &Theme, lines: Vec<(String, String)>, mut action: Option<AnyView>) -> AnyView {
+/// The warning card with a short bold lead and a line under it, built as
+/// `common::warning_panel` is. `action` goes under the line, as the way to do what it asks.
+fn warning(t: &Theme, lead: String, line: String, action: Option<AnyView>) -> AnyView {
     let mark = crate::theme::caution(t);
     let ink = t.text;
-    let mut words = Column::new().gap(space::s()).align(Align::Stretch);
-    for (index, (lead, line)) in lines.into_iter().enumerate() {
-        // A rule between two warnings, so the second reads as a warning of its own and not
-        // as the end of the first.
-        if index > 0 {
-            words = words.child(schnellui::widgets::Divider::new());
-        }
-        let mut warning = Column::new()
-            .gap(space::none())
-            .align(Align::Stretch)
-            .child(
-                Text::new(lead)
-                    .size(text::body())
-                    .bold()
-                    .wrap(WrapMode::Word)
-                    .reactive_attr(Attribute::Color, move || ink),
-            )
-            .child(
-                Text::new(line)
-                    .size(text::body())
-                    .wrap(WrapMode::Word)
-                    .reactive_attr(Attribute::Color, move || ink),
-            );
-        if index == 0
-            && let Some(action) = action.take()
-        {
-            warning = warning.child(Row::new().align(Align::Start).child(action));
-        }
-        words = words.child(warning);
+    let mut words = Column::new()
+        .gap(space::none())
+        .align(Align::Stretch)
+        .child(
+            Text::new(lead)
+                .size(text::body())
+                .bold()
+                .wrap(WrapMode::Word)
+                .reactive_attr(Attribute::Color, move || ink),
+        )
+        .child(
+            Text::new(line)
+                .size(text::body())
+                .wrap(WrapMode::Word)
+                .reactive_attr(Attribute::Color, move || ink),
+        );
+    if let Some(action) = action {
+        // A step off the words, so the button does not touch the line it answers.
+        words = words.child(
+            schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                top: space::s(),
+                ..Default::default()
+            })
+            .child(Row::new().align(Align::Start).child(action)),
+        );
     }
     boxed(
         Panel::new()

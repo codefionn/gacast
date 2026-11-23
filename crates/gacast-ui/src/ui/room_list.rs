@@ -242,12 +242,14 @@ impl Ui {
     pub(crate) fn explore_name_width(&self) -> u32 {
         use crate::theme::{size, space};
         let column = crate::theme::page_column();
-        // No window yet: the column's own width.
+        // No window yet: the column's own width. The row ends where the list's rows do, short of the
+        // scrollbar strip and the air before it, in a wide pane as in a narrow one: without the air in a wide pane the
+        // row was a few pixels too wide and Search fell to a line of its own.
         let column = if self.inner.window.get().0 > 0.0 {
-            column.min(self.main_pane_width() - size::GUTTER - space::s() - 2.0 * space::l())
+            column.min(self.main_pane_width() - size::GUTTER - 2.0 * space::l())
         } else {
             column
-        };
+        } - space::s();
         let beside = column - crate::theme::explore_search_rest();
         let width = if beside >= crate::theme::explore_search_least() {
             beside

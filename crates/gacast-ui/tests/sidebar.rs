@@ -1055,7 +1055,7 @@ fn a_space_menu_opens_the_invite_and_the_settings_of_the_space() {
     };
     menu(&ui, &mut sim);
     click(&ui, &mut sim, Role::MenuItem, "Invite");
-    assert!(mentions(&sim, "Invite to Rust Lang"));
+    assert!(mentions(&sim, "Invite to \"Rust Lang\""));
     ui.close_invite();
     settle(&ui, &mut sim);
 

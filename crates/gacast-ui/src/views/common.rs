@@ -1349,19 +1349,6 @@ pub(crate) fn card_grow(t: &Theme, child: impl View) -> AnyView {
     )
 }
 
-/// A card: a surface with padding.
-pub(crate) fn card(t: &Theme, width: f32, child: impl View) -> AnyView {
-    boxed(
-        Panel::new()
-            .width(width)
-            .padding(space::l())
-            .radius(size::CARD_RADIUS)
-            // No shadow: its outline sets it off the page, as it does for every other card.
-            .surface(t.surface)
-            .child(child),
-    )
-}
-
 /// The accessible name of the sign-in QR code. The payload is not in any
 /// accessible node: it carries a secret for the other device.
 pub(crate) const QR_NAME: &str = "Sign-in QR code";

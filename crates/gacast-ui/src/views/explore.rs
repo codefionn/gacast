@@ -328,6 +328,10 @@ fn empty_state(ui: &Ui, t: &Theme) -> AnyView {
                     }
                 })
                 .size(text::body())
+                // Wrapped, as the toolkit draws a one-line dynamic text in the regular face
+                // and the line that says what found nothing is the head of the state.
+                .wrap(WrapMode::Word)
+                .align(schnellui::widgets::TextAlign::Center)
                 .bold(),
             )
             .child(
@@ -339,6 +343,8 @@ fn empty_state(ui: &Ui, t: &Theme) -> AnyView {
                     }
                 })
                 .size(text::body())
+                .wrap(WrapMode::Word)
+                .align(schnellui::widgets::TextAlign::Center)
                 .reactive_attr(Attribute::Color, move || hint_ink),
             )
             .child(clear_search(clear_ui, searched)),
