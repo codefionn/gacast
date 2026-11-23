@@ -1097,13 +1097,10 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
         } else if let Some(fill) = crate::theme::selected_row_fill(t) {
             row = row.selected_background(fill);
         }
-        // A muted room steps back: its name in the muted ink.
-        let rows = if muted {
-            crate::theme::dimmed(&ground)
-        } else {
-            ground
-        };
-        let row = ThemeProvider::new(crate::theme::list_rows(rows), row);
+        // A muted room says so with the struck bell at its end. Its name keeps the list's ink:
+        // the row's theme also paints its context menu, and a dimmed one made every item of
+        // the menu look disabled.
+        let row = ThemeProvider::new(crate::theme::list_rows(ground), row);
         let row: AnyView = match edge {
             // The plate is as large as the row it holds; its edge lies under the row's
             // outer pixels, which the row leaves clear.
