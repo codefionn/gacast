@@ -131,7 +131,7 @@ pub use profile::protection_text;
 pub(crate) use search::SEARCH_INPUT;
 pub(crate) use settings::{
     language_choices, language_focus, layout_focus, layout_name, nav as settings_nav,
-    page as settings_page, tabs as settings_tabs,
+    page as settings_page, size_focus, size_name, tabs as settings_tabs,
 };
 pub(crate) use space_children::{SpaceChildrenKey, SpaceRowsKey};
 

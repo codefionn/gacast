@@ -551,11 +551,14 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
     let user = d.user.as_str();
     // Every action is as wide as the panel, so the stack has one left and one right edge.
     let wide = panel_column(d);
-    // What comes after Message: the action that takes something away.
+    // The buttons keep one order in every state: verifying, Message and Change role, then,
+    // a gap apart, Ignore or Unignore and Withdraw verification. A slip lands on the gap,
+    // not on an action that takes something away, and Unignore no longer jumps to the top
+    // and pushes Verify down.
     let mut last = None;
-    // An ignored person's panel leads with the way back: the note, then Unignore, filled.
+    // An ignored person's panel says so first, as the state under the name does.
     if d.ignored {
-        actions = ignore_action(ui, t, d, actions);
+        actions = actions.child(ignored_note(ui, t, d));
     }
     match d.violation {
         Some(true) => {
@@ -577,15 +580,10 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
                         move || busy
                     }),
             );
-            // In the attention color: it takes the verification away. It comes last, under
-            // Message, and further off the button over it, as a verification's refusal does:
-            // a slip lands on the gap, not on it.
+            // In the attention color: it takes the verification away. It comes last, in the
+            // group under the gap.
             let mut taken = Column::new().gap(space::s()).align(Align::Start).child(
-                Pad::insets(EdgeInsets {
-                    top: space::s(),
-                    ..EdgeInsets::default()
-                })
-                .child(crate::views::common::danger(
+                crate::views::common::danger(
                     t,
                     crate::views::common::button(ui.f("home.withdraw_named", &[("user", &user)]))
                         .display(ui.t("home.withdraw"))
@@ -595,7 +593,7 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
                                 user: withdraw_user.clone(),
                             });
                         }),
-                )),
+                ),
             );
             if let Some(error) = &d.withdraw_error {
                 taken = taken.child(error_line(t, &ui.why(error)));
@@ -627,11 +625,6 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
                 let button = Column::new().gap(space::xs()).align(Align::Start).child(
                     crate::views::common::button(ui.f("people.verify", &[("name", &d.name)]))
                         .width(wide)
-                        .appearance(if d.ignored {
-                            ButtonAppearance::Outline
-                        } else {
-                            ButtonAppearance::Solid
-                        })
                         .on_click(move || {
                             verify_ui.dispatch(Command::RequestUserVerification {
                                 user: verify_user.clone(),
@@ -656,17 +649,22 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
             .appearance(ButtonAppearance::Outline)
             .on_click(move || message_ui.message_user(&message_user)),
     );
-    let actions = if d.ignored {
-        actions
-    } else {
-        ignore_action(ui, t, d, actions)
-    };
-    // Change role before the action that takes something away, which stays last.
     let actions = actions.child(change_role(ui, d));
-    match last {
-        Some(last) => actions.child(last),
-        None => actions,
+    // What takes something away (or gives it back) stands apart under a gap.
+    let mut apart = Column::new()
+        .gap(space::s())
+        .align(Align::Stretch)
+        .child(ignore_button(ui, t, d));
+    if let Some(last) = last {
+        apart = apart.child(last);
     }
+    actions.child(
+        Pad::insets(EdgeInsets {
+            top: space::s(),
+            ..EdgeInsets::default()
+        })
+        .child(apart),
+    )
 }
 
 /// Change role, in a room: opens the roles dialog on this person. Nothing outside a room.
@@ -684,54 +682,55 @@ fn change_role(ui: &Ui, d: &UserDock) -> AnyView {
     )
 }
 
-/// Ignore, or Unignore with a note that says so. Both ask first.
-fn ignore_action(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Column {
+/// The note that the person is ignored. The state is a note on the muted ground of an inset
+/// panel, across the panel as the buttons under it are, with the mark of hidden things: a
+/// loose left-aligned line under the centred name read as a stray caption.
+fn ignored_note(ui: &Ui, t: &Theme, d: &UserDock) -> AnyView {
+    boxed(
+        crate::views::common::inset_panel(t)
+            .width(panel_column(d))
+            .padding(space::m())
+            .radius(size::ROW_RADIUS)
+            .child(
+                Row::new()
+                    .gap(space::s())
+                    .align(Align::Start)
+                    .child(
+                        MdIcon::outlined("visibility_off", outlined::ICON_VISIBILITY_OFF)
+                            .size(size::glyph_small())
+                            .color(t.text_muted),
+                    )
+                    .child(
+                        Flex::new()
+                            .grow(crate::theme::GROW)
+                            .shrink(crate::theme::SHRINK)
+                            .basis(space::none())
+                            .min_width(space::none())
+                            .child(super::common::body_wrapped(ui.t("ignore.ignored_note"))),
+                    ),
+            ),
+    )
+}
+
+/// Ignore, in the attention color as every action that takes something away, or Unignore,
+/// outlined. Both ask first.
+fn ignore_button(ui: &Ui, t: &Theme, d: &UserDock) -> AnyView {
     let (key, word) = if d.ignored {
         ("ignore.unignore", "ignore.unignore_word")
     } else {
         ("ignore.ignore", "ignore.ignore_word")
     };
-    // The state is a note on the muted ground of an inset panel, across the panel as the
-    // buttons under it are, with the mark of hidden things: a loose left-aligned line under
-    // the centred name read as a stray caption.
-    if d.ignored {
-        actions = actions.child(
-            crate::views::common::inset_panel(t)
-                .width(panel_column(d))
-                .padding(space::m())
-                .radius(size::ROW_RADIUS)
-                .child(
-                    Row::new()
-                        .gap(space::s())
-                        .align(Align::Start)
-                        .child(
-                            MdIcon::outlined("visibility_off", outlined::ICON_VISIBILITY_OFF)
-                                .size(size::glyph_small())
-                                .color(t.text_muted),
-                        )
-                        .child(
-                            Flex::new()
-                                .grow(crate::theme::GROW)
-                                .shrink(crate::theme::SHRINK)
-                                .basis(space::none())
-                                .min_width(space::none())
-                                .child(super::common::body_wrapped(ui.t("ignore.ignored_note"))),
-                        ),
-                ),
-        );
-    }
     let (ignore_ui, ignore_user, ignore) = (ui.clone(), d.user.clone(), !d.ignored);
-    actions.child(
-        crate::views::common::button(ui.f(key, &[("name", &d.name)]))
-            .display(ui.t(word))
-            .width(panel_column(d))
-            .appearance(if d.ignored {
-                ButtonAppearance::Solid
-            } else {
-                ButtonAppearance::Outline
-            })
-            .on_click(move || ignore_ui.open_ignore(&ignore_user, ignore)),
-    )
+    let button = crate::views::common::button(ui.f(key, &[("name", &d.name)]))
+        .display(ui.t(word))
+        .width(panel_column(d))
+        .appearance(ButtonAppearance::Outline)
+        .on_click(move || ignore_ui.open_ignore(&ignore_user, ignore));
+    if d.ignored {
+        boxed(button)
+    } else {
+        boxed(crate::views::common::danger(t, button))
+    }
 }
 
 /// The docked member list of the open room: a filter, then the people it leaves.

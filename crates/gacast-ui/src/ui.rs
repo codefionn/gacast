@@ -2044,6 +2044,9 @@ pub(crate) struct Inner {
     pub language_switched: Cell<bool>,
     /// The layout the user chose. The theme module reads it for the thread (see `Ui::layout`).
     pub layout: Cell<LayoutId>,
+    /// The size the user chose. It goes with the built-in colors; a layout of the user's has
+    /// sizes of its own.
+    pub size: Cell<theme::SizeId>,
     /// The layout switch rebuilds the root on the next `updates` and keeps the keyboard on the
     /// radio of the chosen layout.
     pub layout_switched: Cell<bool>,
@@ -2435,6 +2438,7 @@ impl Ui {
             locale: RefCell::new(i18n::resolve(Language::System, None)),
             language_switched: Cell::new(false),
             layout: Cell::new(LayoutId::System),
+            size: Cell::new(theme::SizeId::Standard),
             layout_switched: Cell::new(false),
             custom_active: RefCell::new(None),
             customs: RefCell::new(Vec::new()),
@@ -2677,8 +2681,15 @@ impl Ui {
 
     /// Sets the layout before the first frame, or in a test. Nothing is stored. The regions that
     /// are built rebuild on the next [`Ui::updates`], and a mounted app follows the colors.
+    ///
+    /// `Compact` and `Large` are the light colors at that size, as they were stored before the
+    /// size was a choice of its own. Any other id sets the colors and keeps the size.
     pub fn set_layout(&self, id: LayoutId) {
-        self.inner.layout.set(id);
+        let (colors, size) = id.split();
+        self.inner.layout.set(colors);
+        if !id.is_colors() {
+            self.inner.size.set(size);
+        }
         *self.inner.custom_active.borrow_mut() = None;
         self.apply_layout();
     }
@@ -2737,7 +2748,33 @@ impl Ui {
         }
         self.set_layout(id);
         self.inner.layout_switched.set(true);
-        self.dispatch(Command::SetLayout(id.code().to_owned()));
+        self.dispatch(Command::SetLayout(self.layout_code()));
+    }
+
+    /// The Size radio list: switches the size now and keeps the colors, and sends `SetLayout`
+    /// with both, which the app stores.
+    pub fn choose_size(&self, size: theme::SizeId) {
+        if self.size() == size {
+            return;
+        }
+        self.inner.size.set(size);
+        self.apply_layout();
+        self.inner.layout_switched.set(true);
+        // The radio of the size just chosen keeps the keyboard, not the one of the colors.
+        *self.inner.focus_key.borrow_mut() = Some(views::size_focus(self, size));
+        self.dispatch(Command::SetLayout(self.layout_code()));
+    }
+
+    /// The size the user chose for the built-in colors.
+    #[must_use]
+    pub fn size(&self) -> theme::SizeId {
+        self.inner.size.get()
+    }
+
+    /// What the app stores under `ui.layout`: the colors, and the size when it is not the
+    /// standard one.
+    pub(crate) fn layout_code(&self) -> String {
+        theme::layout_code(&self.layout_choice().code(), self.size())
     }
 
     /// The built-in layout the user chose, or the one a custom layout was copied from.
@@ -2760,7 +2797,7 @@ impl Ui {
         }
         match self.custom_layout_now() {
             Some(custom) => custom.layout,
-            None => Layout::of(self.inner.layout.get()),
+            None => Layout::of(self.inner.layout.get()).sized(self.size()),
         }
     }
 

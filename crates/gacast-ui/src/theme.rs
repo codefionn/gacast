@@ -2992,6 +2992,192 @@ pub fn state_mark() -> f32 {
 
 // ---- end onboarding additions ----
 
+// ---- settings r4 additions ----
+
+/// The size of the window's text, rows and controls. It goes with any colors: Large text in
+/// Dark keeps Dark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, strum::EnumIter)]
+pub enum SizeId {
+    #[default]
+    Standard,
+    Compact,
+    Large,
+}
+
+impl SizeId {
+    /// The word the stored layout id carries after its colors: `dark+large`. Standard has
+    /// none, so a stored id from before the sizes were their own choice reads the same.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            SizeId::Standard => "standard",
+            SizeId::Compact => LayoutId::Compact.code(),
+            SizeId::Large => LayoutId::Large.code(),
+        }
+    }
+
+    /// The size a stored word names. A word this build does not know is `None`.
+    #[must_use]
+    pub fn from_code(code: &str) -> Option<SizeId> {
+        let code = code.trim();
+        <SizeId as strum::IntoEnumIterator>::iter().find(|size| size.code() == code)
+    }
+}
+
+impl LayoutId {
+    /// The colors and the size a built-in id stands for. Compact and Large were sizes of the
+    /// light colors before the size became a choice of its own, so a stored `large` still
+    /// opens light and large.
+    #[must_use]
+    pub const fn split(self) -> (LayoutId, SizeId) {
+        match self {
+            LayoutId::Compact => (LayoutId::Light, SizeId::Compact),
+            LayoutId::Large => (LayoutId::Light, SizeId::Large),
+            colors => (colors, SizeId::Standard),
+        }
+    }
+
+    /// Whether the id names a set of colors. Compact and Large name sizes.
+    #[must_use]
+    pub const fn is_colors(self) -> bool {
+        !matches!(self, LayoutId::Compact | LayoutId::Large)
+    }
+}
+
+/// The id the app stores for colors and a size: `dark`, or `dark+large`. `colors` is a
+/// built-in id or a custom one (`custom:<uuid>`).
+#[must_use]
+pub fn layout_code(colors: &str, size: SizeId) -> String {
+    match size {
+        SizeId::Standard => colors.to_owned(),
+        size => format!("{colors}{SIZE_MARK}{}", size.code()),
+    }
+}
+
+/// The colors part and the size of a stored id. An id with no size, or with a size this build
+/// does not know, has the standard one. A bare `compact` or `large` is light at that size.
+#[must_use]
+pub fn split_layout_code(code: &str) -> (&str, SizeId) {
+    let code = code.trim();
+    if let Some((colors, size)) = code.rsplit_once(SIZE_MARK) {
+        return (colors.trim(), SizeId::from_code(size).unwrap_or_default());
+    }
+    match LayoutId::from_code(code).map(LayoutId::split) {
+        Some((colors, size)) if size != SizeId::Standard => (colors.code(), size),
+        _ => (code, SizeId::Standard),
+    }
+}
+
+/// What sets the size apart from the colors in a stored id.
+const SIZE_MARK: char = '+';
+
+impl Layout {
+    /// The layout at `size`: its spacing, type, fixed sizes and the padding of its controls.
+    /// The colors stay. Standard is the layout as built.
+    #[must_use]
+    pub fn sized(self, size: SizeId) -> Layout {
+        let (space, text, sizes, density) = match size {
+            SizeId::Standard => (Spaces::BASE, Texts::BASE, Sizes::BASE, 1.0),
+            SizeId::Compact => (
+                Spaces::BASE.scaled(COMPACT_SPACE),
+                Texts::BASE,
+                Sizes::BASE.compact(),
+                COMPACT_DENSITY,
+            ),
+            SizeId::Large => (
+                Spaces::BASE,
+                Texts::BASE.scaled(LARGE_SCALE),
+                Sizes::BASE.scaled(LARGE_SCALE),
+                LARGE_SCALE,
+            ),
+        };
+        let colors = match self.colors {
+            ThemeMode::Fixed(t) => ThemeMode::Fixed(dense(t, density)),
+            ThemeMode::System { light, dark } => ThemeMode::System {
+                light: dense(light, density),
+                dark: dense(dark, density),
+            },
+        };
+        Layout {
+            colors,
+            space,
+            text,
+            size: sizes,
+            ..self
+        }
+    }
+}
+
+/// A license expression longer than this many characters may be cut short on its row of the
+/// Licenses page, so the open group starts with it whole.
+pub const LONG_LICENSE: usize = 60;
+
+/// How much of the standard spacing Compact keeps.
+const COMPACT_SPACE: f32 = 0.75;
+/// The padding of Compact's controls, of the standard one.
+const COMPACT_DENSITY: f32 = 0.9;
+/// How much larger Large's type, controls and padding are.
+const LARGE_SCALE: f32 = 1.25;
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+    use strum::IntoEnumIterator as _;
+
+    /// The old Compact and Large are the light colors at that size, to the pixel.
+    #[test]
+    fn a_size_on_light_is_the_old_layout_of_that_name() {
+        for id in [LayoutId::Compact, LayoutId::Large] {
+            let (colors, size) = id.split();
+            let sized = Layout::of(colors).sized(size);
+            let old = Layout::of(id);
+            assert_eq!(sized.space, old.space);
+            assert_eq!(sized.text, old.text);
+            assert_eq!(sized.size, old.size);
+            assert_eq!(sized.colors, old.colors, "{id:?}");
+        }
+    }
+
+    /// Every set of colors keeps its colors at every size, and Standard changes nothing.
+    #[test]
+    fn a_size_keeps_the_colors() {
+        for id in LayoutId::iter().filter(|id| id.is_colors()) {
+            assert_eq!(Layout::of(id).sized(SizeId::Standard), Layout::of(id));
+            for size in SizeId::iter() {
+                let sized = Layout::of(id).sized(size);
+                assert_eq!(sized.id, id);
+                assert_eq!(sized.theme(true).page, Layout::of(id).theme(true).page);
+                assert_eq!(sized.theme(false).text, Layout::of(id).theme(false).text);
+            }
+        }
+        let large = Layout::of(LayoutId::Dark).sized(SizeId::Large);
+        assert_eq!(large.text, Layout::of(LayoutId::Large).text);
+    }
+
+    /// A stored id reads back as its colors and size, and the ids stored before the sizes
+    /// were their own choice read as they did.
+    #[test]
+    fn stored_ids_read_back() {
+        for id in LayoutId::iter().filter(|id| id.is_colors()) {
+            for size in SizeId::iter() {
+                let code = layout_code(id.code(), size);
+                assert_eq!(split_layout_code(&code), (id.code(), size), "{code}");
+            }
+        }
+        assert_eq!(layout_code("dark", SizeId::Standard), "dark");
+        assert_eq!(split_layout_code("large"), ("light", SizeId::Large));
+        assert_eq!(split_layout_code("compact"), ("light", SizeId::Compact));
+        assert_eq!(split_layout_code(" night "), ("night", SizeId::Standard));
+        assert_eq!(
+            split_layout_code("custom:0a1b2c3d+large"),
+            ("custom:0a1b2c3d", SizeId::Large)
+        );
+        assert_eq!(split_layout_code("dark+huge"), ("dark", SizeId::Standard));
+    }
+}
+
+// ---- end settings r4 additions ----
+
 #[cfg(test)]
 mod layout_tests {
     use super::*;

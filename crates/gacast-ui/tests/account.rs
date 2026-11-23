@@ -564,6 +564,9 @@ mod deactivate_and_threepids {
             },
         );
         assert!(mentions(&sim, url));
+        // The end of the account is on that page: nothing here is left to cancel.
+        click(&ui, &mut sim, Role::Button, "Close");
+        assert!(!ui.deactivate_is_open());
     }
 
     #[test]

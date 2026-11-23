@@ -32,7 +32,7 @@ pub mod names {
     pub const NONE: &str = "No email address or phone number is linked to this account.";
     pub const EMAIL_FIELD: &str = "Email address";
     pub const SEND_LINK: &str = "Send link";
-    pub const CLICKED: &str = "I clicked the link";
+    pub const CLICKED: &str = "Confirm email";
     pub const EMAIL_PASSWORD: &str = "Your password";
 
     /// The Remove button of a listed address.
@@ -173,9 +173,15 @@ pub(super) fn deactivate_dialog(ui: &Ui, t: &Theme, key: &DeactivateKey) -> AnyV
             .gap(space::s())
             .child(Spacer::new())
             .child(
-                button(ui.t("dialog.cancel"))
-                    .appearance(ButtonAppearance::Outline)
-                    .on_click(move || cancel_ui.close_deactivate()),
+                // With a sign-in provider the end of the account is on its page, so nothing
+                // here is left to cancel: the way out closes the dialog.
+                button(ui.t(if key.sign_in == SignIn::Password {
+                    "dialog.cancel"
+                } else {
+                    "dialog.close"
+                }))
+                .appearance(ButtonAppearance::Outline)
+                .on_click(move || cancel_ui.close_deactivate()),
             )
             .child(confirm),
     );
@@ -271,22 +277,18 @@ fn list(ui: &Ui, t: &Theme, key: &ThreePidKey, mut column: Column) -> Column {
                                 .shrink(crate::theme::SHRINK)
                                 .basis(space::none())
                                 .min_width(space::none())
-                                // The kind is a caption after the address on its line, so a row
-                                // is one line and its kind does not read as an empty field.
+                                // The kind is a muted line under the address: at the far end of
+                                // the address's line it stood beside Remove, a card's width
+                                // from what it names.
                                 .child(
-                                    Row::new()
-                                        .gap(space::s())
-                                        .align(Align::Center)
+                                    Column::new()
+                                        .gap(space::none())
+                                        .align(Align::Stretch)
                                         .child(
-                                            Flex::new()
-                                                .shrink(crate::theme::SHRINK)
-                                                .min_width(space::none())
-                                                .child(
-                                                    Text::new(shown)
-                                                        .size(text::body())
-                                                        .bold()
-                                                        .wrap(WrapMode::Anywhere),
-                                                ),
+                                            Text::new(shown)
+                                                .size(text::body())
+                                                .bold()
+                                                .wrap(WrapMode::Anywhere),
                                         )
                                         .child(super::common::muted(t, kind)),
                                 ),
@@ -343,7 +345,7 @@ fn remove_buttons(
     ))
 }
 
-/// Add email: the address and Send link, then I clicked the link with the password.
+/// Add email: the address and Send link, then Confirm email with the password.
 fn add_email(ui: &Ui, t: &Theme, key: &ThreePidKey, mut column: Column) -> Column {
     // A rule sets the form apart from the addresses above it. The field's caption says what
     // to add: a heading over it said the same thing twice.

@@ -534,8 +534,9 @@ pub enum Scenario {
     SettingsUpdates,
     /// The Updates card of a build that does not look for releases: the version and one line.
     SettingsUpdatesUnsupported,
-    /// Settings, General, after Night was picked in the Appearance card: the whole window in
-    /// the warm layout, and the card with the swatch of every layout.
+    /// Settings, General, after Night and then Large were picked in the Appearance card: the
+    /// whole window in the warm colors at the large size, the card with the swatch of every
+    /// layout, and Night and Large both checked, as the size keeps the colors.
     SettingsAppearance,
     /// Settings, General, the Edit layout page in a wide window: a copy of Light with a muted
     /// text color that is hard to read, the contrast warning under it, and the preview beside
@@ -1194,7 +1195,13 @@ fn link_device() -> Result<Built, String> {
     settle(&ui, &mut app);
     let mut built = Built { ui, app, sink };
     // The user clicked Link a new device under the sessions: the code stands in its place.
-    scroll_until(&mut built, &[(Role::Button, names::link::CANCEL)])?;
+    scroll_until(
+        &mut built,
+        &[
+            (Role::Image, names::login::QR_CODE),
+            (Role::Button, names::link::CANCEL),
+        ],
+    )?;
     Ok(built)
 }
 
@@ -3131,6 +3138,8 @@ fn build_rest(scenario: Scenario) -> Result<Built, String> {
                 .ui
                 .t(&format!("appearance.layout.{}", LayoutId::Night.key()));
             click(&built.ui, &mut built.app, Role::Radio, &night)?;
+            let large = crate::views::size_name(&built.ui, crate::theme::SizeId::Large);
+            click(&built.ui, &mut built.app, Role::Radio, &large)?;
             Ok(built)
         }
         Scenario::LayoutEditor | Scenario::LayoutEditorNarrow => layout_editor_scenario(scenario),
@@ -6382,6 +6391,23 @@ fn check_general(tree: &a11y::A11yTreeDump, built: &Built) -> Result<(), String>
     Ok(())
 }
 
+/// A radio per set of colors and per size, the ones in use checked. The colors and the size
+/// are two choices: Large in Dark is Large checked and Dark checked.
+fn need_layout_radios(tree: &a11y::A11yTreeDump, ui: &Ui) -> Result<(), String> {
+    let chosen = ui.layout_choice();
+    for id in LayoutId::iter().filter(|id| id.is_colors()) {
+        let name = crate::views::layout_name(ui, id);
+        need_radio(tree, &name, chosen == crate::LayoutChoice::Builtin(id))?;
+    }
+    if matches!(chosen, crate::LayoutChoice::Builtin(_)) {
+        for size in crate::theme::SizeId::iter() {
+            let name = crate::views::size_name(ui, size);
+            need_radio(tree, &name, ui.size() == size)?;
+        }
+    }
+    Ok(())
+}
+
 /// The Appearance card of General: one radio per layout, the one in use checked, and the
 /// window running under that layout's colors.
 fn check_appearance(tree: &a11y::A11yTreeDump, built: &Built) -> Result<(), String> {
@@ -6389,7 +6415,8 @@ fn check_appearance(tree: &a11y::A11yTreeDump, built: &Built) -> Result<(), Stri
     let ui = &built.ui;
     let nodes = flat(tree);
     need_text(tree, &ui.t("settings.appearance.about"))?;
-    for id in LayoutId::iter() {
+    need_layout_radios(tree, ui)?;
+    for id in LayoutId::iter().filter(|id| id.is_colors()) {
         let name = crate::views::layout_name(ui, id);
         let node = nodes
             .iter()
@@ -6827,11 +6854,7 @@ fn check_setup(scenario: Scenario, tree: &a11y::A11yTreeDump, built: &Built) -> 
         }
         SetupStep::Appearance => {
             need_text(tree, &ui.t("setup.appearance.about"))?;
-            let chosen = ui.layout_choice();
-            for id in LayoutId::iter() {
-                let name = crate::views::layout_name(ui, id);
-                need_radio(tree, &name, chosen == crate::LayoutChoice::Builtin(id))?;
-            }
+            need_layout_radios(tree, ui)?;
             // A preview in every card, and nothing in one reaches the keyboard.
             let previews = flat(tree)
                 .iter()
@@ -9759,14 +9782,26 @@ fn check_power_levels(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(
     } else {
         &[]
     };
-    if scenario != Scenario::PowerLevelsReadOnly {
+    // While the dialog asks about a member's new level, the requirements stay out of it.
+    let asking = matches!(
+        scenario,
+        Scenario::PowerLevelsLowerSelf | Scenario::PowerLevelsLastAdmin
+    );
+    if asking {
+        if let Some(f) = fields
+            .into_iter()
+            .find(|f| find_by_role_name(tree, "text_input", Some(f)).is_some())
+        {
+            return Err(format!("{f:?} shows under the question about a level"));
+        }
+    } else if scenario != Scenario::PowerLevelsReadOnly {
         for f in fields.into_iter().filter(|f| !locked.contains(f)) {
             need(tree, "text_input", f)?;
         }
     }
     match scenario {
         Scenario::PowerLevelsCreator => {
-            need_text(tree, "Role of Bob")?;
+            need_text(tree, "Bob's role")?;
             need_text(tree, p::CREATOR)?;
             for r in [p::ADMIN, p::MODERATOR, p::DEFAULT, p::CUSTOM] {
                 if find_by_role_name(tree, "radio", Some(r)).is_some() {
@@ -9779,7 +9814,7 @@ fn check_power_levels(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(
             Ok(())
         }
         Scenario::PowerLevelsAdmin => {
-            need_text(tree, "Role of Bob")?;
+            need_text(tree, "Bob's role")?;
             for r in [p::ADMIN, p::MODERATOR, p::DEFAULT, p::CUSTOM] {
                 need(tree, "radio", r)?;
             }
@@ -9794,7 +9829,7 @@ fn check_power_levels(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(
             Ok(())
         }
         Scenario::PowerLevelsModerator => {
-            need_text(tree, "Role of Bob")?;
+            need_text(tree, "Bob's role")?;
             if find_by_role_name(tree, "radio", Some(p::ADMIN)).is_some() {
                 return Err("a peer's role shows as text, not as choices".to_owned());
             }

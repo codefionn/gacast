@@ -149,7 +149,9 @@ fn ignored_card(ui: &Ui, t: &Theme, list: &[UserId]) -> AnyView {
             t,
             ui.t("ignore.list"),
             ui.t("ignore.none"),
-            muted_wrapped(t, ui.t("ignore.none_how")),
+            // In the body's ink: the way to ignore someone is what the card can tell, and
+            // as a second muted line under the muted description it read as fine print.
+            body_wrapped(ui.t("ignore.none_how")),
         );
     }
     let mut body = Column::new().gap(space::s()).align(Align::Stretch);
@@ -157,8 +159,21 @@ fn ignored_card(ui: &Ui, t: &Theme, list: &[UserId]) -> AnyView {
         let (open_ui, open_user) = (ui.clone(), user.clone());
         // A person as the member list shows them: their initials, the name they go by, and
         // the id under it. A bare id was hard to put a face to.
+        // Someone with no display name known goes by the name part of their id, so every
+        // row has a name over the id: a bold id alone made two kinds of row.
         let name = ui.with_state(|s| crate::ui::person_name(s, user));
-        let mut who = Column::new()
+        let name = if name == user.as_str() {
+            // "@mallory:synapse.test" goes by "mallory".
+            let id = user.as_str();
+            id.trim_start_matches('@')
+                .split(':')
+                .next()
+                .unwrap_or(id)
+                .to_owned()
+        } else {
+            name
+        };
+        let who = Column::new()
             .gap(space::none())
             .align(Align::Stretch)
             .child(
@@ -166,10 +181,8 @@ fn ignored_card(ui: &Ui, t: &Theme, list: &[UserId]) -> AnyView {
                     .size(text::body())
                     .bold()
                     .wrap(WrapMode::Anywhere),
-            );
-        if name != user.as_str() {
-            who = who.child(muted_wrapped(t, user.as_str().to_owned()));
-        }
+            )
+            .child(muted_wrapped(t, user.as_str().to_owned()));
         body = body.child(
             Row::new()
                 .gap(space::m())

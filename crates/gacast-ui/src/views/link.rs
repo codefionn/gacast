@@ -93,22 +93,34 @@ pub(super) fn link_section(ui: &Ui, t: &Theme, key: &LinkKey) -> AnyView {
             }
         },
         Some(LinkDeviceState::ShowingCode { qr }) => {
-            column = column
+            // The code at the card's left edge with its words beside it: what to do, that the
+            // app waits, and Cancel under them. Centred under left-aligned words, the code
+            // stood apart from them and Cancel sat alone at the far right.
+            let beside = Column::new()
+                .gap(space::s())
+                .align(Align::Start)
                 .child(muted_wrapped(t, ui.t("link.scan_hint")))
-                // In the middle of the card, as the sign-in card has its code: at the left
-                // its white margin made the code stand in from the words for no reason.
-                .child(boxed(
-                    Row::new()
-                        .justify(Justify::Center)
-                        .child(crate::views::trust::qr_plate(t, qr_image(ui, t, qr))),
-                ))
                 // The app waits for the new device, as every shown code says.
                 .child(super::login::progress_line(
                     ui,
                     t,
                     &ui.t("login.qr_waiting"),
                 ))
-                .child(footer([cancel()]));
+                .child(cancel());
+            column = column.child(boxed(
+                Row::new()
+                    .gap(space::l())
+                    .align(Align::Start)
+                    .child(crate::views::trust::qr_plate(t, qr_image(ui, t, qr)))
+                    .child(
+                        schnellui::widgets::Flex::new()
+                            .grow(crate::theme::GROW)
+                            .shrink(crate::theme::SHRINK)
+                            .basis(space::none())
+                            .min_width(space::none())
+                            .child(beside),
+                    ),
+            ));
         }
         Some(LinkDeviceState::EnterCheckCode) => {
             column = column

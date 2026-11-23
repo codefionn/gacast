@@ -95,7 +95,7 @@ fn appearance_step_shows_a_preview_per_layout_and_applies_the_pick() {
         .iter()
         .filter(|n| n.name.as_deref() == Some("Join the room?"))
         .count();
-    // One per layout, and one for the Standard size, which is no layout of its own.
+    // One per set of colors and one per size: five and three.
     assert_eq!(
         previews,
         LayoutId::iter().count() + 1,

@@ -206,8 +206,11 @@ pub(super) fn sessions_section(ui: &Ui, t: &Theme, key: &SessionsKey) -> AnyView
                 .child(muted(t, words)),
         );
     }
+    // While this session is unverified, the banner over the page holds the one filled
+    // button: a filled Verify on a row beside it made two first steps.
+    let banner = sessions.iter().any(|s| s.this_session && !s.verified);
     for session in sessions {
-        column = column.child(session_row(ui, t, session, &key.verify));
+        column = column.child(session_row(ui, t, session, &key.verify, banner));
     }
     settings_card(
         t,
@@ -217,7 +220,13 @@ pub(super) fn sessions_section(ui: &Ui, t: &Theme, key: &SessionsKey) -> AnyView
     )
 }
 
-fn session_row(ui: &Ui, t: &Theme, session: &Session, verify: &VerifyStatus) -> AnyView {
+fn session_row(
+    ui: &Ui,
+    t: &Theme,
+    session: &Session,
+    verify: &VerifyStatus,
+    banner: bool,
+) -> AnyView {
     let title = session
         .display_name
         .clone()
@@ -266,6 +275,11 @@ fn session_row(ui: &Ui, t: &Theme, session: &Session, verify: &VerifyStatus) -> 
                 ui.f("trust.verify_device", &[("device", &session.device_id)]),
             )
             .display(ui.t("trust.verify"))
+            .appearance(if banner {
+                ButtonAppearance::Outline
+            } else {
+                ButtonAppearance::Solid
+            })
             .on_click(move || {
                 ui.dispatch(Command::RequestDeviceVerification {
                     device: device.clone(),
@@ -480,9 +494,11 @@ fn dehydration_row(ui: &Ui, t: &Theme, key: &RecoveryKey) -> AnyView {
                 // The name, then what the switch does, then what is wrong with it now and
                 // its fix: a warning between the name and its help pushed the help under
                 // the action it explains.
+                // Stretched, so the warning panel below spans the column; the button keeps
+                // its own width in a row.
                 let mut words = Column::new()
                     .gap(space::xs())
-                    .align(Align::Start)
+                    .align(Align::Stretch)
                     .child(title)
                     .child(muted_wrapped(t, about));
                 // After a restart the SDK can not refresh the device without Secret Storage,
@@ -491,17 +507,22 @@ fn dehydration_row(ui: &Ui, t: &Theme, key: &RecoveryKey) -> AnyView {
                     let refresh = ui.clone();
                     words = words
                         .child(Column::new().height(space::xs()))
-                        .child(super::common::warning_wrapped(
+                        // A panel in the caution colors, as the other problems on the
+                        // security pages have: one amber line under a switch that is on
+                        // read as a row in good health.
+                        .child(super::common::warning_panel(
                             t,
                             ui.t("trust.dehydration_stale"),
                         ))
                         // An outlined button, as Change recovery key above it: a bare blue
                         // word read as a link to somewhere else.
                         .child(
-                            super::common::button(ui.t("trust.dehydration_refresh"))
-                                .appearance(ButtonAppearance::Outline)
-                                .on_click(move || refresh.set_dehydration(true))
-                                .reactive_attr(Attribute::Disabled, move || fixed),
+                            Row::new().child(
+                                super::common::button(ui.t("trust.dehydration_refresh"))
+                                    .appearance(ButtonAppearance::Outline)
+                                    .on_click(move || refresh.set_dehydration(true))
+                                    .reactive_attr(Attribute::Disabled, move || fixed),
+                            ),
                         );
                 }
                 words
@@ -1051,6 +1072,13 @@ fn emoji_grid(ui: &Ui, t: &Theme, emoji: &[(String, String)], span: f32) -> AnyV
     } else {
         size::EMOJI_PER_ROW
     };
+    // Two rows share the panel's width out among their cells, so the grid ends where the
+    // buttons under it end: four cells at their least width left half a wide panel empty.
+    let cell = if per_row < emoji.len() {
+        (span + space::s()) / per_row as f32 - space::s()
+    } else {
+        cell
+    };
     for chunk in emoji.chunks(per_row) {
         let mut row = Row::new().gap(space::s());
         for (symbol, name) in chunk {
@@ -1067,8 +1095,10 @@ fn emoji_grid(ui: &Ui, t: &Theme, emoji: &[(String, String)], span: f32) -> AnyV
                     .align(Align::Center)
                     .child(picture)
                     .child(
+                        // Body size: the names are half of what the two sides compare, and
+                        // in the caption size they were the smallest words of the panel.
                         Text::new(super::sas_emoji::name(ui, name))
-                            .size(text::caption())
+                            .size(text::body())
                             .role(Role::ListItem),
                     ),
             );

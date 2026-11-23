@@ -74,6 +74,8 @@ impl Ui {
     /// Sets the layout from a stored id (`system`, a built-in id or `custom:<uuid>`) before the
     /// first frame. An id that names nothing leaves the layout alone. Nothing is stored.
     pub fn set_layout_code(&self, code: &str) {
+        let (code, size) = crate::theme::split_layout_code(code);
+        self.inner.size.set(size);
         if let Some(id) = layouts::custom_id(code) {
             if self.inner.customs.borrow().iter().any(|c| c.id == id) {
                 *self.inner.custom_active.borrow_mut() = Some(id.to_owned());
@@ -116,7 +118,7 @@ impl Ui {
         *self.inner.custom_active.borrow_mut() = Some(id.to_owned());
         self.apply_layout();
         self.inner.layout_switched.set(true);
-        self.dispatch(Command::SetLayout(self.layout_choice().code()));
+        self.dispatch(Command::SetLayout(self.layout_code()));
     }
 
     fn store_layouts(&self) {
@@ -218,7 +220,11 @@ impl Ui {
         }
         let (layout, is_dark) = match self.custom_layout_now() {
             Some(custom) => (custom.layout, custom.dark),
-            None => layouts::copy_of(self.inner.layout.get(), dark),
+            None => {
+                // The copy starts as the window looks: these colors at this size.
+                let (layout, is_dark) = layouts::copy_of(self.inner.layout.get(), dark);
+                (layout.sized(self.size()), is_dark)
+            }
         };
         let source = match self.layout_choice() {
             LayoutChoice::Custom(id) => self
@@ -490,7 +496,7 @@ impl Ui {
         self.store_layouts();
         if editor.is_new {
             self.inner.layout_switched.set(true);
-            self.dispatch(Command::SetLayout(self.layout_choice().code()));
+            self.dispatch(Command::SetLayout(self.layout_code()));
         }
     }
 
@@ -535,7 +541,7 @@ impl Ui {
                     self.inner.layout.set(LayoutId::System);
                     self.apply_layout();
                     self.inner.layout_switched.set(true);
-                    self.dispatch(Command::SetLayout(LayoutId::System.code().to_owned()));
+                    self.dispatch(Command::SetLayout(self.layout_code()));
                 }
                 self.refresh_page();
             }

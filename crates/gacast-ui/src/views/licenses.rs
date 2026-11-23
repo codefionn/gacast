@@ -137,8 +137,9 @@ fn group_view(
             .color(t.text),
         )
         .child(
-            // A long expression wraps, so the whole license is on the row: cut short, its
-            // end showed nowhere until the group was opened.
+            // A long expression is cut short on its row, and the open group says it whole. A
+            // row that wrapped kept the height of one line, so its second line ran into
+            // the next row.
             Flex::new()
                 .grow(GROW)
                 .shrink(SHRINK)
@@ -152,7 +153,7 @@ fn group_view(
                     .child(
                         Text::new(group.license.clone())
                             .size(text::body())
-                            .wrap(schnellui::widgets::WrapMode::Word),
+                            .ellipsis(),
                     ),
                 ),
         )
@@ -207,6 +208,9 @@ fn group_view(
     let mut column = Column::new().align(Align::Stretch).child(row);
     if open {
         let mut list = Column::new().gap(space::xs()).align(Align::Stretch);
+        if group.license.chars().count() > crate::theme::LONG_LICENSE {
+            list = list.child(super::common::body_wrapped(group.license.clone()));
+        }
         for library in members {
             list = list.child(muted(t, library.member_name()));
         }

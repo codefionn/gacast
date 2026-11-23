@@ -38,7 +38,7 @@ pub use keyed::{KeyedList, PatchStats};
 pub use pictures::{Picture, PictureKind, PictureSpot, Pictures};
 pub use server::{Face, ServerIcon, Symbol};
 pub use sink::{CommandSink, RecordingSink};
-pub use theme::{Layout, LayoutId};
+pub use theme::{Layout, LayoutId, SizeId};
 pub use ui::{
     Crumb, LayoutChoice, NavPlace, PassphraseAnswer, PassphraseMode, PassphraseRequest,
     RoomListContext, SettingsPlace, SettingsTab, Ui,

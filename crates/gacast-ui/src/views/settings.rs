@@ -18,7 +18,7 @@ use super::common::{
 };
 use super::{calls, changelog, extensions, licenses, profile};
 use crate::i18n::{self, Language};
-use crate::theme::{GROW, Layout, LayoutId, SHRINK, dark, size, space, tab_inset, text};
+use crate::theme::{GROW, Layout, LayoutId, SHRINK, SizeId, dark, size, space, tab_inset, text};
 use crate::ui::{
     AnyViewRef, LayoutAsk, LayoutChoice, LayoutNote, LogNote, NAV_BACK, NAV_FORWARD, NavKey,
     SettingsTab, Ui,
@@ -616,7 +616,9 @@ pub(crate) fn update_card(ui: &Ui, t: &Theme, u: &UpdateState) -> AnyView {
                 .gap(space::s())
                 .align(Align::Start)
                 .child(
-                    MdIcon::outlined("new_releases", outlined::ICON_NEW_RELEASES)
+                    // An arrow into a tray, as the update notice on Home has: something to
+                    // download and install. The badge of new_releases read as a verified mark.
+                    MdIcon::outlined("system_update_alt", outlined::ICON_SYSTEM_UPDATE_ALT)
                         .size(size::glyph_small())
                         .color(t.accent),
                 )
@@ -720,6 +722,11 @@ pub(crate) fn layout_focus(ui: &Ui, choice: &LayoutChoice) -> String {
     format!("{LAYOUT_GROUP}/{}", layout_choice_name(ui, choice))
 }
 
+/// The kept reference of the radio of `size`.
+pub(crate) fn size_focus(ui: &Ui, size: SizeId) -> String {
+    format!("{LAYOUT_GROUP}/{}", size_name(ui, size))
+}
+
 /// The name the radio of the layout `choice` names carries.
 pub(super) fn layout_choice_name(ui: &Ui, choice: &LayoutChoice) -> String {
     match choice {
@@ -733,22 +740,34 @@ pub(super) fn layout_choice_name(ui: &Ui, choice: &LayoutChoice) -> String {
     }
 }
 
-/// Compact and Large are sizes of the light look. The other built-in layouts are sets of
-/// colors.
-pub(super) fn is_size(id: LayoutId) -> bool {
-    matches!(id, LayoutId::Compact | LayoutId::Large)
+/// The name of a size's radio: Standard, Compact, Large.
+pub(crate) fn size_name(ui: &Ui, size: SizeId) -> String {
+    match size {
+        SizeId::Standard => ui.t("appearance.size.standard"),
+        SizeId::Compact => ui.t("appearance.layout.compact"),
+        SizeId::Large => ui.t("appearance.layout.large"),
+    }
 }
 
-/// Whether the size in use is the standard one: any layout but Compact and Large.
-pub(super) fn standard_size(ui: &Ui) -> bool {
-    !matches!(ui.layout_choice(), LayoutChoice::Builtin(id) if is_size(id))
+/// A size's key in the catalog: `appearance.detail.<key>`.
+pub(crate) const fn size_key(size: SizeId) -> &'static str {
+    match size {
+        SizeId::Standard => "standard",
+        SizeId::Compact => LayoutId::Compact.key(),
+        SizeId::Large => LayoutId::Large.key(),
+    }
 }
 
-/// Standard size: leaves Compact or Large for the light colors, which are the ones those two
-/// have. With any other layout in use there is nothing to do.
-pub(super) fn choose_standard_size(ui: &Ui) {
-    if !standard_size(ui) {
-        ui.choose_layout(LayoutId::Light);
+/// The custom layout in use, if the choice is one: it has sizes of its own, so the Size
+/// choice does not apply to it.
+pub(super) fn own_sizes(ui: &Ui) -> Option<String> {
+    match ui.layout_choice() {
+        LayoutChoice::Custom(id) => ui
+            .custom_layouts()
+            .into_iter()
+            .find(|c| c.id == id)
+            .map(|c| c.name),
+        LayoutChoice::Builtin(_) => None,
     }
 }
 
@@ -761,8 +780,9 @@ fn named(name: String, shown: String) -> Button {
 
 /// The Appearance card of General: one radio per layout, the user's own layouts with their
 /// buttons, and what the last export or import said. The colors come first, each with a swatch,
-/// then the two sizes of the light look, each with a word on what it changes. The first
-/// row says which of the two the system shows. While the window follows the system, that is
+/// then the three sizes, each with a word on what it changes. A size goes with any of the
+/// built-in colors; a layout of the user's has its own sizes, so while one is in use a line
+/// says so in place of the sizes. The first row says which of the two the system shows. While the window follows the system, that is
 /// the theme it shows now; otherwise it is what it showed when it last followed.
 fn appearance_card(ui: &Ui, t: &Theme) -> AnyView {
     let chosen = ui.layout_choice();
@@ -772,7 +792,6 @@ fn appearance_card(ui: &Ui, t: &Theme) -> AnyView {
         let layout = Layout::of(id);
         let theme = layout.theme(false);
         let name = layout_name(ui, id);
-        let sized = is_size(id);
         // The system's row shows Light's page and accent, then Dark's: it is one or the
         // other, so its squares do not repeat the Light row under it.
         let swatch = if id == LayoutId::System {
@@ -785,36 +804,36 @@ fn appearance_card(ui: &Ui, t: &Theme) -> AnyView {
             [theme.page, theme.surface, theme.text, theme.accent]
         };
         Choice {
-            // A size has the light colors: a swatch would say nothing about it.
-            swatch: (!sized).then_some(swatch),
+            swatch: Some(swatch),
             // The system's squares are two pairs, Light's and Dark's, a gap apart: it is one
             // of the two, not a fifth palette.
             split: id == LayoutId::System,
             label: name.clone(),
             name,
-            detail: sized.then(|| ui.t(&format!("appearance.detail.{}", id.key()))),
+            detail: None,
             on: chosen == LayoutChoice::Builtin(id),
             pick: Box::new(move || pick_ui.choose_layout(id)),
         }
     };
     let mut choices: Vec<Choice> = LayoutId::iter()
-        .filter(|id| !is_size(*id))
+        .filter(|id| id.is_colors())
         .map(choice)
         .collect();
-    // Standard comes first and is the checked one with any layout but Compact and Large, so
-    // the list always shows which size is in use.
-    let standard_ui = ui.clone();
-    let standard = ui.t("appearance.size.standard");
-    let mut sizes = vec![Choice {
-        swatch: None,
-        split: false,
-        label: standard.clone(),
-        name: standard,
-        detail: Some(ui.t("appearance.detail.standard")),
-        on: standard_size(ui),
-        pick: Box::new(move || choose_standard_size(&standard_ui)),
-    }];
-    sizes.extend(LayoutId::iter().filter(|id| is_size(*id)).map(choice));
+    let sizes: Vec<Choice> = SizeId::iter()
+        .map(|size| {
+            let pick_ui = ui.clone();
+            let name = size_name(ui, size);
+            Choice {
+                swatch: None,
+                split: false,
+                label: name.clone(),
+                name,
+                detail: Some(ui.t(&format!("appearance.detail.{}", size_key(size)))),
+                on: ui.size() == size,
+                pick: Box::new(move || pick_ui.choose_size(size)),
+            }
+        })
+        .collect();
     let customs = ui.custom_layouts();
     for custom in &customs {
         let (pick_ui, id) = (ui.clone(), custom.id.clone());
@@ -838,8 +857,13 @@ fn appearance_card(ui: &Ui, t: &Theme) -> AnyView {
             .child(list)
     };
     let colors = ui.t("appearance.group.colors");
-    let size_name = ui.t("appearance.group.size");
+    let size_caption = ui.t("appearance.group.size");
     // Two lists with one key group: the names differ, so each radio keeps its own reference.
+    let size_list = match own_sizes(ui) {
+        // The user's layout sets its own sizes. Radios that did nothing would mislead.
+        Some(name) => muted_wrapped(t, ui.f("appearance.size_own", &[("name", &name)])),
+        None => radio_list_keyed(ui, t, LAYOUT_GROUP, &size_caption, true, sizes),
+    };
     let mut body = Column::new()
         .gap(space::m())
         .align(Align::Stretch)
@@ -847,17 +871,7 @@ fn appearance_card(ui: &Ui, t: &Theme) -> AnyView {
             colors.clone(),
             radio_list_keyed(ui, t, LAYOUT_GROUP, &colors, true, choices),
         ))
-        .child(
-            group(
-                size_name.clone(),
-                radio_list_keyed(ui, t, LAYOUT_GROUP, &size_name, true, sizes),
-            )
-            .child(muted(
-                t,
-                // One sentence, whatever colors are in use: the wizard says the same.
-                ui.t("appearance.size_note"),
-            )),
-        );
+        .child(group(size_caption.clone(), size_list));
     for custom in &customs {
         let (edit_ui, export_ui, delete_ui) = (ui.clone(), ui.clone(), ui.clone());
         let (edit_id, export_id, delete_id) =

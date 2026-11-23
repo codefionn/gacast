@@ -5,7 +5,7 @@ mod common;
 
 use common::{button_names, click, flatten, open_tab, serial, settle, start};
 use gacast_core::Command;
-use gacast_ui::theme::{self, Layout, LayoutId};
+use gacast_ui::theme::{self, Layout, LayoutId, SizeId};
 use gacast_ui::{SettingsTab, fixtures, names};
 use schnellui::a11y::Role;
 use schnellui::platform::ColorScheme;
@@ -114,7 +114,7 @@ fn a_layout_that_only_changes_sizes_rebuilds_the_window_too() {
     sim.focus(Role::Radio, Some("Large")).expect("focus");
     sim.key(schnellui::UiKey::Space { shift: false });
     settle(&ui, &mut sim);
-    // Large has the colors of Light, so the sizes say that the window was rebuilt.
+    // Large keeps the colors in use, so the sizes say that the window was rebuilt.
     assert_eq!(
         sim.app().active_theme().page,
         theme::light().page,
@@ -337,23 +337,69 @@ fn check_federation_name_wraps() {
     );
 }
 
-/// Standard is the size that is checked while neither Compact nor Large is chosen, and
-/// choosing it from one of them goes back to the light layout.
+/// The size and the colors are two choices: Large keeps Dark, and other colors keep Large.
+/// Both go to the app in one id, with no size word for Standard.
 #[test]
-fn standard_is_the_checked_size_and_leads_back_from_compact() {
+fn the_size_and_the_colors_are_chosen_apart() {
     let _guard = serial();
     let (ui, mut sim, sink) = start(fixtures::signed_in_with_spaces());
     open_tab(&ui, &mut sim, SettingsTab::General);
     assert!(checked_radios(&sim).contains(&"Standard".to_owned()));
-    click(&ui, &mut sim, Role::Radio, "Compact");
-    assert_eq!(ui.layout_id(), LayoutId::Compact);
-    assert!(!checked_radios(&sim).contains(&"Standard".to_owned()));
+    click(&ui, &mut sim, Role::Radio, "Dark");
+    sink.clear();
+    sim.focus(Role::Radio, Some("Large")).expect("focus");
+    sim.key(schnellui::UiKey::Space { shift: false });
+    settle(&ui, &mut sim);
+    assert_eq!(
+        sink.commands(),
+        vec![Command::SetLayout("dark+large".to_owned())]
+    );
+    assert_eq!(ui.layout_id(), LayoutId::Dark);
+    assert_eq!(ui.size(), SizeId::Large);
+    assert_eq!(sim.app().active_theme().page, theme::dark().page);
+    assert_eq!(ui.layout().text, Layout::of(LayoutId::Large).text);
+    let checked = checked_radios(&sim);
+    assert!(checked.contains(&"Dark".to_owned()), "{checked:?}");
+    assert!(checked.contains(&"Large".to_owned()), "{checked:?}");
+    // The keyboard stays on the size just chosen.
+    let focused = sim.focused().expect("something has focus");
+    assert_eq!(focused.name.as_deref(), Some("Large"));
+
+    sink.clear();
+    click(&ui, &mut sim, Role::Radio, "Night");
+    assert_eq!(
+        sink.commands(),
+        vec![Command::SetLayout("night+large".to_owned())]
+    );
+    assert_eq!(ui.size(), SizeId::Large);
     sink.clear();
     click(&ui, &mut sim, Role::Radio, "Standard");
     assert_eq!(
         sink.commands(),
-        vec![Command::SetLayout("light".to_owned())]
+        vec![Command::SetLayout("night".to_owned())]
     );
+    assert_eq!(ui.layout_id(), LayoutId::Night);
+    assert_eq!(ui.layout(), Layout::of(LayoutId::Night));
+}
+
+/// A stored `large` or `compact` is from before the size was a choice of its own: it opens
+/// in the light colors at that size, as it did.
+#[test]
+fn a_stored_size_from_before_opens_light_at_that_size() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
+    ui.set_layout_code("compact");
+    open_tab(&ui, &mut sim, SettingsTab::General);
     assert_eq!(ui.layout_id(), LayoutId::Light);
-    assert!(checked_radios(&sim).contains(&"Standard".to_owned()));
+    assert_eq!(ui.size(), SizeId::Compact);
+    assert_eq!(
+        ui.layout(),
+        Layout::of(LayoutId::Light).sized(SizeId::Compact)
+    );
+    let checked = checked_radios(&sim);
+    assert!(checked.contains(&"Light".to_owned()), "{checked:?}");
+    assert!(checked.contains(&"Compact".to_owned()), "{checked:?}");
+    ui.set_layout_code("high-contrast+large");
+    assert_eq!(ui.layout_id(), LayoutId::HighContrast);
+    assert_eq!(ui.size(), SizeId::Large);
 }

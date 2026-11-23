@@ -15,15 +15,14 @@ use schnellui::widgets::{
 use strum::IntoEnumIterator;
 
 use super::common::{
-    Choice, boxed, card_grow, muted, muted_wrapped, radio_list_keyed, settings_card, with_label,
-    with_role,
+    Choice, boxed, card_grow, muted_wrapped, radio_list_keyed, settings_card, with_label, with_role,
 };
 use super::editor::Scoped;
 use super::login::Place;
 use super::settings::{
     LANGUAGE_GROUP, LAYOUT_GROUP, language_choices, layout_choice_name, layout_name,
 };
-use crate::theme::{GROW, Layout, LayoutId, SHRINK, size, space, text};
+use crate::theme::{GROW, Layout, LayoutId, SHRINK, SizeId, size, space, text};
 use crate::ui::{AnyViewRef, LayoutChoice, RootKey, Ui};
 
 /// The title of a step.
@@ -352,7 +351,7 @@ fn language_step(ui: &Ui, t: &Theme) -> AnyView {
 enum Group {
     /// A set of colors: the system's, Light, Dark, High contrast, Night.
     Colors,
-    /// A size of the light look: Compact, Large.
+    /// A size: Standard, Compact, Large. It goes with any of the built-in colors.
     Size,
     /// A layout the user made.
     Own,
@@ -364,33 +363,43 @@ struct Card {
     layout: Layout,
     on: bool,
     group: Group,
-    /// The Standard size: it has no layout of its own and shows the colors in use.
-    standard: bool,
     pick: Box<dyn FnMut() + 'static>,
 }
 
 /// Step 2: a card per layout, each with a small preview built under that layout. The colors
-/// come first, then the two sizes of the light look, then the user's own layouts. Each card
-/// has a radio of its own (a Tab stop each). The radio lies over the name row of its card.
+/// come first, then the three sizes, then the user's own layouts. Each card has a radio of its
+/// own (a Tab stop each). The radio lies over the name row of its card. A size card shows the
+/// colors in use at that size, as the window will look. While a layout of the user's is in use
+/// the sizes give way to a line that says it has its own.
 fn appearance_step(ui: &Ui, t: &Theme) -> AnyView {
     let chosen = ui.layout_choice();
     let mut cards: Vec<Card> = LayoutId::iter()
+        .filter(|id| id.is_colors())
         .map(|id| {
             let pick_ui = ui.clone();
             Card {
                 name: layout_name(ui, id),
                 layout: Layout::of(id),
                 on: chosen == LayoutChoice::Builtin(id),
-                group: if super::settings::is_size(id) {
-                    Group::Size
-                } else {
-                    Group::Colors
-                },
-                standard: false,
+                group: Group::Colors,
                 pick: Box::new(move || pick_ui.choose_layout(id)),
             }
         })
         .collect();
+    let own_sizes = super::settings::own_sizes(ui);
+    if own_sizes.is_none() {
+        let colors = Layout::of(ui.layout_id());
+        cards.extend(SizeId::iter().map(|size| {
+            let pick_ui = ui.clone();
+            Card {
+                name: super::settings::size_name(ui, size),
+                layout: colors.sized(size),
+                on: ui.size() == size,
+                group: Group::Size,
+                pick: Box::new(move || pick_ui.choose_size(size)),
+            }
+        }));
+    }
     for custom in ui.custom_layouts() {
         let (pick_ui, id) = (ui.clone(), custom.id.clone());
         cards.push(Card {
@@ -398,32 +407,9 @@ fn appearance_step(ui: &Ui, t: &Theme) -> AnyView {
             layout: custom.layout,
             on: chosen == LayoutChoice::Custom(custom.id.clone()),
             group: Group::Own,
-            standard: false,
             pick: Box::new(move || pick_ui.choose_custom(&id)),
         });
     }
-    // Standard stands first among the sizes and is the chosen one with any layout but Compact
-    // and Large, so one size card is always marked. Its preview has the colors in use: that is
-    // what the window looks like at this size. Compact and Large have the light colors.
-    let standard_ui = ui.clone();
-    let standard_layout = match &chosen {
-        LayoutChoice::Builtin(id) if !super::settings::is_size(*id) => Layout::of(*id),
-        LayoutChoice::Custom(id) => ui
-            .custom_layouts()
-            .into_iter()
-            .find(|custom| &custom.id == id)
-            .map_or(Layout::of(LayoutId::Light), |custom| custom.layout),
-        LayoutChoice::Builtin(_) => Layout::of(LayoutId::Light),
-    };
-    cards.push(Card {
-        name: ui.t("appearance.size.standard"),
-        layout: standard_layout,
-        on: super::settings::standard_size(ui),
-        group: Group::Size,
-        standard: true,
-        pick: Box::new(move || super::settings::choose_standard_size(&standard_ui)),
-    });
-    cards.sort_by_key(|card| !card.standard);
     let dark = ui.inner.platform_dark.get().unwrap_or(false);
     // A wider gap between the groups than inside one, so each caption belongs to the cards under it.
     let mut groups = Column::new().gap(space::xl()).align(Align::Stretch);
@@ -435,6 +421,22 @@ fn appearance_step(ui: &Ui, t: &Theme) -> AnyView {
         let (mine, rest): (Vec<Card>, Vec<Card>) =
             cards.into_iter().partition(|card| card.group == group);
         cards = rest;
+        if group == Group::Size
+            && let Some(name) = &own_sizes
+        {
+            // The user's layout sets its own sizes: the same line as in Settings.
+            groups = groups.child(
+                Column::new()
+                    .gap(space::xs())
+                    .align(Align::Stretch)
+                    .child(super::common::label_line(ui.t(caption)))
+                    .child(muted_wrapped(
+                        t,
+                        ui.f("appearance.size_own", &[("name", name)]),
+                    )),
+            );
+            continue;
+        }
         if mine.is_empty() {
             continue;
         }
@@ -492,19 +494,11 @@ fn appearance_step(ui: &Ui, t: &Theme) -> AnyView {
             );
         }
         // The group's name as Settings has it over the same choices: body text, bold.
-        let mut caption_row = Row::new()
-            .gap(space::s())
-            .align(Align::Center)
-            .child(super::common::label_line(ui.t(caption)));
-        if group == Group::Size {
-            // The same sentence as under the sizes in Settings.
-            caption_row = caption_row.child(muted(t, ui.t("appearance.size_note")));
-        }
         groups = groups.child(
             Column::new()
                 .gap(space::xs())
                 .align(Align::Stretch)
-                .child(caption_row)
+                .child(super::common::label_line(ui.t(caption)))
                 .child(list),
         );
     }
@@ -761,20 +755,16 @@ fn done_step(ui: &Ui, t: &Theme, account: Option<&str>) -> AnyView {
         .find_map(|(language, name)| (language == chosen).then_some(name))
         .unwrap_or_default();
     // The colors and the size are two lines, as they are two groups of the Appearance step.
-    // Compact and Large have the light colors.
+    // A layout of the user's has its own sizes, so it is named on both.
     let choice = ui.layout_choice();
-    let (layout, size_name) = match &choice {
-        LayoutChoice::Builtin(id) if super::settings::is_size(*id) => {
-            (layout_name(ui, LayoutId::Light), layout_name(ui, *id))
-        }
-        // The words of the card that was picked: "System (Light)".
-        LayoutChoice::Builtin(LayoutId::System) => {
-            (system_short(ui), ui.t("appearance.size.standard"))
-        }
-        _ => (
-            layout_choice_name(ui, &choice),
-            ui.t("appearance.size.standard"),
-        ),
+    // The words of the card that was picked: "System (Light)".
+    let layout = match &choice {
+        LayoutChoice::Builtin(LayoutId::System) => system_short(ui),
+        _ => layout_choice_name(ui, &choice),
+    };
+    let size_name = match super::settings::own_sizes(ui) {
+        Some(name) => name,
+        None => super::settings::size_name(ui, ui.size()),
     };
     // Names and values in two columns, as the Who you are card of the settings has them.
     let fact = |name: &str, value: String| super::profile::line(t, ui.t(name), value);

@@ -254,19 +254,6 @@ fn number(ui: &Ui, t: &Theme, field: PowerField, enabled: bool, why_off: bool) -
     boxed(row)
 }
 
-/// A heading of the form with `aside`, muted, at the right of its line.
-fn heading_row(t: &Theme, heading: String, aside: Option<String>) -> AnyView {
-    let row = schnellui::widgets::Row::new()
-        .gap(space::s())
-        .align(schnellui::widgets::Align::Center)
-        .child(label_line(heading))
-        .child(schnellui::widgets::Spacer::new());
-    boxed(match aside {
-        Some(aside) => row.child(super::common::muted(t, aside)),
-        None => row,
-    })
-}
-
 fn form(ui: &Ui, t: &Theme, key: &PowerKey) -> Column {
     let d = &key.dialog;
     let enabled = d.editable();
@@ -284,25 +271,24 @@ fn form(ui: &Ui, t: &Theme, key: &PowerKey) -> Column {
         .gap(space::m())
         .width(dialog_form())
         .align(schnellui::widgets::Align::Stretch);
-    // The user's own level stands at the right of the first heading, on its line: it is what
-    // the role choices and the locked rows are measured against. Alone over the form it
-    // floated with nothing to belong to.
-    // A creator's sentence is too long for a heading's line: it leads the form instead.
-    let mut own = None;
+    // The user's own level leads the form on a line of its own: it is what the role choices
+    // and the locked rows are measured against. At the right of the member's heading it read
+    // as that member's level ("Creator" beside "Your level: 100").
     if let Some(loaded) = &d.loaded {
-        if loaded.levels.is_creator(&loaded.own) {
-            form = form.child(muted_wrapped(t, ui.t("power.own_creator")));
+        let own = if loaded.levels.is_creator(&loaded.own) {
+            ui.t("power.own_creator")
         } else {
             let level = loaded.levels.level_of(&loaded.own).to_string();
-            own = Some(ui.f("power.own_level", &[("level", &level)]));
-        }
+            ui.f("power.own_level", &[("level", &level)])
+        };
+        form = form.child(muted_wrapped(t, own));
     }
     if d.loaded.as_ref().is_some_and(|l| !l.editable) {
         form = form.child(body_wrapped(ui.t("power.read_only")));
     }
     if let (Some(role), Some(name)) = (key.role, key.member_name.as_deref()) {
         let heading = ui.f("power.member", &[("name", &name)]);
-        form = form.child(heading_row(t, heading.clone(), own.take()));
+        form = form.child(label_line(heading.clone()));
         let creator = d
             .loaded
             .as_ref()
@@ -349,10 +335,16 @@ fn form(ui: &Ui, t: &Theme, key: &PowerKey) -> Column {
             form = form.child(line);
         }
     }
+    // While the dialog asks about a change to a member's level, the requirements stay out of
+    // it: they cannot be typed into then, and their greyed fields under the question read as
+    // a form that had broken. Go back shows them again.
+    if matches!(d.state, PowerDialogState::Confirm(_)) && key.role.is_some() {
+        return form;
+    }
     // A rule between the member's role and the room's requirements: two groups, not one.
     form = form
         .child(schnellui::widgets::Divider::new())
-        .child(heading_row(t, ui.t("power.requirements"), own));
+        .child(label_line(ui.t("power.requirements")));
     // The rows of the requirements stand closer than the form's groups.
     let mut rows = Column::new()
         .gap(space::s())
