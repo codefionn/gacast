@@ -916,9 +916,9 @@ fn a_space_has_the_same_menu_in_the_list_and_in_the_sidebar() {
     assert_eq!(
         sim.names(Role::MenuItem),
         [
+            "Invite",
             "Browse rooms",
             "Add existing rooms",
-            "Invite",
             "Copy link",
             "Space settings",
             "Mark as read",
@@ -950,9 +950,9 @@ fn a_space_has_the_same_menu_in_the_list_and_in_the_sidebar() {
     assert_eq!(
         sim.names(Role::MenuItem),
         [
+            "Invite",
             "Browse rooms",
             "Add existing rooms",
-            "Invite",
             "Copy link",
             "Space settings",
             "Move up",

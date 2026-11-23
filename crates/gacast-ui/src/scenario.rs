@@ -3291,6 +3291,9 @@ fn setup_scenario(scenario: Scenario) -> Result<Built, String> {
         ),
         _ => {
             let (ui, app, sink) = fresh(fixtures::signed_in_empty());
+            // The language of a first run, as step 1 shows it: the summary names the choice
+            // as it was picked ("System (English)").
+            ui.set_language(Language::System, Some("en"));
             (gacast_core::SetupStep::Done, Built { ui, app, sink })
         }
     };
@@ -7155,8 +7158,8 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         Scenario::LoginDeviceGrant => {
             need_text(&tree, names::login::DEVICE_TITLE)?;
             need_text(&tree, "WDJB-MJHT")?;
-            // The code is a rich-text node, drawn in the mono face.
-            need(&tree, "document", names::login::SIGN_IN_CODE)?;
+            // The code is one group named for what it is, with the whole code as its value.
+            need(&tree, "group", names::login::SIGN_IN_CODE)?;
             need_text(&tree, "account.synapse.test/link")?;
             need_text(&tree, "The code expires in 9 minutes.")?;
             need(&tree, "button", &built.ui.t("copy.link"))?;
@@ -7304,8 +7307,11 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "password_input", names::passphrase::PASSPHRASE)?;
             need(&tree, "password_input", names::passphrase::CONFIRM)?;
             need(&tree, "button", names::passphrase::SET)?;
-            need(&tree, "button", names::passphrase::CANCEL)?;
             need(&tree, "button", names::passphrase::SKIP)?;
+            // Two answers: a Cancel beside "Use no passphrase" read as the same way out.
+            if has_button(&tree, names::passphrase::CANCEL) {
+                return Err("the create dialog has no Cancel beside its two answers".to_owned());
+            }
             let warning = "Without a passphrase, anyone who can read this computer's files can read your messages.";
             need_text(&tree, warning)?;
             // The warning wraps inside the dialog's column: on one line it ran out of the
@@ -9174,7 +9180,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         Scenario::LockScreen => {
             only_the_lock_screen(built, &tree)?;
             need_text(&tree, names::lock::TITLE)?;
-            need_text(&tree, "Unlocks with your fingerprint.")?;
+            need_text(&tree, names::lock::SCREEN_FINGERPRINT)?;
             need(&tree, "button", names::lock::UNLOCK)?;
             assert_enabled(&tree, "button", Some(names::lock::UNLOCK))?;
             need(&tree, "button", names::lock::USE_PASSPHRASE)?;

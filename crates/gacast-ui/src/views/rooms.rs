@@ -500,8 +500,9 @@ pub(super) struct SpaceMenu {
 }
 
 /// The entries of a space's menu under its heading, the same wherever the space shows, in
-/// groups split by rules: what the space holds and what the user may do with it (Browse rooms,
-/// Add existing rooms and Invite where the user may, Copy link, Space settings), then what
+/// groups split by rules: what the space holds and what the user may do with it (Invite where
+/// the user may, Browse rooms, Add existing rooms where the user may, Copy link, Space
+/// settings), then what
 /// reaches the user from its rooms (Mark as read over their notifications, with the mode they
 /// share checked), the space's place in the sidebar (the pin entry and `moves`, the rail's
 /// Move up and Move down), and Leave space last behind a rule of its own. Sixteen entries in
@@ -520,20 +521,23 @@ pub(super) fn space_items(
     };
     let (browse_ui, browse_id, browse_name) = (ui.clone(), space.clone(), name.to_owned());
     // What the space holds first, then what reaches the user from it, then its place in the
-    // sidebar, then Leave.
-    let mut items = vec![
+    // sidebar, then Leave. The first group is in the order of the buttons on the space's page
+    // (Invite, Browse rooms, Add existing rooms), so the same actions are found at the same
+    // place in both.
+    let mut items = Vec::new();
+    if menu.can_invite {
+        items.push(item("invite.button", Ui::open_space_invite));
+    }
+    items.push(
         ContextMenuItem::new(ui.t("hierarchy.browse")).on_select(move || {
             browse_ui.dispatch(Command::BrowseSpace {
                 space: browse_id.clone(),
                 name: browse_name.clone(),
             });
         }),
-    ];
+    );
     if menu.can_add {
         items.push(item("space_children.add_title", Ui::open_add_to_space));
-    }
-    if menu.can_invite {
-        items.push(item("invite.button", Ui::open_space_invite));
     }
     items.push(item("spaces.copy_link", Ui::copy_space_link));
     items.push(item("spaces.settings", Ui::open_space_settings));

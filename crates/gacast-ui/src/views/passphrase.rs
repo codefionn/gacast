@@ -3,13 +3,14 @@
 //! from before that, which still has its own.
 
 use gacast_core::Message;
+use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
-    AnyView, Attribute, Column, Form, PasswordInput, Text, Theme, View as _, WrapMode,
+    Align, AnyView, Attribute, Column, Form, Pad, PasswordInput, Text, Theme, View as _, WrapMode,
 };
 
 use super::common::{boxed, error_dynamic, label_line, titled};
 use crate::theme::{dialog_body, size, space, text};
-use crate::ui::{PassphraseAnswer, PassphraseMode, Ui};
+use crate::ui::{PassphraseAnswer, PassphraseMode, RootKey, Ui};
 use zeroize::Zeroizing;
 
 /// Names the e2e tests click and type into.
@@ -100,7 +101,10 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
                     .on_input(move |v| {
                         one_ui.inner.forms.borrow_mut().pass1 = v.to_owned();
                         mark_ready(&one_ui, creating);
-                    }),
+                    })
+                    // A refused passphrase gives the field the error edge, as the sign-in's
+                    // fields have it, also while the keyboard is in it.
+                    .reactive_attr(Attribute::Invalid, move || error.get().is_some()),
             ),
         ));
     if creating {
@@ -117,12 +121,13 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
         ));
     }
     if start_over {
-        // What went wrong and what is left to do, as every refused form says it: the error
-        // mark and the headline, the cause under it. The warning triangle is for risks.
-        body = body.child(super::common::error_with_cause(
+        // Why Start over is offered: no account uses the passphrase any more. Nothing was
+        // typed wrong, so it is a plain note in the muted text and not a red refusal: red over
+        // an empty field read as an answer to a passphrase nobody had entered yet. A wrong
+        // one has the refusal under the field and its red edge (see `passphrase_field`).
+        body = body.child(super::common::muted_wrapped(
             t,
-            &ui.t("passphrase.start_over_title"),
-            &ui.t("passphrase.start_over_note"),
+            ui.t("passphrase.start_over_note"),
         ));
     }
     // The third choice stands at the left of the footer, away from Cancel and the button that
@@ -147,43 +152,68 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
                 .on_click(move || over_ui.answer_passphrase(PassphraseAnswer::StartOver)),
         )));
     }
-    // No refusal, no line: an empty one left a gap above the buttons.
-    body = body.child(super::create::collapsing(
-        error_dynamic(t, move || said_ui.said(error.get().as_ref())),
-        move || error.get().is_none(),
-    ));
+    // No refusal, no line: an empty one left a gap above the buttons. The refusal and the
+    // line about no passphrase share one block with the form's gap inside it, so the empty
+    // refusal adds no second gap: the line stood twice as far under the last field as the
+    // fields stand from each other.
+    let mut tail = Column::new()
+        .gap(space::none())
+        .align(Align::Stretch)
+        .width(dialog_body())
+        .child(super::create::collapsing(
+            boxed(
+                Pad::insets(EdgeInsets {
+                    bottom: space::m(),
+                    ..EdgeInsets::default()
+                })
+                .child(error_dynamic(t, move || said_ui.said(error.get().as_ref()))),
+            ),
+            move || error.get().is_none(),
+        ));
     if creating {
         // What no passphrase leaves open, read before the link that chooses it. Muted and not
         // an amber box: as a box it read as a warning about the passphrase being typed.
-        body = body.child(super::common::muted_wrapped(
+        tail = tail.child(super::common::muted_wrapped(
             t,
             ui.t("passphrase.skip_hint"),
         ));
     }
+    body = body.child(tail);
+    let mut buttons = Vec::new();
+    // Unlocking cannot be called off, only put off: the accounts stay locked and the window
+    // goes on without them. "Cancel" did not say that. Creating offers two answers only: a
+    // Cancel beside "Use no passphrase" looked like the same way out, and what it did (leave
+    // the account unsaved) was not said anywhere. Escape still answers Cancel.
+    if !creating {
+        buttons.push(boxed(
+            crate::views::common::cancel_button(ui.t("passphrase.not_now"))
+                .on_click(move || cancel_ui.answer_passphrase(PassphraseAnswer::Cancel)),
+        ));
+    }
+    buttons.push(boxed(
+        crate::views::common::button(submit)
+            .submit()
+            .reactive_attr(Attribute::Disabled, move || !ready.get()),
+    ));
     body = body.child(crate::views::common::dialog_footer(
         dialog_body(),
         aside,
-        vec![
-            // Unlocking cannot be called off, only put off: the accounts stay locked and
-            // the window goes on without them. "Cancel" did not say that.
-            boxed(
-                crate::views::common::cancel_button(ui.t(if creating {
-                    "dialog.cancel"
-                } else {
-                    "passphrase.not_now"
-                }))
-                .on_click(move || cancel_ui.answer_passphrase(PassphraseAnswer::Cancel)),
-            ),
-            boxed(
-                crate::views::common::button(submit)
-                    .submit()
-                    .reactive_attr(Attribute::Disabled, move || !ready.get()),
-            ),
-        ],
+        buttons,
     ));
+    // The sign-in page under the prompt is empty (`RootKey::Veiled`). Over it the scrim
+    // dimmed nothing into a flat grey, as if the window had failed to draw: the prompt stands
+    // on the page's own ground there, as the sign-in cards do.
+    let backdrop = if ui.root_key() == RootKey::Veiled {
+        t.page
+    } else {
+        crate::theme::scrim(t)
+    };
     boxed(
         super::common::dialog_shell(ui, t, title.clone())
+            .backdrop(backdrop)
             .persistent()
+            // Without a Cancel button the Create dialog still has a way out: Escape.
+            .dismiss_on_escape(creating)
             .child(titled(title, body))
             .on_dismiss(move || dismiss_ui.answer_passphrase(PassphraseAnswer::Cancel)),
     )

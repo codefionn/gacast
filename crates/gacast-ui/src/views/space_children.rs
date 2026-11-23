@@ -47,8 +47,8 @@ pub(crate) enum SpaceChildrenKey {
 /// The rooms the picker lists under its filter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SpaceRowsKey {
-    /// Id, name and whether it is ticked.
-    pub rooms: Vec<(RoomId, String, bool)>,
+    /// Id, name, the line under the name and whether it is ticked.
+    pub rooms: Vec<(RoomId, String, String, bool)>,
     /// No room is outside the space at all, whatever the filter.
     pub none_at_all: bool,
     pub busy: bool,
@@ -174,13 +174,34 @@ impl Ui {
             SpaceRowsKey {
                 rooms: space_candidates(&s.rooms, &d.space, &d.filter)
                     .into_iter()
-                    .map(|r| (r.id.clone(), r.name.clone(), d.selected.contains(&r.id)))
+                    .map(|r| {
+                        (
+                            r.id.clone(),
+                            r.name.clone(),
+                            self.room_facts(r.alias.as_deref(), r.encrypted),
+                            d.selected.contains(&r.id),
+                        )
+                    })
                     .collect(),
                 none_at_all: space_candidates(&s.rooms, &d.space, "").is_empty(),
                 busy: d.state == DialogState::Sending,
                 chosen: d.selected.len() as u64,
             }
         })
+    }
+
+    /// The line under a room's name in the picker: its address and whether it is encrypted,
+    /// as the space's page says it, so two rooms with alike names stay apart.
+    fn room_facts(&self, alias: Option<&str>, encrypted: bool) -> String {
+        let lock = self.t(if encrypted {
+            "timeline.encrypted"
+        } else {
+            "timeline.not_encrypted"
+        });
+        match alias {
+            Some(alias) => self.f("overview.facts", &[("first", &alias), ("rest", &lock)]),
+            None => lock,
+        }
     }
 
     /// How many rooms the open picker offers with no filter.
@@ -270,7 +291,29 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &SpaceChildrenKey) -> AnyView {
             // add. The dialog says so and closes. A search field, an empty list and an
             // Add that waited for a tick all asked for something that cannot be done.
             if rows_key.none_at_all && *state == DialogState::Editing {
-                let close_ui = ui.clone();
+                let (close_ui, new_ui) = (ui.clone(), ui.clone());
+                // The way on is a new room in this space, as the empty space's page offers:
+                // Close alone left the user to find it.
+                let new_room = button(ui.t("create.room.title"))
+                    .appearance(ButtonAppearance::Outline)
+                    .on_click(move || {
+                        let space = new_ui.with_state(|s| match s.space_children.as_ref() {
+                            Some(SpaceChildrenDialog::Add(d)) => Some(d.space.clone()),
+                            _ => None,
+                        });
+                        new_ui.close_space_children();
+                        new_ui.open_new_room();
+                        // The form starts in the open space; this one is the space the
+                        // dialog was for, wherever it was opened from.
+                        if space.is_some() {
+                            new_ui.set_room_parent(space);
+                            // A new room needs a name first, as the form opens for it.
+                            new_ui
+                                .inner
+                                .room_focus
+                                .set(Some(crate::ui::DIALOG_FOCUS_ROOM_NAME));
+                        }
+                    });
                 let body = Column::new()
                     .align(Align::Stretch)
                     .gap(space::m())
@@ -280,10 +323,13 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &SpaceChildrenKey) -> AnyView {
                     .child(super::common::dialog_footer(
                         dialog_body(),
                         None,
-                        vec![boxed(
-                            button(ui.t("dialog.close"))
-                                .on_click(move || close_ui.close_space_children()),
-                        )],
+                        vec![
+                            boxed(new_room),
+                            boxed(
+                                button(ui.t("dialog.close"))
+                                    .on_click(move || close_ui.close_space_children()),
+                            ),
+                        ],
                     ));
                 // Placed as every other dialog is: a share of the window under its top edge.
                 return boxed(
@@ -316,7 +362,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &SpaceChildrenKey) -> AnyView {
                         // in a box for six left a hole over the footer.
                         .size(
                             dialog_body(),
-                            crate::theme::picker_list(ui.add_to_space_offered()),
+                            crate::theme::add_rooms_list(ui.add_to_space_offered()),
                         )
                         .child(AnyViewRef::new(rows, rows_view(ui, t, &rows_key))),
                 ))
@@ -398,15 +444,17 @@ pub(super) fn rows_view(ui: &Ui, t: &Theme, key: &SpaceRowsKey) -> AnyView {
     // strip the scrollbar takes while the rooms scroll. With no scrollbar they run to the
     // list's edge: a strip kept for one that was not there read as a fill that stopped short.
     let wash = crate::theme::list_rows(*t).interactions.hover.background;
-    let pitch = size::field() + space::xs();
+    // Each row has the room's name and under it its address, so it is a list row's height.
+    let tall = size::row();
+    let pitch = tall + space::xs();
     let scrolls = key.rooms.len() as f32 * pitch - space::xs()
-        > crate::theme::picker_list(ui.add_to_space_offered());
+        > crate::theme::add_rooms_list(ui.add_to_space_offered());
     let width = if scrolls {
         crate::theme::dialog_body() - size::SCROLLBAR
     } else {
         crate::theme::dialog_body()
     };
-    for (index, (room, name, ticked)) in key.rooms.iter().enumerate() {
+    for (index, (room, name, facts, ticked)) in key.rooms.iter().enumerate() {
         let (tick_ui, room_seed, room) = (ui.clone(), room.clone(), room.clone());
         let busy = key.busy;
         let at = index as u64 + 1;
@@ -419,7 +467,7 @@ pub(super) fn rows_view(ui: &Ui, t: &Theme, key: &SpaceRowsKey) -> AnyView {
                 }
             }
         };
-        let mut row = Stack::new().size(width, size::field());
+        let mut row = Stack::new().size(width, tall);
         // A ticked room keeps a thin tint of the accent across its row, so the chosen rooms
         // stand out from the list and not only by their small boxes.
         if *ticked {
@@ -429,7 +477,7 @@ pub(super) fn rows_view(ui: &Ui, t: &Theme, key: &SpaceRowsKey) -> AnyView {
                     .no_outline()
                     .radius(size::ROW_RADIUS)
                     .surface(crate::theme::mark_tint(t, t.accent, t.surface).0)
-                    .child(Column::new().width(width).height(size::field())),
+                    .child(Column::new().width(width).height(tall)),
             );
         }
         if let Some(wash) = wash {
@@ -445,7 +493,7 @@ pub(super) fn rows_view(ui: &Ui, t: &Theme, key: &SpaceRowsKey) -> AnyView {
                         .child(
                             Column::new()
                                 .reactive_attr(Attribute::MinWidth, lit(width))
-                                .reactive_attr(Attribute::MinHeight, lit(size::field())),
+                                .reactive_attr(Attribute::MinHeight, lit(tall)),
                         ),
                 ),
             );
@@ -459,7 +507,7 @@ pub(super) fn rows_view(ui: &Ui, t: &Theme, key: &SpaceRowsKey) -> AnyView {
             .child(
                 Row::new()
                     .gap(space::s())
-                    .height(size::field())
+                    .height(tall)
                     .align(Align::Center)
                     .child(ThemeProvider::new(
                         crate::theme::tick_edge(t),
@@ -484,7 +532,19 @@ pub(super) fn rows_view(ui: &Ui, t: &Theme, key: &SpaceRowsKey) -> AnyView {
                             .shrink(crate::theme::SHRINK)
                             .basis(space::none())
                             .min_width(space::none())
-                            .child(Text::new(name.clone()).size(text::body()).ellipsis()),
+                            .child(
+                                Column::new()
+                                    .gap(space::none())
+                                    .align(Align::Stretch)
+                                    .child(Text::new(name.clone()).size(text::body()).ellipsis())
+                                    .child({
+                                        let color = t.text_muted;
+                                        Text::new(facts.clone())
+                                            .size(text::caption())
+                                            .ellipsis()
+                                            .reactive_attr(Attribute::Color, move || color)
+                                    }),
+                            ),
                     ),
             ),
         );

@@ -243,14 +243,32 @@ fn section(
     label: String,
     body: AnyView,
 ) -> AnyView {
+    // Saving stands on the caption's line, at its right end, so it takes no line of its own:
+    // under the field it pushed every section below down while the user moved on to the
+    // next field, and the field they aimed at moved under the pointer.
+    let head: AnyView = if panel.saving.contains(&field) {
+        boxed(
+            Row::new()
+                .gap(space::s())
+                .align(Align::Center)
+                .child(
+                    Flex::new()
+                        .grow(GROW)
+                        .shrink(SHRINK)
+                        .basis(space::none())
+                        .min_width(space::none())
+                        .child(label_line(label)),
+                )
+                .child(super::common::loading_line(t, ui.t("room_settings.saving"))),
+        )
+    } else {
+        boxed(label_line(label))
+    };
     let mut column = Column::new()
         .gap(space::xs())
         .align(Align::Stretch)
-        .child(label_line(label))
+        .child(head)
         .child(body);
-    if panel.saving.contains(&field) {
-        column = column.child(super::common::loading_line(t, ui.t("room_settings.saving")));
-    }
     if let Some(error) = panel.errors.get(&field) {
         // The server's "not allowed" names no cause. Here the cause is known: the user's
         // power level in the room is below what the change needs.
@@ -279,10 +297,12 @@ fn section(
             // back from it read as one thing. Under the error it was one more row of the
             // form. The words take the room that is left and wrap.
             let (undo_ui, name) = (ui.clone(), field == SettingsField::Name);
+            // The button's top is the error's: centered on two lines of error it stood
+            // between them and looked out of place.
             column = column.child(
                 Row::new()
                     .gap(space::m())
-                    .align(Align::Center)
+                    .align(Align::Start)
                     .child(
                         schnellui::widgets::Flex::new()
                             .grow(crate::theme::GROW)

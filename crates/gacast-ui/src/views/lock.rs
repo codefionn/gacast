@@ -49,6 +49,8 @@ pub mod names {
     pub const NO_METHOD: &str =
         "No fingerprint reader or other platform check found: set a lock passphrase.";
     pub const PASSPHRASE_ONLY: &str = "Unlocks with the lock passphrase.";
+    /// The lock screen's line over Unlock with a fingerprint reader.
+    pub const SCREEN_FINGERPRINT: &str = "Press Unlock, then touch the fingerprint reader.";
     /// The link back from the passphrase field to the fingerprint.
     pub const USE_FINGERPRINT: &str = "Use fingerprint instead";
 
@@ -111,6 +113,15 @@ fn method_line(ui: &Ui, method: Option<&Message>, has_passphrase: bool) -> Strin
     }
 }
 
+/// The lock screen's line over Unlock: what to do to unlock with the platform's check.
+fn prompt_line(ui: &Ui, method: &Message) -> String {
+    if method.id() == "lock.method.fingerprint" {
+        ui.t("lock.screen_fingerprint")
+    } else {
+        ui.f("lock.screen_with", &[("name", &ui.m(method))])
+    }
+}
+
 /// The lock screen. It holds the app name, the method, the unlock controls and, in a call, the
 /// call controls. Nothing of the account shows here, so nothing of it reaches the a11y tree.
 pub(super) fn screen(ui: &Ui, t: &schnellui::widgets::Theme, key: &RootKey) -> AnyView {
@@ -169,7 +180,9 @@ pub(super) fn screen(ui: &Ui, t: &schnellui::widgets::Theme, key: &RootKey) -> A
             body = if *checking || error.is_some() {
                 said(body)
             } else {
-                body.child(muted_wrapped(t, method_line(ui, Some(method), false)))
+                // What to do, not what the check is: "Unlocks with your fingerprint" read as
+                // a state. The Lock card in Settings keeps that line, where it describes.
+                body.child(muted_wrapped(t, prompt_line(ui, method)))
             }
             .child(AnyViewRef::new(
                 ui.kept_ref(FOCUS_UNLOCK),

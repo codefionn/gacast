@@ -14,7 +14,7 @@ use schnellui_icons_md::{MdIcon, outlined};
 use super::common::{
     boxed, card_grow, error_line, muted, muted_wrapped, with_label, with_role, with_value,
 };
-use crate::theme::{GROW, size, space, text};
+use crate::theme::{GROW, SHRINK, size, space, text};
 use crate::ui::{HomeAccount, HomeKey, HomeNotice, SettingsTab, Ui};
 
 /// Names the e2e tests click and read.
@@ -222,7 +222,8 @@ fn accounts(ui: &Ui, t: &Theme, list: &[HomeAccount]) -> AnyView {
         let mut words = Column::new().gap(space::none()).align(Align::Start).child(
             Text::new(account.id.as_str().to_owned())
                 .size(text::body())
-                .bold(),
+                .bold()
+                .ellipsis(),
         );
         if account.active {
             let color = t.positive;
@@ -259,56 +260,57 @@ fn accounts(ui: &Ui, t: &Theme, list: &[HomeAccount]) -> AnyView {
         } else {
             boxed(button)
         };
-        // What acts on the active account stands in its row, under its name: in a row of its
-        // own under every account it was unclear which account Sign out would leave. Sign out
-        // is outlined in the attention color, as every action that takes something away is,
-        // a wider gap away from Account settings.
-        // The active account's own actions get a line of their own under the row, from the
-        // name's edge to the card's: Account settings under the name, Sign out at the far end.
-        // Side by side, the red Sign out was one slip away from Account settings.
-        let actions = account.active.then(|| {
-            let (settings_ui, out_ui) = (ui.clone(), ui.clone());
-            Pad::insets(EdgeInsets {
-                left: size::account_mark() + space::m(),
-                ..EdgeInsets::default()
-            })
-            .child(
-                Row::new()
-                    .gap(space::s())
-                    .align(Align::Center)
-                    .child(
-                        crate::views::common::button(ui.t("home.settings"))
-                            .appearance(ButtonAppearance::Outline)
-                            .on_click(move || settings_ui.open_settings(SettingsTab::Account)),
-                    )
-                    .child(schnellui::widgets::Spacer::new())
-                    .child(crate::views::common::danger(
-                        t,
-                        crate::views::common::button(ui.t("home.sign_out"))
-                            .tooltip(ui.f("home.sign_out_of", &[("user", &account.id.as_str())]))
-                            .on_click(move || out_ui.dispatch(Command::SignOut)),
-                    )),
-            )
-        });
-        // The row's own action (Go to chats, Switch) stands at the right edge on every row,
-        // so the rows line up.
-        let row = Row::new()
+        // Every account's actions stand in its own row at the right edge, in one line: Account
+        // settings, then Go to chats (or Switch), and Sign out last, a wider gap away and in
+        // the attention color, as every action that takes something away is. Spread over two
+        // lines and both edges of the card, which button belonged to which account was a
+        // guess.
+        let mut row = Row::new()
             .gap(space::m())
-            // The mark, the words and the row's button share one middle: an account that is
+            // The mark, the words and the row's buttons share one middle: an account that is
             // one line, its id, stands level with its mark.
             .align(Align::Center)
             .child(mark)
-            .child(Flex::new().grow(GROW).child(words))
-            .child(button);
+            .child(
+                Flex::new()
+                    .grow(GROW)
+                    .shrink(SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(words),
+            );
+        let mut buttons = Row::new().gap(space::s()).align(Align::Center);
+        if account.active {
+            let settings_ui = ui.clone();
+            buttons = buttons.child(
+                crate::views::common::button(ui.t("home.settings"))
+                    .appearance(ButtonAppearance::Outline)
+                    .on_click(move || settings_ui.open_settings(SettingsTab::Account)),
+            );
+        }
+        buttons = buttons.child(button);
+        row = row.child(buttons);
+        if account.active {
+            let out_ui = ui.clone();
+            row = row.child(
+                Pad::insets(EdgeInsets {
+                    left: space::m(),
+                    ..EdgeInsets::default()
+                })
+                .child(crate::views::common::danger(
+                    t,
+                    crate::views::common::button(ui.t("home.sign_out"))
+                        .tooltip(ui.f("home.sign_out_of", &[("user", &account.id.as_str())]))
+                        .on_click(move || out_ui.dispatch(Command::SignOut)),
+                )),
+            );
+        }
         // A rule between two accounts, so each one's lines plainly belong together.
         if !first {
             column = column.child(Divider::new());
         }
         first = false;
         column = column.child(row);
-        if let Some(actions) = actions {
-            column = column.child(actions);
-        }
     }
     let add_ui = ui.clone();
     // Adding one is about all the accounts, so it stands under them, apart from any row.

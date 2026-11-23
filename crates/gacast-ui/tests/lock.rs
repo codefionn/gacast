@@ -122,7 +122,7 @@ fn the_tree_while_locked_holds_only_the_lock_screen() {
     // Every named node is part of the lock screen.
     let allowed = [
         lock::TITLE,
-        "Unlocks with your fingerprint.",
+        lock::SCREEN_FINGERPRINT,
         lock::UNLOCK,
         lock::USE_PASSPHRASE,
     ];

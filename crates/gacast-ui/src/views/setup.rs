@@ -327,16 +327,16 @@ fn language_step(ui: &Ui, t: &Theme) -> AnyView {
         })
         .collect();
     let label = ui.t("setup.step.language");
-    // The card is as wide as the sign-in form of step 3: across the column, three short rows
-    // left most of it empty.
+    // The card spans the column, as the cards of every other step do, so its right edge is
+    // the buttons' too. A card as wide as a form left the step's right half empty and its
+    // edge out of line with Next.
     step_body(
         t,
         ui.t("setup.language.about"),
-        boxed(Row::new().align(Align::Start).child(super::common::card(
+        card_grow(
             t,
-            size::form(),
             radio_list_keyed(ui, t, LANGUAGE_GROUP, &label, true, choices),
-        ))),
+        ),
     )
 }
 

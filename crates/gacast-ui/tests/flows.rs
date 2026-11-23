@@ -358,7 +358,10 @@ fn only_the_start_over_dialogs_have_start_over_and_it_answers() {
     let answer = ask(&ui, PassphraseMode::RetryStartOver, None);
     settle(&ui, &mut sim);
     assert!(mentions(&sim, "Incorrect passphrase. Please try again."));
-    assert!(mentions(&sim, "No account uses this passphrase"));
+    assert!(mentions(
+        &sim,
+        "No signed-in account uses the storage passphrase"
+    ));
     click(&ui, &mut sim, Role::Button, "Start over");
     assert_eq!(answer.borrow().as_deref(), Some("start over"));
 }

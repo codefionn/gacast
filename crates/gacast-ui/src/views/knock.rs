@@ -313,11 +313,13 @@ pub(super) fn requests(ui: &Ui, t: &Theme, key: &RequestsKey, width: u32) -> Any
             .subtitle(request.user.as_str().to_owned())
             .value(request.user.as_str().to_owned());
         column = column.child(ThemeProvider::new(crate::theme::rows(*t), row));
-        // What they said starts under their name, past the avatar.
+        // What they said starts under their name, past the avatar, with a step of air under it,
+        // so the quote's rule does not run into Deny.
         if let Some(reason) = &request.reason {
             column = column.child(
                 schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
                     left: space::s() + size::row_mark() + space::s(),
+                    bottom: space::xs(),
                     ..schnellui::layout::EdgeInsets::default()
                 })
                 .child(said(ui, t, reason)),

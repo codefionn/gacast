@@ -3990,11 +3990,12 @@ const SKELETON_WIDTHS: [(f32, f32); 4] = [
 ];
 
 /// The fill of a grey row's disc and bars: the faint wash of the text a row under the pointer
-/// has, laid thicker so it shows on the page.
+/// has, laid three times so it shows on the page. Twice it was 1.4:1 and the rows read as
+/// blank, so the loading line over them looked like the only thing on the page.
 #[must_use]
 pub fn skeleton(t: &Theme) -> Color {
     let wash = row_tint(t);
-    laid_over(wash, laid_over(wash, t.page))
+    laid_over(wash, laid_over(wash, laid_over(wash, t.page)))
 }
 
 /// The height of a grey row's bar: about the height of a line's small letters.
@@ -4563,6 +4564,23 @@ pub fn forward_row_scrolling() -> f32 {
 }
 
 // ---- end timeline r7 additions ----
+// ---- onboarding r7 additions ----
+
+/// Height of the "Add existing rooms" list of `rows` rooms: each a list row with the room's
+/// name and address, between two rows, so the empty line has room, and
+/// `size::dialog_list()`. More rows scroll.
+#[must_use]
+pub fn add_rooms_list(rows: usize) -> f32 {
+    let row = size::row() + space::xs();
+    let most = (size::dialog_list() / row).floor().max(2.0);
+    (rows as f32).clamp(2.0, most) * row
+}
+
+/// Width of a link preview card: room for the picture and a title of a usual length on
+/// one line beside it.
+pub const LINK_CARD: f32 = 400.0;
+
+// ---- end onboarding r7 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

@@ -90,12 +90,14 @@ fn view(ui: &Ui, t: &Theme, url: &str, preview: &LinkPreview) -> AnyView {
             .min_width(space::none())
             .child(column),
     );
-    // The card has its width and gives way in a pane that is narrower.
+    // The card has its width and gives way in a pane that is narrower. Wider than a file's
+    // card: at that width a title wrapped beside the picture and the card stood narrower
+    // than the message over it.
     boxed(
         Row::new().child(
             Flex::new()
                 .shrink(SHRINK)
-                .basis(size::FILE_CARD)
+                .basis(crate::theme::LINK_CARD)
                 .min_width(space::none())
                 .child(
                     // A bar of the accent down the card's left edge marks it as the link's

@@ -4,8 +4,8 @@
 use gacast_core::Message;
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Flex, Form, Justify, LoadingSpinner, Pad,
-    Panel, PasswordInput, Row, Stack, Text, TextInput, Theme, View, WrapMode,
+    Align, AnyView, Attribute, Button, ButtonAppearance, Column, Flex, Form, Justify,
+    LoadingSpinner, Pad, Panel, PasswordInput, Row, Stack, Text, TextInput, Theme, View, WrapMode,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -21,7 +21,6 @@ use gacast_core::{
     Command, LoginMethod, Need, QrPhase, QrPurpose, Signup, SignupInput, SignupStage, SignupStep,
 };
 use schnellui::widgets::Checkbox;
-use schnellui::widgets::{RichDoc, RichSpan, RichText, SpanStyle};
 
 /// Names the e2e tests click and type into.
 pub mod names {
@@ -442,6 +441,33 @@ pub(super) fn link_row(link: impl View) -> AnyView {
     )
 }
 
+/// The buttons of a sign-in card, one under the other and as wide as the fields: the main
+/// action (filled, or outlined when it is a way out such as Cancel) and under it the outlined
+/// way back, if any. Every card of the sign-in has its buttons so: some had them stacked and
+/// some small at the right, and the two looked like two apps.
+fn stacked(first: Button, second: Option<Button>) -> AnyView {
+    stacked_view(boxed(first.width(form_body())), second)
+}
+
+/// [`stacked`] with a first button that is built already, as wide as the fields
+/// (`form_body`), such as one that is off while something runs.
+fn stacked_view(first: AnyView, second: Option<Button>) -> AnyView {
+    let mut column = Column::new()
+        // The gap of the password card's stacked buttons.
+        .gap(space::m())
+        .align(Align::Stretch)
+        .width(form_body())
+        .child(first);
+    if let Some(second) = second {
+        column = column.child(
+            second
+                .appearance(ButtonAppearance::Outline)
+                .width(form_body()),
+        );
+    }
+    boxed(column)
+}
+
 fn form_column() -> Column {
     Column::new().gap(space::m()).width(form_body())
 }
@@ -536,45 +562,24 @@ pub(super) fn server(ui: &Ui, t: &Theme, message: &str, pending: bool, place: Pl
     let off = move || busy.get() || !typed.get();
     let cancel =
         crate::views::common::button(ui.t("login.cancel")).appearance(ButtonAppearance::Outline);
-    let actions: AnyView = match ui.with_state(|s| s.active_account.clone()) {
-        // The one action of the card is as wide as the field over it, and stays so while
-        // the check runs: Cancel comes in under it, so Continue does not move under the
-        // pointer.
-        None => {
-            // The gap of the password card's stacked buttons.
-            let mut column = Column::new()
-                .gap(space::m())
-                .align(Align::Stretch)
-                .width(form_body())
-                .child(
-                    go.width(form_body())
-                        .reactive_attr(Attribute::Disabled, off),
-                );
-            if pending {
-                column = column.child(
-                    cancel
-                        .width(form_body())
-                        .on_click(move || cancel_ui.dispatch(Command::CancelLogin)),
-                );
-            }
-            boxed(column)
-        }
-        // Adding an account: the signed-in one is still there to go back to.
-        Some(active) => boxed(
-            Row::new()
-                .gap(space::s())
-                .width(form_body())
-                .justify(Justify::End)
-                .child(cancel.on_click(move || {
-                    if pending {
-                        cancel_ui.dispatch(Command::CancelLogin);
-                    } else {
-                        cancel_ui.dispatch(Command::SwitchAccount(active.clone()));
-                    }
-                }))
-                .child(go.reactive_attr(Attribute::Disabled, off)),
+    // The one action of the card is as wide as the field over it, and stays so while the
+    // check runs: Cancel comes in under it, so Continue does not move under the pointer.
+    // Adding an account has Cancel from the start: the signed-in one is still there to go
+    // back to.
+    let active = ui.with_state(|s| s.active_account.clone());
+    let cancel = (pending || active.is_some()).then(|| {
+        cancel.on_click(move || match (&active, pending) {
+            (Some(active), false) => cancel_ui.dispatch(Command::SwitchAccount(active.clone())),
+            _ => cancel_ui.dispatch(Command::CancelLogin),
+        })
+    });
+    let actions = stacked_view(
+        boxed(
+            go.width(form_body())
+                .reactive_attr(Attribute::Disabled, off),
         ),
-    };
+        cancel,
+    );
     place.wrap(t, form.child(actions))
 }
 
@@ -749,17 +754,12 @@ pub(super) fn methods(
     }
     let (change_ui, cancel_ui) = (ui.clone(), ui.clone());
     if starting {
-        form = form.child(
-            Row::new()
-                .gap(space::s())
-                .width(form_body())
-                .justify(Justify::End)
-                .child(
-                    crate::views::common::button(ui.t("login.cancel"))
-                        .appearance(ButtonAppearance::Outline)
-                        .on_click(move || cancel_ui.dispatch(Command::CancelLogin)),
-                ),
-        );
+        form = form.child(stacked(
+            crate::views::common::button(ui.t("login.cancel"))
+                .appearance(ButtonAppearance::Outline)
+                .on_click(move || cancel_ui.dispatch(Command::CancelLogin)),
+            None,
+        ));
     }
     // A password sign-in on its way cannot be stopped (the core refuses to cancel it), so
     // the link that would leave it is not shown greyed out: it comes back with the answer.
@@ -966,42 +966,37 @@ fn browser_page(
                 .child(copy_note(ui, t, &slot, 0)),
         )
         .child(progress_line(ui, t, &ui.t("login.browser_waiting")))
-        .child(
-            // The way out and opening the page again. Open again is the one thing the user
-            // can do here when the browser did not come up, so it is the filled button at the
-            // row's end; Cancel is outlined. Copying stands by the link.
-            Row::new()
-                .gap(space::s())
-                .width(form_body())
-                .justify(Justify::End)
-                .child(
-                    crate::views::common::button(ui.t("login.cancel"))
-                        .appearance(ButtonAppearance::Outline)
-                        .on_click(move || cancel_ui.dispatch(Command::CancelLogin)),
-                )
-                .child(
-                    crate::views::common::button(ui.t("login.open_again")).on_click(move || {
-                        (open_ui.inner.opener.borrow())(&link);
-                    }),
-                ),
-        );
+        // Opening the page again and the way out. Open again is the one thing the user can do
+        // here when the browser did not come up, so it is the filled button on top; Cancel is
+        // outlined under it. Copying stands by the link.
+        .child(stacked(
+            crate::views::common::button(ui.t("login.open_again")).on_click(move || {
+                (open_ui.inner.opener.borrow())(&link);
+            }),
+            Some(
+                crate::views::common::button(ui.t("login.cancel"))
+                    .on_click(move || cancel_ui.dispatch(Command::CancelLogin)),
+            ),
+        ));
     place.wrap(t, form)
 }
 
-/// The code in the mono face, so 0 and O or 1 and I differ when someone
-/// types it on another device.
-///
-/// `RichSpan::code` would draw it in the attention color, which reads as an
-/// error. A token span is mono with a color of our choosing: the normal ink.
-pub(super) fn user_code_view(ui: &Ui, t: &Theme, user_code: &str) -> AnyView {
-    let style = SpanStyle {
-        bold: true,
-        ..SpanStyle::token(t.text)
-    };
-    boxed(with_label(
-        RichText::new(RichDoc::new().paragraph([RichSpan::new(user_code, style)]))
-            .size(text::display()),
-        ui.t("login.code"),
+/// The code large and bold in the app's own face, its characters set apart, so each one
+/// reads on its own when someone types it on another device. The mono face was a typewriter
+/// serif beside the sans of the card. The codes servers hand out leave out the letters that
+/// look like digits, so the sans loses nothing. The code is the row's value, whole, for
+/// screen readers and the copy button's neighbors.
+pub(super) fn user_code_view(ui: &Ui, _t: &Theme, user_code: &str) -> AnyView {
+    let mut letters = Row::new().gap(space::xs()).align(Align::Center);
+    for letter in user_code.chars() {
+        letters = letters.child(Text::new(letter.to_string()).size(text::display()).bold());
+    }
+    boxed(super::common::with_value(
+        with_label(
+            super::common::with_role(letters, schnellui::a11y::Role::Group),
+            ui.t("login.code"),
+        ),
+        user_code.to_owned(),
     ))
 }
 
@@ -1059,18 +1054,14 @@ pub(super) fn device(
         )
         .child(muted_dynamic(t, move || left.get()))
         .child(progress_line(ui, t, &ui.t("login.qr_waiting")))
-        .child(
-            // Only the way out: copying stands by the address and the code.
-            Row::new()
-                .width(form_body())
-                .gap(space::s())
-                .justify(Justify::End)
-                .child(
-                    crate::views::common::button(ui.t("login.cancel"))
-                        .appearance(ButtonAppearance::Outline)
-                        .on_click(move || cancel_ui.dispatch(Command::CancelLogin)),
-                ),
-        );
+        // Only the way out, outlined and as wide as the card: copying stands by the address
+        // and the code.
+        .child(stacked(
+            crate::views::common::button(ui.t("login.cancel"))
+                .appearance(ButtonAppearance::Outline)
+                .on_click(move || cancel_ui.dispatch(Command::CancelLogin)),
+            None,
+        ));
     place.wrap(t, form)
 }
 
@@ -1306,17 +1297,12 @@ pub(super) fn register(
                     ui.f("signup.email_hint", &[("address", address)]),
                 ))
                 .child(progress_line(ui, t, &ui.t("signup.email_waiting")))
-                .child(
-                    Row::new()
-                        .gap(space::s())
-                        .width(form_body())
-                        .justify(Justify::End)
-                        .child(
-                            crate::views::common::button(ui.t("login.cancel"))
-                                .appearance(ButtonAppearance::Outline)
-                                .on_click(move || cancel_ui.dispatch(Command::CancelLogin)),
-                        ),
-                );
+                .child(stacked(
+                    crate::views::common::button(ui.t("login.cancel"))
+                        .appearance(ButtonAppearance::Outline)
+                        .on_click(move || cancel_ui.dispatch(Command::CancelLogin)),
+                    None,
+                ));
             place.wrap(t, form)
         }
         SignupStep::Browser { url } => browser_page(
@@ -1489,19 +1475,15 @@ fn signup_form(
     } else {
         crate::views::common::button(ui.t("login.back"))
     };
-    let actions = Row::new()
-        .gap(space::s())
-        .width(form_body())
-        .justify(Justify::End)
-        .child(
-            back.appearance(ButtonAppearance::Outline)
-                .on_click(move || back_ui.dispatch(Command::CancelLogin)),
-        )
-        .child(
+    let actions = stacked_view(
+        boxed(
             crate::views::common::button(ui.t("signup.submit"))
                 .submit()
+                .width(form_body())
                 .reactive_attr(Attribute::Disabled, move || busy.get()),
-        );
+        ),
+        Some(back.on_click(move || back_ui.dispatch(Command::CancelLogin))),
+    );
     // A little more air over the buttons than between the fields, so the terms box above
     // does not crowd them.
     let actions = Pad::insets(EdgeInsets {

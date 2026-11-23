@@ -52,9 +52,11 @@ pub(super) fn overview(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
     } else if !key.filter.is_empty() && key.all_rooms > 0 {
         // The same words and the same way back to every room as the list beside it has, so
         // the two empty states read as one.
+        // Centered under the caption, as the list says it: one left and one centered read
+        // as two different states.
         let line = Column::new()
             .gap(space::xs())
-            .align(Align::Start)
+            .align(Align::Center)
             .child(Text::new(ui.t("rooms.no_match")).size(text::body()))
             .child(super::common::muted(t, ui.t("rooms.no_match_help")))
             .child({
@@ -373,10 +375,14 @@ fn pin_button(ui: &Ui, key: &OverviewKey) -> AnyView {
 /// the rows.
 fn section(t: &Theme, title: String, count: Option<String>, body: AnyView) -> AnyView {
     let muted = t.text_muted;
-    let mut caption = Row::new()
-        .gap(space::s())
-        .align(Align::Center)
-        .child(Text::new(title).size(text::caption()).bold());
+    // Muted, as the group headings of the list beside the page are: in the text color the
+    // same words read as a different kind of heading there and here.
+    let mut caption = Row::new().gap(space::s()).align(Align::Center).child(
+        Text::new(title)
+            .size(text::caption())
+            .bold()
+            .reactive_attr(Attribute::Color, move || muted),
+    );
     if let Some(count) = count {
         caption = caption.child(
             Text::new(count)

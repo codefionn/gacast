@@ -353,6 +353,16 @@ fn access_radios(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
     )
 }
 
+/// The caption of the space choice. For a new space "In space" with "None" under it was
+/// unclear: it is the space above the new one, and most spaces have none.
+fn in_space_label(ui: &Ui, key: &RoomKey) -> String {
+    ui.t(if key.shape.kind == RoomKind::Space {
+        "create.room.parent_space"
+    } else {
+        "create.room.in_space"
+    })
+}
+
 fn space_dropdown(ui: &Ui, key: &RoomKey) -> AnyView {
     let open = key.shape.spaces_open;
     let toggle_ui = ui.clone();
@@ -362,7 +372,7 @@ fn space_dropdown(ui: &Ui, key: &RoomKey) -> AnyView {
         .as_ref()
         .and_then(|p| key.spaces.iter().find(|(id, _)| id == p))
         .map_or_else(|| ui.t("create.room.no_space"), |(_, name)| name.clone());
-    let mut dropdown = Dropdown::new(ui.t("create.room.in_space"))
+    let mut dropdown = Dropdown::new(in_space_label(ui, key))
         .open(open)
         .text_size(text::body())
         .min_height(size::field())
@@ -675,10 +685,7 @@ fn room_fields(ui: &Ui, t: &Theme, key: &RoomKey, gap: f32) -> AnyView {
         ))
         // The space comes before who may join: "Space members" means the members of the
         // space picked here, so the choice under it reads with the space already in view.
-        .child(labelled(
-            ui.t("create.room.in_space"),
-            space_dropdown(ui, key),
-        ))
+        .child(labelled(in_space_label(ui, key), space_dropdown(ui, key)))
         .child(labelled(
             ui.t("create.room.access"),
             boxed(
