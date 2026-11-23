@@ -132,12 +132,19 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
         let more_ui = ui.clone();
         let pending = d.pending;
         rows = rows.child(
-            // The next page is an outlined button, as the thread list's is.
-            Row::new().child(
-                super::common::button(ui.t("search.more"))
-                    .appearance(schnellui::widgets::ButtonAppearance::Outline)
-                    .on_click(move || more_ui.search_room_more())
-                    .reactive_attr(Attribute::Disabled, move || pending),
+            // The next page is an outlined button, as the thread list's is, with air above
+            // it so it does not read as part of the last card.
+            schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                top: space::s(),
+                ..schnellui::layout::EdgeInsets::default()
+            })
+            .child(
+                Row::new().child(
+                    super::common::button(ui.t("search.more"))
+                        .appearance(schnellui::widgets::ButtonAppearance::Outline)
+                        .on_click(move || more_ui.search_room_more())
+                        .reactive_attr(Attribute::Disabled, move || pending),
+                ),
             ),
         );
     }
@@ -214,7 +221,7 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         .unwrap_or_else(|| found.sender.as_str().to_owned());
     let runs = search_excerpt(&found.body, term);
     let plain: String = runs.iter().map(|(run, _)| run.as_str()).collect();
-    let (row_ui, event) = (ui.clone(), found.jump_target().clone());
+    let (row_ui, card_ui, event) = (ui.clone(), ui.clone(), found.jump_target().clone());
     let clicked = d.jump_event.as_ref() == Some(&event);
     // Who and when in one accessible name, so two hits of one sender are told apart.
     let title = ui.f(
@@ -238,13 +245,24 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         .trailing(ui.date_time(found.timestamp_ms))
         .selected(picked)
         .value(plain)
-        .on_click(move || row_ui.jump_to(&event));
+        .on_click({
+            let event = event.clone();
+            move || row_ui.jump_to(&event)
+        });
     let (fill, ink) = (t.selection, t.text);
     let spans: Vec<RichSpan> = runs
         .into_iter()
         .map(|(run, matched)| {
-            // A match is marked as a find in a page is: bold on the selection's fill.
-            let style = if matched {
+            // A match is marked as a find in a page is: bold on the selection's fill. On the
+            // picked card, which has that fill already, it is underlined instead.
+            let style = if matched && picked {
+                SpanStyle {
+                    bold: true,
+                    underline: true,
+                    color: Some(ink),
+                    ..SpanStyle::PLAIN
+                }
+            } else if matched {
                 SpanStyle {
                     bold: true,
                     color: Some(ink),
@@ -266,16 +284,37 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
     } else if !clicked || d.jumping {
         None
     } else {
-        d.jump_error
-            .as_ref()
-            .map(|error| error_line(t, &ui.why(error)))
+        // Try again after the reason: the jump may find the message on a second try, and
+        // the line alone left the card with nowhere to go.
+        d.jump_error.as_ref().map(|error| {
+            let (again_ui, again) = (ui.clone(), event.clone());
+            boxed(
+                Row::new()
+                    .gap(space::s())
+                    .align(Align::Start)
+                    .child(
+                        Flex::new()
+                            .grow(GROW)
+                            .shrink(SHRINK)
+                            .basis(space::none())
+                            .min_width(space::none())
+                            .child(error_line(t, &ui.why(error))),
+                    )
+                    .child(
+                        super::common::inline_button(ui.t("search.retry"))
+                            .appearance(schnellui::widgets::ButtonAppearance::Link)
+                            .text_size(text::caption())
+                            .on_click(move || again_ui.jump_to(&again)),
+                    ),
+            )
+        })
     };
     let card = Column::new()
         .gap(space::xs())
         .align(Align::Stretch)
         .child(ThemeProvider::new(
-            crate::theme::rows(*t),
-            super::common::with_label(row, title),
+            crate::theme::card_rows(*t),
+            super::common::with_label(row, title.clone()),
         ))
         // The words start where the row's title does.
         .child(
@@ -306,23 +345,49 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         ),
         None => card,
     };
-    if !picked {
-        return boxed(card);
-    }
-    // The picked card on the selection's fill from its row down to its last line, with a
-    // little air under the words so they do not touch the fill's edge.
+    // The whole card is one thing to click: its row is the keyboard's stop and the words
+    // under it take the pointer's click too. Under the pointer or the keyboard the card has
+    // the wash of a row, and the picked card the selection's fill, from its row down to its
+    // last line, with a little air under the words so they do not touch the fill's edge.
+    let (hovered, focused) = (
+        schnellui::signal::create_signal(false),
+        schnellui::signal::create_signal(false),
+    );
+    let (selection, wash) = (
+        t.selection,
+        schnellui::widgets::wash_over(crate::theme::row_tint(t), t.surface),
+    );
+    let ground = move || {
+        if picked {
+            selection
+        } else if hovered.get() || focused.get() {
+            wash
+        } else {
+            crate::theme::CLEAR
+        }
+    };
+    let panel = Panel::new()
+        .padding(space::none())
+        .radius(size::ROW_RADIUS)
+        .no_outline()
+        .surface(ground())
+        .child(
+            schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                bottom: space::s(),
+                ..schnellui::layout::EdgeInsets::default()
+            })
+            .child(card),
+        )
+        .reactive_attr(Attribute::Color, ground);
     boxed(
-        Panel::new()
-            .padding(space::none())
-            .radius(size::ROW_RADIUS)
-            .no_outline()
-            .surface(t.selection)
+        schnellui::widgets::DragSource::new(title)
+            .on_click(move || card_ui.jump_to(&event))
             .child(
-                schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
-                    bottom: space::s(),
-                    ..schnellui::layout::EdgeInsets::default()
-                })
-                .child(card),
+                schnellui::widgets::FocusWithin::new(
+                    schnellui::widgets::HoverWithin::new(panel)
+                        .on_change(move |inside| hovered.set(inside)),
+                )
+                .on_change(move |inside| focused.set(inside)),
             ),
     )
 }

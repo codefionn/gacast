@@ -75,9 +75,10 @@ pub(crate) fn recording_bar(ui: &Ui, t: &Theme, rec: &VoiceRecording) -> AnyView
     });
     let time = elapsed_label(rec.elapsed_ms);
     row = row
+        // At the glyph size of the bar's buttons: at the caption's it was a speck beside them.
         .child(
             MdIcon::outlined("mic", outlined::ICON_MIC)
-                .size(size::glyph_small())
+                .size(size::glyph())
                 .color(dot),
         )
         .child(Text::new(time).size(text::body()))

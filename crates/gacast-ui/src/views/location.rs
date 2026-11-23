@@ -9,7 +9,7 @@ use schnellui::widgets::{
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
-use super::common::{body_wrapped, boxed, button, error_dynamic, muted_wrapped, named_caption};
+use super::common::{boxed, button, error_dynamic, muted_wrapped, named_caption};
 use crate::theme::{GROW, SHRINK, dialog_body, size, space, text};
 use crate::ui::Ui;
 
@@ -167,12 +167,43 @@ pub(super) fn body(ui: &Ui, t: &Theme, _item: &TimelineItem, location: &Location
         .wrap(WrapMode::Word),
     );
     let place = coordinates.map_or_else(|| location.geo_uri.clone(), |c| c.display());
-    column = column.child(
-        Text::new(ui.f("location.coordinates", &[("place", &place)]))
-            .size(text::caption())
-            .wrap(WrapMode::Anywhere)
-            .reactive_attr(Attribute::Color, move || muted),
-    );
+    let numbers = Text::new(ui.f("location.coordinates", &[("place", &place)]))
+        .size(text::caption())
+        .wrap(WrapMode::Anywhere)
+        .reactive_attr(Attribute::Color, move || muted);
+    match coordinates {
+        // A copy button after readable coordinates, so they reach a map app or a message
+        // elsewhere without retyping them.
+        Some(c) => {
+            let slot = super::login::copy_slot();
+            let (copy_ui, copied, mine) = (ui.clone(), c.display(), slot.clone());
+            column = column
+                .child(
+                    Row::new()
+                        .gap(space::xs())
+                        .align(Align::Center)
+                        .child(
+                            Flex::new()
+                                .shrink(SHRINK)
+                                .min_width(space::none())
+                                .child(numbers),
+                        )
+                        .child(super::message::glyph_button(
+                            size::MESSAGE_ACTION,
+                            size::glyph_small(),
+                            ui.t("location.copy"),
+                            MdIcon::outlined("content_copy", outlined::ICON_CONTENT_COPY),
+                            t.text,
+                            move || {
+                                mine.set(0);
+                                copy_ui.copy_text(&copied);
+                            },
+                        )),
+                )
+                .child(super::login::copy_note(ui, t, &slot, 0));
+        }
+        None => column = column.child(numbers),
+    }
     match coordinates {
         Some(c) => {
             let (open_ui, link) = (ui.clone(), c.osm_link());
@@ -278,23 +309,30 @@ fn field(ui: &Ui, t: &Theme, field: LocationField, name: String) -> AnyView {
             .get()
             .is_some_and(|m| refused_field(m.id()) == Some(field))
     };
+    // Latitude and longitude share a line, each half of it.
+    let pair = matches!(field, LocationField::Latitude | LocationField::Longitude);
+    let wide = if pair {
+        crate::theme::location_half()
+    } else {
+        dialog_body()
+    };
     let text_input = TextInput::new(ui.location_field(field))
         .text_size(text::body())
         .height(size::field())
-        .width(dialog_body())
+        .width(wide)
         .on_input(move |typed| input_ui.set_location_field(field, typed))
         .on_submit(move || submit_ui.send_location())
         .reactive_attr(Attribute::Invalid, refused)
         .reactive_attr(Attribute::Disabled, pasted);
-    let input = if matches!(field, LocationField::Latitude | LocationField::Longitude) {
+    let input = if pair {
         // While the paste wins, the number it read lies over the field, which is off.
         // The field keeps its name; the caption names the pair.
         super::common::captioned(
             name.clone(),
             schnellui::widgets::Stack::new()
-                .size(dialog_body(), size::field())
+                .size(wide, size::field())
                 .child(super::common::with_label(text_input, name))
-                .child(read_field(t, from_paste)),
+                .child(read_field(t, wide, from_paste)),
         )
     } else {
         named_caption(name, text_input)
@@ -325,6 +363,7 @@ fn field(ui: &Ui, t: &Theme, field: LocationField, name: String) -> AnyView {
     let column = Column::new()
         .gap(space::xs())
         .align(Align::Stretch)
+        .width(wide)
         .child(input);
     let column = match read {
         Some(line) => column.child(line),
@@ -346,7 +385,11 @@ fn field(ui: &Ui, t: &Theme, field: LocationField, name: String) -> AnyView {
 /// while the paste wins: as wide and as tall as the field, on the ground of a field that is
 /// off, with the number in the text color, so it reads as a value that cannot be typed into.
 /// Without a paste it takes no room and draws nothing.
-fn read_field(t: &Theme, value: impl Fn() -> Option<String> + Clone + 'static) -> AnyView {
+fn read_field(
+    t: &Theme,
+    width: f32,
+    value: impl Fn() -> Option<String> + Clone + 'static,
+) -> AnyView {
     let (words, wide, tall, locked) = (value.clone(), value.clone(), value.clone(), value);
     let (ink, muted) = (t.text, t.text_muted);
     // A stack stretches what lies in it; the column lets the panel keep its own size, which
@@ -393,7 +436,7 @@ fn read_field(t: &Theme, value: impl Fn() -> Option<String> + Clone + 'static) -
                 )
                 .reactive_attr(Attribute::Width, move || {
                     if wide().is_some() {
-                        dialog_body()
+                        width
                     } else {
                         space::none()
                     }
@@ -475,7 +518,8 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &LocationKey) -> AnyView {
         .align(Align::Stretch)
         .gap(space::m())
         .width(dialog_body())
-        .child(body_wrapped(ui.t("location.about")))
+        // No line of help above it: the field's name says what it takes, and the rule under
+        // it names the other way. A third copy of the same words was only more to read.
         .child(field(
             ui,
             t,
@@ -511,18 +555,26 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &LocationKey) -> AnyView {
         .gap(space::m())
         .width(dialog_body())
         .child(or_line)
-        .child(field(
-            ui,
-            t,
-            LocationField::Latitude,
-            ui.t("location.latitude"),
-        ))
-        .child(field(
-            ui,
-            t,
-            LocationField::Longitude,
-            ui.t("location.longitude"),
-        ));
+        // The two numbers side by side, as a pair is written: each is a few digits, and two
+        // full-width fields made the form a field taller than it needs to be.
+        .child(
+            Row::new()
+                .gap(space::s())
+                .align(Align::Start)
+                .width(dialog_body())
+                .child(field(
+                    ui,
+                    t,
+                    LocationField::Latitude,
+                    ui.t("location.latitude"),
+                ))
+                .child(field(
+                    ui,
+                    t,
+                    LocationField::Longitude,
+                    ui.t("location.longitude"),
+                )),
+        );
     // A refusal no field owns stands above the buttons. No refusal, no line: an empty one
     // reads as a hole between the fields and the buttons. It lies in the description's
     // column, so its gap is not left under the last field while it is away.

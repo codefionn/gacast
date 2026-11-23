@@ -252,6 +252,7 @@ fn spec_scenario_names_exist() {
             "poll-create",
             "poll-create-invalid",
             "poll-open-disclosed",
+            "poll-end-ask",
             "poll-open-undisclosed",
             "poll-ended",
             "power-levels-admin",

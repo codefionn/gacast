@@ -573,6 +573,9 @@ pub enum Scenario {
     PollCreateInvalid,
     /// An open disclosed poll: counts and percentages, the user's vote marked, End poll.
     PollOpenDisclosed,
+    /// End poll pressed on the open poll: the question whether to end it for everyone, with
+    /// End poll and Keep open.
+    PollEndAsk,
     /// An open undisclosed poll: only the number of votes and the user's vote.
     PollOpenUndisclosed,
     /// An ended poll: the final results and the winning answer marked.
@@ -925,6 +928,7 @@ impl Scenario {
             Scenario::PollCreate => "poll-create",
             Scenario::PollCreateInvalid => "poll-create-invalid",
             Scenario::PollOpenDisclosed => "poll-open-disclosed",
+            Scenario::PollEndAsk => "poll-end-ask",
             Scenario::PollOpenUndisclosed => "poll-open-undisclosed",
             Scenario::PollEnded => "poll-ended",
             Scenario::PowerLevelsAdmin => "power-levels-admin",
@@ -3176,6 +3180,12 @@ fn build_rest(scenario: Scenario) -> Result<Built, String> {
         | Scenario::SetupNarrow => setup_scenario(scenario),
         Scenario::PollCreate | Scenario::PollCreateInvalid => build_poll_create(scenario),
         Scenario::PollOpenDisclosed => build_poll(gacast_core::PollKind::Disclosed, false),
+        Scenario::PollEndAsk => {
+            let mut built = build_poll(gacast_core::PollKind::Disclosed, false)?;
+            click(&built.ui, &mut built.app, Role::Button, names::poll::END)?;
+            settle(&built.ui, &mut built.app);
+            Ok(built)
+        }
         Scenario::PollOpenUndisclosed => build_poll(gacast_core::PollKind::Undisclosed, false),
         Scenario::PollEnded => build_poll(gacast_core::PollKind::Disclosed, true),
         Scenario::PowerLevelsAdmin
@@ -7651,11 +7661,11 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         Scenario::RoomPinnedOne => {
             let line = "Bob: Thanks. I will tag it tonight.";
             need(&tree, "button", &names::pins::jump(line))?;
-            // One pin has the bar of many: its count and the toggle, Unpin in the list.
+            // One pin has its count and Unpin on the line: no toggle opens a list of one.
             need_text(&tree, &names::pins::count(1))?;
-            need(&tree, "button", names::pins::SHOW_ALL)?;
-            if has_button(&tree, &names::pins::unpin(line)) {
-                return Err("Unpin waits in the opened list".into());
+            need(&tree, "button", &names::pins::unpin(line))?;
+            if has_button(&tree, names::pins::SHOW_ALL) {
+                return Err("one pin has no list to open".into());
             }
             Ok(())
         }
@@ -9430,6 +9440,11 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         Scenario::PollCreate | Scenario::PollCreateInvalid => check_poll_create(scenario, &tree),
         Scenario::PollOpenDisclosed | Scenario::PollOpenUndisclosed | Scenario::PollEnded => {
             check_poll(scenario, &tree)
+        }
+        Scenario::PollEndAsk => {
+            need(&tree, "button", names::poll::END)?;
+            need(&tree, "button", names::poll::KEEP_OPEN)?;
+            need_text(&tree, "End the poll for everyone?")
         }
         Scenario::KnockRequests => {
             need_text(&tree, names::knock::REQUESTS)?;

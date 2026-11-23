@@ -119,21 +119,24 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
     if clip.is_some() {
         controls = controls.child(play_button(ui, t, item, clip.as_ref()));
     }
-    let controls = controls
-        .child(
-            Flex::new()
-                .grow(GROW)
-                .shrink(SHRINK)
-                .basis(space::none())
-                .min_width(space::none())
-                .child(seek(ui, item, share)),
-        )
-        .child(
+    let mut controls = controls.child(
+        Flex::new()
+            .grow(GROW)
+            .shrink(SHRINK)
+            .basis(space::none())
+            .min_width(space::none())
+            .child(seek(ui, item, share)),
+    );
+    // A video whose sender gave no length says nothing of it until it plays: "0:00 / --:--"
+    // under a still picture read as a broken clock.
+    if clip.is_some() || video.duration_ms.is_some() {
+        controls = controls.child(
             Text::dynamic(times)
                 .size(text::caption())
                 .reactive_attr(Attribute::Color, move || muted),
-        )
-        .child(save_button(ui, t, item, &video.file));
+        );
+    }
+    let controls = controls.child(save_button(ui, t, item, &video.file));
     let detail = match video.file.size {
         Some(bytes) => ui.f(
             "message.detail",

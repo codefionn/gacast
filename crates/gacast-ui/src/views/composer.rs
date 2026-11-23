@@ -138,10 +138,13 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
                                         .min_width(space::none())
                                         .child(crate::views::common::error_line(t, &words)),
                                 )
+                                // As tall as a small button, so it is a target to hit and
+                                // not a word to aim at.
                                 .child(
                                     crate::views::common::inline_button(ui.t("message.dismiss"))
                                         .appearance(schnellui::widgets::ButtonAppearance::Link)
                                         .text_size(text::caption())
+                                        .height(size::SMALL)
                                         .on_click(move || dismiss_ui.cancel_recording()),
                                 )
                                 .child(schnellui::widgets::Spacer::new()),
@@ -231,7 +234,16 @@ pub(crate) fn mention_list(ui: &Ui, field: MentionField) -> AnyView {
                         .size(text::body())
                         .role(schnellui::a11y::Role::Status)
                         .reactive_attr(Attribute::Color, move || ink),
-                    ),
+                    )
+                    // How to be rid of it, at the row's end: the list stays while the word
+                    // after the @ is typed, and nothing said that Escape closes it.
+                    .child(schnellui::widgets::Spacer::new())
+                    .child(
+                        Text::new(ui.t("composer.mention_close_hint"))
+                            .size(text::caption())
+                            .reactive_attr(Attribute::Color, move || ink),
+                    )
+                    .child(Column::new().width(space::s())),
             );
         }
         for (index, pick) in shown.iter().enumerate() {

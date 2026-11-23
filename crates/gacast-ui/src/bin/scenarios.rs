@@ -267,6 +267,11 @@ fn render(
     for _ in 0..cli.tab {
         built.app.focus_step(false);
     }
+    // What the focus came into may rebuild a region, as a window's next update does: a
+    // message row shows its actions for the keyboard.
+    if cli.tab > 0 {
+        built.ui.sync(&mut built.app);
+    }
     for step in &cli.step {
         run_step(&mut built, step)?;
     }

@@ -71,15 +71,19 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
                     }
                 }),
         )
+        // As tall as the rooms the filter leaves, up to the list's height, then it scrolls:
+        // a fixed height left one match, or the line that none matched, over a blank box.
         .child(super::common::scroll_frame(
-            Scroll::new()
-                .label(ui.t("forward.rooms"))
-                .scrollbar(true)
-                .size(
-                    dialog_body(),
-                    crate::theme::forward_list(ui.inner.window.get().1),
-                )
-                .child(AnyViewRef::new(rows, forward_rows(ui, t, &rows_key))),
+            schnellui::widgets::Flex::new()
+                .max_height(crate::theme::forward_list(ui.inner.window.get().1))
+                .child(
+                    Scroll::new()
+                        .label(ui.t("forward.rooms"))
+                        .scrollbar(true)
+                        .fit_width()
+                        .min_width(dialog_body())
+                        .child(AnyViewRef::new(rows, forward_rows(ui, t, &rows_key))),
+                ),
         ));
     // One line under the list always says what Forward will do: nothing yet, which room the
     // copy goes to, that it is on its way, or what failed. A disabled Forward with nothing
@@ -187,6 +191,18 @@ pub(super) fn forward_rows(ui: &Ui, t: &Theme, key: &ForwardRowsKey) -> AnyView 
                 ),
         );
     }
+    // The rows end before the strip of the list's scrollbar only when the list scrolls, so a
+    // tag at their right edge stays whole. A list that fits has no scrollbar, and its picked
+    // row's fill runs to the list's edge as the rule above it does.
+    let dms = key.rooms.iter().filter(|(_, _, _, dm, _)| *dm).count();
+    // A heading over the direct messages and one over the rooms when both are there.
+    let groups = 1 + usize::from(dms > 0 && dms < key.rooms.len());
+    let tall = (key.rooms.len() + groups) as f32 * size::field();
+    let row_width = if tall > crate::theme::forward_list(ui.inner.window.get().1) {
+        dialog_body() - size::GUTTER
+    } else {
+        dialog_body()
+    };
     // Direct messages and rooms under their own headings, as the extension grants have them.
     let mut group = None;
     for (room, name, encrypted, dm, seed) in &key.rooms {
@@ -214,10 +230,8 @@ pub(super) fn forward_rows(ui: &Ui, t: &Theme, key: &ForwardRowsKey) -> AnyView 
         }
         let (pick_ui, room) = (ui.clone(), room.clone());
         let busy = key.busy;
-        // The rows end before the strip of the list's scrollbar, so a tag at their right edge
-        // stays whole.
         let mut row = ListRow::new(name.clone())
-            .width(dialog_body() - size::GUTTER)
+            .width(row_width)
             .height(size::field())
             .leading_mark(
                 gacast_core::space_initials(name),

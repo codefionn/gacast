@@ -2850,7 +2850,9 @@ pub fn spoiler_cover(t: &Theme) -> (Color, Color) {
 /// The faint tint a spoiler keeps once shown.
 #[must_use]
 pub fn spoiler_shown(t: &Theme) -> Color {
-    laid_over(Color::rgba(t.text.r, t.text.g, t.text.b, 0x10), t.page)
+    // Twice the chip of inline code: at a third of it the shown words read as plain text,
+    // and on the row under the pointer the tint was gone in the row's own wash.
+    laid_over(Color::rgba(t.text.r, t.text.g, t.text.b, 0x30), t.page)
 }
 
 /// The chip behind inline code: a thin wash of the text ink over the page.
@@ -2899,9 +2901,11 @@ pub const EDIT_DIFF_MOST: usize = 400;
 #[must_use]
 pub fn edit_removed(t: &Theme) -> (Color, Color) {
     let red = t.attention;
+    // The words in the text color: red on the red wash fell to 4:1 in the dark layouts, and
+    // the strike and the wash already say they went.
     (
         laid_over(Color::rgba(red.r, red.g, red.b, MENTION_WASH), t.surface),
-        t.attention,
+        t.text,
     )
 }
 
@@ -2923,6 +2927,35 @@ pub fn composer_notice(t: &Theme) -> Color {
 }
 
 // ---- end timeline r2 additions ----
+
+// ---- timeline r3 additions ----
+
+/// The width of the latitude and of the longitude field of the Share location dialog: half
+/// the dialog's line each, with the gap of a row between them.
+#[must_use]
+pub fn location_half() -> f32 {
+    (dialog_body() - space::s()) / 2.0
+}
+
+/// `base` for the title row of a card the whole of which is one thing to click, as a search
+/// hit is: the card has the wash under the pointer, so the row draws none of its own, which
+/// lit the title alone and left the words under it looking inert.
+#[must_use]
+pub const fn card_rows(base: Theme) -> Theme {
+    let rows = rows(base);
+    Theme {
+        interactions: InteractionStates {
+            hover: InteractionStyle {
+                background: Some(CLEAR),
+                ..rows.interactions.hover
+            },
+            ..rows.interactions
+        },
+        ..rows
+    }
+}
+
+// ---- end timeline r3 additions ----
 
 #[cfg(test)]
 mod level_tests {

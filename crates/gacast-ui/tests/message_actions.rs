@@ -1026,12 +1026,13 @@ fn pin_and_unpin_follow_the_pinned_list() {
         }],
     });
     settle(&ui, &mut sim);
-    // One pin has the bar of many: its count and the toggle. Unpin waits in the list.
+    // One pin has its count and Unpin at the end of the line: no toggle opens a list of one.
     assert!(mentions(&sim, &gacast_ui::names::pins::count(1)));
-    assert!(!mentions(
+    assert!(mentions(
         &sim,
         &gacast_ui::names::pins::unpin("Alice: pinned words")
     ));
+    assert!(!mentions(&sim, gacast_ui::names::pins::SHOW_ALL));
     click(&ui, &mut sim, Role::Button, names::ACTIONS);
     click(&ui, &mut sim, Role::Button, names::UNPIN);
     assert_eq!(
@@ -1196,6 +1197,12 @@ fn a_poll_in_a_thread_takes_a_vote_and_an_end() {
         error: None,
     });
     settle(&ui, &mut sim);
+    // The first End poll asks; the End poll of the question ends it.
+    click(&ui, &mut sim, Role::Button, gacast_ui::names::poll::END);
+    assert!(
+        mentions(&sim, gacast_ui::names::poll::KEEP_OPEN),
+        "it asks first"
+    );
     click(&ui, &mut sim, Role::Button, gacast_ui::names::poll::END);
     assert_eq!(
         sink.commands().last(),

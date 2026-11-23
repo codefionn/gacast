@@ -48,8 +48,9 @@ pub mod names {
     pub const SAVING: &str = "Saving to Downloads…";
     pub const PICTURE_LOADING: &str = "Loading picture…";
     pub const PICTURE_RETRY: &str = "Retry";
-    /// The link that stands for a hidden spoiler; a click shows its words.
-    pub const SPOILER: &str = "Spoiler, click to show";
+    /// The link that stands for a hidden spoiler; a click shows its words. A no-break space
+    /// at each end keeps its fill clear of the words.
+    pub const SPOILER: &str = "\u{a0}Spoiler, click to show\u{a0}";
 
     /// The name of a reaction pill: the emoji's name and how many reacted with it.
     pub fn reaction(emoji: &str, count: u32) -> String {
@@ -258,6 +259,29 @@ fn more_button(ui: &Ui, t: &Theme, item: &TimelineItem, shown: bool) -> AnyView 
     // The dots, opened or not: the menu under the bar shows that it is open, and a close
     // mark in a bar of actions read as one more action.
     let glyph = MdIcon::outlined("more_horiz", outlined::ICON_MORE_HORIZ);
+    if shown && ui.message_actions_open(&item.id) {
+        // Open, it has the fill and the accent of a header button whose panel is open, so it
+        // is plain which button the menu belongs to.
+        let edge = crate::theme::message_action();
+        return boxed(
+            Stack::new()
+                .size(edge, edge)
+                .child(
+                    Panel::new()
+                        .width(edge)
+                        .height(edge)
+                        .no_outline()
+                        .radius(size::ROW_RADIUS)
+                        .surface(t.selection),
+                )
+                .child(small_icon_button(
+                    ui.t("message.actions"),
+                    glyph,
+                    crate::theme::open_ink(t),
+                    move || toggle_ui.toggle_message_actions(&toggle_id),
+                )),
+        );
+    }
     if shown {
         return small_icon_button(ui.t("message.actions"), glyph, ink, move || {
             toggle_ui.toggle_message_actions(&toggle_id);
@@ -1028,7 +1052,8 @@ pub(super) fn op_line(ui: &Ui, t: &Theme, item: &TimelineItem) -> Option<AnyView
         )
     };
     let (dismiss_ui, dismiss_id) = (ui.clone(), item.id.clone());
-    Some(boxed(
+    Some(failure_chip(
+        t,
         Row::new()
             .gap(space::s())
             .align(Align::Center)
@@ -1049,6 +1074,28 @@ pub(super) fn op_line(ui: &Ui, t: &Theme, item: &TimelineItem) -> Option<AnyView
                     .on_click(move || dismiss_ui.dismiss_item_error(&dismiss_id)),
             ),
     ))
+}
+
+/// A failure under a message on a thin red tint, as wide as its words: bare red words under
+/// a message read as part of what was said.
+pub(super) fn failure_chip(t: &Theme, line: impl View) -> AnyView {
+    boxed(
+        Row::new().child(
+            Flex::new().shrink(SHRINK).min_width(space::none()).child(
+                Panel::new()
+                    .insets(schnellui::layout::EdgeInsets {
+                        left: space::s(),
+                        right: space::s(),
+                        top: space::xs(),
+                        bottom: space::xs(),
+                    })
+                    .radius(size::ROW_RADIUS)
+                    .no_outline()
+                    .surface(crate::theme::composer_notice(t))
+                    .child(line),
+            ),
+        ),
+    )
 }
 
 /// Where saving the attachment of `item` is, in words. Nothing before the first save.
@@ -1540,8 +1587,10 @@ pub(super) fn rich(
                     // fill, as a chip in the flow of the words. A light grey fill read as
                     // selected text.
                     let (fill, ink) = crate::theme::spoiler_cover(t);
+                    // A no-break space at each end, as a pill has, so the fill stands clear
+                    // of the hint's first and last letters.
                     let mut s = Span::new(
-                        ui.t("message.spoiler"),
+                        pill_words(&ui.t("message.spoiler")),
                         SpanStyle {
                             color: Some(ink),
                             background: Some(fill),

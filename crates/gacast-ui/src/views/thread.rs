@@ -4,8 +4,8 @@
 use gacast_core::{Quoted, ThreadSummary, ThreadsPaging, TimelineItem};
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Flex, FocusWithin, Justify, ListRow, Pad,
-    Panel, Row, Scroll, Text, TextArea, Theme, ThemeProvider, View, WrapMode,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Flex, FocusWithin, ListRow, Pad, Panel,
+    Row, Scroll, Stack, Text, TextArea, Theme, ThemeProvider, View, WrapMode,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -104,11 +104,47 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
     }
     let empty = ui.inner.sig.thread_empty;
     let focus = ui.inner.sig.thread_focus;
-    let under = (d.room as f32) < crate::theme::send_beside_min();
-    let send = super::common::button(ui.t("thread.send"))
-        .display(ui.t("timeline.send"))
-        .on_click(move || send_ui.send_thread_reply())
-        .reactive_attr(Attribute::Disabled, move || replaced || empty.get());
+    // Send is the room composer's square at the field's end, filled once there are words: a
+    // worded button made the field two lines tall in a narrow panel, and the two composers
+    // looked like two kinds of thing.
+    let off = move || replaced || empty.get();
+    let (fill, ink, rest_fill, rest_ink) = (t.accent, t.on_accent, t.disabled, t.text_muted);
+    let name = ui.t("thread.send");
+    let send = Stack::new()
+        .size(size::ACTION, size::ACTION)
+        .child(
+            Panel::new()
+                .width(size::ACTION)
+                .height(size::ACTION)
+                .no_outline()
+                .radius(size::ROW_RADIUS)
+                .surface(fill)
+                .reactive_attr(
+                    Attribute::Color,
+                    move || {
+                        if off() { rest_fill } else { fill }
+                    },
+                ),
+        )
+        .child(
+            Pad::all(size::action_inset()).child(
+                MdIcon::outlined("send", outlined::ICON_SEND)
+                    .size(size::glyph())
+                    .color(ink)
+                    .reactive_attr(Attribute::Color, move || if off() { rest_ink } else { ink }),
+            ),
+        )
+        .child(ThemeProvider::new(
+            crate::theme::on_fill(*t),
+            super::common::button(name.clone())
+                .icon_only()
+                .tooltip(ui.t("timeline.send"))
+                .appearance(ButtonAppearance::Ghost)
+                .width(size::ACTION)
+                .height(size::ACTION)
+                .on_click(move || send_ui.send_thread_reply())
+                .reactive_attr(Attribute::Disabled, off),
+        ));
     let text = Flex::new()
         .grow(crate::theme::GROW)
         .min_width(space::none())
@@ -151,27 +187,14 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
                             .radius(size::CARD_RADIUS - size::HAIRLINE - size::HAIRLINE)
                             .no_outline()
                             .surface(ground)
-                            .child(if under {
-                                // A narrow panel: the words have the frame's width and Send
-                                // stands under them at the right.
-                                boxed(
-                                    Column::new()
-                                        .gap(space::s())
-                                        .align(Align::Stretch)
-                                        .child(Row::new().child(text))
-                                        .child(Row::new().justify(Justify::End).child(send)),
-                                )
-                            } else {
-                                // Send sits in the middle of the field's height, as in the
-                                // room's composer.
-                                boxed(
-                                    Row::new()
-                                        .gap(space::s())
-                                        .align(Align::Center)
-                                        .child(text)
-                                        .child(send),
-                                )
-                            }),
+                            // Send at the end of the last line, as in the room's composer.
+                            .child(
+                                Row::new()
+                                    .gap(space::s())
+                                    .align(Align::End)
+                                    .child(text)
+                                    .child(send),
+                            ),
                     )
                     .reactive_attr(Attribute::Color, ring),
             )
@@ -337,23 +360,11 @@ pub(super) fn thread_list(ui: &Ui, t: &Theme, d: &ThreadsDock) -> AnyView {
             rows = match d.paging {
                 // No list to stand under: the failure and its Retry in the middle of the
                 // panel, the one error block of the list with its parts stacked.
-                ThreadsPaging::Failed => {
-                    let retry_ui = ui.clone();
-                    rows.child(
-                        Column::new()
-                            .width(d.room as f32)
-                            .gap(space::s())
-                            .align(Align::Center)
-                            .child(Column::new().height(space::l()))
-                            .child(super::common::error_line(t, &ui.t("thread.first_failed")))
-                            .child(
-                                super::common::button(ui.t("thread.retry_more"))
-                                    .appearance(ButtonAppearance::Outline)
-                                    .on_click(move || retry_ui.load_more_threads()),
-                            ),
-                    )
+                // The failure and its Retry where the next page's would stand, at the left
+                // under the head: one place and one look for every state of the list's end.
+                ThreadsPaging::Failed | ThreadsPaging::Loading => {
+                    rows.child(more_threads(ui, t, d.paging, true))
                 }
-                ThreadsPaging::Loading => rows.child(more_threads(ui, t, d.paging, true)),
                 _ => rows.child(muted_wrapped(t, ui.t("thread.none"))),
             };
         }
@@ -398,6 +409,9 @@ pub(super) fn thread_list(ui: &Ui, t: &Theme, d: &ThreadsDock) -> AnyView {
                     )
                     .leading_mark_text(text::body())
                     .title_size(text::body())
+                    // In bold, as a room row's name: the root's words head the row and the
+                    // line under them is detail.
+                    .title_bold(true)
                     // The title tells threads apart: in a narrow panel it goes on to a
                     // second line before it is cut.
                     .title_wrap(true)

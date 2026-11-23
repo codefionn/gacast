@@ -100,15 +100,37 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &EditHistoryKey) -> AnyView {
             )
         }
     };
+    // A failure the server may not repeat offers Try again before Close. A message the
+    // server does not know, or one the user may not read, gets the same answer again.
+    let retry = matches!(&key.state, EditHistoryState::Failed(why)
+        if !matches!(why.id(), "err.unknown_message" | "err.forbidden"));
+    let mut footer = Row::new()
+        .width(dialog_body())
+        .gap(space::s())
+        .child(Spacer::new());
+    if retry {
+        let (retry_ui, item) = (ui.clone(), key.item.clone());
+        footer = footer
+            .child(
+                super::common::cancel_button(ui.t("dialog.close"))
+                    .on_click(move || close_ui.close_edit_history()),
+            )
+            .child(
+                button(ui.t("edit_history.retry"))
+                    .on_click(move || retry_ui.open_edit_history(&item)),
+            );
+    } else {
+        footer = footer.child(
+            // The one way out: filled, as every dialog's only button is.
+            button(ui.t("dialog.close")).on_click(move || close_ui.close_edit_history()),
+        );
+    }
     let body = Column::new()
         .align(Align::Stretch)
         .gap(space::m())
         .width(dialog_body())
         .child(content)
-        .child(Row::new().width(dialog_body()).child(Spacer::new()).child(
-            // The one way out: filled, as every dialog's only button is.
-            button(ui.t("dialog.close")).on_click(move || close_ui.close_edit_history()),
-        ));
+        .child(footer);
     super::common::dialog_frame(ui, t, ui.t("edit_history.title"), body, move || {
         dismiss_ui.close_edit_history()
     })
@@ -118,12 +140,14 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &EditHistoryKey) -> AnyView {
 /// with the content in its middle, so a lone spinner or error does not hang over an empty
 /// box.
 fn list_place(content: AnyView) -> AnyView {
+    // In the middle both ways: at the left edge of the box the line read as the first entry
+    // of a list that failed to draw the rest.
     super::common::scroll_under_title(
         Column::new()
             .height(size::dialog_list())
             .align(Align::Stretch)
             .justify(Justify::Center)
-            .child(content),
+            .child(Row::new().justify(Justify::Center).child(content)),
     )
 }
 
@@ -225,7 +249,7 @@ fn word_diff(old: &str, new: &str) -> Vec<(Change, String)> {
     let mut lcs = vec![vec![u16::MIN; b.len() + 1]; a.len() + 1];
     for i in (0..a.len()).rev() {
         for j in (0..b.len()).rev() {
-            lcs[i][j] = if a[i] == b[j] {
+            lcs[i][j] = if same(a[i], b[j]) {
                 lcs[i + 1][j + 1] + 1
             } else {
                 lcs[i + 1][j].max(lcs[i][j + 1])
@@ -239,8 +263,9 @@ fn word_diff(old: &str, new: &str) -> Vec<(Change, String)> {
     };
     let (mut i, mut j) = (0, 0);
     while i < a.len() || j < b.len() {
-        if i < a.len() && j < b.len() && a[i] == b[j] {
-            push(Change::Same, a[i]);
+        if i < a.len() && j < b.len() && same(a[i], b[j]) {
+            // The new version's spacing: it is the one shown.
+            push(Change::Same, b[j]);
             i += 1;
             j += 1;
         } else if i < a.len() && (j == b.len() || lcs[i + 1][j] >= lcs[i][j + 1]) {
@@ -255,7 +280,15 @@ fn word_diff(old: &str, new: &str) -> Vec<(Change, String)> {
     out
 }
 
-/// `text` cut into words, each with the spaces after it.
+/// Two tokens are the same word whatever the spaces after them: "fix" before a full stop
+/// and "fix " before more words did not change.
+fn same(a: &str, b: &str) -> bool {
+    a.trim_end() == b.trim_end()
+}
+
+/// `text` cut into words, each with the spaces after it. Punctuation at either end of a word
+/// is a token of its own, so "fix." edited to "fix for the loop." marks only the words that
+/// came, not "fix." struck and all of it added again. Inside a word ("isn't") it stays.
 fn tokens(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = 0;
@@ -264,15 +297,43 @@ fn tokens(text: &str) -> Vec<&str> {
         if c.is_whitespace() {
             in_space = true;
         } else if in_space {
-            out.push(&text[start..at]);
+            split_word(&text[start..at], &mut out);
             start = at;
             in_space = false;
         }
     }
     if start < text.len() {
-        out.push(&text[start..]);
+        split_word(&text[start..], &mut out);
     }
     out
+}
+
+/// One word with the spaces after it, cut into the punctuation before it, the word, and the
+/// punctuation after it with the spaces. A word of punctuation alone stays one token.
+fn split_word<'a>(word: &'a str, out: &mut Vec<&'a str>) {
+    let Some(first) = word.find(char::is_alphanumeric) else {
+        out.push(word);
+        return;
+    };
+    // The end of the word's letters: past it only marks and spaces.
+    let last = word
+        .char_indices()
+        .filter(|(_, c)| c.is_alphanumeric())
+        .map(|(at, c)| at + c.len_utf8())
+        .next_back()
+        .unwrap_or(word.len());
+    // Spaces alone after the letters stay with them: a word is the same word before a space
+    // as before a full stop.
+    let last = if word[last..].trim().is_empty() {
+        word.len()
+    } else {
+        last
+    };
+    for part in [&word[..first], &word[first..last], &word[last..]] {
+        if !part.is_empty() {
+            out.push(part);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -285,9 +346,18 @@ mod tests {
         assert_eq!(
             diff,
             vec![
-                (Change::Same, "Changelog is ".to_owned()),
-                (Change::Removed, "up.".to_owned()),
-                (Change::Added, "up, with the fix.".to_owned()),
+                (Change::Same, "Changelog is up".to_owned()),
+                (Change::Added, ", with the fix".to_owned()),
+                (Change::Same, ".".to_owned()),
+            ]
+        );
+        let diff = word_diff("with the fix.", "with the fix for the sync loop.");
+        assert_eq!(
+            diff,
+            vec![
+                (Change::Same, "with the fix ".to_owned()),
+                (Change::Added, "for the sync loop".to_owned()),
+                (Change::Same, ".".to_owned()),
             ]
         );
         let diff = word_diff("a b c", "a c");

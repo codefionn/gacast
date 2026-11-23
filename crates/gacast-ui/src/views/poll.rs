@@ -31,6 +31,8 @@ pub mod names {
     pub const WINNER: &str = "Winning answer";
     pub const ENDED: &str = "Poll ended";
     pub const END: &str = "End poll";
+    /// The button of End poll's question that leaves the poll open.
+    pub const KEEP_OPEN: &str = "Keep open";
     pub const HIDDEN: &str = "Results will be shown when the poll ends";
 
     /// The field of the answer in row `n`, counted from 1.
@@ -216,25 +218,10 @@ pub(super) fn poll(ui: &Ui, t: &Theme, item: &TimelineItem, poll: &Poll) -> AnyV
     let may_end = ui
         .open_room()
         .is_some_and(|room| ui.with_state(|s| s.can_end_poll(&room, item)));
-    if may_end {
-        let (end_ui, id) = (ui.clone(), item.id.clone());
-        foot = foot.child(
-            // Ending cannot be undone: in the red of an action that takes something away, as
-            // a link in the foot line. An outlined button there weighed as much as the
-            // answers to vote for.
-            schnellui::widgets::ThemeProvider::new(
-                Theme {
-                    accent: t.attention,
-                    ..*t
-                },
-                super::common::inline_button(ui.t("poll.end"))
-                    .appearance(ButtonAppearance::Link)
-                    .text_size(text::caption())
-                    .on_click(move || end_ui.end_poll(&id)),
-            ),
-        );
-    }
     column = column.child(foot);
+    if may_end {
+        column = column.child(end_controls(ui, t, item));
+    }
     boxed(
         Row::new().child(
             Flex::new().shrink(SHRINK).min_width(space::none()).child(
@@ -246,6 +233,48 @@ pub(super) fn poll(ui: &Ui, t: &Theme, item: &TimelineItem, poll: &Poll) -> AnyV
                     .child(column),
             ),
         ),
+    )
+}
+
+/// End poll, and the question it asks before the poll ends: ending cannot be undone, so the
+/// first click asks, and End poll beside Keep open ends it. A small outlined button in the
+/// attention red, under the votes: a red link in the foot line was a target a stray click
+/// found, and it ended the poll at once.
+fn end_controls(ui: &Ui, t: &Theme, item: &TimelineItem) -> AnyView {
+    let small = |label: String| {
+        super::common::button(label)
+            .text_size(text::caption())
+            .height(size::SMALL)
+    };
+    let id = item.id.clone();
+    if !ui.poll_end_asked(&id) {
+        let ask_ui = ui.clone();
+        return boxed(Row::new().child(super::common::danger(
+            t,
+            small(ui.t("poll.end")).on_click(move || ask_ui.ask_end_poll(&id, true)),
+        )));
+    }
+    let (end_ui, keep_ui, keep_id, muted) = (ui.clone(), ui.clone(), id.clone(), t.text_muted);
+    boxed(
+        Row::new()
+            .gap(space::s())
+            .align(Align::Center)
+            .wrap()
+            .child(
+                Text::new(ui.t("poll.end_ask"))
+                    .size(text::caption())
+                    .wrap(schnellui::widgets::WrapMode::Word)
+                    .reactive_attr(Attribute::Color, move || muted),
+            )
+            .child(super::common::danger_confirm(
+                t,
+                small(ui.t("poll.end")).on_click(move || end_ui.end_poll(&id)),
+            ))
+            .child(
+                small(ui.t("poll.keep_open"))
+                    .appearance(ButtonAppearance::Outline)
+                    .on_click(move || keep_ui.ask_end_poll(&keep_id, false)),
+            ),
     )
 }
 

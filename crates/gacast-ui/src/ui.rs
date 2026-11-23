@@ -2191,6 +2191,8 @@ pub(crate) struct Inner {
     pub hover_shown: Cell<Option<u64>>,
     /// The failed message whose reason shows.
     pub send_details: RefCell<Option<TimelineId>>,
+    /// The poll whose End poll asks whether to end it.
+    pub poll_end_ask: RefCell<Option<TimelineId>>,
     /// How many messages were unread when the open room was opened, until its messages are
     /// there to count.
     pub unread_pending: Cell<u32>,
@@ -2486,6 +2488,7 @@ impl Ui {
             keyboard_led: Cell::new(false),
             hover_shown: Cell::new(None),
             send_details: RefCell::new(None),
+            poll_end_ask: RefCell::new(None),
             unread_pending: Cell::new(0),
             unread_from: RefCell::new(None),
             marker_resolved: Cell::new(false),

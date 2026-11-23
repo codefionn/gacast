@@ -85,8 +85,25 @@ impl Ui {
         self.refresh_message(id);
     }
 
+    /// Whether End poll of the poll `id` asks whether to end it.
+    #[must_use]
+    pub fn poll_end_asked(&self, id: &TimelineId) -> bool {
+        self.inner.poll_end_ask.borrow().as_ref() == Some(id)
+    }
+
+    /// Asks whether to end the poll `id` (`true`), or drops the question. One poll asks at a
+    /// time.
+    pub fn ask_end_poll(&self, id: &TimelineId, ask: bool) {
+        let before = self.inner.poll_end_ask.replace(ask.then(|| id.clone()));
+        if let Some(stale) = before.filter(|b| b != id) {
+            self.refresh_message(&stale);
+        }
+        self.refresh_message(id);
+    }
+
     /// Ends the poll `id` of the room or its open thread.
     pub fn end_poll(&self, id: &TimelineId) {
+        self.inner.poll_end_ask.replace(None);
         if let Some(room) = self.open_room() {
             self.dispatch(Command::EndPoll {
                 room,

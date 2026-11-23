@@ -118,28 +118,39 @@ pub(super) fn bar(ui: &Ui, t: &Theme, key: &PinsKey) -> AnyView {
             );
         } else {
             // Shut: one line. The newest pin takes the width, the count and the toggle stand
-            // at its end, for one pin as for many, so the bar looks the same either way and
-            // Unpin waits in the opened list.
+            // at its end, and Unpin waits in the opened list.
             // The count lies in the pin's row, so the row's hover and focus span the bar up
             // to the toggle.
-            let room = inner - size::ACTION - size::ACTION;
+            // A lone pin has nothing more to open: a chevron that opened a list of one only
+            // led to its Unpin, so Unpin takes the toggle's place.
+            let alone = key.pins.len() == 1;
+            let room = inner
+                - size::ACTION
+                - if alone && !key.can_pin {
+                    space::none()
+                } else {
+                    size::ACTION
+                };
             let busy = key.jumping.as_ref() == Some(&newest.target);
             wait_shown |= busy;
-            column = column.child(
-                Row::new()
-                    .align(Align::Center)
-                    .child(mark)
-                    .child(pin_row(
-                        ui,
-                        t,
-                        newest,
-                        room,
-                        Some(boxed(count)),
-                        false,
-                        busy,
-                    ))
-                    .child(toggle(ui, t, false)),
-            );
+            let mut line = Row::new().align(Align::Center).child(mark).child(pin_row(
+                ui,
+                t,
+                newest,
+                // The pin's row makes the room for its Unpin itself.
+                if alone && key.can_pin {
+                    room + size::ACTION
+                } else {
+                    room
+                },
+                Some(boxed(count)),
+                alone && key.can_pin,
+                busy,
+            ));
+            if !alone {
+                line = line.child(toggle(ui, t, false));
+            }
+            column = column.child(line);
         }
     }
     // The wait and the failure lines start where the pin's words do, past the pin, so they
@@ -387,6 +398,9 @@ fn pin_row(
                 .on_click(move || jump_ui.jump_to(&target)),
         ));
     let mut row = Row::new().align(Align::Center).child(jump);
+    // Unpin shows while the pointer or the keyboard is on its row: on every row at once, in
+    // reach of a stray click beside Load and Try again, it read as the row's main action.
+    let lit = schnellui::signal::create_signal(false);
     if unpin {
         let (unpin_ui, event) = (ui.clone(), pin.event.clone());
         // The name says which pin, for a screen reader. The tooltip stands beside the row,
@@ -405,7 +419,11 @@ fn pin_row(
                             .child(
                                 MdIcon::outlined("keep_off", outlined::ICON_KEEP_OFF)
                                     .size(size::glyph_nav())
-                                    .color(t.text_muted),
+                                    .color(t.text_muted)
+                                    .reactive_attr(Attribute::Color, {
+                                        let ink = t.text_muted;
+                                        move || if lit.get() { ink } else { crate::theme::CLEAR }
+                                    }),
                             ),
                     )
                     .child(
@@ -418,6 +436,22 @@ fn pin_row(
                             .on_click(move || unpin_ui.unpin(&event)),
                     ),
             ),
+        );
+        let (hovered, focused) = (
+            schnellui::signal::create_signal(false),
+            schnellui::signal::create_signal(false),
+        );
+        return boxed(
+            schnellui::widgets::FocusWithin::new(
+                schnellui::widgets::HoverWithin::new(row).on_change(move |inside| {
+                    hovered.set(inside);
+                    lit.set(inside || focused.peek(|f| *f));
+                }),
+            )
+            .on_change(move |inside| {
+                focused.set(inside);
+                lit.set(inside || hovered.peek(|h| *h));
+            }),
         );
     }
     boxed(row)
