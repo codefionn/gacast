@@ -829,11 +829,18 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
             schnellui::widgets::ResponsiveQuery::viewport().min_width(size::call_mark_inline());
         let alone =
             schnellui::widgets::ResponsiveQuery::viewport().max_width(size::call_mark_alone());
+        // Folded, no tile shows who is there: the count stays in every width.
+        let folded = !theater
+            && key
+                .folded
+                .unwrap_or_else(|| key.short || video::crowded(call));
         if !call.participants.is_empty() {
-            title = title.child(
-                schnellui::widgets::Responsive::new(inline)
-                    .child(muted(t, people(&ui, call.participants.len()))),
-            );
+            let count = muted(t, people(&ui, call.participants.len()));
+            title = title.child(if folded {
+                count
+            } else {
+                boxed(schnellui::widgets::Responsive::new(inline).child(count))
+            });
         }
         // "In call" is what the dock and the room's row already say. The card names a phase
         // only while it is something else: connecting, reconnecting or failed.
@@ -902,10 +909,6 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
         // mode does not fold: it hides the chat instead.
         // A window too low for the tiles, or a call too crowded for its share, starts with
         // the card folded, until the user opens or folds it.
-        let folded = !theater
-            && key
-                .folded
-                .unwrap_or_else(|| key.short || video::crowded(call));
         let fold_ui = ui.clone();
         // A wider gap before the buttons than between the words, so their keyboard rings
         // stand clear of the encryption mark.
@@ -1041,7 +1044,12 @@ fn view_buttons(ui: &Ui, t: &Theme, call: &PanelCall) -> Vec<AnyView> {
             ),
         ));
     }
-    if let RoomLayout::Theater { chat } = call.layout {
+    let window = ui.inner.window.get();
+    // A window too low for the chat under the call has theater mode without it: no button
+    // shows a chat that does not fit.
+    if let RoomLayout::Theater { chat } = call.layout
+        && crate::stage::theater_chat_fits(window)
+    {
         let chat_ui = ui.clone();
         // In words: a crossed speech bubble was a puzzle, and theater mode leaves the title
         // line room for them.
@@ -1062,6 +1070,10 @@ fn view_buttons(ui: &Ui, t: &Theme, call: &PanelCall) -> Vec<AnyView> {
         ));
     }
     let theater = matches!(call.layout, RoomLayout::Theater { .. });
+    // Under `theme::list_folds()` the call has the pane's width already: no theater mode.
+    if !theater && !crate::stage::theater_fits(window) {
+        return buttons;
+    }
     let theater_ui = ui.clone();
     buttons.push(kept(
         ui,
@@ -1858,7 +1870,14 @@ fn meter_bar(t: &Theme, bar: MeterBar) -> AnyView {
                 .basis(space::none())
                 .child(Column::new().reactive_attr(Attribute::Grow, rest)),
         );
-    let mut stack = Stack::new()
+    // A bar with a mark stands out over and under the bar by a step, as a tick: inside the
+    // bar a mark of three pixels was lost on a fill of its height.
+    let reach = if mark.is_some() {
+        space::xs()
+    } else {
+        space::none()
+    };
+    let bars = Stack::new()
         .height(height)
         .child(
             Panel::new()
@@ -1870,6 +1889,16 @@ fn meter_bar(t: &Theme, bar: MeterBar) -> AnyView {
                 .surface(t.separator),
         )
         .child(fill);
+    let mut stack = Stack::new()
+        .height(crate::theme::marked_meter(reach))
+        .child(
+            Pad::insets(EdgeInsets {
+                top: reach,
+                bottom: reach,
+                ..EdgeInsets::default()
+            })
+            .child(bars),
+        );
     if let Some(mark) = mark {
         // The accent, as the threshold slider's knob: the mark is where that slider sets the
         // gate to open.
@@ -1887,8 +1916,9 @@ fn meter_bar(t: &Theme, bar: MeterBar) -> AnyView {
                 .child(
                     Panel::new()
                         .width(size::METER_MARK)
-                        .height(height)
+                        .height(crate::theme::marked_meter(reach))
                         .no_outline()
+                        .radius(crate::theme::meter_mark_radius())
                         .surface(ink)
                         .reactive_attr(Attribute::Color, move || {
                             if mark.get().is_some() {

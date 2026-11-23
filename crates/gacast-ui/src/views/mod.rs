@@ -7,6 +7,7 @@ mod audio;
 mod call_volume;
 mod calls;
 pub(crate) use calls::row_marker;
+pub(crate) use video::tile_counts;
 mod changelog;
 pub(crate) mod common;
 mod composer;
@@ -366,8 +367,11 @@ pub(crate) fn call_bar(ui: &Ui, key: &crate::ui::CallBarKey) -> AnyView {
 
 /// The participant list above the open room's timeline.
 pub(crate) fn call_panel(ui: &Ui, key: &crate::ui::CallPanelKey) -> AnyView {
-    // Only the card stacked over the chat has the chat's bars and messages under it.
-    let stacked = key.call.as_ref().is_some_and(|call| call.stage.is_none());
+    // Only the card over the chat has the chat's bars and messages under it: stacked, or in
+    // theater mode with the chat, where the first message touched the card's foot.
+    let stacked = key.call.as_ref().is_some_and(|call| {
+        call.stage.is_none() || call.layout == crate::ui::RoomLayout::Theater { chat: true }
+    });
     timeline::gapped(calls::call_panel(ui, key), stacked)
 }
 

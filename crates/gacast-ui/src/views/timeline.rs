@@ -273,20 +273,34 @@ pub(super) fn timeline(ui: &Ui, t: &Theme, layout: RoomLayout) -> AnyView {
                                         .surface(t.separator),
                                 ),
                             )
+                            // As wide as `stage::beside_split` leaves it: the call takes width
+                            // from the chat while its tiles grow into the height.
                             .child(
-                                Flex::new().shrink(space::none()).child(
-                                    Column::new()
-                                        .width(size::chat_side())
-                                        .align(Align::Stretch)
-                                        .gap(space::s())
-                                        .child(Column::new().height(space::none()))
-                                        .child(above_messages(
-                                            vec![banner, tombstone, pins],
-                                            messages,
-                                        ))
-                                        .child(rule())
-                                        .child(write),
-                                ),
+                                Flex::new()
+                                    .shrink(space::none())
+                                    .basis(ui.inner.beside_chat.get())
+                                    .min_width(ui.inner.beside_chat.get())
+                                    .child(
+                                        Column::new()
+                                            .fill()
+                                            .align(Align::Stretch)
+                                            .gap(space::s())
+                                            .child(Column::new().height(space::none()))
+                                            .child(above_messages(
+                                                vec![banner, tombstone, pins],
+                                                messages,
+                                            ))
+                                            .child(rule())
+                                            .child(write),
+                                    )
+                                    .reactive_attr(schnellui::widgets::Attribute::Basis, {
+                                        let chat = ui.inner.beside_chat;
+                                        move || chat.get()
+                                    })
+                                    .reactive_attr(schnellui::widgets::Attribute::MinWidth, {
+                                        let chat = ui.inner.beside_chat;
+                                        move || chat.get()
+                                    }),
                             ),
                     ),
                 ),

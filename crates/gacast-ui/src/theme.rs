@@ -1178,8 +1178,9 @@ tokens! {
         dialog_list_tall = 400.0;
         /// Outer size of a participant's avatar ring in a call.
         ring = 40.0;
-        /// Edge of a round control in the call bar.
-        call_button = 40.0;
+        /// Edge of a round control in the call bar: 44 pixels, the target a pointer and a finger
+        /// hit without aiming. At 40 the row under the tiles read as small.
+        call_button = 44.0;
         /// Outer size of the avatar ring on a call tile without a picture.
         tile_ring = 64.0;
         /// Edge of the round mark in front of an account on the home page.
@@ -4195,6 +4196,29 @@ pub fn settings_card_title() -> f32 {
 const SETTINGS_TITLE_STEP: f32 = 1.125;
 
 // ---- end settings r5 additions ----
+// ---- calls r5 additions ----
+
+/// Width of `per_row` call tiles `tile` wide in one row, their rings and the gaps between
+/// them.
+#[must_use]
+pub fn tiles_row(per_row: usize, tile: f32) -> f32 {
+    let per_row = per_row.max(1) as f32;
+    per_row * ringed(tile) + (per_row - 1.0) * space::s()
+}
+
+/// Height of a meter with a threshold mark: the bar and the mark's reach over and under it.
+#[must_use]
+pub fn marked_meter(reach: f32) -> f32 {
+    size::METER_HEIGHT + 2.0 * reach
+}
+
+/// Corner of the threshold mark on a meter: half its width, a rounded tick.
+#[must_use]
+pub fn meter_mark_radius() -> f32 {
+    size::METER_MARK / 2.0
+}
+
+// ---- end calls r5 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

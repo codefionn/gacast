@@ -230,7 +230,10 @@ impl Ui {
     pub(crate) fn chat_column_width(&self) -> u32 {
         use crate::theme::{size, space};
         let column = match self.room_layout() {
-            super::RoomLayout::Beside => size::chat_side(),
+            super::RoomLayout::Beside => self
+                .call_panel_key()
+                .call
+                .map_or(size::chat_side(), |call| call.beside_chat as f32),
             super::RoomLayout::Stacked => {
                 (self.main_pane_width() - size::GUTTER - 2.0 * space::l()).min(size::reading())
             }

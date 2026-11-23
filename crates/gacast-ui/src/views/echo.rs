@@ -8,8 +8,7 @@ use gacast_core::{
     Command, EchoChange, EchoProfile, EchoRound, EchoSetupRun, EchoSetupStep, Speaker, SpeakerEcho,
 };
 use schnellui::widgets::{
-    Align, AnyView, Button, ButtonAppearance, Column, ComponentInteractions, Flex, LoadingSpinner,
-    Row, Text, Theme, ThemeProvider,
+    Align, AnyView, Button, ButtonAppearance, Column, Flex, LoadingSpinner, Row, Text, Theme,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -237,24 +236,11 @@ fn round_line(ui: &Ui, n: usize, r: &EchoRound) -> String {
     }
 }
 
-/// A button that takes something away, as words in the attention color with no outline: it
-/// stands at the end of a header line, where an outlined red button under every profile and
-/// extension made a dead band and a row of red boxes.
+/// A button that takes something away, outlined in the attention color as every such button
+/// of the app (`common::danger`). It ends a header line, so it adds no band of its own; red
+/// words with no outline there read as a status, not as something to click.
 pub(super) fn remove_button(t: &Theme, button: Button) -> AnyView {
-    let red = t.attention;
-    boxed(ThemeProvider::new(
-        Theme {
-            text: red,
-            accent: red,
-            // The wash under the pointer is a red tint, not the accent's blue.
-            component_interactions: ComponentInteractions {
-                button: Some(crate::theme::button_interactions(red, t.text)),
-                ..t.component_interactions
-            },
-            ..*t
-        },
-        button.appearance(ButtonAppearance::Ghost),
-    ))
+    boxed(super::common::danger(t, button))
 }
 
 /// The verdict on a profile in one line, with a green check when echo cancellation does its
@@ -285,20 +271,22 @@ fn details_toggle(ui: &Ui, t: &Theme, open: bool) -> AnyView {
                     MdIcon::outlined("chevron_right", outlined::ICON_CHEVRON_RIGHT)
                 }
                 .size(size::glyph())
-                .color(t.text),
+                // A link's color, as the words: in the text color the toggle read as one
+                // more line of the profile.
+                .color(t.accent),
             )
             .child(AnyViewRef::new(
                 ui.kept_ref(names::DETAILS),
-                super::common::button(names::DETAILS)
-                    .display(ui.t(if open {
+                super::common::link_action(super::common::button(names::DETAILS).display(ui.t(
+                    if open {
                         "echo.details_hide"
                     } else {
                         "echo.details_show"
-                    }))
-                    .appearance(ButtonAppearance::Ghost)
-                    // The arrow belongs to these words, so little room lies between them.
-                    .side_pad(space::xs())
-                    .on_click(move || toggle_ui.toggle_echo_details()),
+                    },
+                )))
+                // The arrow belongs to these words, so little room lies between them.
+                .side_pad(space::xs())
+                .on_click(move || toggle_ui.toggle_echo_details()),
             )),
     )
 }

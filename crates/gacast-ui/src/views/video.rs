@@ -420,8 +420,31 @@ struct Arrangement {
     sizes: crate::stage::Stage,
 }
 
+/// How many small tiles `call` has and whether one block is large: what its sizes follow.
+pub(crate) fn tile_counts(call: &PanelCall) -> (usize, bool) {
+    let (large, _, count) = pick(call);
+    (count, !large.is_empty())
+}
+
 /// Which tiles of `call` are large and which small, and their sizes.
 fn arrange(call: &PanelCall) -> Arrangement {
+    let (large, small, count) = pick(call);
+    let shared = !large.is_empty();
+    let theater = matches!(call.layout, RoomLayout::Theater { .. });
+    let sizes = match call.stage {
+        Some(stage) if theater => crate::stage::theater(stage, count, shared),
+        Some(stage) => crate::stage::layout(stage, count, shared),
+        None => crate::stage::stacked(call.stacked, count, shared),
+    };
+    Arrangement {
+        large,
+        small,
+        sizes,
+    }
+}
+
+/// The large tiles of `call`, the small ones and how many the sizes count.
+fn pick(call: &PanelCall) -> (Vec<TileId>, Vec<TileId>, usize) {
     // Ours is one device of ours. Another device of the same user is a participant like any
     // other. While our device is not known, the user decides.
     let mine =
@@ -453,7 +476,7 @@ fn arrange(call: &PanelCall) -> Arrangement {
     // people are thumbnails, so the large one and the people fit above the timeline. Beside
     // the chat, and in theater mode, the sizes follow the window.
     let focus = call.focus.clone();
-    let (large, small, count) = match &focus {
+    match &focus {
         Some(focus) => {
             let small: Vec<TileId> = screens
                 .into_iter()
@@ -464,18 +487,6 @@ fn arrange(call: &PanelCall) -> Arrangement {
             (vec![focus.clone()], small, count)
         }
         None => (screens, people, call.participants.len()),
-    };
-    let shared = !large.is_empty();
-    let theater = matches!(call.layout, RoomLayout::Theater { .. });
-    let sizes = match call.stage {
-        Some(stage) if theater => crate::stage::theater(stage, count, shared),
-        Some(stage) => crate::stage::layout(stage, count, shared),
-        None => crate::stage::stacked(call.stacked, count, shared),
-    };
-    Arrangement {
-        large,
-        small,
-        sizes,
     }
 }
 
@@ -549,15 +560,23 @@ pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
     // the screen's right edge stands under its middle: at the left it left a blank strip at
     // the card's right end.
     let wide = call.layout == RoomLayout::Beside && shared;
+    // Beside the chat without a large tile, a last row that is not full stands in the middle
+    // of the grid, as in theater mode: under the first column it left a hole at the right.
+    let grid_wide = call.layout == RoomLayout::Beside && !shared;
     let mut people = Column::new()
         .gap(row_gap)
-        .align(if theater && !beside || wide {
+        .align(if theater && !beside || wide || grid_wide {
             Align::Center
         } else {
             Align::Start
         });
     if wide {
         people = people.width(ringed(sizes.screen.0));
+    } else if grid_wide {
+        people = people.width(crate::theme::tiles_row(
+            per_row.clamp(1, small.len().max(1)),
+            tile.0,
+        ));
     }
     let mut tiles = tiles.into_iter().peekable();
     while tiles.peek().is_some() {
@@ -810,13 +829,18 @@ fn tile_view(
     // name ends in an ellipsis.
     // Below the tile: above it, the tooltip of a tile in the first row covered the card's
     // title line.
+    // The button covers the picture and its ring, not the name under it: the frame under the
+    // pointer stands two pixels off the picture and runs clear of the caption, which it
+    // crossed.
     let button = crate::views::common::button(words.clone())
         .icon_only()
         .tooltip(tip)
         .tooltip_side(schnellui::widgets::TooltipSide::Below)
+        // Past the name line, which the tooltip would cover.
+        .tooltip_gap(space::xs() + label_line())
         .appearance(ButtonAppearance::Ghost)
         .width(width)
-        .height(height)
+        .height(ringed(size.1))
         .on_click(move || click_ui.focus_tile(clicked.clone()));
     // The button has the tile's corners, so the wash under the pointer and the keyboard's
     // ring follow them.

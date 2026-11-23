@@ -43,6 +43,90 @@ pub fn beside(window_width: f32) -> bool {
     window_width >= size::CALL_WIDE
 }
 
+/// Width of the call's column beside the chat in a window of `window` while the chat has
+/// `size::chat_side()`: the pane less its padding, the chat, the rule between the two and
+/// the gaps beside the rule.
+fn beside_column(window: (f32, f32)) -> f32 {
+    window.0
+        - size::sidebar()
+        - size::room_list()
+        - 2.0 * space::l()
+        - 2.0 * space::l()
+        - size::RULE
+        - size::chat_side()
+}
+
+/// Share of `size::chat_side()` the chat beside a call keeps at least when the call's tiles
+/// want more width: a message line still holds a sentence, and the composer its buttons.
+const CHAT_LEAST: f32 = 0.8;
+
+/// The least width of the chat beside a call. See `CHAT_LEAST`.
+#[must_use]
+pub fn chat_least() -> f32 {
+    (size::chat_side() * CHAT_LEAST).floor()
+}
+
+/// How the call and the chat share a wide window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Split {
+    /// The box the call's tiles get, in whole steps.
+    pub stage: (u32, u32),
+    /// Width of the call's card, its padding in.
+    pub card: u32,
+    /// Width of the chat's column.
+    pub chat: u32,
+}
+
+/// The height the tiles of `s` take: `tiles` people, under a `large` tile or not.
+fn used_height(s: &Stage, tiles: usize, large: bool) -> f32 {
+    let rows = tiles.max(1).div_ceil(s.per_row.max(1)) as f32;
+    let people = rows * (s.tile.1 + RING + CAPTION) + (rows - 1.0) * space::m();
+    if large {
+        s.screen.1 + RING + CAPTION + space::m() + people
+    } else {
+        people
+    }
+}
+
+/// How a window of `window` splits between the call and the chat beside it, for `tiles`
+/// people under a `large` tile or not. A column whose tiles are as wide as it is and leave
+/// height under them takes width from the chat, a step at a time while the tiles grow and
+/// still fit the height, down to `CHAT_LEAST` of the chat's width. A card of the column's
+/// height with its tiles capped by the width left a band of 100 to 180 pixels empty under
+/// them at 1600 by 900 and 1920 by 1080.
+#[must_use]
+pub fn beside_split(window: (f32, f32), tiles: usize, large: bool) -> Split {
+    let base = stage_box(window);
+    let height = base.1 as f32;
+    let give = size::chat_side() - chat_least();
+    let mut last = layout(base, tiles, large);
+    let mut taken = 0.0;
+    let mut extra = STEP_WIDE;
+    while extra <= give {
+        // People without a large tile, each as wide as a shared screen's least size, are
+        // large enough: the chat keeps its width. At 1920 by 1080 three avatars took a fifth
+        // of the chat to grow from 470 to 545 pixels.
+        if !large && last.tile.0 >= size::screen_w() {
+            break;
+        }
+        let wider = layout((base.0 + extra as u32, base.1), tiles, large);
+        if used_height(&wider, tiles, large) > height {
+            break;
+        }
+        // Only for tiles that grow: a grid capped by the height gives the chat nothing.
+        if wider.tile.0 > last.tile.0 || wider.screen.0 > last.screen.0 {
+            taken = extra;
+            last = wider;
+        }
+        extra += STEP_WIDE;
+    }
+    Split {
+        stage: (base.0 + taken as u32, base.1),
+        card: (beside_column(window) + taken).max(0.0).floor() as u32,
+        chat: (size::chat_side() - taken).floor() as u32,
+    }
+}
+
 /// Height of the call card beside the chat in a window of `window`: from under the room's bar
 /// to where the composer ends.
 #[must_use]
@@ -53,15 +137,8 @@ pub fn beside_card(window: (f32, f32)) -> u32 {
 /// The box the tiles of the call card get in a window of `window`, in whole steps.
 #[must_use]
 pub fn stage_box(window: (f32, f32)) -> (u32, u32) {
-    let width = window.0
-        - size::sidebar()
-        - size::room_list()
-        - 2.0 * space::l()
-        // The gap on each side of the rule between the call and the chat, and the rule.
-        - 2.0 * space::l()
-        - size::RULE
-        - size::chat_side()
-        - 2.0 * space::l();
+    // The column less the card's padding.
+    let width = beside_column(window) - 2.0 * space::l();
     // The card's height less its padding and its title line with the gap under it.
     let height = beside_card(window) as f32 - 2.0 * space::l() - size::header();
     let step = |v: f32, by: f32| ((v.max(0.0) / by).floor() * by) as u32;
@@ -84,6 +161,26 @@ fn theater_around() -> f32 {
         + size::header()
         + 2.0 * space::m()
         + size::call_button()
+}
+
+/// Whether a window of `window` gives theater mode a use: under `theme::list_folds()` the
+/// room list is folded already and the call has the pane's width, and theater mode there
+/// took the list's button out of the room's bar and left the people a strip too narrow for
+/// their names.
+#[must_use]
+pub fn theater_fits(window: (f32, f32)) -> bool {
+    // No window yet, as in a test that builds the view alone: nothing to measure.
+    window.0 <= 0.0 || window.0 >= crate::theme::list_folds()
+}
+
+/// Whether theater mode's chat fits under the call in a window of `window`: the tiles keep the
+/// height of a shared screen's least size over the chat's least height. In a lower window
+/// theater mode is the call alone: with the chat under it the composer ran out of the window.
+#[must_use]
+pub fn theater_chat_fits(window: (f32, f32)) -> bool {
+    window.1 <= 0.0
+        || window.1 - theater_around() - THEATER_CHAT - space::s()
+            >= size::screen_h() + RING + CAPTION
 }
 
 /// The box the tiles get in theater mode: the call has the window right of the rail, less
@@ -459,16 +556,22 @@ pub fn layout(stage: (u32, u32), tiles: usize, shared: bool) -> Stage {
             together: false,
         };
     }
-    let mut best = (size::tile_w(), 1);
-    for per_row in 1..=tiles.min(MAX_PER_ROW) {
+    let fit = |per_row: usize| {
         let rows = tiles.div_ceil(per_row) as f32;
         let by_width = (width - (per_row as f32 - 1.0) * space::s()) / per_row as f32 - RING;
         let by_height = ((height - (rows - 1.0) * space::m()) / rows - RING - CAPTION) * ASPECT;
-        let tile_w = by_width.min(by_height).min(TILE_MAX);
-        if tile_w > best.0 {
-            best = (tile_w, per_row);
-        }
-    }
+        by_width.min(by_height).min(TILE_MAX)
+    };
+    let most = tiles.min(MAX_PER_ROW);
+    let largest = (1..=most).map(fit).fold(0.0_f32, f32::max);
+    // Fewer rows where their tiles are hardly smaller, as over the chat: three people one
+    // under the other, a few pixels larger than two to a row, filled the column's left half
+    // and left its right half empty.
+    let per_row = (1..=most)
+        .rev()
+        .find(|&per_row| fit(per_row) >= largest * FEWER_ROWS)
+        .unwrap_or(1);
+    let best = (fit(per_row), per_row);
     let (tile_w, per_row) = if best.0 > size::tile_w() {
         best
     } else {
@@ -627,6 +730,42 @@ mod tests {
         }
         assert!(stacked_short((628.0, 480.0), false));
         assert!(!stacked_short((900.0, 600.0), false));
+    }
+
+    #[test]
+    fn beside_the_chat_the_call_takes_width_while_its_tiles_grow_into_the_height() {
+        for window in [(1360.0, 800.0), (1600.0, 900.0), (1920.0, 1080.0)] {
+            for tiles in 1..=6 {
+                for large in [false, true] {
+                    let split = beside_split(window, tiles, large);
+                    let s = layout(split.stage, tiles, large);
+                    let what = format!("{window:?} {tiles} {large}: {split:?} {s:?}");
+                    assert!(split.chat as f32 >= chat_least(), "{what}");
+                    assert!(split.chat as f32 <= size::chat_side(), "{what}");
+                    assert!(
+                        split.stage.0 as f32 <= split.card as f32 - 2.0 * space::l(),
+                        "{what}"
+                    );
+                    if (split.chat as f32) < size::chat_side() {
+                        assert!(
+                            used_height(&s, tiles, large) <= split.stage.1 as f32,
+                            "{what}"
+                        );
+                    }
+                }
+            }
+        }
+        // A shared screen as wide as the call's column left a band under the people at
+        // 1600 by 900: the column grows into it.
+        assert!((beside_split((1600.0, 900.0), 3, true).chat as f32) < size::chat_side());
+    }
+
+    #[test]
+    fn theater_mode_needs_a_window_with_room_for_it() {
+        assert!(!theater_fits((628.0, 480.0)));
+        assert!(theater_fits((1280.0, 800.0)));
+        assert!(!theater_chat_fits((900.0, 600.0)));
+        assert!(theater_chat_fits((1280.0, 800.0)));
     }
 
     #[test]

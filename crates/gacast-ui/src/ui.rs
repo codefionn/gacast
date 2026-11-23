@@ -970,6 +970,9 @@ pub(crate) struct PanelCall {
     /// Height of the card beside the chat, so it ends where the composer ends; 0 in the other
     /// layouts.
     pub beside_high: u32,
+    /// Width of the chat's column beside the call (`stage::beside_split`); 0 in the other
+    /// layouts.
+    pub beside_chat: u32,
     /// The tile the user clicked, shown larger than the rest.
     pub focus: Option<TileId>,
     /// How the room's pane lays the call out.
@@ -2139,6 +2142,9 @@ pub(crate) struct Inner {
     /// The width of the side panel beside the pane: it grows in a wide window
     /// (`theme::dock_for`).
     pub dock_w: Signal<f32>,
+    /// Width of the chat beside a call (`stage::beside_split`), which follows the call's tiles
+    /// without a rebuild of the room's pane.
+    pub beside_chat: Signal<f32>,
     /// The device dropdown of Audio and calls whose list shows.
     pub device_open: Cell<Option<DevicePick>>,
     /// The home page fills the main pane.
@@ -2515,6 +2521,7 @@ impl Ui {
             dialog_tops: RefCell::new(Vec::new()),
             overlay_builds: Cell::new(0),
             dock_w: create_signal(size::dock()),
+            beside_chat: create_signal(size::chat_side()),
             home_open: Cell::new(false),
             add_submitted: Cell::new(false),
             dm_open: Cell::new(false),
@@ -6074,9 +6081,12 @@ impl Ui {
         {
             return RoomLayout::Full;
         }
-        if self.inner.call_theater.borrow().as_ref() == Some(&room) {
+        let window = self.inner.window.get();
+        if self.inner.call_theater.borrow().as_ref() == Some(&room)
+            && crate::stage::theater_fits(window)
+        {
             return RoomLayout::Theater {
-                chat: self.inner.theater_chat.get(),
+                chat: self.inner.theater_chat.get() && crate::stage::theater_chat_fits(window),
             };
         }
         if crate::stage::beside(self.inner.window.get().0) {
@@ -6099,8 +6109,9 @@ impl Ui {
     pub(crate) fn call_panel_key(&self) -> CallPanelKey {
         let layout = self.room_layout();
         let window = self.inner.window.get();
+        // Beside the chat the box follows the tiles too: see `stage::beside_split`.
         let stage = match layout {
-            RoomLayout::Beside => Some(crate::stage::stage_box(window)),
+            RoomLayout::Beside => None,
             RoomLayout::Theater { chat } => {
                 Some(crate::stage::theater_box(window, self.dock_taken(), chat))
             }
@@ -6147,6 +6158,7 @@ impl Ui {
                         } else {
                             0
                         },
+                        beside_chat: 0,
                         focus,
                         layout,
                         bar,
@@ -6155,6 +6167,16 @@ impl Ui {
                 }
                 _ => None,
             };
+            let call = call.map(|mut call| {
+                if layout == RoomLayout::Beside {
+                    let (tiles, large) = crate::views::tile_counts(&call);
+                    let split = crate::stage::beside_split(window, tiles, large);
+                    call.stage = Some(split.stage);
+                    call.beside_chat = split.chat;
+                    set_if(self.inner.beside_chat, split.chat as f32);
+                }
+                call
+            });
             let short = layout == RoomLayout::Stacked
                 && crate::stage::stacked_short(
                     window,
