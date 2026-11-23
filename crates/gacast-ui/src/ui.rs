@@ -5958,7 +5958,10 @@ impl Ui {
             }
             _ => self.list_taken_docked(docked) <= 0.0,
         };
-        let list_folded = pane.is_some() && list_gone(self.dock_key().is_open());
+        let dock = self.dock_key();
+        let dock_open = dock.is_open();
+        let person_open = matches!(dock, DockKey::Members(_) | DockKey::User(_));
+        let list_folded = pane.is_some() && list_gone(dock_open);
         let list_planned = pane.is_some() && (list_gone(false) || list_gone(true));
         self.with_state(|s| {
             let Selection::Room(id) = &s.selection else {
@@ -6029,6 +6032,21 @@ impl Ui {
             if let Some(bare) = bare {
                 key.crowded = bare < planned(&key);
                 key.no_nav = bare < planned(&key);
+            }
+            // A panel open beside the room leaves the pane narrower than that plan: at 1100
+            // with the search open the name was cut to "gene...". Back and Forward give way
+            // first there, so the button that opened the panel stays under the pointer, then
+            // Members and Invite, unless their panel or a person's is the open one.
+            if let Some(pane) = pane.filter(|_| dock_open) {
+                key.no_nav |= pane < planned(&key);
+                let nav = if key.no_nav {
+                    crate::theme::header_nav()
+                } else {
+                    crate::theme::space::none()
+                };
+                if !person_open {
+                    key.crowded |= pane < planned(&key) - nav;
+                }
             }
             key
         })

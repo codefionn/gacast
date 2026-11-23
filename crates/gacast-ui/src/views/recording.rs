@@ -81,7 +81,8 @@ pub(crate) fn recording_bar(ui: &Ui, t: &Theme, rec: &VoiceRecording) -> AnyView
                 .size(size::glyph())
                 .color(dot),
         )
-        .child(Text::new(time).size(text::body()))
+        // The time in bold, the bar's main word: how long the message is so far.
+        .child(Text::new(time).size(text::body()).bold())
         // "Recording" in the microphone's red, bold: grey words beside a small mark did not
         // say that the microphone is live.
         .child(

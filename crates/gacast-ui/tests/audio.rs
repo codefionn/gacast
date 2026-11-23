@@ -271,7 +271,7 @@ fn progress_colors_the_waveform_bars_in_place() {
         let bars = wave_bars(&sim);
         assert_eq!(bars.len(), bars_n, "one waveform with all its bars");
         let played = bars.iter().filter(|b| b.2 == theme.accent).count();
-        let rest = gacast_ui::theme::wave_rest(&theme, theme.surface_muted);
+        let rest = gacast_ui::theme::wave_rest(&theme);
         let unplayed = bars.iter().filter(|b| b.2 == rest).count();
         let want = (0..bars_n)
             .filter(|i| (*i as f32 + 0.5) / bars_n as f32 <= share)

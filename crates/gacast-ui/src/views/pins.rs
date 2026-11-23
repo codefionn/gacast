@@ -207,7 +207,9 @@ fn below(left: f32, child: AnyView) -> AnyView {
 
 /// What failed, in red, over why in muted words, then a jump's Try again and Dismiss, which
 /// hides the line. Dismiss is a word, as on a failed reaction: an X there stood right under
-/// the pin's Unpin, and the two crossed glyphs looked alike.
+/// the pin's Unpin, and the two crossed glyphs looked alike. Both are small buttons with a
+/// gap between them: as two bold words in the caption's size they were small targets that
+/// ran into each other.
 fn failure_line(ui: &Ui, t: &Theme, key: &PinsKey, why: &gacast_core::Message) -> AnyView {
     let (dismiss_ui, dismissed) = (ui.clone(), why.clone());
     let muted = t.text_muted;
@@ -243,11 +245,9 @@ fn failure_line(ui: &Ui, t: &Theme, key: &PinsKey, why: &gacast_core::Message) -
     if let Some(event) = key.retry.clone() {
         let retry_ui = ui.clone();
         line = line.child(
-            super::common::inline_button(ui.t("pins.retry"))
-                .appearance(ButtonAppearance::Link)
-                .text_size(text::caption())
-                // A target as tall as a small button, not the caption's line.
-                .height(crate::theme::link_target())
+            button(ui.t("pins.retry"))
+                .appearance(ButtonAppearance::Outline)
+                .height(size::SMALL)
                 .on_click(move || retry_ui.jump_to(&event)),
         );
     }
@@ -258,10 +258,9 @@ fn failure_line(ui: &Ui, t: &Theme, key: &PinsKey, why: &gacast_core::Message) -
                 accent: t.text_muted,
                 ..*t
             },
-            super::common::inline_button(ui.t("message.dismiss"))
-                .appearance(ButtonAppearance::Link)
-                .text_size(text::caption())
-                .height(crate::theme::link_target())
+            button(ui.t("message.dismiss"))
+                .appearance(ButtonAppearance::Ghost)
+                .height(size::SMALL)
                 .on_click(move || dismiss_ui.dismiss_pin_error(dismissed.clone())),
         ))
         // Clear of the strip's right edge, where Unpin and the toggle stand.

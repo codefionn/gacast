@@ -32,11 +32,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &EditHistoryKey) -> AnyView {
             // The status line every other loading state uses.
             super::common::loading_line(t, ui.t("edit_history.loading")),
         ),
-        EditHistoryState::Failed(why) => list_place(super::common::error_with_cause(
-            t,
-            &ui.t("edit_history.failed"),
-            &ui.why(why),
-        )),
+        EditHistoryState::Failed(why) => list_place(failure(ui, t, why)),
         EditHistoryState::Loaded(versions) => {
             // Which marks the versions use, so the key under the list names only those.
             let (mut added, mut removed) = (false, false);
@@ -172,6 +168,27 @@ fn list_place(content: AnyView) -> AnyView {
             .align(Align::Stretch)
             .justify(Justify::Center)
             .child(Row::new().justify(Justify::Center).child(content)),
+    )
+}
+
+/// What failed over why, each line centred in the list's place. The shared block indents
+/// the reason under the headline's words, and in the middle of the box that read as a
+/// left-aligned block that had slid right.
+fn failure(ui: &Ui, t: &Theme, why: &gacast_core::Message) -> AnyView {
+    let ink = t.text;
+    boxed(
+        Column::new()
+            .gap(space::xs())
+            .align(Align::Center)
+            .width(dialog_body())
+            .child(super::common::error_line(t, &ui.t("edit_history.failed")))
+            .child(
+                Text::new(super::common::full_stop(&ui.why(why)))
+                    .size(text::body())
+                    .align(schnellui::widgets::TextAlign::Center)
+                    .wrap(schnellui::widgets::WrapMode::Word)
+                    .reactive_attr(Attribute::Color, move || ink),
+            ),
     )
 }
 

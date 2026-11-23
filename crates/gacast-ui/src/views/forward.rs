@@ -8,6 +8,8 @@ use schnellui::widgets::{
     TextInput, Theme, View as _, WrapMode,
 };
 
+use schnellui_icons_md::{MdIcon, outlined};
+
 use super::common::{body_wrapped, boxed, button};
 use crate::theme::{dialog_body, size, space, text};
 use crate::ui::{AnyViewRef, ForwardKey, ForwardRowsKey, Ui};
@@ -182,11 +184,23 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
             &super::message::sentence(&ui.m(why)),
         ),
     };
+    // The line stands at the foot of its place, right over the buttons it is about: at the
+    // top of the place "Pick a room first." stood a blank line away from the greyed Forward.
     body = body.child(
         Column::new()
             .align(Align::Stretch)
+            .justify(schnellui::widgets::Justify::End)
             .min_height(crate::theme::forward_status())
             .child(status),
+    );
+    // Forward and Try again take one width, the longer label's, so after a failure Cancel
+    // stays where the pointer left it.
+    let send_width = crate::theme::swapping_button(
+        [ui.t("forward.send"), ui.t("forward.retry")]
+            .iter()
+            .map(|label| label.chars().count())
+            .max()
+            .unwrap_or_default(),
     );
     let body = body.child(
         schnellui::widgets::Row::new()
@@ -216,6 +230,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
                     } else {
                         "forward.send"
                     }))
+                    .width(send_width)
                     .on_click(move || send_ui.forward_picked())
                     .reactive_attr(Attribute::Disabled, move || pick.get().is_none()),
                 )
@@ -246,14 +261,27 @@ pub(super) fn forward_rows(ui: &Ui, t: &Theme, key: &ForwardRowsKey) -> AnyView 
         } else {
             (ui.t("forward.none"), ui.t("forward.none_hint"))
         };
-        // As tall as the list, the words in its middle, so the dialog keeps its height while
-        // the filter matches nothing and the line has air above and under it.
+        // As tall as the list less the air the scroll adds under its rows, the words in its
+        // middle, so the dialog keeps its height while the filter matches nothing and the
+        // list has nothing to scroll: the air on top of the list's height gave the empty list
+        // a scrollbar as tall as the list.
+        // A muted glass over the words, as the search panel has when nothing matches, so the
+        // block reads as the list's state and not as words left in a blank box.
+        let glyph = if typed {
+            MdIcon::outlined("search_off", outlined::ICON_SEARCH_OFF)
+        } else {
+            MdIcon::outlined("forum", outlined::ICON_FORUM)
+        };
         let mut column = schnellui::widgets::Column::new()
             .width(crate::theme::dialog_form())
-            .height(crate::theme::forward_list(ui.inner.window.get().1))
+            .height(
+                crate::theme::forward_list(ui.inner.window.get().1)
+                    - crate::theme::forward_list_air(),
+            )
             .gap(space::s())
             .align(Align::Center)
             .justify(schnellui::widgets::Justify::Center)
+            .child(glyph.size(size::icon()).color(ink))
             .child(
                 schnellui::widgets::Text::new(line)
                     .size(text::body())
@@ -314,6 +342,7 @@ pub(super) fn forward_rows(ui: &Ui, t: &Theme, key: &ForwardRowsKey) -> AnyView 
         }
         let (pick_ui, room) = (ui.clone(), room.clone());
         let busy = key.busy;
+        let picked = key.picked.as_ref() == Some(&room);
         let mut row = ListRow::new(name.clone())
             .width(row_width)
             .height(size::field())
@@ -327,11 +356,12 @@ pub(super) fn forward_rows(ui: &Ui, t: &Theme, key: &ForwardRowsKey) -> AnyView 
             .padding(space::s())
             .title_size(text::body())
             .meta_size(text::caption())
-            .selected(key.picked.as_ref() == Some(&room));
+            .selected(picked);
         // The picked room also has the room list's bar at its left edge: the fill alone read
-        // as the pointer's hover.
-        if key.picked.as_ref() == Some(&room) {
-            row = row.accent_bar(t.accent);
+        // as the pointer's hover. While the copy goes it steps back with the rest of the
+        // list, in the muted ink.
+        if picked {
+            row = row.accent_bar(if busy { t.text_muted } else { t.accent });
         }
         // A warning, not a detail: the copy goes there in the clear.
         if !encrypted {
@@ -343,9 +373,12 @@ pub(super) fn forward_rows(ui: &Ui, t: &Theme, key: &ForwardRowsKey) -> AnyView 
         // The picked room has the room list's selection fill, as every picked row has. While
         // the copy goes the rooms take no click, and their names are in the muted ink so the
         // list reads as done with: in full ink it looked as open to a pick as before.
+        // The picked row's fill goes grey too: in the selection's blue it still looked open
+        // to a change of mind while the rest of the list was done with.
         let mut look = crate::theme::rows(*t);
         if busy {
             look.text = look.text_muted;
+            look.selection = look.surface_muted;
         }
         list = list.child(schnellui::widgets::ThemeProvider::new(
             look,

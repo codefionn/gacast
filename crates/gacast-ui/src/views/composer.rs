@@ -1030,7 +1030,7 @@ fn group_icon(id: &str) -> MdIcon {
 
 /// The tabs of the picker: one line icon for each group, named by the group, on a rule that
 /// runs under all of them. The tab of the group that shows has its icon in the accent color
-/// and a bar in that color on the rule. The icons are drawn in one color, so the row reads
+/// and a bar in that color on the rule, thicker than the rule so it reads as a mark. The icons are drawn in one color, so the row reads
 /// as tabs and not as a first row of emoji.
 fn tabs(ui: &Ui, t: &Theme, shown: usize) -> AnyView {
     let mut row = Row::new();
@@ -1071,7 +1071,7 @@ fn tabs(ui: &Ui, t: &Theme, shown: usize) -> AnyView {
                     Panel::new()
                         .padding(space::none())
                         .radius(space::none())
-                        .height(size::UNREAD_RULE)
+                        .height(crate::theme::picker_tab_bar())
                         .no_outline()
                         .surface(bar),
                 ),
@@ -1111,16 +1111,19 @@ pub(crate) fn emoji_grid(ui: &Ui) -> AnyView {
                         move || pick_ui.pick_emoji(one.glyph),
                     ));
                 }
-                column =
-                    column
-                        .child(muted(t, ui.t("picker.recent")))
-                        .child(super::common::with_label(
-                            super::common::with_role(row, schnellui::a11y::Role::Group),
-                            ui.t("picker.recent"),
-                        ));
+                // The sections are headed in the text's ink and bold, as the Forward dialog's
+                // groups are: in the muted grey "Recently used" read as a hint, not a heading.
+                column = column
+                    .child(super::common::label_line(ui.t("picker.recent")))
+                    .child(super::common::with_label(
+                        super::common::with_role(row, schnellui::a11y::Role::Group),
+                        ui.t("picker.recent"),
+                    ));
             }
             if let Some(group) = GROUPS.get(shown) {
-                column = column.child(muted(t, ui.t(&format!("picker.group.{}", group.id))));
+                column = column.child(super::common::label_line(
+                    ui.t(&format!("picker.group.{}", group.id)),
+                ));
             }
         }
         if shows.is_empty() {

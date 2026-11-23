@@ -303,18 +303,16 @@ pub(super) fn seek_bar(
         },
         slider,
     );
+    // A clip with no waveform has its seek bar across the card's whole column, up to the
+    // button that saves it: at the waveform's width it left a blank stretch before the button.
     if bars.is_empty() {
-        return boxed(
-            Row::new()
-                .width(size::AUDIO_SEEK_W)
-                .child(Flex::new().grow(GROW).child(slider)),
-        );
+        return boxed(Row::new().child(Flex::new().grow(GROW).child(slider)));
     }
     let mut wave = Row::new()
         .fill()
         .gap(size::audio_bar_gap())
         .align(Align::Center);
-    let (played, unplayed) = (t.accent, crate::theme::wave_rest(t, ground));
+    let (played, unplayed) = (t.accent, crate::theme::wave_rest(t));
     let count = bars.len();
     for (i, bar) in bars.into_iter().enumerate() {
         let color = if bar.played { played } else { unplayed };

@@ -235,7 +235,8 @@ fn answer_row(
             // The other answers keep the check's room, so the words start at one edge.
             boxed(Column::new().width(size::glyph_small()))
         });
-    // The winner in bold, so it stands out before the eye finds the trophy.
+    // The winner in bold, so it stands out before the eye finds the trophy, and the user's
+    // own vote, so it is more than the small check and the accent edge.
     let words = Text::new(answer.text.clone())
         .size(text::body())
         .wrap(WrapMode::Word);
@@ -245,7 +246,7 @@ fn answer_row(
             .shrink(SHRINK)
             .basis(space::none())
             .min_width(space::none())
-            .child(if (winner && poll.ended) || picked {
+            .child(if (winner && poll.ended) || answer.own {
                 words.bold()
             } else {
                 words
@@ -312,7 +313,8 @@ fn answer_row(
 /// "Ended" in a quiet pill beside the question of a closed poll. A screen reader hears
 /// "Poll ended".
 fn ended_pill(ui: &Ui, t: &Theme) -> AnyView {
-    let muted = t.text_muted;
+    // In the text's ink: the muted grey on the pill's grey fell under 4:1.
+    let ink = t.text;
     boxed(super::common::with_label(
         Panel::new()
             .insets(schnellui::layout::EdgeInsets {
@@ -328,7 +330,7 @@ fn ended_pill(ui: &Ui, t: &Theme) -> AnyView {
                 Text::new(ui.t("poll.ended_tag"))
                     .size(text::caption())
                     .bold()
-                    .reactive_attr(Attribute::Color, move || muted),
+                    .reactive_attr(Attribute::Color, move || ink),
             ),
         ui.t("poll.ended"),
     ))
@@ -480,10 +482,11 @@ fn section_label(words: String) -> AnyView {
 
 /// The bin beside an answer, in the muted ink, and red while the pointer is on it: in the
 /// text's full ink three bins were the strongest marks of the form and pulled the eye from
-/// the fields.
-fn remove_button(t: &Theme, name: String, on_click: impl FnMut() + 'static) -> AnyView {
+/// the fields. At the fewest answers a poll may have it is off, in the outline's grey: an
+/// empty column there left a gap at the fields' end that nothing explained.
+fn remove_button(t: &Theme, name: String, on: bool, on_click: impl FnMut() + 'static) -> AnyView {
     let hot = schnellui::signal::create_signal(false);
-    let (rest, danger) = (t.text_muted, t.attention);
+    let (rest, danger) = (if on { t.text_muted } else { t.outline }, t.attention);
     boxed(
         schnellui::widgets::HoverWithin::new(
             Stack::new()
@@ -493,12 +496,9 @@ fn remove_button(t: &Theme, name: String, on_click: impl FnMut() + 'static) -> A
                         MdIcon::outlined("delete", outlined::ICON_DELETE)
                             .size(size::glyph())
                             .color(rest)
-                            .reactive_attr(
-                                Attribute::Color,
-                                move || {
-                                    if hot.get() { danger } else { rest }
-                                },
-                            ),
+                            .reactive_attr(Attribute::Color, move || {
+                                if hot.get() && on { danger } else { rest }
+                            }),
                     ),
                 )
                 .child(
@@ -508,6 +508,7 @@ fn remove_button(t: &Theme, name: String, on_click: impl FnMut() + 'static) -> A
                         .appearance(ButtonAppearance::Ghost)
                         .width(size::ACTION)
                         .height(size::ACTION)
+                        .disabled(!on)
                         .on_click(on_click),
                 ),
         )
@@ -586,17 +587,18 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PollKey) -> AnyView {
                     },
                 )),
         );
-        if removable {
-            row = row.child(remove_button(
-                t,
-                ui.f("poll.remove_answer", &[("n", &n)]),
-                move || remove_ui.remove_poll_answer(index),
-            ));
-        } else {
-            // The remove button's place stays empty, so the fields do not narrow when the
-            // third answer comes.
-            row = row.child(Column::new().width(size::ACTION));
-        }
+        // At two answers the bins stay, off, so the fields do not narrow when the third
+        // answer comes and the column at their end reads as the bins'.
+        row = row.child(remove_button(
+            t,
+            ui.f("poll.remove_answer", &[("n", &n)]),
+            removable,
+            move || {
+                if removable {
+                    remove_ui.remove_poll_answer(index);
+                }
+            },
+        ));
         form = form.child(row);
         if let Some(line) = problem(ui, t, &all, PollField::Answer(index)) {
             form = form.child(line);

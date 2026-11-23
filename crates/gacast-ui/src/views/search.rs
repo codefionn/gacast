@@ -3,12 +3,12 @@
 
 use gacast_core::{SearchHit, search_excerpt};
 use schnellui::widgets::{
-    Align, AnyView, Attribute, Column, Flex, ListRow, Panel, RichBlock, RichDoc, RichSpan,
+    Align, AnyView, Attribute, Column, Flex, ListRow, Pad, Panel, RichBlock, RichDoc, RichSpan,
     RichText, Row, Scroll, SpanStyle, Text, TextInput, Theme, ThemeProvider, View as _,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
-use super::common::{boxed, error_line, muted_wrapped, status_line, with_name};
+use super::common::{boxed, muted_wrapped, status_line, with_name};
 use crate::theme::{GROW, SHRINK, size, space, text};
 use crate::ui::{SearchDock, Ui};
 
@@ -79,40 +79,47 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
             // At the left under the field, where the count, the wait and a failure stand:
             // a centred line read as a different kind of thing.
             // A muted glass before the words, so the block reads as the search's state and
-            // not as words left over in an empty panel.
+            // not as words left over in an empty panel. Air above it, so it stands apart from
+            // the field as a state of the panel and not as a hint under the field.
             boxed(
-                Row::new()
-                    .gap(space::s())
-                    .align(Align::Start)
-                    .child(
-                        MdIcon::outlined("search_off", outlined::ICON_SEARCH_OFF)
-                            .size(size::glyph())
-                            .color(t.text_muted),
-                    )
-                    .child(
-                        Flex::new()
-                            .grow(GROW)
-                            .shrink(SHRINK)
-                            .basis(space::none())
-                            .min_width(space::none())
-                            .child(
-                                Column::new()
-                                    .gap(space::xs())
-                                    .align(Align::Start)
-                                    .child(
-                                        Text::new(status)
-                                            .size(text::body())
-                                            .wrap(schnellui::widgets::WrapMode::Word)
-                                            .role(schnellui::a11y::Role::Status),
-                                    )
-                                    .child({
-                                        let ink = t.text_muted;
-                                        Text::new(ui.t("search.none_hint"))
-                                            .size(text::caption())
-                                            .reactive_attr(Attribute::Color, move || ink)
-                                    }),
-                            ),
-                    ),
+                Pad::insets(schnellui::layout::EdgeInsets {
+                    top: space::m(),
+                    ..schnellui::layout::EdgeInsets::default()
+                })
+                .child(
+                    Row::new()
+                        .gap(space::s())
+                        .align(Align::Start)
+                        .child(
+                            MdIcon::outlined("search_off", outlined::ICON_SEARCH_OFF)
+                                .size(size::glyph())
+                                .color(t.text_muted),
+                        )
+                        .child(
+                            Flex::new()
+                                .grow(GROW)
+                                .shrink(SHRINK)
+                                .basis(space::none())
+                                .min_width(space::none())
+                                .child(
+                                    Column::new()
+                                        .gap(space::xs())
+                                        .align(Align::Start)
+                                        .child(
+                                            Text::new(status)
+                                                .size(text::body())
+                                                .wrap(schnellui::widgets::WrapMode::Word)
+                                                .role(schnellui::a11y::Role::Status),
+                                        )
+                                        .child({
+                                            let ink = t.text_muted;
+                                            Text::new(ui.t("search.none_hint"))
+                                                .size(text::caption())
+                                                .reactive_attr(Attribute::Color, move || ink)
+                                        }),
+                                ),
+                        ),
+                ),
             )
         } else {
             status_line(t, &status)
@@ -273,7 +280,9 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
     // The hit that was clicked, while the timeline goes there and once it shows it. The whole
     // card has the fill: the row alone tinted read as half a selection.
     let failed = clicked && !d.jumping && d.jump_error.is_some();
-    let picked = clicked && !failed;
+    // A hit whose jump failed stays the picked one, with the red ring around it: a white card
+    // in a red ring lost the cue of which hit the user had clicked.
+    let picked = clicked;
     // The failed hit's ring takes its width from inside the card.
     let ring = if failed {
         crate::theme::row_focus_ring()
@@ -336,10 +345,13 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         None
     } else {
         // Try again after the reason: the jump may find the message on a second try, and
-        // the line alone left the card with nowhere to go. A small outlined button, a
-        // target to hit beside a reason that wraps, not a word to aim at.
+        // the line alone left the card with nowhere to go. An outlined button of the panel's
+        // own height, as Search and Retry above have it, not a small one to aim at.
+        // The reason is in the card's ink after the red mark: the red ring already says the
+        // card failed, and red words on the selection's fill fell under 4.5:1.
         d.jump_error.as_ref().map(|error| {
             let (again_ui, again) = (ui.clone(), event.clone());
+            let ink = t.text;
             boxed(
                 Row::new()
                     .gap(space::s())
@@ -350,13 +362,40 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
                             .shrink(SHRINK)
                             .basis(space::none())
                             .min_width(space::none())
-                            .child(error_line(t, &ui.why(error))),
+                            .child(
+                                Row::new()
+                                    .gap(space::xs())
+                                    .align(Align::Start)
+                                    .child(
+                                        Pad::insets(schnellui::layout::EdgeInsets {
+                                            top: size::error_mark_drop(),
+                                            ..schnellui::layout::EdgeInsets::default()
+                                        })
+                                        .child(
+                                            MdIcon::outlined("error", outlined::ICON_ERROR)
+                                                .size(size::glyph_small())
+                                                .color(t.attention),
+                                        ),
+                                    )
+                                    .child(
+                                        Flex::new()
+                                            .grow(GROW)
+                                            .shrink(SHRINK)
+                                            .basis(space::none())
+                                            .min_width(space::none())
+                                            .child(
+                                                Text::new(super::common::full_stop(&ui.why(error)))
+                                                    .size(text::body())
+                                                    .wrap(schnellui::widgets::WrapMode::Word)
+                                                    .role(schnellui::a11y::Role::Status)
+                                                    .reactive_attr(Attribute::Color, move || ink),
+                                            ),
+                                    ),
+                            ),
                     )
                     .child(
                         super::common::button(ui.t("search.retry"))
                             .appearance(schnellui::widgets::ButtonAppearance::Outline)
-                            .text_size(text::caption())
-                            .height(size::SMALL)
                             .on_click(move || again_ui.jump_to(&again)),
                     ),
             )
@@ -422,12 +461,9 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
     // plain which hit the failure is about; in the accent it read as the keyboard's ring. On
     // the selection's fill the red of the failure did not read; inside the ring the card has
     // the panel's own ground.
-    let panel_ground = t.surface;
     let ground = move || {
         if picked {
             selection
-        } else if failed {
-            panel_ground
         } else if hovered.get() || focused.get() {
             wash
         } else {

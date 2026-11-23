@@ -2815,7 +2815,7 @@ pub fn edit_added(t: &Theme) -> Color {
     let wash = if is_dark(t) {
         EDIT_WASH_DARK
     } else {
-        MENTION_WASH
+        EDIT_WASH_LIGHT
     };
     laid_over(Color::rgba(green.r, green.g, green.b, wash), t.surface)
 }
@@ -3793,24 +3793,14 @@ pub fn glyph_line_drop() -> f32 {
 // ---- end settings r2 additions ----
 // ---- calls r2 additions ----
 
-/// How much of the muted ink the unplayed bars of a voice message's waveform have over the
-/// card, of 255, in a light layout and in a dark one. In full muted ink the unplayed bars were
-/// about as light as the accent of the played ones in a dark layout, and progress was hard to
-/// read.
-const WAVE_REST: u8 = 0x80;
-const WAVE_REST_DARK: u8 = 0x60;
-
-/// The unplayed bars of a voice message's waveform on `ground`, the card's fill: the muted
-/// ink thinned over it, so the played bars in the accent stand clear of them.
+/// The unplayed bars of a voice message's waveform: the outline's grey, which keeps 3:1 on the
+/// card's muted ground as a mark that carries meaning needs (WCAG 1.4.11). The muted ink
+/// thinned over the card stood at about 2:1 and the unplayed half of a waveform all but
+/// vanished in a dark layout; in full muted ink it was as light as the accent of the played
+/// bars there. The outline stays clear of the accent in every layout.
 #[must_use]
-pub fn wave_rest(t: &Theme, ground: Color) -> Color {
-    let alpha = if is_dark(t) {
-        WAVE_REST_DARK
-    } else {
-        WAVE_REST
-    };
-    let ink = t.text_muted;
-    laid_over(Color::rgba(ink.r, ink.g, ink.b, alpha), ground)
+pub fn wave_rest(t: &Theme) -> Color {
+    t.outline
 }
 
 /// A theme in which a slider draws nothing of its own on `ground`: track, fill and thumb in
@@ -4798,6 +4788,36 @@ pub const ROOM_QUIET_DBFS: i16 = -50;
 /// From [`ROOM_QUIET_DBFS`] up to this the room has some noise; from here on it is noisy.
 pub const ROOM_NOISY_DBFS: i16 = -40;
 // ---- end calls r7 additions ----
+// ---- timeline r8 additions ----
+
+/// Least width of a dialog's button whose words change between states, Forward and then
+/// Try again: `chars` letters of the longer label at an average letter's width, and the
+/// button's padding. Both labels fit, so the button and those before it keep their places.
+#[must_use]
+pub fn swapping_button(chars: usize) -> f32 {
+    chars as f32 * text::control() * DIGIT_WIDTH + 2.0 * size::button_pad()
+}
+
+/// The wash behind words an edit added, in a light layout. The mention's thin wash stood at
+/// about 1.4:1 on the white dialog and read as a faint smudge; this one is about 2:1 and the
+/// text ink keeps 10:1 on it.
+const EDIT_WASH_LIGHT: u8 = 0x5C;
+
+/// What Back and Forward take of the room header's width: the two arrows, the gap between
+/// them and the bar's gap before the name. [`header_keeps`] counts them.
+#[must_use]
+pub fn header_nav() -> f32 {
+    2.0 * size::ACTION + space::xs() + space::m()
+}
+
+/// Height of the bar under the emoji picker's open tab: at the unread rule's 2 pixels it read
+/// as part of the hairline under the tabs.
+#[must_use]
+pub fn picker_tab_bar() -> f32 {
+    size::QUOTE_RULE
+}
+
+// ---- end timeline r8 additions ----
 
 // ---- onboarding r8 additions ----
 

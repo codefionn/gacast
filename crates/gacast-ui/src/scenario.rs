@@ -10158,9 +10158,9 @@ fn check_poll_create(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<()
         Ok(())
     } else {
         need(tree, "text_input", &names::poll::answer(2))?;
-        if has_button(tree, &names::poll::remove(1)) {
-            return Err("two answers are the fewest: none can go".to_owned());
-        }
+        // Two answers are the fewest: the bins stay in their column, off.
+        need_disabled(tree, &names::poll::remove(1))
+            .map_err(|_| "two answers are the fewest: none can go".to_owned())?;
         need_text(tree, names::poll::ERR_QUESTION)
     }
 }

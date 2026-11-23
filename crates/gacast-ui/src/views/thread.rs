@@ -268,6 +268,14 @@ pub(super) fn thread_rows(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
             ));
         }
         let name = super::timeline::sender(item);
+        // A reply right after one of the same sender continues it, as in the room: no face and
+        // no name, so two replies of one person read as one turn and not as two posts.
+        let continues = at > 1
+            && items.get(at - 1).is_some_and(|before| {
+                before.sender == item.sender
+                    && item.timestamp_ms.saturating_sub(before.timestamp_ms)
+                        <= size::GROUP_WINDOW_MS
+            });
         let ink = crate::theme::sender_ink(t, item.sender.as_str());
         let muted = t.text_muted;
         let mut name_line = Row::new()
@@ -297,10 +305,10 @@ pub(super) fn thread_rows(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
         if let Some(mark) = mark {
             name_line = name_line.child(mark);
         }
-        let mut words = Column::new()
-            .gap(space::xs())
-            .align(Align::Stretch)
-            .child(name_line);
+        let mut words = Column::new().gap(space::xs()).align(Align::Stretch);
+        if !continues {
+            words = words.child(name_line);
+        }
         if let Some(reply) = &item.reply_to {
             words = words.child(super::message::quote(ui, t, reply));
         }
@@ -320,13 +328,18 @@ pub(super) fn thread_rows(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
         let line = Row::new()
             .gap(space::s())
             .align(Align::Start)
-            .child(super::common::face(
-                t,
-                ui.avatar_pixels(item.sender_avatar.as_deref()).as_ref(),
-                item.sender.as_str(),
-                &name,
-                size::member_avatar(),
-            ))
+            .child(if continues {
+                // The face's place stays, so the words start where the turn's first ones did.
+                boxed(Column::new().width(size::member_avatar()))
+            } else {
+                super::common::face(
+                    t,
+                    ui.avatar_pixels(item.sender_avatar.as_deref()).as_ref(),
+                    item.sender.as_str(),
+                    &name,
+                    size::member_avatar(),
+                )
+            })
             .child(
                 Flex::new()
                     .grow(crate::theme::GROW)
@@ -437,14 +450,11 @@ pub(super) fn thread_list(ui: &Ui, t: &Theme, d: &ThreadsDock) -> AnyView {
                     // after the time and the count they were cut to a name.
                     .subtitle_wrap(true)
                     .meta_size(text::caption())
-                    // When it last moved starts the second line, so the title, the one thing
-                    // that tells threads apart, has the row's whole width in a narrow panel.
-                    .subtitle(format!(
-                        "{}{}{}",
-                        ui.preview_time(thread.activity_ms),
-                        ui.t("thread.row_joiner"),
-                        subtitle
-                    ))
+                    // When it last moved stands at the title's end, as a room row has its
+                    // time, and the second line starts with how many replies there are: three
+                    // runs of grey on one line, the time first, read as one dense blur.
+                    .trailing(ui.preview_time(thread.activity_ms))
+                    .subtitle(subtitle.clone())
                     .value(subtitle)
                     .on_click(move || row_ui.open_thread(&event));
                 rows = rows.child(ThemeProvider::new(
@@ -512,9 +522,10 @@ fn first_failed(ui: &Ui, t: &Theme) -> AnyView {
                     .reactive_attr(Attribute::Color, move || muted),
             )
             .child(Column::new().height(space::xs()))
+            // Filled: with no list there is nothing else to do in the panel, and an outlined
+            // button in a blank column undersold the one way on.
             .child(
                 super::common::button(ui.t("thread.retry_more"))
-                    .appearance(ButtonAppearance::Outline)
                     .on_click(move || retry_ui.load_more_threads()),
             ),
     )
@@ -527,26 +538,19 @@ fn first_failed(ui: &Ui, t: &Theme) -> AnyView {
 fn more_threads(ui: &Ui, t: &Theme, paging: ThreadsPaging, first: bool, width: f32) -> AnyView {
     // The next page and Try again after a failure are the same outlined button: a bare link
     // for one and a button for the other looked like two kinds of thing.
-    let more = |label: &'static str| {
+    let more = |label: &'static str, width: f32| {
         let ui2 = ui.clone();
         boxed(
             super::common::button(ui.t(label))
                 .appearance(ButtonAppearance::Outline)
+                .width(width)
                 .on_click(move || ui2.load_more_threads()),
         )
     };
     match paging {
         // As wide as the rows above it, so the next page reads as the list's own end and not
         // as a small control stuck at its left.
-        ThreadsPaging::More => {
-            let ui2 = ui.clone();
-            boxed(
-                super::common::button(ui.t("thread.load_more"))
-                    .appearance(ButtonAppearance::Outline)
-                    .width(width)
-                    .on_click(move || ui2.load_more_threads()),
-            )
-        }
+        ThreadsPaging::More => more("thread.load_more", width),
         ThreadsPaging::Loading if first => {
             super::common::loading_line(t, ui.t("thread.list_loading"))
         }
@@ -587,16 +591,14 @@ fn more_threads(ui: &Ui, t: &Theme, paging: ThreadsPaging, first: bool, width: f
                         )
                 }),
         ),
-        // Retry at the end of the error's line, as every status line has its quick link; it
-        // wraps under the words in a narrow panel. The line stands in the middle, as the wait
-        // for the page did.
+        // What failed in the middle, and under it Retry as wide as the rows, in the place and
+        // the shape of the button that asked for the page: a small Retry at the end of the
+        // line stood off centre under the full-width button it replaced.
         ThreadsPaging::Failed => boxed(
-            Row::new()
+            Column::new()
                 .width(width)
                 .gap(space::s())
                 .align(Align::Center)
-                .justify(schnellui::widgets::Justify::Center)
-                .wrap()
                 .child(super::common::error_line(
                     t,
                     &ui.t(if first {
@@ -605,7 +607,7 @@ fn more_threads(ui: &Ui, t: &Theme, paging: ThreadsPaging, first: bool, width: f
                         "thread.more_failed"
                     }),
                 ))
-                .child(more("thread.retry_more")),
+                .child(more("thread.retry_more", width)),
         ),
     }
 }
