@@ -144,13 +144,17 @@ pub(super) fn poll(ui: &Ui, t: &Theme, item: &TimelineItem, poll: &Poll) -> AnyV
                 } else {
                     boxed(Column::new().width(size::glyph_small()))
                 });
-            row = row.child(
-                Flex::new().shrink(SHRINK).min_width(space::none()).child(
-                    Text::new(answer.text.clone())
-                        .size(text::body())
-                        .wrap(WrapMode::Word),
-                ),
-            );
+            // The winner in bold, so it stands out before the eye finds the trophy.
+            let words = Text::new(answer.text.clone())
+                .size(text::body())
+                .wrap(WrapMode::Word);
+            row = row.child(Flex::new().shrink(SHRINK).min_width(space::none()).child(
+                if winner && poll.ended {
+                    words.bold()
+                } else {
+                    words
+                },
+            ));
             if winner {
                 row = row
                     .child(
@@ -182,7 +186,9 @@ pub(super) fn poll(ui: &Ui, t: &Theme, item: &TimelineItem, poll: &Poll) -> AnyV
         // The bar spans the answer's button, so button, bar and note share the card's right
         // edge, and the note stands under the bar's end.
         if poll.shows_counts() {
-            block = block.child(share_bar(t, poll.percent(answer)));
+            // Once the poll ended, only the winner's bar keeps the accent.
+            let lead = !poll.ended || winner;
+            block = block.child(share_bar(t, poll.percent(answer), lead));
         }
         if !notes.is_empty() {
             let words = caption_line(t, notes.join(&ui.t("poll.note_joiner")));
@@ -213,10 +219,18 @@ pub(super) fn poll(ui: &Ui, t: &Theme, item: &TimelineItem, poll: &Poll) -> AnyV
     if may_end {
         let (end_ui, id) = (ui.clone(), item.id.clone());
         foot = foot.child(
-            // Ending cannot be undone: the red outline of an action that takes something away.
-            super::common::danger(
-                t,
-                button(ui.t("poll.end")).on_click(move || end_ui.end_poll(&id)),
+            // Ending cannot be undone: in the red of an action that takes something away, as
+            // a link in the foot line. An outlined button there weighed as much as the
+            // answers to vote for.
+            schnellui::widgets::ThemeProvider::new(
+                Theme {
+                    accent: t.attention,
+                    ..*t
+                },
+                super::common::inline_button(ui.t("poll.end"))
+                    .appearance(ButtonAppearance::Link)
+                    .text_size(text::caption())
+                    .on_click(move || end_ui.end_poll(&id)),
             ),
         );
     }
@@ -245,13 +259,13 @@ fn caption_line(t: &Theme, words: String) -> AnyView {
     )
 }
 
-/// A thin bar as long as `percent` of its track, in the accent for every answer: the bars
-/// compare by length alone. The user's pick has its check and the winner its trophy, so a
-/// second colour said nothing they do not.
-fn share_bar(t: &Theme, percent: u32) -> AnyView {
+/// A thin bar as long as `percent` of its track, in the accent while the poll is open: the
+/// bars compare by length alone. Once it ended, a bar that did not win (`lead` false) is in
+/// the muted ink, so the winner's stands out.
+fn share_bar(t: &Theme, percent: u32, lead: bool) -> AnyView {
     let height = size::METER_HEIGHT;
     let (filled, rest) = crate::theme::share_split(percent);
-    let fill_color = t.accent;
+    let fill_color = if lead { t.accent } else { t.text_muted };
     let mut fill = Row::new().align(Align::Stretch);
     if filled > space::none() {
         fill = fill.child(

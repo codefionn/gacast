@@ -4,8 +4,8 @@
 
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Flex, Justify, Pad, Panel, Row,
-    Stack, Text, Theme, View,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Flex, Justify, LoadingSpinner,
+    Pad, Panel, Row, Scroll, Stack, Text, Theme, View, WrapMode,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -54,6 +54,11 @@ pub(super) fn bar(ui: &Ui, t: &Theme, key: &PinsKey) -> AnyView {
     // What the card's padding and its edge leave of the column.
     let inner = crate::theme::card_inner(key.width as f32, space::xs());
     let mut column = Column::new().align(Align::Stretch);
+    // A failed jump stands under the pin it went to, and the wait for one is a spinner in
+    // that pin's row: lines under the whole strip did not say which pin they were about.
+    let mut failure = key.error.as_ref().map(|why| failure_line(ui, t, key, why));
+    let failed_pin = key.retry.as_ref().filter(|_| key.jump_failed);
+    let mut wait_shown = false;
     if let Some(newest) = key.pins.first() {
         let count = Text::new(ui.n("pins.count", key.pins.len() as u64, &[]))
             .size(text::caption())
@@ -79,17 +84,38 @@ pub(super) fn bar(ui: &Ui, t: &Theme, key: &PinsKey) -> AnyView {
                     .child(Flex::new().grow(GROW).basis(space::none()).child(count))
                     .child(toggle(ui, t, true)),
             );
+            let mut rows = Column::new().align(Align::Stretch);
             for pin in &key.pins {
-                column = column.child(Divider::new()).child(pin_row(
+                let busy = key.jumping.as_ref() == Some(&pin.target);
+                wait_shown |= busy;
+                rows = rows.child(Divider::new()).child(pin_row(
                     ui,
                     t,
                     pin,
                     inner,
                     None,
                     key.can_pin,
-                    key.loading,
+                    busy,
                 ));
+                if failed_pin == Some(&pin.target)
+                    && let Some(line) = failure.take()
+                {
+                    rows = rows.child(below(space::s(), line));
+                }
             }
+            // Many pins scroll inside the strip, which takes at most a part of the window's
+            // height: the open list pushed the timeline far down.
+            column = column.child(
+                Flex::new()
+                    .max_height(crate::theme::pins_list_most(key.window_h as f32))
+                    .child(
+                        Scroll::new()
+                            .label(ui.t("pins.bar"))
+                            .scrollbar(true)
+                            .fit_width()
+                            .child(rows),
+                    ),
+            );
         } else {
             // Shut: one line. The newest pin takes the width, the count and the toggle stand
             // at its end, for one pin as for many, so the bar looks the same either way and
@@ -97,6 +123,8 @@ pub(super) fn bar(ui: &Ui, t: &Theme, key: &PinsKey) -> AnyView {
             // The count lies in the pin's row, so the row's hover and focus span the bar up
             // to the toggle.
             let room = inner - size::ACTION - size::ACTION;
+            let busy = key.jumping.as_ref() == Some(&newest.target);
+            wait_shown |= busy;
             column = column.child(
                 Row::new()
                     .align(Align::Center)
@@ -108,7 +136,7 @@ pub(super) fn bar(ui: &Ui, t: &Theme, key: &PinsKey) -> AnyView {
                         room,
                         Some(boxed(count)),
                         false,
-                        key.loading,
+                        busy,
                     ))
                     .child(toggle(ui, t, false)),
             );
@@ -121,57 +149,14 @@ pub(super) fn bar(ui: &Ui, t: &Theme, key: &PinsKey) -> AnyView {
     } else {
         size::ACTION + space::s()
     };
-    let below = |child: AnyView| {
-        Pad::insets(EdgeInsets {
-            left: inset,
-            right: space::s(),
-            top: space::xs(),
-            bottom: space::xs(),
-        })
-        .child(child)
-    };
-    if key.loading {
-        column = column.child(below(super::common::loading_line(t, ui.t("pins.loading"))));
+    if key.loading && !wait_shown {
+        column = column.child(below(
+            inset,
+            super::common::loading_line(t, ui.t("pins.loading")),
+        ));
     }
-    // What failed in red, then why in muted words, as every failure line has it.
-    if let Some(why) = &key.error {
-        let (dismiss_ui, dismissed) = (ui.clone(), why.clone());
-        let mut line = Row::new().gap(space::s()).align(Align::Center).child(
-            Flex::new()
-                .shrink(SHRINK)
-                .min_width(space::none())
-                .child(error_line(
-                    t,
-                    &ui.t(if key.jump_failed {
-                        "pins.jump_failed"
-                    } else {
-                        "pins.change_failed"
-                    }),
-                )),
-        );
-        // A jump can be tried again from here. A failed pin or unpin is tried again where it
-        // was asked for.
-        if let Some(event) = key.retry.clone() {
-            let retry_ui = ui.clone();
-            line = line.child(
-                super::common::inline_button(ui.t("pins.retry"))
-                    .appearance(ButtonAppearance::Link)
-                    .text_size(text::caption())
-                    .on_click(move || retry_ui.jump_to(&event)),
-            );
-        }
-        line = line.child(
-            super::common::inline_button(ui.t("message.dismiss"))
-                .appearance(ButtonAppearance::Link)
-                .text_size(text::caption())
-                .on_click(move || dismiss_ui.dismiss_pin_error(dismissed.clone())),
-        );
-        column = column.child(below(boxed(
-            Column::new()
-                .align(Align::Stretch)
-                .child(line)
-                .child(super::common::muted_wrapped(t, ui.why(why))),
-        )));
+    if let Some(line) = failure {
+        column = column.child(below(inset, line));
     }
     // The strip stands on the card's ground, so its lines do not read as the first messages
     // of the timeline under it.
@@ -190,6 +175,72 @@ pub(super) fn bar(ui: &Ui, t: &Theme, key: &PinsKey) -> AnyView {
             .child(Column::new().height(space::xs())),
         ui.t("pins.bar"),
     ))
+}
+
+/// `child` under a row of the strip, from `left` in.
+fn below(left: f32, child: AnyView) -> AnyView {
+    boxed(
+        Pad::insets(EdgeInsets {
+            left,
+            right: space::xs(),
+            top: space::xs(),
+            bottom: space::xs(),
+        })
+        .child(child),
+    )
+}
+
+/// What failed, in red, then why in muted words on the same line, a jump's Try again, and an
+/// X that hides the line. One line: the two lines and a lone Dismiss link made the shut strip
+/// twice as tall for a passing failure.
+fn failure_line(ui: &Ui, t: &Theme, key: &PinsKey, why: &gacast_core::Message) -> AnyView {
+    let (dismiss_ui, dismissed) = (ui.clone(), why.clone());
+    let muted = t.text_muted;
+    // What failed over why, so the reason has the line's width: beside a long German error
+    // it wrapped to three lines and the bar pushed a message out of the list.
+    let mut line = Row::new().gap(space::s()).align(Align::Center).child(
+        Flex::new()
+            .grow(GROW)
+            .shrink(SHRINK)
+            .basis(space::none())
+            .min_width(space::none())
+            .child(
+                Column::new()
+                    .align(Align::Stretch)
+                    .child(error_line(
+                        t,
+                        &ui.t(if key.jump_failed {
+                            "pins.jump_failed"
+                        } else {
+                            "pins.change_failed"
+                        }),
+                    ))
+                    .child(
+                        Text::new(super::common::full_stop(&ui.why(why)))
+                            .size(text::caption())
+                            .wrap(WrapMode::Word)
+                            .reactive_attr(Attribute::Color, move || muted),
+                    ),
+            ),
+    );
+    // A jump can be tried again from here. A failed pin or unpin is tried again where it
+    // was asked for.
+    if let Some(event) = key.retry.clone() {
+        let retry_ui = ui.clone();
+        line = line.child(
+            super::common::inline_button(ui.t("pins.retry"))
+                .appearance(ButtonAppearance::Link)
+                .text_size(text::caption())
+                .on_click(move || retry_ui.jump_to(&event)),
+        );
+    }
+    boxed(line.child(super::message::square_icon_button(
+        size::ACTION,
+        ui.t("message.dismiss"),
+        MdIcon::outlined("close", outlined::ICON_CLOSE),
+        t.text_muted,
+        move || dismiss_ui.dismiss_pin_error(dismissed.clone()),
+    )))
 }
 
 /// Opens the bar to every pin, or shuts it to the newest.
@@ -221,7 +272,7 @@ fn pin_row(
     width: f32,
     count: Option<AnyView>,
     unpin: bool,
-    loading: bool,
+    busy: bool,
 ) -> AnyView {
     let muted = t.text_muted;
     // The row's button is as wide as the row less its Unpin. A button does not stretch, so
@@ -270,13 +321,20 @@ fn pin_row(
     // In a narrow column the count beside the pin leaves the words little room: the time
     // waits for the opened list.
     let timed = count.is_none() || width > size::chat_side();
-    if let Some(time) = pin.time.as_ref().filter(|_| timed) {
+    if busy {
+        // The jump to this pin waits on older messages: the spinner stands where Load was.
+        words = words.child(
+            LoadingSpinner::new()
+                .size(size::glyph_small())
+                .name(ui.t("pins.loading")),
+        );
+    } else if let Some(time) = pin.time.as_ref().filter(|_| timed) {
         words = words.child(
             Text::new(time.clone())
                 .size(text::caption())
                 .reactive_attr(Attribute::Color, move || muted),
         );
-    } else if pin.sender.is_none() && !loading {
+    } else if pin.sender.is_none() {
         // What a click does, in the link ink.
         let accent = t.accent;
         words = words.child(

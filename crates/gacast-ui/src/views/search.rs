@@ -3,9 +3,8 @@
 
 use gacast_core::{SearchHit, search_excerpt};
 use schnellui::widgets::{
-    Align, AnyView, Attribute, Column, Flex, Justify, ListRow, LoadingSpinner, RichBlock, RichDoc,
-    RichSpan, RichText, Row, Scroll, SpanStyle, Stack, Text, TextInput, Theme, ThemeProvider,
-    View as _,
+    Align, AnyView, Attribute, Column, Flex, ListRow, Panel, RichBlock, RichDoc, RichSpan,
+    RichText, Row, Scroll, SpanStyle, Text, TextInput, Theme, ThemeProvider, View as _,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -57,11 +56,9 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
         Some(ui.f("search.searching", &[("term", &term)]))
     } else if hits.is_empty() {
         Some(ui.f("search.none_for", &[("term", &term)]))
-    } else if search.is_some_and(|s| s.next_batch.is_some()) {
-        // More pages wait on the server: the count is of those so far, not of all, so it
-        // does not contradict "More results" under the list.
-        Some(ui.n("search.count_more", hits.len() as u64, &[]))
     } else {
+        // With more pages on the server the count is of those shown, and "More results"
+        // under the list says there are more: "so far" beside it said it twice, and vaguely.
         Some(ui.n("search.count", hits.len() as u64, &[]))
     };
     if let Some(status) = status {
@@ -135,10 +132,10 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
         let more_ui = ui.clone();
         let pending = d.pending;
         rows = rows.child(
-            // The next page is a link, as the thread list's is.
+            // The next page is an outlined button, as the thread list's is.
             Row::new().child(
                 super::common::button(ui.t("search.more"))
-                    .appearance(schnellui::widgets::ButtonAppearance::Link)
+                    .appearance(schnellui::widgets::ButtonAppearance::Outline)
                     .on_click(move || more_ui.search_room_more())
                     .reactive_attr(Attribute::Disabled, move || pending),
             ),
@@ -227,6 +224,9 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
     // While the message loads the row is the picked one, with its time and a spinner after
     // it, and no line more, so the rows under it stay put.
     let busy = clicked && d.jumping;
+    // The hit that was clicked, while the timeline goes there and once it shows it. The whole
+    // card has the fill: the row alone tinted read as half a selection.
+    let picked = clicked && d.jump_error.is_none();
     // The sender in bold, the time muted at the row's end, as a message's own line has them.
     let row = ListRow::new(name)
         .width(d.room as f32)
@@ -236,36 +236,9 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         .title_bold(true)
         .meta_size(text::caption())
         .trailing(ui.date_time(found.timestamp_ms))
-        .end_room(if busy {
-            size::glyph_small() + space::s()
-        } else {
-            space::none()
-        })
-        // The hit that was clicked, while the timeline goes there and once it shows it.
-        .selected(clicked && d.jump_error.is_none())
+        .selected(picked)
         .value(plain)
         .on_click(move || row_ui.jump_to(&event));
-    let row: AnyView = if busy {
-        boxed(
-            Stack::new()
-                .size(d.room as f32, crate::theme::row_title())
-                .child(row)
-                .child(
-                    Row::new()
-                        .fill()
-                        .align(Align::Center)
-                        .justify(Justify::End)
-                        .child(
-                            LoadingSpinner::new()
-                                .size(size::glyph_small())
-                                .name(ui.t("search.jumping")),
-                        )
-                        .child(Column::new().width(space::s())),
-                ),
-        )
-    } else {
-        boxed(row)
-    };
     let (fill, ink) = (t.selection, t.text);
     let spans: Vec<RichSpan> = runs
         .into_iter()
@@ -286,7 +259,11 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         .collect();
     let excerpt =
         RichText::new(RichDoc::new().block(RichBlock::Paragraph(spans))).size(text::body());
-    let status: Option<AnyView> = if !clicked || d.jumping {
+    // While the message loads, the wait stands under the words in the card, in words and
+    // with a spinner: a bare spinner in the row's corner was easy to miss.
+    let status: Option<AnyView> = if busy {
+        Some(super::common::loading_line(t, ui.t("search.jumping")))
+    } else if !clicked || d.jumping {
         None
     } else {
         d.jump_error
@@ -318,7 +295,7 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
                 ),
             ),
         );
-    boxed(match status {
+    let card = match status {
         Some(line) => card.child(
             schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
                 left: space::s(),
@@ -328,7 +305,26 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
             .child(line),
         ),
         None => card,
-    })
+    };
+    if !picked {
+        return boxed(card);
+    }
+    // The picked card on the selection's fill from its row down to its last line, with a
+    // little air under the words so they do not touch the fill's edge.
+    boxed(
+        Panel::new()
+            .padding(space::none())
+            .radius(size::ROW_RADIUS)
+            .no_outline()
+            .surface(t.selection)
+            .child(
+                schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                    bottom: space::s(),
+                    ..schnellui::layout::EdgeInsets::default()
+                })
+                .child(card),
+            ),
+    )
 }
 
 /// The room header's button that opens the search.

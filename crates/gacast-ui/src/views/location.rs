@@ -347,8 +347,8 @@ fn field(ui: &Ui, t: &Theme, field: LocationField, name: String) -> AnyView {
 /// off, with the number in the text color, so it reads as a value that cannot be typed into.
 /// Without a paste it takes no room and draws nothing.
 fn read_field(t: &Theme, value: impl Fn() -> Option<String> + Clone + 'static) -> AnyView {
-    let (words, wide, tall) = (value.clone(), value.clone(), value);
-    let ink = t.text;
+    let (words, wide, tall, locked) = (value.clone(), value.clone(), value.clone(), value);
+    let (ink, muted) = (t.text, t.text_muted);
     // A stack stretches what lies in it; the column lets the panel keep its own size, which
     // is nothing without a paste.
     boxed(
@@ -359,17 +359,37 @@ fn read_field(t: &Theme, value: impl Fn() -> Option<String> + Clone + 'static) -
                 .radius(size::ROW_RADIUS)
                 .surface(t.surface_muted)
                 .child(
-                    Row::new().height(size::field()).align(Align::Center).child(
-                        schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
-                            left: space::s(),
-                            ..schnellui::layout::EdgeInsets::default()
-                        })
+                    Row::new()
+                        .fill()
+                        .height(size::field())
+                        .align(Align::Center)
                         .child(
-                            Text::dynamic(move || words().unwrap_or_default())
-                                .size(text::body())
-                                .reactive_attr(Attribute::Color, move || ink),
-                        ),
-                    ),
+                            schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                                left: space::s(),
+                                ..schnellui::layout::EdgeInsets::default()
+                            })
+                            .child(
+                                Text::dynamic(move || words().unwrap_or_default())
+                                    .size(text::body())
+                                    .reactive_attr(Attribute::Color, move || ink),
+                            ),
+                        )
+                        .child(Spacer::new())
+                        // A lock at the end: the number comes from the paste, and the filled
+                        // ground alone looked as editable as the fields around it.
+                        .child(
+                            MdIcon::outlined("lock", outlined::ICON_LOCK)
+                                .size(size::glyph_small())
+                                .color(muted)
+                                .reactive_attr(Attribute::Color, move || {
+                                    if locked().is_some() {
+                                        muted
+                                    } else {
+                                        crate::theme::CLEAR
+                                    }
+                                }),
+                        )
+                        .child(Column::new().width(space::s())),
                 )
                 .reactive_attr(Attribute::Width, move || {
                     if wide().is_some() {

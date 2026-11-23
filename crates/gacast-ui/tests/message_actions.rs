@@ -1226,8 +1226,15 @@ fn the_keyboard_keeps_its_place_while_the_actions_open_and_close() {
     sim.key(schnellui::UiKey::Enter);
     settle(&ui, &mut sim);
     assert_eq!(count(&sim, names::REPLY), 1, "the bar opened");
+    // The menu takes the keyboard on its first entry, as a menu does.
+    assert_eq!(focused_name(&sim).as_deref(), Some(names::COPY));
+
+    sim.key(schnellui::UiKey::Escape);
+    settle(&ui, &mut sim);
+    assert_eq!(count(&sim, names::COPY), 0, "the menu closed");
     assert_eq!(focused_name(&sim).as_deref(), Some(names::ACTIONS));
 
+    // The bar stays while the keyboard is in the row, and the arrows walk it.
     sim.key(schnellui::UiKey::Left {
         shift: false,
         ctrl: false,
@@ -1238,11 +1245,7 @@ fn the_keyboard_keeps_its_place_while_the_actions_open_and_close() {
         walked.is_some() && walked.as_deref() != Some(names::ACTIONS),
         "{walked:?}"
     );
-
-    sim.key(schnellui::UiKey::Escape);
-    settle(&ui, &mut sim);
-    assert_eq!(count(&sim, names::REPLY), 0, "the bar closed");
-    assert_eq!(focused_name(&sim).as_deref(), Some(names::ACTIONS));
+    assert_eq!(count(&sim, names::REPLY), 1, "the bar stays");
 }
 
 #[test]

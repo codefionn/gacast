@@ -4,7 +4,7 @@
 
 use gacast_core::ForwardState;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, ListRow, Panel, Scroll, Spacer, Text,
+    Align, AnyView, Attribute, ButtonAppearance, Column, ListRow, Panel, Row, Scroll, Spacer, Text,
     TextInput, Theme, View as _, WrapMode,
 };
 
@@ -81,8 +81,36 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
                 )
                 .child(AnyViewRef::new(rows, forward_rows(ui, t, &rows_key))),
         ));
+    // One line under the list always says what Forward will do: nothing yet, which room the
+    // copy goes to, that it is on its way, or what failed. A disabled Forward with nothing
+    // beside it did not say why, and a line that came only with a failure moved the buttons.
     match &key.state {
-        ForwardState::Picking => {}
+        ForwardState::Picking => {
+            let (status_ui, muted) = (ui.clone(), t.text_muted);
+            body = body.child(
+                Row::new()
+                    .min_height(size::status_line())
+                    .align(Align::Center)
+                    .child(
+                        Text::dynamic(move || match pick.get() {
+                            None => status_ui.t("forward.pick_first"),
+                            Some(room) => {
+                                let name = status_ui.with_state(|s| {
+                                    s.rooms.iter().find(|r| r.id == room).map_or_else(
+                                        || room.as_str().to_owned(),
+                                        |r| r.name.clone(),
+                                    )
+                                });
+                                status_ui.f("forward.goes_to", &[("room", &name)])
+                            }
+                        })
+                        .size(text::caption())
+                        .wrap(WrapMode::Word)
+                        .role(schnellui::a11y::Role::Status)
+                        .reactive_attr(Attribute::Color, move || muted),
+                    ),
+            );
+        }
         ForwardState::Sending(room) => {
             let name = ui.with_state(|s| {
                 s.rooms
@@ -202,6 +230,11 @@ pub(super) fn forward_rows(ui: &Ui, t: &Theme, key: &ForwardRowsKey) -> AnyView 
             .title_size(text::body())
             .meta_size(text::caption())
             .selected(key.picked.as_ref() == Some(&room));
+        // The picked room also has the room list's bar at its left edge: the fill alone read
+        // as the pointer's hover.
+        if key.picked.as_ref() == Some(&room) {
+            row = row.accent_bar(t.accent);
+        }
         // A warning, not a detail: the copy goes there in the clear.
         if !encrypted {
             let (fill, ink) = crate::theme::clear_room_pill(t);

@@ -99,6 +99,8 @@ impl Ui {
     pub fn toggle_message_actions(&self, id: &TimelineId) {
         let before = self.inner.message_actions.borrow().clone();
         let now = (before.as_ref() != Some(id)).then(|| id.clone());
+        // An opened menu takes the keyboard on its first entry, as a menu does.
+        *self.inner.menu_focus.borrow_mut() = now.clone().map(|id| (id, true));
         *self.inner.message_actions.borrow_mut() = now;
         // The quick reactions belong to the actions they were opened from.
         let picker = self.inner.reaction_picker.borrow_mut().take();
@@ -133,11 +135,67 @@ impl Ui {
     pub fn hover_message(&self, key: u64, inside: bool) {
         let inner = &self.inner;
         point(&inner.message_hover, key, inside);
+        if inside {
+            inner.keyboard_led.set(false);
+        }
         // The pointer is on one row at a time. The actions of another message lie over
         // the row they cover, so that row does not count the pointer while it is on them:
         // a row that does was rebuilt under the pointer and its actions said nothing.
         if inside && inner.actions_hover.get().is_some_and(|at| at != key) {
             inner.actions_hover.set(None);
+        }
+    }
+
+    /// The actions of a message built again in their place, with the keyboard handed to the
+    /// first entry of the menu that just opened, or back to More once Escape closed it. It
+    /// waits until the row shows its actions: the keyboard can open the menu in the frame
+    /// before its row knows the focus is in it.
+    pub(crate) fn message_menu_focus(&self) -> Option<schnellui::SubtreeReplacement> {
+        let (id, to_menu) = self.inner.menu_focus.borrow().clone()?;
+        let Some((key, item)) = self.message(&id) else {
+            self.inner.menu_focus.replace(None);
+            return None;
+        };
+        if self.message_actions_open(&id) != to_menu {
+            self.inner.menu_focus.replace(None);
+            return None;
+        }
+        if !self.message_hovered(key) || self.inner.toolbar_built.get() != Some(key) {
+            return None;
+        }
+        self.inner.menu_focus.replace(None);
+        // Escape from outside the row closes the menu and leaves the keyboard where it is.
+        if !to_menu && self.inner.message_focus.get() != Some(key) {
+            return None;
+        }
+        let target = if to_menu {
+            crate::views::timeline::MESSAGE_MENU_FIRST
+        } else {
+            crate::views::timeline::MESSAGE_MORE
+        };
+        Some(
+            schnellui::SubtreeReplacement::new(
+                self.kept_ref(crate::views::timeline::MESSAGE_TOOLBAR),
+                crate::views::timeline::toolbar_slot(self, key, item),
+                "gacast message actions",
+            )
+            .with_focus_after(self.kept_ref(target)),
+        )
+    }
+
+    /// The keyboard focus came into the row of the message with the list key `key`, or left
+    /// it. The focused row shows its tint and its actions, as the row under the pointer does,
+    /// so a keyboard user sees which message is active and that it has actions.
+    ///
+    /// The row keeps them when the keyboard leaves it for something outside the rows, until
+    /// it comes to another row or the pointer moves onto one. Building the row again as the
+    /// keyboard left would drop the control a panel opened from it hands the keyboard back to
+    /// on Escape, such as a sender's name.
+    pub fn focus_message(&self, key: u64, inside: bool) {
+        if inside {
+            let inner = &self.inner;
+            inner.message_focus.set(Some(key));
+            inner.keyboard_led.set(true);
         }
     }
 
@@ -155,7 +213,14 @@ impl Ui {
     pub(crate) fn settle_message_hover(&self) {
         let inner = &self.inner;
         let before = inner.hover_shown.get();
-        let now = inner.actions_hover.get().or(inner.message_hover.get());
+        // The pointer's row, or the keyboard's when it moved last or the pointer is on none.
+        let pointer = inner.actions_hover.get().or(inner.message_hover.get());
+        let keyboard = inner.message_focus.get();
+        let now = if inner.keyboard_led.get() {
+            keyboard.or(pointer)
+        } else {
+            pointer.or(keyboard)
+        };
         if now == before {
             return;
         }
@@ -345,6 +410,7 @@ impl Ui {
         inner.message_actions.borrow_mut().take();
         inner.reaction_picker.borrow_mut().take();
         inner.message_hover.set(None);
+        inner.message_focus.set(None);
         // The pinned bar of the new room starts with only its newest pin.
         inner.pins_expanded.set(false);
         inner.actions_hover.set(None);

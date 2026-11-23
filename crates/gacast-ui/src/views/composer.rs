@@ -86,7 +86,7 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
             column = column.child(status_line(t, &key.block));
         }
         if let Some(why) = &key.voice_error {
-            column = column.child(crate::views::common::error_line(t, &ui.why(why)));
+            column = column.child(notice(t, crate::views::common::error_line(t, &ui.why(why))));
         }
         match &key.mode {
             ComposerMode::Plain => {}
@@ -112,7 +112,7 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
             }
         }
         // A recording takes the field's place.
-        column = column.child(match &key.recording {
+        let field: AnyView = match &key.recording {
             // A recording that could not start says so above the field, which stays there to
             // type into; Dismiss at the line's end drops it.
             Some(rec) if matches!(rec.phase, gacast_core::RecordPhase::Failed(_)) => {
@@ -125,7 +125,8 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
                     Column::new()
                         .gap(space::xs())
                         .align(Align::Stretch)
-                        .child(
+                        .child(notice(
+                            t,
                             // The words, then Dismiss right after them on the same line, as
                             // the quick links of other status lines sit after their words.
                             Row::new()
@@ -144,33 +145,56 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
                                         .on_click(move || dismiss_ui.cancel_recording()),
                                 )
                                 .child(schnellui::widgets::Spacer::new()),
-                        )
+                        ))
                         .child(field_row(&ui, t, draft, send)),
                 )
             }
             Some(rec) => crate::views::recording::recording_bar(&ui, t, rec),
             None => field_row(&ui, t, draft, send),
-        });
+        };
         if let Some(grid) = grid {
             // The picker lies over the end of the timeline, above the composer's right
             // end where the Emoji button is. It takes no place, so the timeline keeps its
             // height. The layer is taller than the picker ever gets and holds it at its
-            // bottom.
+            // bottom, a small gap above the field: from the column's top it floated a
+            // finger's width over the field and hid more of the timeline.
             let tall = size::emoji_grid_h(size::EMOJI_ROWS) + size::emoji_grid_h(size::EMOJI_ROWS);
-            column = column.child(crate::views::message::Layer {
-                up: tall,
-                height: Some(tall),
-                bottom: true,
-                // Over the actions of the row under the pointer, which lie at
-                // the timeline's floating level.
-                level: Some(crate::theme::POPOVER_LEVEL),
-                // Its right edge stands a little inside the composer's, off the
-                // timeline's scrollbar, which runs in a strip right of both.
-                child: picker(&ui, t, grid),
-            });
+            column = column.child(Column::new().align(Align::Stretch).child(field).child(
+                crate::views::message::Layer {
+                    up: tall + space::xs(),
+                    height: Some(tall),
+                    bottom: true,
+                    // Over the actions of the row under the pointer, which lie at
+                    // the timeline's floating level.
+                    level: Some(crate::theme::POPOVER_LEVEL),
+                    // Its right edge stands a little inside the composer's, off the
+                    // timeline's scrollbar, which runs in a strip right of both.
+                    child: picker(&ui, t, grid),
+                },
+            ));
+        } else {
+            column = column.child(field);
         }
         boxed(column)
     }))
+}
+
+/// A notice about the composer, such as a microphone that did not open, on a thin red tint
+/// with air around its words: bare red words in the gap above the field looked wedged in.
+fn notice(t: &Theme, child: impl schnellui::widgets::View) -> AnyView {
+    boxed(
+        Panel::new()
+            .insets(schnellui::layout::EdgeInsets {
+                left: space::s(),
+                right: space::s(),
+                top: space::xs(),
+                bottom: space::xs(),
+            })
+            .radius(size::ROW_RADIUS)
+            .no_outline()
+            .surface(crate::theme::composer_notice(t))
+            .child(child),
+    )
 }
 
 /// The member or room suggestions for the word after `@` or `#`, above the field of `field`:
@@ -848,11 +872,10 @@ fn search_field(ui: &Ui, t: &Theme) -> AnyView {
 /// The emoji picker above the field: the search, and under it the grid with its tabs.
 fn picker(ui: &Ui, t: &Theme, grid: AnyViewRef) -> AnyView {
     boxed(
-        // Air between the picker and the composer under it, so it clears the rule over the
-        // composer. Its right edge stands in from the composer's, so its own scrollbar is not
-        // a second thumb right beside the timeline's, which runs in the strip past both.
+        // Its foot is a small gap over the field (the layer's), so it reads as the Emoji
+        // button's popover. Its right edge stands in from the composer's, so its own scrollbar
+        // is not a second thumb right beside the timeline's, which runs in the strip past both.
         schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
-            bottom: space::l(),
             right: crate::theme::picker_inset(),
             ..schnellui::layout::EdgeInsets::default()
         })

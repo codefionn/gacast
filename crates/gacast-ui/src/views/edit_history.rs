@@ -68,7 +68,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &EditHistoryKey) -> AnyView {
                     line = line.child(badge(t, ui.t("edit_history.original"), false));
                 }
                 // An edit shows what it changed from the version before it: added words
-                // underlined on a green tint, removed ones struck through. The first version,
+                // underlined on a green tint, removed ones struck through on a red one. The first version,
                 // and one whose words hide a spoiler, read as the timeline draws them.
                 let before = versions.get(index + 1).filter(|_| !version.original);
                 let words = before
@@ -76,12 +76,11 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &EditHistoryKey) -> AnyView {
                     .unwrap_or_else(|| super::timeline::plain_body(ui, t, &item));
                 list = list.child(Column::new().gap(space::xs()).child(line).child(words));
             }
-            // The list height whatever the versions take, then it scrolls: one short
-            // version leaves air, but Close stays where it was while loading. The title's
-            // rule is over it already: only the rule under it, as other dialog lists have.
+            // As tall as the versions, up to the list's height, then it scrolls: a fixed
+            // height left a blank band under two short versions. The title's rule is over it
+            // already: only the rule under it, as other dialog lists have.
             super::common::scroll_under_title(
                 schnellui::widgets::Flex::new()
-                    .min_height(size::dialog_list())
                     .max_height(size::dialog_list())
                     .child(
                         Scroll::new()
@@ -161,7 +160,8 @@ fn badge(t: &Theme, words: String, current: bool) -> AnyView {
 /// written message or hides a spoiler, which the marks would give away.
 fn changes(t: &Theme, before: &TimelineBody, now: &TimelineBody) -> Option<AnyView> {
     let (old, new) = (plain_words(before)?, plain_words(now)?);
-    let (added, removed) = (crate::theme::edit_added(t), t.text_muted);
+    let added = crate::theme::edit_added(t);
+    let (removed_fill, removed_ink) = crate::theme::edit_removed(t);
     let spans: Vec<RichSpan> = word_diff(&old, &new)
         .into_iter()
         .map(|(change, run)| {
@@ -175,7 +175,8 @@ fn changes(t: &Theme, before: &TimelineBody, now: &TimelineBody) -> Option<AnyVi
                 },
                 Change::Removed => SpanStyle {
                     strike: true,
-                    color: Some(removed),
+                    background: Some(removed_fill),
+                    color: Some(removed_ink),
                     ..SpanStyle::PLAIN
                 },
             };

@@ -21,7 +21,6 @@ use crate::pictures::{PictureSpot, disc, live_image};
 use crate::theme::{GROW, SHRINK, size, space, text};
 use crate::ui::Ui;
 use crate::ui::audio::{SEEK_END, SEEK_START};
-use gacast_core::ClipPhase;
 
 /// Names the tests click.
 pub mod names {
@@ -94,7 +93,6 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
     }
     let (width, height) = place(video.file.width, video.file.height);
     let clip = ui.audio_clip(&item.id);
-    let playing = clip.as_ref().is_some_and(|c| c.phase == ClipPhase::Playing);
     let mut picture = Stack::new()
         .size(width, height)
         .child(backdrop(ui, t, video, (width, height)))
@@ -107,19 +105,21 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
             height,
             true,
         ));
-    if !playing && clip.as_ref().is_none_or(|c| c.phase != ClipPhase::Loading) {
+    // The round Play over the picture until the video first starts. Then the controls under
+    // it have Play and Pause: two Play buttons, one over the other, asked which to press.
+    if clip.is_none() {
         picture = picture.child(play_over(ui, item));
     }
     let muted = t.text_muted;
     let (share, times) = timing(ui, clip.as_ref(), video.duration_ms);
-    // The controls start with Play or Pause at every phase, so the row starts at the card's
-    // left edge and keeps its shape: an empty slot there read as a gap.
-    let control = play_button(ui, t, item, clip.as_ref());
-    let controls = Row::new()
-        .width(width)
-        .gap(space::s())
-        .align(Align::Center)
-        .child(control)
+    // Once it has started, the controls start with Play or Pause. Before, the Play over the
+    // picture is the one way to start it, and the seek bar starts at the card's left edge,
+    // so no empty slot opens there.
+    let mut controls = Row::new().width(width).gap(space::s()).align(Align::Center);
+    if clip.is_some() {
+        controls = controls.child(play_button(ui, t, item, clip.as_ref()));
+    }
+    let controls = controls
         .child(
             Flex::new()
                 .grow(GROW)
@@ -188,13 +188,28 @@ fn backdrop(ui: &Ui, t: &Theme, video: &VideoAttachment, (width, height): (f32, 
             Some(MediaState::Loading | MediaState::Failed(_)) => {}
         }
     }
+    // With no poster, a film mark in the corner says what the place holds, so the grey box
+    // does not read as a picture that failed to load.
     boxed(
-        Panel::new()
-            .width(width)
-            .height(height)
-            .radius(size::ROW_RADIUS)
-            .no_outline()
-            .surface(t.media),
+        Stack::new()
+            .size(width, height)
+            .child(
+                Panel::new()
+                    .width(width)
+                    .height(height)
+                    .radius(size::ROW_RADIUS)
+                    .no_outline()
+                    .surface(t.media),
+            )
+            .child(
+                Row::new().fill().align(Align::Start).child(
+                    schnellui::widgets::Pad::all(space::s()).child(
+                        MdIcon::outlined("movie", outlined::ICON_MOVIE)
+                            .size(size::glyph_small())
+                            .color(t.text_muted),
+                    ),
+                ),
+            ),
     )
 }
 

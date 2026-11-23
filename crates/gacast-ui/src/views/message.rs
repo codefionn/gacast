@@ -305,6 +305,14 @@ fn more_button(ui: &Ui, t: &Theme, item: &TimelineItem, shown: bool) -> AnyView 
     )
 }
 
+/// The kept reference of the first entry of an open message menu, which takes the keyboard
+/// when the menu opens.
+pub(crate) const MESSAGE_MENU_FIRST: &str = "message-menu-first";
+
+/// The kept reference of More in the actions of the row that shows them, which takes the
+/// keyboard back when Escape closes its menu.
+pub(crate) const MESSAGE_MORE: &str = "message-more";
+
 /// A layer over the box it is a child of. It takes no place there, so what lies under it
 /// keeps its size, and it is nothing to click on itself: only `child` takes the pointer.
 /// The layer starts `up` above the top of its parent and is `height` tall, or as tall as
@@ -440,7 +448,14 @@ pub(super) fn toolbar(
     }
     // More stays in its place at the end, opened or under the pointer, and keeps the
     // keyboard: it closes the menu again, and so does Escape.
-    row = row.child(more_button(ui, t, item, true));
+    row = row.child(if hovered {
+        boxed(crate::ui::AnyViewRef::new(
+            ui.kept_ref(MESSAGE_MORE),
+            more_button(ui, t, item, true),
+        ))
+    } else {
+        more_button(ui, t, item, true)
+    });
     let bar = floating(t, row, ui.t("message.actions"));
     if !open {
         return bar;
@@ -503,9 +518,17 @@ pub(super) fn toolbar(
         ));
     }
     let mut menu = Column::new().align(Align::Stretch);
+    // The first entry carries a kept reference: opening the menu hands it the keyboard, as a
+    // menu does, so Enter on More and then Enter again copies.
+    let first_kept = |entry: AnyView| -> AnyView {
+        boxed(crate::ui::AnyViewRef::new(
+            ui.kept_ref(MESSAGE_MENU_FIRST),
+            entry,
+        ))
+    };
     let any_first = !entries.is_empty();
-    for entry in entries {
-        menu = menu.child(entry);
+    for (at, entry) in entries.into_iter().enumerate() {
+        menu = menu.child(if at == 0 { first_kept(entry) } else { entry });
     }
     // Report and Delete are of another kind: a rule keeps them apart, so a reach for Copy
     // does not land on them.
@@ -519,8 +542,12 @@ pub(super) fn toolbar(
             .child(schnellui::widgets::Divider::new()),
         );
     }
-    for entry in last {
-        menu = menu.child(entry);
+    for (at, entry) in last.into_iter().enumerate() {
+        menu = menu.child(if at == 0 && !any_first {
+            first_kept(entry)
+        } else {
+            entry
+        });
     }
     let menu = with_label(
         with_role(

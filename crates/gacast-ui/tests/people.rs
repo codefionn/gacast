@@ -360,6 +360,8 @@ fn escape_in_the_user_panel_returns_the_keyboard_and_leaves_the_panel() {
     let (ui, mut sim, _sink) = open_room();
     let sender = names::people::show("Bob");
     sim.focus(Role::Button, Some(&sender)).unwrap();
+    // The frames after a Tab: the row the keyboard came into shows its actions.
+    settle(&ui, &mut sim);
     press(&ui, &mut sim, UiKey::Enter);
     assert!(user_panel(&sim));
     // The panel took the keyboard when it appeared.

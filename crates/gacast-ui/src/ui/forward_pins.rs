@@ -246,7 +246,7 @@ impl Ui {
     pub(crate) fn pins_key(&self) -> PinsKey {
         let room = self.inner.timeline_room.borrow().clone();
         let can_pin = self.can_pin();
-        let (pins, loading, error, jump_failed, retry) = self.with_state(|s| {
+        let (pins, loading, jumping, error, jump_failed, retry) = self.with_state(|s| {
             let pins = s.pins.as_ref().filter(|p| Some(&p.room) == room.as_ref());
             let list = pins.map(|p| p.list.clone()).unwrap_or_default();
             // The jump shows here when it goes to one of the pins.
@@ -257,6 +257,7 @@ impl Ui {
             (
                 list,
                 jump.is_some_and(|j| j.error.is_none()),
+                jump.filter(|j| j.error.is_none()).map(|j| j.event.clone()),
                 pin_error
                     .clone()
                     .or_else(|| jump.and_then(|j| j.error.clone())),
@@ -279,6 +280,8 @@ impl Ui {
             retry: retry.filter(|_| jump_failed),
             expanded: self.inner.pins_expanded.get(),
             loading,
+            jumping,
+            window_h: self.inner.window.get().1.max(0.0) as u32,
             error,
             jump_failed,
         }

@@ -630,20 +630,16 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
         let mut column = Column::new().gap(space::xs()).align(Align::Stretch);
         if !continues {
             let mark = ui.with_state(|s| crate::ui::identity_mark(s, &item.sender));
-            // Every group of a marked person carries the same icon, so the time after the
-            // name never jumps. Each mark is also said in words, once per person and day, so
-            // the green shield is not a guess: the banner under the room's name has the rest
-            // of a changed identity, and words on every message drown the room.
+            // Every group of a marked person carries the same icon at the same size, so the
+            // time after the name never jumps. A changed identity is a warning and always
+            // says so in words: a bare red shield on a later group said nothing. "Verified"
+            // is said once per person and day, so the green shield is not a guess, and is
+            // the icon alone after that, so the room is not a column of "Verified".
             let mark = match mark {
-                crate::ui::IdentityMark::None => None,
-                crate::ui::IdentityMark::Verified if !said_today(&ui, key, &item) => {
-                    super::people::mark_view(&ui, t, mark)
+                crate::ui::IdentityMark::Verified if said_today(&ui, key, &item) => {
+                    Some(verified_icon(&ui, t))
                 }
-                crate::ui::IdentityMark::Verified => Some(verified_icon(&ui, t)),
-                crate::ui::IdentityMark::Changed if !said_today(&ui, key, &item) => {
-                    super::people::mark_view(&ui, t, mark)
-                }
-                crate::ui::IdentityMark::Changed => Some(changed_icon(&ui, t)),
+                mark => super::people::mark_view(&ui, t, mark),
             };
             column = column.child(sender_line(&ui, t, &item, &name, mark));
         }
@@ -812,22 +808,25 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
         // A small gap in from the row's right end, so the bar stands on the row and is not
         // glued to its edge.
         // The menu of More opens above the bar on the last rows, so it stays inside the list.
-        let menu_up = ui.message_actions_open(&item.id)
-            && ui
-                .inner
-                .timeline
-                .keys()
-                .iter()
-                .rev()
-                .take(crate::theme::MENU_UP_ROWS)
-                .any(|k| *k == key);
-        let toolbar = boxed(
-            Pad::insets(EdgeInsets {
-                right: space::s(),
-                ..EdgeInsets::default()
-            })
-            .child(super::message::toolbar(&ui, t, &item, hovered, menu_up)),
-        );
+        let menu_up = menu_up(&ui, key, &item.id);
+        let toolbar = toolbar_view(&ui, t, key, &item, hovered);
+        // The row the actions show on carries the reference that opening its menu builds
+        // again, to hand the keyboard to the menu's first entry.
+        // The next frame's `message_menu_focus` finds the reference only once the row is built.
+        let built = &ui.inner.toolbar_built;
+        if hovered {
+            built.set(Some(key));
+        } else if built.get() == Some(key) {
+            built.set(None);
+        }
+        let toolbar = if hovered {
+            boxed(crate::ui::AnyViewRef::new(
+                ui.kept_ref(MESSAGE_TOOLBAR),
+                toolbar,
+            ))
+        } else {
+            toolbar
+        };
         let actions_ui = ui.clone();
         let bar_up = if continues {
             // No name line to lie on: their bottom edge is a few pixels into the row at
@@ -871,6 +870,7 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
         };
         // The gap above the row counts as the row for the pointer, so the way up to the
         // actions does not end the hover.
+        let focus_ui = ui.clone();
         let hot = HoverWithin::new(
             Column::new()
                 .align(Align::Stretch)
@@ -896,7 +896,56 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
                 .child(actions),
         )
         .on_change(move |inside| hover_ui.hover_message(key, inside));
+        // The keyboard in the row, on the sender's name, a link or the button of the actions,
+        // shows it as the pointer does: the tint and the actions.
+        let hot = schnellui::widgets::FocusWithin::new(hot)
+            .on_change(move |inside| focus_ui.focus_message(key, inside));
         framed(&ui, t, &item, start && first, new_day, unread, boxed(hot))
+    }))
+}
+
+pub(crate) use super::message::{MESSAGE_MENU_FIRST, MESSAGE_MORE};
+
+/// The kept reference of the actions of the message whose row shows them.
+pub(crate) const MESSAGE_TOOLBAR: &str = "message-toolbar";
+
+/// Whether the menu of More opens above the actions of the message `id` at list key `key`:
+/// on the last rows, so it stays inside the list.
+fn menu_up(ui: &Ui, key: u64, id: &gacast_core::TimelineId) -> bool {
+    ui.message_actions_open(id)
+        && ui
+            .inner
+            .timeline
+            .keys()
+            .iter()
+            .rev()
+            .take(crate::theme::MENU_UP_ROWS)
+            .any(|k| *k == key)
+}
+
+/// The actions of `item` at list key `key`, a small gap in from the row's right end.
+fn toolbar_view(ui: &Ui, t: &Theme, key: u64, item: &TimelineItem, hovered: bool) -> AnyView {
+    boxed(
+        Pad::insets(EdgeInsets {
+            right: space::s(),
+            ..EdgeInsets::default()
+        })
+        .child(super::message::toolbar(
+            ui,
+            t,
+            item,
+            hovered,
+            menu_up(ui, key, &item.id),
+        )),
+    )
+}
+
+/// The actions of `item` at list key `key` with its menu open, built again in their place
+/// when More opens it, so the keyboard can go to the menu's first entry in the same frame.
+pub(crate) fn toolbar_slot(ui: &Ui, key: u64, item: TimelineItem) -> AnyView {
+    let ui = ui.clone();
+    boxed(super::common::themed(move |t| {
+        toolbar_view(&ui, t, key, &item, ui.message_hovered(key))
     }))
 }
 
@@ -1017,24 +1066,11 @@ fn notice_line(
 fn verified_icon(ui: &Ui, t: &Theme) -> AnyView {
     boxed(super::common::with_label(
         MdIcon::outlined("verified_user", outlined::ICON_VERIFIED_USER)
-            // A step over the small glyph: alone, without its words, the shape has to tell
-            // a check from a warning.
-            .size(size::glyph_nav())
+            // The size it has beside its word, so a group with the word and one without
+            // look alike.
+            .size(size::glyph_small())
             .color(t.positive),
         ui.t("people.verified_mark"),
-    ))
-}
-
-/// The warning icon alone, named by the words it stands for: a changed identity on a later
-/// group of the day, after the words were said once.
-fn changed_icon(ui: &Ui, t: &Theme) -> AnyView {
-    boxed(super::common::with_label(
-        MdIcon::outlined("gpp_maybe", outlined::ICON_GPP_MAYBE)
-            // A step over the small glyph: alone, without its words, the shape has to tell
-            // a check from a warning.
-            .size(size::glyph_nav())
-            .color(t.attention),
-        ui.t("people.changed_mark"),
     ))
 }
 
@@ -1245,12 +1281,18 @@ pub(super) fn send_line(ui: &Ui, t: &Theme, item: &TimelineItem) -> Option<AnyVi
             let has_why = !why.trim().is_empty();
             if has_why {
                 let (details_ui, details_id) = (ui.clone(), item.id.clone());
-                line = line.child(
+                // In the muted ink: Retry is the way on, and two links in one blue gave it
+                // no more weight than a look at the reason.
+                line = line.child(schnellui::widgets::ThemeProvider::new(
+                    Theme {
+                        accent: t.text_muted,
+                        ..*t
+                    },
                     crate::views::common::inline_button(ui.t("timeline.details"))
                         .appearance(ButtonAppearance::Link)
                         .text_size(text::caption())
                         .on_click(move || details_ui.toggle_send_details(&details_id)),
-                );
+                ));
             }
             // Last, so a reach for Retry does not land on it: a message the user no longer
             // wants leaves the room and is never sent.

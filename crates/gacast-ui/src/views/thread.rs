@@ -358,7 +358,12 @@ pub(super) fn thread_list(ui: &Ui, t: &Theme, d: &ThreadsDock) -> AnyView {
             };
         }
         Some(list) => {
-            for thread in list {
+            for (at, thread) in list.iter().enumerate() {
+                // A hairline between threads, as between search hits, so each reads as one
+                // thing to click.
+                if at > 0 {
+                    rows = rows.child(schnellui::widgets::Divider::new());
+                }
                 let root = Quoted {
                     sender: thread.sender.clone(),
                     sender_name: thread.sender_name.clone(),
@@ -441,18 +446,13 @@ pub(super) fn thread_list(ui: &Ui, t: &Theme, d: &ThreadsDock) -> AnyView {
 /// ends, so the next page waits for the button.
 /// `first` says no page came in yet, so a failure is not about the "next" threads.
 fn more_threads(ui: &Ui, t: &Theme, paging: ThreadsPaging, first: bool) -> AnyView {
-    // The next page is a link at the list's end. Try again after a failure is a button: it
-    // is the one way on, as on every failed list.
+    // The next page and Try again after a failure are the same outlined button: a bare link
+    // for one and a button for the other looked like two kinds of thing.
     let more = |label: &'static str| {
         let ui2 = ui.clone();
-        let appearance = if paging == ThreadsPaging::Failed {
-            ButtonAppearance::Outline
-        } else {
-            ButtonAppearance::Link
-        };
         boxed(
             super::common::button(ui.t(label))
-                .appearance(appearance)
+                .appearance(ButtonAppearance::Outline)
                 .on_click(move || ui2.load_more_threads()),
         )
     };

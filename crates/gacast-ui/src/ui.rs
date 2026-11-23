@@ -1466,6 +1466,10 @@ pub(crate) struct PinsKey {
     pub expanded: bool,
     /// Older messages load to reach a pinned one.
     pub loading: bool,
+    /// The pin whose message those older messages are for: its row has the spinner.
+    pub jumping: Option<gacast_core::EventId>,
+    /// The window's height, which caps the opened list's.
+    pub window_h: u32,
     /// Why the last pin or unpin failed, or the jump to a pin.
     pub error: Option<Message>,
     /// The error is the jump's, not a pin's or an unpin's.
@@ -1512,7 +1516,7 @@ pub(crate) struct SearchDock {
     pub jump_event: Option<gacast_core::EventId>,
     pub place: DockPlace,
     pub room: u32,
-    /// The room's name, while the panel has taken the room's place and its header with it.
+    /// The room's name, for the title: the search is of this room only.
     pub room_name: Option<String>,
 }
 
@@ -2168,6 +2172,18 @@ pub(crate) struct Inner {
     /// The list key of the message whose floating actions the pointer is on. They reach over
     /// the row before, so the pointer on them is outside their own row.
     pub actions_hover: Cell<Option<u64>>,
+    /// The list key of the message row the keyboard focus was last in.
+    pub message_focus: Cell<Option<u64>>,
+    /// Where the keyboard goes in the actions of a message once its row is built again: to
+    /// the first entry of the menu that just opened (`true`), or back to More when Escape
+    /// closed the menu (`false`).
+    pub menu_focus: RefCell<Option<(TimelineId, bool)>>,
+    /// The list key of the row last built with its actions shown, so with the kept
+    /// reference `menu_focus` builds again.
+    pub toolbar_built: Cell<Option<u64>>,
+    /// The keyboard moved last, not the pointer: the focused row shows its actions even with
+    /// the pointer resting on another row.
+    pub keyboard_led: Cell<bool>,
     /// The list key of the message the rows were last built as hovered for.
     pub hover_shown: Cell<Option<u64>>,
     /// The failed message whose reason shows.
@@ -2460,6 +2476,10 @@ impl Ui {
             emoji_scroll_serial: Cell::new(0),
             message_hover: Cell::new(None),
             actions_hover: Cell::new(None),
+            message_focus: Cell::new(None),
+            menu_focus: RefCell::new(None),
+            toolbar_built: Cell::new(None),
+            keyboard_led: Cell::new(false),
             hover_shown: Cell::new(None),
             send_details: RefCell::new(None),
             unread_pending: Cell::new(0),
@@ -2952,8 +2972,13 @@ impl Ui {
             if ui.close_mention() || ui.close_emoji() || ui.cancel_composing() {
                 return true;
             }
-            // The actions or the quick reactions of a message, opened with the keyboard.
+            // The actions or the quick reactions of a message, opened with the keyboard. The
+            // keyboard goes back to More, as it does when a menu closes.
+            let open = ui.inner.message_actions.borrow().clone();
             if ui.close_message_actions() {
+                if let Some(id) = open {
+                    *ui.inner.menu_focus.borrow_mut() = Some((id, false));
+                }
                 return true;
             }
             // A filtered room list first: Escape shows every room again.
@@ -4189,6 +4214,7 @@ impl Ui {
         self.flush_avatars_wanted();
         theme::install(self.layout());
         let mut out: Vec<SubtreeReplacement> = Vec::new();
+        out.extend(self.message_menu_focus());
         let root_key = self.root_key();
         self.refresh_countdown();
         self.refresh_presence_minute();
@@ -6601,7 +6627,14 @@ impl Ui {
                     jump_event: jump.map(|j| j.event.clone()),
                     place: self.dock_place(),
                     room: self.dock_span(),
-                    room_name: alone_name(),
+                    // Always: the search is of this room only, which the title says beside a
+                    // header that may have cut the room's name short.
+                    room_name: s
+                        .timeline
+                        .as_ref()
+                        .and_then(|(open, _)| s.rooms.iter().find(|r| r.id == *open))
+                        .map(|r| r.name.clone())
+                        .filter(|n| !n.trim().is_empty()),
                 }))
             }
             Some(SidePanel::Verification) => DockKey::Verification(Box::new(VerifyDock {

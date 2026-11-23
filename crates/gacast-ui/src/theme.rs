@@ -2892,6 +2892,39 @@ pub const EDIT_DIFF_MOST: usize = 400;
 
 // ---- end timeline additions ----
 
+// ---- timeline r2 additions ----
+
+/// The tint and the ink of words an edit removed, in the edit history: the attention red laid
+/// thin over the dialog's surface, as the added words have the green, so the struck words stay
+/// readable at the body's size instead of fading into the muted grey.
+#[must_use]
+pub fn edit_removed(t: &Theme) -> (Color, Color) {
+    let red = t.attention;
+    (
+        laid_over(Color::rgba(red.r, red.g, red.b, MENTION_WASH), t.surface),
+        t.attention,
+    )
+}
+
+/// The most the opened pinned list takes of a window `window_h` high: two fifths, in whole
+/// rows, and never under three rows. More pins scroll inside the strip.
+#[must_use]
+pub fn pins_list_most(window_h: f32) -> f32 {
+    let row = size::ACTION + size::HAIRLINE;
+    let most = (window_h * 0.4 / row).floor().max(3.0);
+    most * row
+}
+
+/// The ground of a notice above the composer, such as a microphone that did not open: the
+/// attention red laid thin over the page, so the red words on it keep their contrast.
+#[must_use]
+pub fn composer_notice(t: &Theme) -> Color {
+    let red = t.attention;
+    laid_over(Color::rgba(red.r, red.g, red.b, MENTION_WASH / 2), t.page)
+}
+
+// ---- end timeline r2 additions ----
+
 #[cfg(test)]
 mod level_tests {
     use super::*;
