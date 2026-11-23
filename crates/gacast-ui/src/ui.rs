@@ -404,6 +404,9 @@ pub(crate) struct Sig {
     pub key_filled: Signal<bool>,
     /// Whether the room settings' name and topic drafts differ from the room's.
     pub room_drafts_changed: Signal<(bool, bool)>,
+    /// The person whose request to join the user is denying: their row holds the reason
+    /// field and the Deny that sends it.
+    pub knock_denying: Signal<Option<gacast_core::UserId>>,
     /// Whether the thread composer holds no words, so its Send waits.
     pub thread_empty: Signal<bool>,
     /// The room picked in the Forward dialog; Forward sends there.
@@ -2352,6 +2355,7 @@ impl Ui {
             key_strength: create_signal(gacast_core::Strength::Empty),
             key_filled: create_signal(false),
             room_drafts_changed: create_signal((false, false)),
+            knock_denying: create_signal(None),
             thread_empty: create_signal(true),
             forward_pick: create_signal(None),
             search_typed: create_signal(false),

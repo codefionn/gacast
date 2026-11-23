@@ -185,6 +185,7 @@ fn section(title: String, body: AnyView) -> AnyView {
 /// applies to the active one.
 fn accounts(ui: &Ui, t: &Theme, list: &[HomeAccount]) -> AnyView {
     let mut column = Column::new().gap(space::m()).align(Align::Stretch);
+    let mut first = true;
     for account in list {
         let (pick_ui, id) = (ui.clone(), account.id.clone());
         // The person's own avatar colors, as everywhere else they appear. "Active account"
@@ -268,46 +269,51 @@ fn accounts(ui: &Ui, t: &Theme, list: &[HomeAccount]) -> AnyView {
         // own under every account it was unclear which account Sign out would leave. Sign out
         // is outlined in the attention color, as every action that takes something away is,
         // a wider gap away from Account settings.
-        if account.active {
+        // The active account's own actions get a line of their own under the row, from the
+        // name's edge to the card's: Account settings under the name, Sign out at the far end.
+        // Side by side, the red Sign out was one slip away from Account settings.
+        let actions = account.active.then(|| {
             let (settings_ui, out_ui) = (ui.clone(), ui.clone());
-            words = words.child(
-                Pad::insets(EdgeInsets {
-                    top: space::s(),
-                    ..EdgeInsets::default()
-                })
-                .child(
-                    Row::new()
-                        .gap(space::s())
-                        .align(Align::Center)
-                        .wrap()
-                        .child(
-                            crate::views::common::button(ui.t("home.settings"))
-                                .appearance(ButtonAppearance::Outline)
-                                .on_click(move || settings_ui.open_settings(SettingsTab::Account)),
-                        )
-                        .child(Column::new().width(space::xs()))
-                        .child(crate::views::common::danger(
-                            t,
-                            crate::views::common::button(ui.t("home.sign_out"))
-                                .tooltip(
-                                    ui.f("home.sign_out_of", &[("user", &account.id.as_str())]),
-                                )
-                                .on_click(move || out_ui.dispatch(Command::SignOut)),
-                        )),
-                ),
-            );
-        }
+            Pad::insets(EdgeInsets {
+                left: size::account_mark() + space::m(),
+                ..EdgeInsets::default()
+            })
+            .child(
+                Row::new()
+                    .gap(space::s())
+                    .align(Align::Center)
+                    .child(
+                        crate::views::common::button(ui.t("home.settings"))
+                            .appearance(ButtonAppearance::Outline)
+                            .on_click(move || settings_ui.open_settings(SettingsTab::Account)),
+                    )
+                    .child(schnellui::widgets::Spacer::new())
+                    .child(crate::views::common::danger(
+                        t,
+                        crate::views::common::button(ui.t("home.sign_out"))
+                            .tooltip(ui.f("home.sign_out_of", &[("user", &account.id.as_str())]))
+                            .on_click(move || out_ui.dispatch(Command::SignOut)),
+                    )),
+            )
+        });
         // The row's own action (Go to chats, Switch) stands at the right edge on every row,
         // so the rows line up.
         let row = Row::new()
             .gap(space::m())
-            // The mark and the row's button stand at the top, by the name, in a row that also
-            // holds the active account's actions.
+            // The mark and the row's button stand at the top, by the name.
             .align(Align::Start)
             .child(mark)
             .child(Flex::new().grow(GROW).child(words))
             .child(button);
+        // A rule between two accounts, so each one's lines plainly belong together.
+        if !first {
+            column = column.child(Divider::new());
+        }
+        first = false;
         column = column.child(row);
+        if let Some(actions) = actions {
+            column = column.child(actions);
+        }
     }
     let add_ui = ui.clone();
     // Adding one is about all the accounts, so it stands under them, apart from any row.

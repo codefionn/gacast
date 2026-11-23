@@ -394,9 +394,18 @@ pub(super) fn rows_view(ui: &Ui, t: &Theme, key: &SpaceRowsKey) -> AnyView {
         );
     }
     let hover = ui.inner.sig.space_row_hover;
-    // The wash of a list row under the pointer, short of the strip the scrollbar takes.
+    // The wash of a list row under the pointer, and the tint of a ticked one, short of the
+    // strip the scrollbar takes while the rooms scroll. With no scrollbar they run to the
+    // list's edge: a strip kept for one that was not there read as a fill that stopped short.
     let wash = crate::theme::list_rows(*t).interactions.hover.background;
-    let width = crate::theme::dialog_body() - size::SCROLLBAR;
+    let pitch = size::field() + space::xs();
+    let scrolls = key.rooms.len() as f32 * pitch - space::xs()
+        > crate::theme::picker_list(ui.add_to_space_offered());
+    let width = if scrolls {
+        crate::theme::dialog_body() - size::SCROLLBAR
+    } else {
+        crate::theme::dialog_body()
+    };
     for (index, (room, name, ticked)) in key.rooms.iter().enumerate() {
         let (tick_ui, room_seed, room) = (ui.clone(), room.clone(), room.clone());
         let busy = key.busy;

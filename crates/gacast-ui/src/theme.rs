@@ -3658,6 +3658,15 @@ pub fn choice_half() -> f32 {
 }
 
 // ---- end onboarding r2 additions ----
+// ---- onboarding r3 additions ----
+/// What the line about unsaved changes over the buttons of the room settings takes from
+/// the form's height: one line of text and the gap under it, so the dialog still fits.
+#[must_use]
+pub fn room_form_note() -> f32 {
+    (text::body() * size::LINE).ceil() + space::xs()
+}
+
+// ---- end onboarding r3 additions ----
 
 #[cfg(test)]
 mod gate_scale_tests {

@@ -181,6 +181,9 @@ pub(super) fn room_list(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
                                                 none_help.clone()
                                             }
                                         },
+                                        clear_filter(ui, move || {
+                                            shown.get() == 0 && filtered.get()
+                                        }),
                                     )),
                             ),
                     )
@@ -197,6 +200,7 @@ fn empty_state(
     empty: impl Fn() -> bool + Copy + 'static,
     line: impl FnMut() -> String + 'static,
     help: impl FnMut() -> String + 'static,
+    action: AnyView,
 ) -> AnyView {
     use schnellui::widgets::TextAlign;
     let muted = t.text_muted;
@@ -234,8 +238,60 @@ fn empty_state(
                         .align(TextAlign::Center)
                         .reactive_attr(Attribute::Color, move || muted)
                         .reactive_attr(Attribute::MaxHeight, height),
+                )
+                .child(
+                    Row::new()
+                        .justify(Justify::Center)
+                        .align(Align::Center)
+                        .child(action),
                 ),
         ),
+    )
+}
+
+/// The empty list's way back to every row: a text button that empties the filter. It is there
+/// while `shows`; else it has no size, paints nothing and takes no key or press.
+pub(super) fn clear_filter(ui: &Ui, shows: impl Fn() -> bool + Copy + 'static) -> AnyView {
+    let clear_ui = ui.clone();
+    shown_while(
+        crate::views::common::link_action(
+            crate::views::common::button(ui.t("rooms.show_all")).on_click(move || {
+                clear_ui.clear_room_filter();
+            }),
+        ),
+        shows,
+    )
+}
+
+/// The link `button` while `shows`, and else nothing that can be seen, pressed or reached
+/// with Tab.
+pub(super) fn shown_while(
+    button: schnellui::widgets::Button,
+    shows: impl Fn() -> bool + Clone + 'static,
+) -> AnyView {
+    let (off, tall, wide, ink) = (shows.clone(), shows.clone(), shows.clone(), shows);
+    // A cap and not a size, so a shown button keeps the width of its words. The toolkit
+    // still draws the words of a button capped to nothing, so they have no size until then.
+    boxed(
+        button
+            .reactive_attr(Attribute::Disabled, move || !off())
+            .reactive_attr(Attribute::FontSize, move || {
+                if ink() {
+                    text::control()
+                } else {
+                    space::none()
+                }
+            })
+            .reactive_attr(Attribute::MaxHeight, move || {
+                if tall() { size::field() } else { space::none() }
+            })
+            .reactive_attr(Attribute::MaxWidth, move || {
+                if wide() {
+                    size::dialog()
+                } else {
+                    space::none()
+                }
+            }),
     )
 }
 
@@ -1281,6 +1337,13 @@ fn invite_row(
         .as_ref()
         .map_or(room.id.as_str(), |peer| peer.as_str());
     let muted = t.text_muted;
+    // The invite to a direct message comes from the person it is with, whose name is the
+    // row's title already. Their user id says who they are: a display name is anyone's to
+    // pick, and "Erin" invited by "Erin Example" said nothing new.
+    let inviter = match &room.dm_peer {
+        Some(peer) if room.is_dm => peer.as_str(),
+        _ => inviter,
+    };
     let by = ui.f("notice.invite.by", &[("inviter", &inviter)]);
     let mut words = Column::new()
         .gap(space::none())

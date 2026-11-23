@@ -286,7 +286,13 @@ fn empty_state(ui: &Ui, t: &Theme) -> AnyView {
         let ui = ui.clone();
         move || loaded.get() && !searching.get() && !joining.get() && ui.inner.explore.is_empty()
     };
-    let (head_ui, hint_ui, head_shows, hint_shows) = (ui.clone(), ui.clone(), shows.clone(), shows);
+    let (head_ui, hint_ui, head_shows, hint_shows) =
+        (ui.clone(), ui.clone(), shows.clone(), shows.clone());
+    // A search that found nothing can be taken back in one click, to the whole directory.
+    let (clear_ui, term_ui) = (ui.clone(), ui.clone());
+    let searched =
+        std::rc::Rc::new(move || shows() && !term_ui.with_state(|s| s.explore.term.is_empty()))
+            as std::rc::Rc<dyn Fn() -> bool>;
     let hint_ink = t.text_muted;
     // A container is transparent to the pointer, so the words cover only themselves. They
     // stand where the first room would, under the search: in the middle of a tall list they
@@ -323,7 +329,18 @@ fn empty_state(ui: &Ui, t: &Theme) -> AnyView {
                 })
                 .size(text::body())
                 .reactive_attr(Attribute::Color, move || hint_ink),
-            ),
+            )
+            .child(clear_search(clear_ui, searched)),
+    )
+}
+
+/// The empty directory's Clear search, while a search found nothing.
+fn clear_search(ui: Ui, searched: std::rc::Rc<dyn Fn() -> bool>) -> AnyView {
+    let label = ui.t("explore.show_all");
+    super::rooms::shown_while(
+        super::common::link_action(super::common::button(label))
+            .on_click(move || ui.clear_explore_search()),
+        move || searched(),
     )
 }
 

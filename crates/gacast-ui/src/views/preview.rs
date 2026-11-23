@@ -7,7 +7,7 @@ use schnellui::widgets::{
 };
 
 use super::common::{boxed, inline_button, muted_wrapped};
-use crate::theme::{SHRINK, size, space};
+use crate::theme::{GROW, SHRINK, size, space};
 use crate::ui::Ui;
 
 /// Names the tests click and read.
@@ -48,7 +48,9 @@ fn fit(width: u32, height: u32) -> (f32, f32) {
 fn view(ui: &Ui, t: &Theme, url: &str, preview: &LinkPreview) -> AnyView {
     let mut column = Column::new().gap(space::xs()).align(Align::Start);
     let title = preview.title.clone().unwrap_or_else(|| url.to_owned());
-    if let Some(pixels) = &preview.image {
+    // The picture stands beside the words, as a thumbnail: over them it left most of the card
+    // empty beside a small picture.
+    let picture = preview.image.as_ref().map(|pixels| {
         let (width, height) = fit(pixels.width, pixels.height);
         let (rgba, across, down) = crate::pictures::rounded(
             &pixels.rgba,
@@ -56,12 +58,10 @@ fn view(ui: &Ui, t: &Theme, url: &str, preview: &LinkPreview) -> AnyView {
             (width, height),
             size::ROW_RADIUS,
         );
-        column = column.child(
-            Image::from_rgba(across, down, rgba)
-                .alt(ui.f("preview.picture", &[("title", &title)]))
-                .size(width, height),
-        );
-    }
+        Image::from_rgba(across, down, rgba)
+            .alt(ui.f("preview.picture", &[("title", &title)]))
+            .size(width, height)
+    });
     // The site the page is on, over its title, as a browser's address bar would show it: a
     // title alone did not say where the click goes.
     let site = crate::format::host(url)
@@ -78,6 +78,18 @@ fn view(ui: &Ui, t: &Theme, url: &str, preview: &LinkPreview) -> AnyView {
     if let Some(about) = &preview.description {
         column = column.child(muted_wrapped(t, about.clone()));
     }
+    let mut content = Row::new().gap(space::s()).align(Align::Start);
+    if let Some(picture) = picture {
+        content = content.child(picture);
+    }
+    let content = content.child(
+        Flex::new()
+            .grow(GROW)
+            .shrink(SHRINK)
+            .basis(space::none())
+            .min_width(space::none())
+            .child(column),
+    );
     // The card has its width and gives way in a pane that is narrower.
     boxed(
         Row::new().child(
@@ -91,7 +103,7 @@ fn view(ui: &Ui, t: &Theme, url: &str, preview: &LinkPreview) -> AnyView {
                         .radius(size::ROW_RADIUS)
                         .outline(t.separator)
                         .surface(t.surface_muted)
-                        .child(column),
+                        .child(content),
                 ),
         ),
     )

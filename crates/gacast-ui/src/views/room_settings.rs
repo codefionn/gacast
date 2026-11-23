@@ -15,7 +15,7 @@ use schnellui::widgets::{
 
 use super::common::{
     boxed, button, cancel_button, dialog_footer, error_line, label_line, muted, muted_wrapped,
-    warning_wrapped, with_label, with_role,
+    with_label, with_role,
 };
 use crate::theme::{GROW, SHRINK, dialog_body, dialog_form, size, space, text};
 use crate::ui::{AnyViewRef, DropdownRef, RoomSettingsKey, Ui};
@@ -25,9 +25,16 @@ pub mod names {
     pub const OPEN: &str = "Room settings";
     pub const TITLE: &str = "Room settings";
     pub const NAME: &str = "Room name";
-    pub const SAVE_NAME: &str = "Save name";
+    /// The footer's Save, there while a name or a topic is typed and not saved. It sends
+    /// both.
+    pub const SAVE: &str = "Save";
+    /// The way to save a typed name: the footer's Save.
+    pub const SAVE_NAME: &str = SAVE;
     pub const TOPIC: &str = "Topic";
-    pub const SAVE_TOPIC: &str = "Save topic";
+    /// The way to save a typed topic: the footer's Save.
+    pub const SAVE_TOPIC: &str = SAVE;
+    /// The footer's way to drop a typed name or topic, beside Save.
+    pub const DISCARD: &str = "Discard";
     pub const UPLOAD_AVATAR: &str = "Upload picture";
     pub const REMOVE_AVATAR: &str = "Remove picture";
     pub const JOIN_RULE: &str = "Who can join";
@@ -72,7 +79,7 @@ fn words(ui: &Ui, panel: &RoomSettingsPanel, room: &'static str, space: &'static
 }
 
 pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
-    let (close_ui, dismiss_ui) = (ui.clone(), ui.clone());
+    let dismiss_ui = ui.clone();
     let panel = &key.panel;
     let title = words(
         ui,
@@ -136,8 +143,12 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
         }
     }
     let loading = panel.settings.is_none();
-    let height =
+    let mut height =
         crate::theme::room_form_height(crate::theme::dialog_window(ui.inner.window.get().1));
+    // The note over Discard and Save takes its line from the form.
+    if !loading && (key.unsaved.0 || key.unsaved.1) {
+        height -= crate::theme::room_form_note();
+    }
     let scroll = super::common::scroll_edges(
         t.surface,
         Scroll::new()
@@ -164,40 +175,79 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
                 .align(Align::Stretch)
                 .child(Flex::new().max_height(height).child(scroll)),
         ))
-        .child(dialog_footer(
-            dialog_body(),
-            // A name or topic typed and not saved yet: Done saves it, so the line says so
-            // beside Done. Escape drops it.
-            (!loading).then(|| {
-                let (changed, unsaved) = (
-                    ui.inner.sig.room_drafts_changed,
-                    ui.t("room_settings.unsaved"),
-                );
-                super::common::muted_dynamic(t, move || {
-                    let (name, topic) = changed.get();
-                    if name || topic {
-                        unsaved.clone()
-                    } else {
-                        String::new()
-                    }
-                })
-            }),
-            // Before the settings are there, Cancel is the way out; Done once they are.
-            vec![if loading {
-                boxed(
-                    super::common::cancel_button(ui.t("dialog.cancel"))
-                        .on_click(move || close_ui.close_room_settings()),
-                )
-            } else {
-                boxed(
-                    button(ui.t("room_settings.done"))
-                        .on_click(move || close_ui.close_room_settings()),
-                )
-            }],
-        ));
+        .child(footer(ui, t, key, loading));
     super::common::dialog_frame(ui, t, title, body, move || {
         dismiss_ui.dismiss_room_settings()
     })
+}
+
+/// The dialog's foot. Every choice is saved the moment it is made; only typed words wait. While
+/// a name or a topic is typed and not saved, the foot says which, and offers Save and Discard
+/// in Done's place, so there is one way to send words and one to drop them. Save keeps the
+/// dialog open, so a refusal shows under its field. Before the settings are there, Cancel is
+/// the way out.
+fn footer(ui: &Ui, t: &Theme, key: &RoomSettingsKey, loading: bool) -> AnyView {
+    let close_ui = ui.clone();
+    if loading {
+        return dialog_footer(
+            dialog_body(),
+            None,
+            vec![boxed(
+                cancel_button(ui.t("dialog.cancel"))
+                    .on_click(move || close_ui.close_room_settings()),
+            )],
+        );
+    }
+    let (name, topic) = key.unsaved;
+    if !name && !topic {
+        return dialog_footer(
+            dialog_body(),
+            None,
+            vec![boxed(
+                button(ui.t("room_settings.done")).on_click(move || close_ui.close_room_settings()),
+            )],
+        );
+    }
+    let note = ui.t(match (name, topic) {
+        (true, true) => "room_settings.unsaved_both",
+        (true, false) => "room_settings.unsaved_name",
+        _ => "room_settings.unsaved_topic",
+    });
+    // A field whose words are on their way has nothing more to send: Save waits for it.
+    let saving = &key.panel.saving;
+    let idle = (name && !saving.contains(&SettingsField::Name))
+        || (topic && !saving.contains(&SettingsField::Topic));
+    let (save_ui, discard_ui) = (ui.clone(), ui.clone());
+    // The note has a line of its own over the buttons: beside them the German one had
+    // room for a word a line and ran out of the dialog.
+    let buttons = dialog_footer(
+        dialog_body(),
+        None,
+        vec![
+            boxed(
+                cancel_button(ui.t("room_settings.discard")).on_click(move || {
+                    discard_ui.discard_room_drafts();
+                }),
+            ),
+            boxed(
+                button(ui.t("room_settings.save"))
+                    .on_click(move || {
+                        if idle {
+                            save_ui.save_room_drafts();
+                        }
+                    })
+                    .disabled(!idle),
+            ),
+        ],
+    );
+    boxed(
+        Column::new()
+            .gap(space::xs())
+            .align(Align::Stretch)
+            .width(dialog_body())
+            .child(muted_wrapped(t, note))
+            .child(buttons),
+    )
 }
 
 /// The warning over the settings before encryption goes on: what changes and that it stays.
@@ -207,7 +257,12 @@ pub(super) fn encryption_dialog(ui: &Ui, t: &Theme) -> AnyView {
         .align(Align::Stretch)
         .gap(space::m())
         .width(dialog_body())
-        .child(warning_wrapped(t, ui.t("room_settings.encrypt_warning")))
+        // The tinted card with the words in the body color, as the leave dialogs warn: a
+        // paragraph all in amber was hard to read.
+        .child(super::common::warning_panel(
+            t,
+            ui.t("room_settings.encrypt_warning"),
+        ))
         .child(dialog_footer(
             dialog_body(),
             None,
@@ -340,22 +395,20 @@ fn enabled_if(view: impl schnellui::widgets::View, on: bool) -> AnyView {
     boxed(view.reactive_attr(Attribute::Disabled, move || !on))
 }
 
-/// A text field that keeps the keyboard when the dialog is built again, with a Save button.
-#[allow(clippy::too_many_arguments)] // one control: its key, words, value, state and two actions
-fn text_row(
+/// A field for the name or the topic. It keeps the keyboard when the dialog is built again.
+/// What is typed waits for the footer's Save, as Enter in the field sends it too: one way to
+/// save words, and the footer says which are not saved yet.
+fn text_field(
     ui: &Ui,
     kept: &str,
     label: String,
     value: &str,
-    save_label: String,
     on: bool,
     allowed: bool,
-    changed: impl Fn() -> bool + 'static,
     input: impl FnMut(&str) + 'static,
-    save: impl Fn(&Ui) + 'static,
 ) -> AnyView {
-    // Someone who may not change it reads it: plain words, no grey field and no Save that
-    // would never wake up.
+    // Someone who may not change it reads it: plain words, not a grey field that never
+    // wakes up.
     if !allowed {
         let shown = if value.is_empty() {
             ui.t("room_settings.unset")
@@ -364,76 +417,82 @@ fn text_row(
         };
         return boxed(with_label(super::common::body_wrapped(shown), label));
     }
-    let save_ui = ui.clone();
-    // Save shows once the field differs from what is saved: a Save that was always there
-    // and mostly off looked broken. Until then the field has the whole line.
-    let changed = std::rc::Rc::new(changed);
-    let (dirty_field, dirty_gap, dirty_width, dirty_height, dirty_off) = (
-        changed.clone(),
-        changed.clone(),
-        changed.clone(),
-        changed.clone(),
-        changed.clone(),
-    );
+    let submit_ui = ui.clone();
     let field = with_label(
         TextInput::new(value)
+            .width(dialog_form())
+            .text_size(text::body())
+            .height(size::field())
+            .on_input(input)
+            .on_submit(move || {
+                if on {
+                    submit_ui.save_room_drafts();
+                }
+            })
+            .reactive_attr(Attribute::Disabled, move || !on),
+        label,
+    );
+    boxed(AnyViewRef::new(ui.kept_ref(kept), field))
+}
+
+/// The field for a new address with its Add button beside it, which adds it at once. `hint`
+/// shows in the empty field: an address that would suit the room.
+fn alias_row(
+    ui: &Ui,
+    hint: String,
+    value: &str,
+    on: bool,
+    input: impl FnMut(&str) + 'static,
+) -> AnyView {
+    let (add_ui, submit_ui) = (ui.clone(), ui.clone());
+    let label = ui.t("room_settings.new_alias");
+    let field = with_label(
+        TextInput::new(value)
+            .hint(hint)
             .width(crate::theme::dialog_form_field_with_button())
             .text_size(text::body())
             .height(size::field())
             .on_input(input)
-            .reactive_attr(Attribute::Disabled, move || !on)
-            .reactive_attr(Attribute::Width, move || {
-                if on && dirty_field() {
-                    crate::theme::dialog_form_field_with_button()
-                } else {
-                    crate::theme::dialog_form()
+            .on_submit(move || {
+                if on {
+                    submit_ui.add_room_alias();
                 }
-            }),
+            })
+            .reactive_attr(Attribute::Disabled, move || !on),
         label,
     );
     boxed(
         Row::new()
+            .gap(space::s())
             .align(Align::Center)
-            .child(AnyViewRef::new(ui.kept_ref(kept), field))
-            // Outlined: it sends the field now, and Done sends it too. Filled, it stood beside
-            // the filled Done as a second thing that had to be clicked.
-            .child(boxed(
-                button(save_label)
+            .child(AnyViewRef::new(ui.kept_ref("room-settings/alias"), field))
+            .child(
+                button(ui.t("room_settings.add_alias"))
                     .appearance(ButtonAppearance::Outline)
                     .width(crate::theme::dialog_form_save())
-                    // Its bold label fits the width every Save of the form has.
                     .side_pad(space::s())
                     .on_click(move || {
                         if on {
-                            save(&save_ui);
+                            add_ui.add_room_alias();
                         }
                     })
-                    .reactive_attr(Attribute::Disabled, move || !on || !dirty_off())
-                    // With no size it paints nothing: a width of nothing alone left a
-                    // sliver of its fill at the line's end.
-                    .reactive_attr(Attribute::Width, move || {
-                        if on && dirty_width() {
-                            crate::theme::dialog_form_save()
-                        } else {
-                            space::none()
-                        }
-                    })
-                    .reactive_attr(Attribute::Height, move || {
-                        if on && dirty_height() {
-                            size::field()
-                        } else {
-                            space::none()
-                        }
-                    }),
-            ))
-            .reactive_attr(Attribute::Gap, move || {
-                if on && dirty_gap() {
-                    space::s()
-                } else {
-                    space::none()
-                }
-            }),
+                    .reactive_attr(Attribute::Disabled, move || !on),
+            ),
     )
+}
+
+/// The local part of an address made from `name`: lowercase letters and digits, the rest
+/// one dash. "Rust Lang" gives "rust-lang". Empty when nothing of the name is left.
+fn alias_from(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').to_owned()
 }
 
 fn name_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings) -> AnyView {
@@ -445,21 +504,18 @@ fn name_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings)
         .name
         .clone()
         .unwrap_or_else(|| s.name.clone());
-    let (input_ui, saved, changed) = (ui.clone(), s.name.clone(), ui.inner.sig.room_drafts_changed);
-    let row = text_row(
+    let (input_ui, saved) = (ui.clone(), s.name.clone());
+    let row = text_field(
         ui,
         "room-settings/name",
         words(ui, panel, "room_settings.name", "room_settings.name_space"),
         &value,
-        ui.t("room_settings.save_name"),
         on,
         panel.allowed(SettingsField::Name),
-        move || changed.get().0,
         move |v| {
             input_ui.edit_room_settings(|d| d.name = Some(v.to_owned()));
             input_ui.mark_room_draft(|c| c.0 = v != saved);
         },
-        Ui::save_room_name,
     );
     section(
         ui,
@@ -480,25 +536,18 @@ fn topic_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings
         .topic
         .clone()
         .unwrap_or_else(|| s.topic.clone());
-    let (input_ui, saved, changed) = (
-        ui.clone(),
-        s.topic.clone(),
-        ui.inner.sig.room_drafts_changed,
-    );
-    let row = text_row(
+    let (input_ui, saved) = (ui.clone(), s.topic.clone());
+    let row = text_field(
         ui,
         "room-settings/topic",
         ui.t("room_settings.topic"),
         &value,
-        ui.t("room_settings.save_topic"),
         on,
         panel.allowed(SettingsField::Topic),
-        move || changed.get().1,
         move |v| {
             input_ui.edit_room_settings(|d| d.topic = Some(v.to_owned()));
             input_ui.mark_room_draft(|c| c.1 = v != saved);
         },
-        Ui::save_room_topic,
     );
     section(
         ui,
@@ -927,10 +976,10 @@ fn alias_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings
             // The row names the address: the button says what it does, and its accessible
             // name says to which address.
             row = row.child(with_label(
-                // Links, so they read as things to click beside the pill and the address.
+                // Outlined, as Upload picture is: a bare link read as words beside the pill.
                 enabled_if(
-                    super::common::link_action(button(ui.t("room_settings.make_main_short")))
-                        .side_pad(space::none())
+                    button(ui.t("room_settings.make_main_short"))
+                        .appearance(ButtonAppearance::Outline)
                         .on_click(move || {
                             if on {
                                 main_ui.change_room_setting(SettingChange::SetCanonical(Some(
@@ -947,15 +996,17 @@ fn alias_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings
             column = column.child(row);
             continue;
         }
+        // In the attention color, as every action that takes something away.
         row = row.child(with_label(
             enabled_if(
-                super::common::link_action(button(ui.t("room_settings.remove_short")))
-                    .side_pad(space::none())
-                    .on_click(move || {
+                super::common::danger(
+                    t,
+                    button(ui.t("room_settings.remove_short")).on_click(move || {
                         if on {
                             remove_ui.change_room_setting(SettingChange::RemoveAlias(b.clone()));
                         }
                     }),
+                ),
                 on,
             ),
             ui.f("room_settings.remove_alias", &[("alias", &alias)]),
@@ -975,17 +1026,14 @@ fn alias_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings
     let draft = ui.inner.room_settings_drafts.borrow().alias.clone();
     let input_ui = ui.clone();
     column = column
-        .child(text_row(
+        .child(alias_row(
             ui,
-            "room-settings/alias",
-            ui.t("room_settings.new_alias"),
+            Some(alias_from(&s.name))
+                .filter(|a| !a.is_empty())
+                .unwrap_or_else(|| ui.t("room_settings.alias_hint")),
             &draft,
-            ui.t("room_settings.add_alias"),
             on,
-            true,
-            || true,
             move |v| input_ui.edit_room_settings(|d| v.clone_into(&mut d.alias)),
-            Ui::add_room_alias,
         ))
         .child(muted_wrapped(
             t,

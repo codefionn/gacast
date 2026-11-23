@@ -72,6 +72,12 @@ fn deny_and_approve_send_their_commands() {
     let (ui, mut sim, sink) = member_list(true, true);
     assert!(mentions(&sim, knock::REQUESTS));
     assert!(mentions(&sim, "Message: I run the meetup"));
+    // The first Deny asks for the reason in Frank's row and sends nothing.
+    assert!(!mentions(&sim, knock::DENY_REASON));
+    click(&ui, &mut sim, Role::Button, &knock::deny("Frank"));
+    assert!(sink.commands().is_empty());
+    assert!(mentions(&sim, knock::DENY_REASON));
+    assert!(mentions(&sim, "Frank can read this reason."));
     type_into(&ui, &mut sim, knock::DENY_REASON, "  not this month ");
     click(&ui, &mut sim, Role::Button, &knock::deny("Frank"));
     assert_eq!(
@@ -90,7 +96,8 @@ fn deny_and_approve_send_their_commands() {
             "{name}"
         );
     }
-    assert!(sim.has_state(Role::TextInput, Some(knock::DENY_REASON), "disabled"));
+    // The reason went with its denial.
+    assert!(!mentions(&sim, knock::DENY_REASON));
     sink.clear();
     ui.apply_event(Event::OpFinished {
         op: PendingOp::AnswerKnock,
@@ -112,6 +119,28 @@ fn deny_and_approve_send_their_commands() {
 fn a_deny_without_a_reason_sends_none() {
     let _guard = serial();
     let (ui, mut sim, sink) = member_list(true, true);
+    click(&ui, &mut sim, Role::Button, &knock::deny("Grace"));
+    click(&ui, &mut sim, Role::Button, &knock::deny("Grace"));
+    assert_eq!(
+        sink.commands(),
+        vec![Command::DenyKnock {
+            room: help(),
+            user: user("grace"),
+            reason: None,
+        }]
+    );
+}
+
+#[test]
+fn a_reason_stays_with_the_request_it_was_typed_for() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = member_list(true, true);
+    click(&ui, &mut sim, Role::Button, &knock::deny("Frank"));
+    type_into(&ui, &mut sim, knock::DENY_REASON, "not this month");
+    // Cancel closes it and drops the words; Grace's reason starts empty.
+    click(&ui, &mut sim, Role::Button, knock::KEEP);
+    assert!(!mentions(&sim, knock::DENY_REASON));
+    click(&ui, &mut sim, Role::Button, &knock::deny("Grace"));
     click(&ui, &mut sim, Role::Button, &knock::deny("Grace"));
     assert_eq!(
         sink.commands(),

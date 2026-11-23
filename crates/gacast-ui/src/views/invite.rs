@@ -252,6 +252,9 @@ pub(super) fn invite_rows(ui: &Ui, t: &Theme, key: &InviteRowsKey) -> AnyView {
                     .leading_mark_text(text::body())
                     .title_size(text::body())
                     .meta_size(text::caption())
+                    // Says at the row's end what a click does: the row is the button.
+                    .trailing(ui.t("invite.pick"))
+                    .trailing_centered()
                     .on_click(move || pick_ui.pick_invitee(&user));
                 let row = if id_only {
                     row

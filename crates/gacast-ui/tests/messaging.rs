@@ -449,7 +449,7 @@ fn a_dialog_shows_only_the_error_of_its_own_submit() {
 fn invites_name_the_inviter_and_accept_or_decline() {
     let _guard = serial();
     let (ui, mut sim, sink) = start(fixtures::signed_in_with_invites());
-    assert!(mentions(&sim, "Invited by Erin Example"));
+    assert!(mentions(&sim, "Invited by @erin:synapse.test"));
     assert!(mentions(&sim, "Invited by @frank:synapse.test"));
     // An invited row is not a room to open.
     let buttons = common::button_names(&sim);
@@ -485,7 +485,7 @@ fn accepting_turns_the_invite_row_into_a_room_row() {
         value: fixtures::room("dm-erin", "Erin", true, 0, &[]),
     }));
     settle(&ui, &mut sim);
-    assert!(!mentions(&sim, "Invited by Erin Example"));
+    assert!(!mentions(&sim, "Invited by @erin:synapse.test"));
     assert!(mentions(&sim, "Invited by @frank:synapse.test"));
     assert!(common::button_names(&sim).contains(&"Erin".to_owned()));
 }

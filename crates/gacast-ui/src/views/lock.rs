@@ -320,9 +320,12 @@ pub(super) fn call_controls(ui: &Ui, call: Option<bool>) -> AnyView {
                     boxed(row)
                 })
             })
+            // The two call buttons stand together under the state they change, a wider gap
+            // apart than a pair of buttons: at the row's two ends the second was a long reach.
             .child(
                 Row::new()
-                    .gap(space::s())
+                    .gap(space::m())
+                    .wrap()
                     .child(AnyViewRef::new(
                         ui.kept_ref(FOCUS_MUTE),
                         crate::views::common::button(ui.t(if muted {
@@ -334,9 +337,7 @@ pub(super) fn call_controls(ui: &Ui, call: Option<bool>) -> AnyView {
                         .appearance(ButtonAppearance::Outline)
                         .on_click(move || mute_ui.dispatch(Command::SetMuted(!muted))),
                     ))
-                    // Hang up stands at the row's other end, away from Mute: the one button
-                    // that ends something, in its red outline.
-                    .child(schnellui::widgets::Spacer::new())
+                    // Hang up ends something: its red outline sets it apart from Mute.
                     .child({
                         let hang_up = crate::views::common::button(ui.t("lock.hang_up"))
                             .on_click(move || leave_ui.dispatch(Command::LeaveCall));

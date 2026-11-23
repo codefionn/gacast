@@ -382,11 +382,14 @@ fn row(ui: &Ui, t: &Theme, key: &HierarchyKey, room: &SpaceChild) -> AnyView {
         .gap(space::xs())
         .align(Align::Stretch)
         .child(title)
-        .child(
-            Text::new(ui.f("explore.kind", &[("kind", &kind), ("members", &members)]))
+        // The pill already says Space, so the line shows the count only, as Explore's rows
+        // do. A screen reader gets the kind with it, as the pill is not read.
+        .child(super::common::with_label(
+            Text::new(members.clone())
                 .size(text::caption())
                 .reactive_attr(Attribute::Color, move || color),
-        );
+            ui.f("explore.kind", &[("kind", &kind), ("members", &members)]),
+        ));
     if let Some(topic) = room.topic.clone().filter(|s| !s.trim().is_empty()) {
         details = details.child(
             Text::new(topic)

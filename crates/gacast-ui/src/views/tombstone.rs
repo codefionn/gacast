@@ -118,18 +118,26 @@ pub(super) fn bar(ui: &Ui, t: &Theme, key: &TombstoneKey) -> AnyView {
     if let Some(old) = &key.predecessor {
         let (ui2, old) = (ui.clone(), old.clone());
         let words = ui.with_state(|s| room_name_of(s, &old));
+        // The same bar as the replaced room's, on the muted ground and with an outlined
+        // button: a way back to read, not the room's next step. As a bare line its link
+        // stood against the pane's edge.
         let open = button(ui.t("tombstone.open_old"))
-            .appearance(ButtonAppearance::Link)
+            .appearance(ButtonAppearance::Outline)
             .on_click(move || ui2.dispatch(Command::SelectRoom(old.clone())));
         if label.is_empty() {
             label = ui.t("tombstone.continues");
         }
-        column = column.child(line(
-            t,
-            MdIcon::outlined("history", outlined::ICON_HISTORY),
-            ui.f("tombstone.continues_from", &[("room", &words)]),
-            boxed(open),
-        ));
+        column = column.child(
+            super::common::inset_panel(t)
+                .padding(space::s())
+                .radius(size::ROW_RADIUS)
+                .child(line(
+                    t,
+                    MdIcon::outlined("history", outlined::ICON_HISTORY),
+                    ui.f("tombstone.continues_from", &[("room", &words)]),
+                    boxed(open),
+                )),
+        );
     }
     boxed(with_label(column.child(Divider::new()), label))
 }

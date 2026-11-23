@@ -33,6 +33,8 @@ pub(crate) struct RoomSettingsKey {
     pub spaces_open: bool,
     /// Counts undone edits, so an undo builds the dialog again.
     pub undone: u64,
+    /// The name and the topic hold typed words the room does not have yet.
+    pub unsaved: (bool, bool),
     /// The server has room versions with the knock and the restricted join rule.
     pub knock: bool,
     pub restricted: bool,
@@ -73,17 +75,56 @@ impl Ui {
         }
     }
 
-    /// Closes the settings dialog. A name or topic typed and not saved goes with it, so Done
-    /// never drops an edit; a change on its way still goes.
+    /// Closes the settings dialog. A name or topic typed and not saved goes with it, so the
+    /// dialog never drops an edit when it closes this way; a change on its way still goes.
     pub fn close_room_settings(&self) {
-        let (name, topic) = self.inner.sig.room_drafts_changed.peek(|v| *v);
-        if name {
+        self.save_room_drafts();
+        self.dispatch(Command::CloseRoomSettings);
+    }
+
+    /// Whether the name and the topic hold typed words the room does not have. Read afresh
+    /// from the drafts and the room, so a saved draft stops counting once the room has it.
+    pub(crate) fn room_drafts_unsaved(&self) -> (bool, bool) {
+        let drafts = self.inner.room_settings_drafts.borrow();
+        self.with_state(|s| {
+            let Some(settings) = s.room_settings.as_ref().and_then(|p| p.settings.as_ref()) else {
+                return (false, false);
+            };
+            (
+                drafts.name.as_ref().is_some_and(|n| *n != settings.name),
+                drafts.topic.as_ref().is_some_and(|t| *t != settings.topic),
+            )
+        })
+    }
+
+    /// Sends the typed name and topic that the room does not have yet and are not on their
+    /// way already: the footer's Save.
+    pub fn save_room_drafts(&self) {
+        let (name, topic) = self.room_drafts_unsaved();
+        let saving = self.with_state(|s| {
+            s.room_settings
+                .as_ref()
+                .map(|p| p.saving.clone())
+                .unwrap_or_default()
+        });
+        if name && !saving.contains(&gacast_core::SettingsField::Name) {
             self.save_room_name();
         }
-        if topic {
+        if topic && !saving.contains(&gacast_core::SettingsField::Topic) {
             self.save_room_topic();
         }
-        self.dispatch(Command::CloseRoomSettings);
+    }
+
+    /// Drops the typed name and topic, so the fields show the room's again: the footer's
+    /// Discard.
+    pub(crate) fn discard_room_drafts(&self) {
+        let (name, topic) = self.room_drafts_unsaved();
+        if name {
+            self.undo_room_draft(true);
+        }
+        if topic {
+            self.undo_room_draft(false);
+        }
     }
 
     /// Escape or a click beside the dialog: it closes and what was not saved is dropped.
@@ -218,7 +259,12 @@ impl Ui {
                 ))
             })?;
         let space = self.settings_space(&panel, &spaces);
+        // Typing that changes whether a field differs from the room builds the dialog again,
+        // so its foot follows.
+        self.inner.sig.room_drafts_changed.get();
+        let unsaved = self.room_drafts_unsaved();
         Some(RoomSettingsKey {
+            unsaved,
             space,
             spaces_open: self.inner.room_settings_drafts.borrow().spaces_open,
             undone: self.inner.room_settings_drafts.borrow().undone,

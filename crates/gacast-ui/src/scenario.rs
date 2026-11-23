@@ -1782,10 +1782,16 @@ fn check_room_settings(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<
                     // The refusal names its cause, and the typed topic can be taken back.
                     need_text(tree, "Your role in this room does not allow this change.")?;
                     need(tree, "button", "Undo my change")?;
-                    // The name still saves; the topic is free for another try.
+                    // The name still saves; the topic is free for another try, from the
+                    // footer, which also offers to drop both.
                     need_text(tree, rs::SAVING)?;
-                    assert_enabled(tree, "button", Some(rs::SAVE_TOPIC))?;
-                    need_disabled_as(tree, "button", rs::SAVE_NAME)
+                    need_text(tree, "The name and topic are not saved yet.")?;
+                    assert_enabled(tree, "button", Some(rs::SAVE))?;
+                    need(tree, "button", rs::DISCARD)?;
+                    if has_button(tree, rs::DONE) {
+                        return Err("Done shows beside Save".into());
+                    }
+                    Ok(())
                 }
                 _ => {
                     need(tree, "switch", rs::PUBLISH)?;
@@ -7815,7 +7821,8 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             Ok(())
         }
         Scenario::DmInvites => {
-            need_text(&tree, "Invited by Erin Example")?;
+            // The DM's partner is named by their user id, under their name.
+            need_text(&tree, "Invited by @erin:synapse.test")?;
             need_text(&tree, "Invited by @frank:synapse.test")?;
             let count = |name: &str| {
                 flat(&tree)
@@ -9430,7 +9437,8 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "button", &names::knock::deny("Dave"))?;
             need(&tree, "button", &names::knock::approve("Erin"))?;
             need_text(&tree, "Message: I run the Thursday meetup")?;
-            need(&tree, "text_input", names::knock::DENY_REASON)
+            // The reason field opens in a request's row once Deny is pressed there.
+            no_node(&tree, "text_input", names::knock::DENY_REASON)
         }
         Scenario::KnockPreview => {
             need(&tree, "dialog", &names::knock::ask("Book club"))?;
@@ -10276,15 +10284,23 @@ fn check_leave_invite(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Option<R
             .and_then(|()| need_text(tree, names::leave::ABOUT_SPACE))
             .and_then(|()| need_text(tree, names::leave::LAST_ADMIN_SPACE))
             .and_then(|()| need_text(tree, names::leave::PRIVATE_SPACE)),
-        // Save shows once the name differs from the saved one, and only that field's.
+        // Save and Discard take Done's place once the name differs from the saved one, and
+        // the foot says what is not saved.
         Scenario::SpaceSettingsEdited => need(tree, "dialog", names::room_settings::SPACE_OPEN)
-            .and_then(|()| need(tree, "button", names::room_settings::SAVE_NAME))
-            .and_then(|()| assert_enabled(tree, "button", Some(names::room_settings::SAVE_NAME)))
-            .and_then(|()| need_disabled(tree, names::room_settings::SAVE_TOPIC)),
+            .and_then(|()| assert_enabled(tree, "button", Some(names::room_settings::SAVE)))
+            .and_then(|()| need(tree, "button", names::room_settings::DISCARD))
+            .and_then(|()| need_text(tree, "The name is not saved yet.")),
         // Public is chosen: the space whose members may join asks nothing then, so its
         // dropdown and the line under it wait for Space members.
         Scenario::SpaceSettings => need(tree, "dialog", names::room_settings::SPACE_OPEN)
-            .and_then(|()| need_disabled(tree, names::room_settings::SAVE_NAME))
+            .and_then(|()| need(tree, "button", names::room_settings::DONE))
+            .and_then(|()| {
+                if has_button(tree, names::room_settings::SAVE) {
+                    Err("Save shows with nothing typed".to_owned())
+                } else {
+                    Ok(())
+                }
+            })
             .and_then(|()| {
                 if has_text(tree, "Used while Space members is chosen.") {
                     Err("the space dropdown shows while Public is chosen".to_owned())

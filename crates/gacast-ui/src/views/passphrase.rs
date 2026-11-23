@@ -131,7 +131,7 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
     // their level and was easy to hit for one of them.
     let mut aside = None;
     if creating {
-        // The line under the footer says what goes without a passphrase.
+        // The line over the footer says what goes without a passphrase.
         aside = Some(boxed(crate::views::common::link_action(
             crate::views::common::button(ui.t("passphrase.skip"))
                 .side_pad(space::none())
@@ -147,42 +147,40 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
                 .on_click(move || over_ui.answer_passphrase(PassphraseAnswer::StartOver)),
         )));
     }
-    body = body
-        // No refusal, no line: an empty one left a gap above the buttons.
-        .child(super::create::collapsing(
-            error_dynamic(t, move || said_ui.said(error.get().as_ref())),
-            move || error.get().is_none(),
-        ))
-        .child(crate::views::common::dialog_footer(
-            dialog_body(),
-            aside,
-            vec![
-                // Unlocking cannot be called off, only put off: the accounts stay locked and
-                // the window goes on without them. "Cancel" did not say that.
-                boxed(
-                    crate::views::common::cancel_button(ui.t(if creating {
-                        "dialog.cancel"
-                    } else {
-                        "passphrase.not_now"
-                    }))
-                    .on_click(move || cancel_ui.answer_passphrase(PassphraseAnswer::Cancel)),
-                ),
-                boxed(
-                    crate::views::common::button(submit)
-                        .submit()
-                        .reactive_attr(Attribute::Disabled, move || !ready.get()),
-                ),
-            ],
-        ));
+    // No refusal, no line: an empty one left a gap above the buttons.
+    body = body.child(super::create::collapsing(
+        error_dynamic(t, move || said_ui.said(error.get().as_ref())),
+        move || error.get().is_none(),
+    ));
     if creating {
-        // What no passphrase leaves open, under the link that chooses it. An amber box
-        // between the fields and the buttons stood there while the user typed a passphrase,
-        // and read as a warning about what they typed.
+        // What no passphrase leaves open, read before the link that chooses it. Muted and not
+        // an amber box: as a box it read as a warning about the passphrase being typed.
         body = body.child(super::common::muted_wrapped(
             t,
             ui.t("passphrase.skip_hint"),
         ));
     }
+    body = body.child(crate::views::common::dialog_footer(
+        dialog_body(),
+        aside,
+        vec![
+            // Unlocking cannot be called off, only put off: the accounts stay locked and
+            // the window goes on without them. "Cancel" did not say that.
+            boxed(
+                crate::views::common::cancel_button(ui.t(if creating {
+                    "dialog.cancel"
+                } else {
+                    "passphrase.not_now"
+                }))
+                .on_click(move || cancel_ui.answer_passphrase(PassphraseAnswer::Cancel)),
+            ),
+            boxed(
+                crate::views::common::button(submit)
+                    .submit()
+                    .reactive_attr(Attribute::Disabled, move || !ready.get()),
+            ),
+        ],
+    ));
     boxed(
         super::common::dialog_shell(ui, t, title.clone())
             .persistent()

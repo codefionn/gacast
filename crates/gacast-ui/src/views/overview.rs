@@ -48,8 +48,16 @@ pub(super) fn overview(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
         }
         body = body.child(section(t, ui.t("spaces.rooms_heading"), count, boxed(rows)));
     } else if !key.filter.is_empty() && key.all_rooms > 0 {
-        let line = super::common::muted(t, ui.f("overview.no_match", &[("filter", &key.filter)]));
-        body = body.child(section(t, ui.t("spaces.rooms_heading"), count, line));
+        // The way back to every room stands under the words, as the list beside it has it.
+        let line = Column::new()
+            .gap(space::xs())
+            .align(Align::Start)
+            .child(super::common::muted(
+                t,
+                ui.f("overview.no_match", &[("filter", &key.filter)]),
+            ))
+            .child(super::rooms::clear_filter(ui, || true));
+        body = body.child(section(t, ui.t("spaces.rooms_heading"), count, boxed(line)));
     } else if key.spaces.is_empty() {
         body = body.child(super::common::muted(t, ui.t("rooms.none_in_space")));
     }
@@ -140,20 +148,23 @@ fn head(ui: &Ui, t: &Theme, key: &OverviewKey, title: &str) -> AnyView {
             .wrap(WrapMode::Word)
             .reactive_attr(Attribute::Color, move || muted),
     );
+    // Back and forward stand in the row of the picture and the name, level with the name,
+    // as they stand before the title of Explore: on a row of their own they floated over
+    // the page.
     boxed(
         Column::new()
             .gap(space::m())
             .align(Align::Stretch)
             .child(
                 Row::new()
-                    .height(size::ACTION)
-                    .align(Align::Center)
-                    .child(super::settings::nav_buttons(ui, t, key.back, key.forward)),
-            )
-            .child(
-                Row::new()
                     .gap(space::l())
                     .align(Align::Start)
+                    .child(
+                        Row::new()
+                            .height(size::ACTION)
+                            .align(Align::Center)
+                            .child(super::settings::nav_buttons(ui, t, key.back, key.forward)),
+                    )
                     .child(face(t, key, title))
                     .child(
                         Flex::new()

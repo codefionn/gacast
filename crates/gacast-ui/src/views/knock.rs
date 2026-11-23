@@ -20,6 +20,8 @@ pub mod names {
     pub const SEND: &str = "Send request";
     pub const REQUESTS: &str = "Requests to join";
     pub const DENY_REASON: &str = "Reason for denial (optional)";
+    /// The way back out of a denial before it is sent.
+    pub const KEEP: &str = "Cancel";
 
     pub fn ask(room: &str) -> String {
         format!("Ask to join {room}")
@@ -37,6 +39,8 @@ pub mod names {
     pub fn approve(name: &str) -> String {
         format!("Approve {name}")
     }
+    /// The Deny of `name`'s request: the first click opens the reason in their row, the
+    /// second, in the attention fill, sends the denial.
     pub fn deny(name: &str) -> String {
         format!("Deny {name}")
     }
@@ -63,6 +67,8 @@ pub(crate) struct RequestsKey {
     /// An answer is on its way.
     pub answering: bool,
     pub error: Option<Message>,
+    /// The person whose request is being denied: their row asks for the reason.
+    pub denying: Option<gacast_core::UserId>,
 }
 
 impl Ui {
@@ -103,13 +109,20 @@ impl Ui {
         text.clone_into(&mut self.inner.knock_form.borrow_mut().deny_reason);
     }
 
+    /// Opens the reason of a denial in the row of `user`, or closes it with `None`. The
+    /// reason starts empty, so words meant for one person never go to another.
+    pub fn ask_deny_reason(&self, user: Option<gacast_core::UserId>) {
+        self.inner.knock_form.borrow_mut().deny_reason.clear();
+        self.inner.sig.knock_denying.set(user);
+    }
+
     /// Denies the request of `user` in the open room, with the typed reason.
     pub fn deny_knock(&self, user: gacast_core::UserId) {
         let Some(room) = self.with_state(|s| s.timeline.as_ref().map(|(r, _)| r.clone())) else {
             return;
         };
         let reason = gacast_core::knock_reason(&self.inner.knock_form.borrow().deny_reason);
-        self.inner.knock_form.borrow_mut().deny_reason.clear();
+        self.ask_deny_reason(None);
         self.dispatch(Command::DenyKnock { room, user, reason });
     }
 
@@ -124,13 +137,17 @@ impl Ui {
 
     /// The Requests to join section of the open room, when someone knocked.
     pub(crate) fn requests_key(&self) -> Option<RequestsKey> {
+        let denying = self.inner.sig.knock_denying.get();
         self.with_state(|s| {
             let list = s.knock_requests.clone()?;
             let open = matches!(&s.timeline, Some((r, _)) if *r == list.room);
+            // A request that went away takes its open reason with it.
+            let denying = denying.filter(|user| list.requests.iter().any(|r| r.user == *user));
             (open && !list.requests.is_empty()).then(|| RequestsKey {
                 list,
                 answering: s.pending.contains(&gacast_core::PendingOp::AnswerKnock),
                 error: s.error_of(gacast_core::PendingOp::AnswerKnock).cloned(),
+                denying,
             })
         })
     }
@@ -287,17 +304,24 @@ pub(super) fn requests(ui: &Ui, t: &Theme, key: &RequestsKey, width: u32) -> Any
                 .child(muted_wrapped(t, ui.f("knock.said", &[("reason", reason)]))),
             );
         }
+        let busy = key.answering;
+        // Deny asks for the reason in the person's own row, so a reason can only go with the
+        // request it was written for. One field under all the requests sent it with whichever
+        // was denied next.
+        if key.list.can_kick && key.denying.as_ref() == Some(&request.user) {
+            column = column.child(deny_reason(ui, t, &name, &request.user, busy, width));
+            continue;
+        }
         let mut actions = Row::new().gap(space::s()).child(Spacer::new());
         if key.list.can_kick {
             let (deny_ui, user) = (ui.clone(), request.user.clone());
-            let busy = key.answering;
             actions = actions.child(boxed(danger(
                 t,
                 button(ui.f("knock.deny_named", &[("name", &name)]))
                     .display(ui.t("knock.deny"))
                     .on_click(move || {
                         if !busy {
-                            deny_ui.deny_knock(user.clone());
+                            deny_ui.ask_deny_reason(Some(user.clone()));
                         }
                     })
                     .disabled(busy),
@@ -306,7 +330,6 @@ pub(super) fn requests(ui: &Ui, t: &Theme, key: &RequestsKey, width: u32) -> Any
         if key.list.can_invite {
             let (approve_ui, user, room) =
                 (ui.clone(), request.user.clone(), key.list.room.clone());
-            let busy = key.answering;
             actions = actions.child(
                 button(ui.f("knock.approve_named", &[("name", &name)]))
                     .display(ui.t("knock.approve"))
@@ -325,29 +348,6 @@ pub(super) fn requests(ui: &Ui, t: &Theme, key: &RequestsKey, width: u32) -> Any
             column = column.child(actions);
         }
     }
-    // One reason goes with any denial. Its field comes after the requests, apart from them
-    // under a rule, with a line that says it serves them all: above the first request it
-    // read as part of that one, or as a filter of the list.
-    if key.list.can_kick {
-        let input_ui = ui.clone();
-        let busy = key.answering;
-        column = column
-            .child(schnellui::widgets::Divider::new())
-            .child(super::common::captioned(
-                ui.t("knock.deny_reason"),
-                super::common::with_label(
-                    TextInput::new(ui.inner.knock_form.borrow().deny_reason.clone())
-                        .hint(ui.t("knock.deny_hint"))
-                        .text_size(text::body())
-                        .height(size::field())
-                        .width(width as f32)
-                        .on_input(move |typed| input_ui.set_deny_reason(typed))
-                        .reactive_attr(Attribute::Disabled, move || busy),
-                    ui.t("knock.deny_reason"),
-                ),
-            ))
-            .child(muted_wrapped(t, ui.t("knock.deny_reason_about")));
-    }
     if !can_answer {
         column = column.child(muted_wrapped(t, ui.t("knock.no_power")));
     }
@@ -358,4 +358,65 @@ pub(super) fn requests(ui: &Ui, t: &Theme, key: &RequestsKey, width: u32) -> Any
         column = column.child(error_line(t, &ui.why(why)));
     }
     boxed(column)
+}
+
+/// The reason of a denial, open in the row of the person denied: the field, who reads it, and
+/// Cancel beside the Deny that sends it. Enter in the field sends it too.
+fn deny_reason(
+    ui: &Ui,
+    t: &Theme,
+    name: &str,
+    user: &gacast_core::UserId,
+    busy: bool,
+    width: u32,
+) -> AnyView {
+    let (input_ui, submit_ui, deny_ui, keep_ui) = (ui.clone(), ui.clone(), ui.clone(), ui.clone());
+    let (submit_user, deny_user) = (user.clone(), user.clone());
+    let field = super::common::captioned(
+        ui.t("knock.deny_reason"),
+        super::common::with_label(
+            TextInput::new(ui.inner.knock_form.borrow().deny_reason.clone())
+                .hint(ui.t("knock.deny_hint"))
+                .text_size(text::body())
+                .height(size::field())
+                .width(width as f32)
+                .on_input(move |typed| input_ui.set_deny_reason(typed))
+                .on_submit(move || {
+                    if !busy {
+                        submit_ui.deny_knock(submit_user.clone());
+                    }
+                })
+                .reactive_attr(Attribute::Disabled, move || busy),
+            ui.t("knock.deny_reason"),
+        ),
+    );
+    let actions = Row::new()
+        .gap(space::s())
+        .child(Spacer::new())
+        .child(
+            super::common::cancel_button(ui.t("dialog.cancel"))
+                .on_click(move || keep_ui.ask_deny_reason(None)),
+        )
+        .child(super::common::danger_confirm(
+            t,
+            button(ui.f("knock.deny_named", &[("name", &name)]))
+                .display(ui.t("knock.deny"))
+                .on_click(move || {
+                    if !busy {
+                        deny_ui.deny_knock(deny_user.clone());
+                    }
+                })
+                .disabled(busy),
+        ));
+    boxed(
+        Column::new()
+            .gap(space::s())
+            .align(Align::Stretch)
+            .child(field)
+            .child(muted_wrapped(
+                t,
+                ui.f("knock.deny_reason_about", &[("name", &name)]),
+            ))
+            .child(actions),
+    )
 }

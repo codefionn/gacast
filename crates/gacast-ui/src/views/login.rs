@@ -77,17 +77,15 @@ pub(super) enum Place {
 }
 
 impl Place {
-    /// `body` in a card centered in the whole window, or, as a step of the wizard, in a card
-    /// as wide as the step's column, so its edges are the edges of the wizard's buttons under
-    /// it. A card as wide as the form left those buttons standing out past its right edge. The
-    /// form stands in the card's middle: at its left edge it left most of the card empty on
-    /// the right.
+    /// `body` in a card centered in the whole window, or, as a step of the wizard, on the
+    /// page at the step's left edge, under the line that says what the step does. A card
+    /// around it was either as narrow as the form, with the wizard's buttons standing out past
+    /// it, or as wide as the column, with the form floating in its middle or a blank half
+    /// beside it. Without a frame the form lines up with the head, the line and the buttons.
     pub(super) fn wrap(self, t: &Theme, body: impl View) -> AnyView {
         match self {
             Place::Window => screen(t, body),
-            Place::Step => {
-                super::common::card_grow(t, Column::new().align(Align::Center).child(body))
-            }
+            Place::Step => boxed(Column::new().align(Align::Start).child(body)),
         }
     }
 
@@ -400,8 +398,14 @@ pub(super) fn copy_icon(
     index: usize,
 ) -> AnyView {
     let (copy_ui, content, slot) = (ui.clone(), content.to_owned(), slot.clone());
+    // In the muted ink of the link mark at the line's start, as a tool beside the line: in the
+    // text color it was the heaviest mark on the card.
+    let quiet = Theme {
+        text: t.text_muted,
+        ..*t
+    };
     crate::views::common::icon_button(
-        t,
+        &quiet,
         ui.t(label),
         MdIcon::outlined("content_copy", outlined::ICON_CONTENT_COPY),
         move || {

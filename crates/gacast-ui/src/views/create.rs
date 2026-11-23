@@ -387,13 +387,25 @@ fn founders(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
         .child(row)
     };
     // As tall as a row with its Remove button, and in body text: the row is a founder like
-    // the others, not a hint.
+    // the others, not a hint. Where the others have Remove it says why it has none.
     list = list.child(plate(
-        Row::new().height(size::field()).align(Align::Center).child(
-            Text::new(ui.f("create.room.founder_you", &[("user", &key.me)]))
-                .size(text::body())
-                .wrap(WrapMode::Anywhere),
-        ),
+        Row::new()
+            .height(size::field())
+            .gap(space::m())
+            .align(Align::Center)
+            .child(
+                Flex::new()
+                    .grow(GROW)
+                    .shrink(SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(
+                        Text::new(ui.f("create.room.founder_you", &[("user", &key.me)]))
+                            .size(text::body())
+                            .wrap(WrapMode::Anywhere),
+                    ),
+            )
+            .child(super::common::muted(t, ui.t("create.room.founder_always"))),
     ));
     for user in &key.shape.founders {
         let (remove_ui, gone) = (ui.clone(), user.clone());
