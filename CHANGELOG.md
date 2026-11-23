@@ -67,6 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Joining a call works again after a restart with an OAuth account: the call server is asked with a renewed access token, and a failed question no longer counts as "no call server".
 - Skip locking the entire address space (`mlockall`) under finite `RLIMIT_MEMLOCK` limits so release builds do not fail to spawn worker threads, and register the desktop portal app ID before process hardening.
 - Deduplicate GPUs reported through both Vulkan and DX12 in the noise suppression device list on Windows.
+- On Windows, secrets are kept out of the pagefile again: locking their memory failed after the first few, and gacast now raises the process limit on locked memory when it needs more and locks 16 times less memory per secret.
 
 ### Security
 

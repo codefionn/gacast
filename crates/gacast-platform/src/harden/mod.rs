@@ -122,18 +122,61 @@ pub fn harden_process() -> HardeningReport {
         .clone()
 }
 
-/// The page size the OS maps with. On Windows the allocation granularity (64 KiB) is what
-/// `VirtualAlloc` rounds to, so guards are placed at that distance.
+/// The page size the OS maps with.
 #[cfg(unix)]
 fn page_size() -> usize {
     let n = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
     if n > 0 { n as usize } else { 4096 }
 }
 
-/// Windows allocation granularity.
+/// The Windows page size, 4 KiB on x86_64 and aarch64. `VirtualAlloc` reserves address space
+/// in 64 KiB steps, but protection and locking work per page, so guards and the locked part
+/// are laid out in pages: every locked page counts against the working-set minimum.
 #[cfg(windows)]
 fn page_size() -> usize {
-    65536
+    4096
+}
+
+/// `VirtualLock` with the working-set minimum raised when the lock does not fit in it.
+///
+/// Windows caps a process's locked pages at its minimum working set, which starts at a few
+/// hundred KiB, so the lock of the first few sealed regions already fails with
+/// `ERROR_WORKING_SET_QUOTA`. The fix Microsoft documents is to raise the minimum (and the
+/// maximum, which must stay above it) by the region size and try again.
+#[cfg(windows)]
+fn virtual_lock(data: *const core::ffi::c_void, len: usize) -> ::windows::core::Result<()> {
+    use ::windows::Win32::Foundation::ERROR_WORKING_SET_QUOTA;
+    use ::windows::Win32::System::Memory::VirtualLock;
+    use ::windows::Win32::System::Threading::{
+        GetCurrentProcess, GetProcessWorkingSetSize, SetProcessWorkingSetSize,
+    };
+    use std::sync::Mutex;
+
+    /// Headroom for the pages the working set itself needs besides the locked ones.
+    const SLACK: usize = 64 * 1024;
+    // Read-modify-write of the process quota: two threads growing it at once would lose one
+    // of the increments.
+    static GROW: Mutex<()> = Mutex::new(());
+
+    let first = unsafe { VirtualLock(data, len) };
+    let Err(err) = first else {
+        return Ok(());
+    };
+    if err.code() != ERROR_WORKING_SET_QUOTA.to_hresult() {
+        return Err(err);
+    }
+    let _guard = GROW.lock().unwrap_or_else(|e| e.into_inner());
+    // Another thread may have grown the quota while this one waited.
+    if unsafe { VirtualLock(data, len) }.is_ok() {
+        return Ok(());
+    }
+    let process = unsafe { GetCurrentProcess() };
+    let (mut min, mut max) = (0usize, 0usize);
+    unsafe { GetProcessWorkingSetSize(process, &mut min, &mut max) }?;
+    let min = min + len + SLACK;
+    let max = max.max(min) + len + SLACK;
+    unsafe { SetProcessWorkingSetSize(process, min, max) }?;
+    unsafe { VirtualLock(data, len) }
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -249,17 +292,17 @@ impl RawRegion {
     fn alloc_virtual(len: usize) -> Option<RawRegion> {
         use ::windows::Win32::System::Memory::{
             MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc,
-            VirtualFree, VirtualLock, VirtualProtect,
+            VirtualFree, VirtualProtect,
         };
-        let gran = page_size();
-        let data_len = round_up(len, gran);
-        let total = data_len + 2 * gran;
+        let page = page_size();
+        let data_len = round_up(len, page);
+        let total = data_len + 2 * page;
         let base = unsafe { VirtualAlloc(None, total, MEM_RESERVE | MEM_COMMIT, PAGE_NOACCESS) };
         if base.is_null() {
             return None;
         }
         let base = base as *mut u8;
-        let data = unsafe { base.add(gran) };
+        let data = unsafe { base.add(page) };
         let mut old = PAGE_NOACCESS;
         if unsafe {
             VirtualProtect(
@@ -277,12 +320,11 @@ impl RawRegion {
             return None;
         }
         let mut locked = false;
-        if unsafe { VirtualLock(data as *const core::ffi::c_void, data_len) }.is_ok() {
-            locked = true;
-        } else {
-            log::warn!(
-                "VirtualLock of a sealed region failed, secret pages may reach the pagefile"
-            );
+        match virtual_lock(data as *const core::ffi::c_void, data_len) {
+            Ok(()) => locked = true,
+            Err(e) => log::warn!(
+                "VirtualLock of a sealed region failed, secret pages may reach the pagefile: {e}"
+            ),
         }
         Some(RawRegion {
             base,
@@ -657,7 +699,23 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    /// The default minimum working set is a few hundred KiB, and locked pages count against
+    /// it: without growing the quota, `VirtualLock` failed after a handful of secrets.
+    #[cfg(windows)]
+    #[test]
+    fn many_sealed_regions_all_lock() {
+        let regions: Vec<RawRegion> = (0..512).map(|_| RawRegion::alloc(32)).collect();
+        assert!(regions.iter().all(|r| matches!(r.kind, Kind::Virtual)));
+        let unlocked = regions.iter().filter(|r| !r.locked).count();
+        assert_eq!(
+            unlocked,
+            0,
+            "{unlocked} of {} regions not locked",
+            regions.len()
+        );
+    }
+
+    #[cfg(any(unix, windows))]
     #[test]
     fn sealed_regions_are_page_aligned_and_distinct() {
         let r1 = RawRegion::alloc(32);
