@@ -20,6 +20,24 @@ pub mod invite_names {
     pub const DECLINE: &str = "Decline";
 }
 
+/// The button at the start of a room's header that brings back the room list where the window
+/// folded it away. Back goes to the place before this one, which need not be the list, so the
+/// way to the rooms has a button of its own with its own name.
+pub(crate) fn show_list_button(ui: &Ui, t: &Theme) -> AnyView {
+    let (label, go): (&str, Command) = match ui.list_key() {
+        ListKey::Dms => ("rooms.show_dms", Command::SelectDms),
+        ListKey::Space { id, .. } => ("rooms.show_list", Command::SelectSpace(id)),
+        _ => ("rooms.show_list", Command::SelectHomeserver),
+    };
+    let ui = ui.clone();
+    super::common::header_icon_button(
+        t,
+        ui.t(label),
+        MdIcon::outlined("menu", outlined::ICON_MENU),
+        move || ui.dispatch(go.clone()),
+    )
+}
+
 /// Words of the list column itself.
 pub mod list_names {
     /// The room row's menu entry for a room that is not marked.

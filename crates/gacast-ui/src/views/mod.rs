@@ -503,17 +503,22 @@ pub(crate) fn dock_view(ui: &Ui, key: &DockKey) -> AnyView {
                     )
                 })
             };
-            dock_flex(verify.place, panel(&ui, verify))
+            dock_flex(ui.inner.dock_w, verify.place, panel(&ui, verify))
         }
         DockKey::User(user) => {
             let place = user.place;
             let user = user.clone();
-            dock_flex(place, themed(move |t| people::user_panel(&ui, t, &user)))
+            dock_flex(
+                ui.inner.dock_w,
+                place,
+                themed(move |t| people::user_panel(&ui, t, &user)),
+            )
         }
         DockKey::Thread(thread) => {
             let place = thread.place;
             let thread = thread.clone();
             dock_flex(
+                ui.inner.dock_w,
                 place,
                 themed(move |t| thread::thread_panel(&ui, t, &thread)),
             )
@@ -522,6 +527,7 @@ pub(crate) fn dock_view(ui: &Ui, key: &DockKey) -> AnyView {
             let place = threads.place;
             let threads = threads.clone();
             dock_flex(
+                ui.inner.dock_w,
                 place,
                 themed(move |t| thread::thread_list(&ui, t, &threads)),
             )
@@ -530,6 +536,7 @@ pub(crate) fn dock_view(ui: &Ui, key: &DockKey) -> AnyView {
             let place = search.place;
             let search = search.clone();
             dock_flex(
+                ui.inner.dock_w,
                 place,
                 themed(move |t| search::search_panel(&ui, t, &search)),
             )
@@ -538,6 +545,7 @@ pub(crate) fn dock_view(ui: &Ui, key: &DockKey) -> AnyView {
             let place = members.place;
             let members = members.clone();
             dock_flex(
+                ui.inner.dock_w,
                 place,
                 themed(move |t| people::member_panel(&ui, t, &members)),
             )
@@ -545,11 +553,15 @@ pub(crate) fn dock_view(ui: &Ui, key: &DockKey) -> AnyView {
     }
 }
 
-/// The dock's flex settings around `panel`. Beside the main pane it is `size::dock()` wide and
-/// never gives way. Alone: the pane is gone and the panel grows into the width that is left.
+/// The dock's flex settings around `panel`. Beside the main pane it is `theme::dock_for` the
+/// window's width wide, wider in a wide window, and never gives way. Alone: the pane is gone and the panel grows into the width that is left.
 /// Over: it takes no width in the shell, so the pane keeps its own, and it lies over the
 /// pane's right side with a shadow that lifts it off the room.
-fn dock_flex(place: crate::ui::DockPlace, panel: impl schnellui::widgets::View) -> AnyView {
+fn dock_flex(
+    width: schnellui::signal::Signal<f32>,
+    place: crate::ui::DockPlace,
+    panel: impl schnellui::widgets::View,
+) -> AnyView {
     use crate::ui::DockPlace;
     match place {
         DockPlace::Alone => boxed(
@@ -562,10 +574,12 @@ fn dock_flex(place: crate::ui::DockPlace, panel: impl schnellui::widgets::View) 
         ),
         DockPlace::Beside => boxed(
             Flex::new()
-                .basis(size::dock())
+                .basis(width.get())
                 .shrink(space::none())
-                .min_width(size::dock())
-                .child(panel),
+                .min_width(width.get())
+                .child(panel)
+                .reactive_attr(schnellui::widgets::Attribute::Basis, move || width.get())
+                .reactive_attr(schnellui::widgets::Attribute::MinWidth, move || width.get()),
         ),
     }
 }
@@ -767,6 +781,11 @@ fn welcome(
     )
 }
 
+/// The stand-in that notes where the open dialogs stand, as a replacement view.
+pub(crate) fn dialog_pin(ui: &Ui) -> AnyView {
+    boxed(common::DialogPin { ui: ui.clone() })
+}
+
 /// Dialogs above everything else. Empty when none is open.
 pub(crate) fn overlay(ui: &Ui, key: &OverlayKey) -> AnyView {
     let ui = ui.clone();
@@ -774,11 +793,22 @@ pub(crate) fn overlay(ui: &Ui, key: &OverlayKey) -> AnyView {
     boxed(themed(move |t| {
         // A locked app shows no dialog: nothing of the account may show.
         if key.locked {
+            ui.inner.dialog_tops.borrow_mut().clear();
             return boxed(Column::new());
         }
         // Dialogs are not fixed: a fixed one portals to the scene root and
         // would outlive the replacement of this region.
         let mut column = Column::new().fill();
+        // Only an open dialog follows the window's size (`Ui::overlay_key`). With none open,
+        // the next one opens in the middle again.
+        if key.window.is_some() {
+            let serial = ui.inner.overlay_builds.get() + 1;
+            ui.inner.overlay_builds.set(serial);
+            let pin = ui.inner.regions.dialog_pin.begin((serial, false));
+            column = column.child(crate::ui::AnyViewRef::new(pin, common::nothing()));
+        } else {
+            ui.inner.dialog_tops.borrow_mut().clear();
+        }
         if key.add_open {
             column = column.child(add::add_dialog(&ui, t));
         }

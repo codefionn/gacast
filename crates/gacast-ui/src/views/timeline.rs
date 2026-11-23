@@ -499,6 +499,9 @@ fn header_view(ui: &Ui, t: &Theme, key: &HeaderKey) -> AnyView {
         .height(size::header())
         .gap(space::m())
         .align(Align::Center);
+    if key.list_folded {
+        bar = bar.child(super::rooms::show_list_button(ui, t));
+    }
     if !key.no_nav {
         bar = bar.child(super::settings::nav_buttons(ui, t, key.back, key.forward));
     }

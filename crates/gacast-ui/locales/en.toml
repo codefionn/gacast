@@ -537,6 +537,8 @@ dialog.close_running = "Closing this does not stop the request."
 
 # The room list.
 rooms.list = "Rooms"
+rooms.show_list = "Show rooms"
+rooms.show_dms = "Show direct messages"
 rooms.no_dms = "No direct messages yet"
 rooms.none_outside = "No rooms outside a space yet"
 rooms.none_in_space = "No rooms in this space yet"

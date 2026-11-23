@@ -955,35 +955,107 @@ pub(crate) fn action_lines(
 }
 
 /// A modal dialog as every dialog of the app is built, without its content: undecorated (see
-/// [`titled`]), over the scrim, scoped to the overlay, `size::dialog()` wide. Every dialog
-/// stands at one place: in the middle of the window's width, a share of its height under its
-/// top, growing downward to the window's bottom edge (`theme::dialog_place`). A centered
-/// dialog moved its buttons under the pointer whenever a line appeared or went, and one at the
-/// window's top covered the name of the room it acts on.
+/// [`titled`]), over the scrim, scoped to the overlay, `size::dialog()` wide. A dialog opens
+/// in the middle of the window, at most as tall as the window less `theme::dialog_edge()` at
+/// both ends, and scrolls inside past that. One at the window's top read as a sheet hanging
+/// off it and covered the title of the page under it. Once laid out its top stays put while it
+/// is open (`DialogPin`): a line that appears in it grows it downward, so its buttons do not
+/// move under the pointer as they did when it was centered again on every change.
 pub(crate) fn dialog_shell(
     ui: &crate::ui::Ui,
     t: &Theme,
     title: impl Into<std::borrow::Cow<'static, str>>,
 ) -> schnellui::widgets::Dialog {
+    let title: std::borrow::Cow<'static, str> = title.into();
     let window = ui.inner.window.get();
+    let measured = crate::theme::window_key(window);
+    let kept = ui
+        .inner
+        .dialog_tops
+        .borrow()
+        .iter()
+        .find(|(name, _, at)| *name == title && *at == measured)
+        .map(|(_, top, _)| *top);
     let dialog = schnellui::widgets::Dialog::new(title)
         .undecorated()
         .backdrop(crate::theme::scrim(t))
         .modal()
         .non_fixed()
         .width(size::dialog())
-        .padding(space::l());
+        .padding(space::l())
+        .viewport_inset(crate::theme::dialog_edge());
     if window.0 <= space::none() || window.1 <= space::none() {
-        // Nothing drawn yet: the toolkit's own top placement until the window has a size.
-        return dialog
-            .position(schnellui::widgets::DialogPosition::Top)
-            .viewport_inset(crate::theme::dialog_edge());
+        // Nothing drawn yet: the toolkit centers it until the window has a size.
+        return dialog.position(schnellui::widgets::DialogPosition::Center);
     }
-    let (left, top, most) = crate::theme::dialog_place(window, size::dialog());
-    dialog
-        .viewport_inset(crate::theme::dialog_edge())
-        .at(left, top)
-        .max_height(most)
+    match kept {
+        Some(top) => {
+            let (left, top, most) = crate::theme::dialog_pinned(window, size::dialog(), top);
+            dialog.at(left, top).max_height(most)
+        }
+        None => dialog
+            .position(schnellui::widgets::DialogPosition::Center)
+            .max_height(crate::theme::dialog_most(window.1)),
+    }
+}
+
+/// A stand-in that takes no room in the overlay, built again once after the overlay's dialogs
+/// were laid out. It notes where each of them stands, by title, for [`dialog_shell`] to build
+/// it there again, and fixes that place on the dialog that is on screen: a list in it that
+/// grows (rooms that match a filter, a line under its buttons) then grows it downward and does
+/// not center it again.
+pub(crate) struct DialogPin {
+    pub(crate) ui: crate::ui::Ui,
+}
+
+impl View for DialogPin {
+    fn build(self: Box<Self>, ctx: &mut BuildCtx, parent: Option<WidgetId>) -> WidgetId {
+        if let Some(overlay) = parent {
+            let window = self.ui.inner.window.get();
+            let measured = crate::theme::window_key(window);
+            let mut tops = Vec::new();
+            for id in ctx.scene.subtree_nodes(overlay) {
+                if ctx.scene.node(id).map(|n| n.kind) != Some(schnellui::scene::WidgetKind::Dialog)
+                {
+                    continue;
+                }
+                let Some(stage) = ctx.scene.node(id).and_then(|n| n.parent) else {
+                    continue;
+                };
+                let (Some(rect), Some(ground)) = (
+                    ctx.scene.layout(id).map(|b| b.rect),
+                    ctx.scene.layout(stage).map(|b| b.rect),
+                ) else {
+                    continue;
+                };
+                // Not laid out yet: it keeps the middle.
+                if rect.height <= space::none() || ground.height <= space::none() {
+                    continue;
+                }
+                let name = ctx
+                    .scene
+                    .a11y(id)
+                    .and_then(|a| a.name.clone())
+                    .unwrap_or_default();
+                let top = rect.y - ground.y;
+                tops.push((name, top, measured));
+                if let Some(mut style) = ctx.layout.container_style(id) {
+                    style.anchor = Some(schnellui::scene::Point {
+                        x: rect.x - ground.x,
+                        y: top,
+                    });
+                    ctx.layout.set_container(id, style);
+                }
+                // As tall as in the middle: one that grows past the window's foot is moved up
+                // until it fits (the toolkit keeps an anchored box in view).
+                let mut flex = ctx.layout.flex(id);
+                flex.max_height = Some(ground.height);
+                ctx.layout.set_flex(id, flex);
+            }
+            *self.ui.inner.dialog_tops.borrow_mut() = tops;
+        }
+        nothing().build(ctx, parent)
+    }
 }
 
 /// A whole dialog: [`dialog_shell`] with `title` over its rule and `body` under it. Escape

@@ -200,13 +200,13 @@ fn hinted_input(
     field
 }
 
-/// A card with `body`, centred across the window, in the place of the sign-in flow.
+/// A card with `body` in the middle of the window, across and down. Each step of the sign-in
+/// is centred as it is: hung from the top of a place as tall as the tallest step, a long card
+/// (the providers, an error) left a strip of 17 pixels under it and ten times that over it.
+/// A step keeps its height while it checks and when it fails (`progress_line`), so its
+/// buttons do not move then.
 pub(super) fn screen(t: &Theme, body: impl View) -> AnyView {
-    screen_in(
-        t,
-        (crate::theme::auth_slot(), crate::theme::auth_card()),
-        body,
-    )
+    screen_in(t, (space::none(), space::none()), body)
 }
 
 /// A card with `body`, centred across the window and hung from the top of a place `slot.0`

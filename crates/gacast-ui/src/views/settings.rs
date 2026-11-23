@@ -1269,24 +1269,32 @@ pub(super) fn settings(
     };
     boxed(group(
         row.child(
-            Flex::new().grow(GROW).basis(space::none()).child(
-                Column::new()
-                    .fill()
-                    .gap(space::m())
-                    .align(Align::Stretch)
-                    // The bar keeps the strips of the page's scrollbar inside itself, so its
-                    // column is that much wider and Close ends where the cards end.
-                    .child(super::common::centered(
-                        size::reading() + size::SCROLLBAR + size::GUTTER,
-                        nav_bar(AnyViewRef::new(nav_ref, nav(ui, &nav_key))),
-                    ))
-                    .child(
-                        Flex::new()
-                            .grow(GROW)
-                            .basis(space::none())
-                            .child(AnyViewRef::new(page_ref, page(ui, tab))),
-                    ),
-            ),
+            // No least width of its own: a page whose rows are wider than a narrow pane wraps
+            // them or scrolls, and does not push its cards and Close past the window's edge.
+            Flex::new()
+                .grow(GROW)
+                .shrink(SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(
+                    Column::new()
+                        .fill()
+                        .gap(space::m())
+                        .align(Align::Stretch)
+                        // The bar keeps the strips of the page's scrollbar inside itself, so its
+                        // column is that much wider and Close ends where the cards end.
+                        .child(super::common::centered(
+                            size::reading() + size::SCROLLBAR + size::GUTTER,
+                            nav_bar(AnyViewRef::new(nav_ref, nav(ui, &nav_key))),
+                        ))
+                        .child(
+                            Flex::new()
+                                .grow(GROW)
+                                .basis(space::none())
+                                .min_width(space::none())
+                                .child(AnyViewRef::new(page_ref, page(ui, tab))),
+                        ),
+                ),
         ),
     ))
 }
@@ -1347,10 +1355,17 @@ pub(crate) fn nav(ui: &Ui, key: &NavKey) -> AnyView {
             .align(Align::Center)
             .child(nav_buttons(&ui, t, key.back, key.forward))
             .child(Column::new().width(space::xs()));
+        let last = key.crumbs.len().saturating_sub(1);
+        // In a narrow window only the page and the one above it stand beside Back: the whole
+        // trail ran up to Close. Back goes further up.
+        let trail = || Responsive::new(ResponsiveQuery::viewport().min_width(size::NARROW));
+        let far = |index: usize| index + 1 < last;
         for (index, crumb) in key.crumbs.iter().enumerate() {
             if index > 0 {
                 // Air at both sides of the chevron, so a crumb's focus ring does not touch it.
-                row = row
+                let chevron = Row::new()
+                    .gap(space::xs())
+                    .align(Align::Center)
                     .child(Column::new().width(space::xs()))
                     .child(
                         MdIcon::outlined("chevron_right", outlined::ICON_CHEVRON_RIGHT)
@@ -1358,8 +1373,13 @@ pub(crate) fn nav(ui: &Ui, key: &NavKey) -> AnyView {
                             .color(t.text_muted),
                     )
                     .child(Column::new().width(space::xs()));
+                row = row.child(if far(index - 1) {
+                    boxed(trail().child(chevron))
+                } else {
+                    boxed(chevron)
+                });
             }
-            row = row.child(match &crumb.target {
+            let crumb_view: AnyView = match &crumb.target {
                 Some(place) => {
                     let (go_ui, place) = (ui.clone(), place.clone());
                     // A link in the accent, so a crumb that goes somewhere looks like one at
@@ -1393,6 +1413,11 @@ pub(crate) fn nav(ui: &Ui, key: &NavKey) -> AnyView {
                 }
                 // A crumb with no place to go that is not the last: none today, kept plain.
                 None => boxed(Text::new(crumb.label.clone()).size(text::lead())),
+            };
+            row = row.child(if far(index) {
+                boxed(trail().child(crumb_view))
+            } else {
+                crumb_view
             });
         }
         // The way back to the chat, at the right end of the bar. An extension's name already

@@ -612,6 +612,8 @@ pub(crate) enum Breakpoint {
     RoomBeside,
     /// `theme::page_beside()`
     PageBeside,
+    /// `theme::list_folds()`
+    ListFolds,
 }
 
 impl Breakpoint {
@@ -624,6 +626,7 @@ impl Breakpoint {
             Breakpoint::DockBeside => size::dock_beside(),
             Breakpoint::RoomBeside => crate::theme::room_beside(),
             Breakpoint::PageBeside => crate::theme::page_beside(),
+            Breakpoint::ListFolds => crate::theme::list_folds(),
         }
     }
 }
@@ -1170,6 +1173,9 @@ fn header_actions(key: &HeaderKey) -> f32 {
     use crate::theme::{size, space};
     let room = key.peer.is_some() || key.members.is_some();
     let mut widths = Vec::new();
+    if key.list_folded {
+        widths.push(size::ACTION);
+    }
     if key.peer.is_some() && !key.crowded {
         widths.push(size::ACTION);
     }
@@ -1227,6 +1233,8 @@ pub(crate) struct HeaderKey {
     /// Even then the name would not keep its least width: Back and Forward give way too.
     /// The mouse's back and forward buttons still go through the history.
     pub no_nav: bool,
+    /// The room list folded away in this window: the header has a button that shows it.
+    pub list_folded: bool,
     /// The open room, its tag and its notification mode: the entries of the room's menu.
     pub room: Option<gacast_core::RoomId>,
     pub tag: Option<gacast_core::RoomTag>,
@@ -1937,6 +1945,10 @@ pub(crate) struct Regions {
     /// The mention list above the composer, keyed by its rows and the row the keys are on.
     pub mentions: Region<composer::MentionKey>,
     pub overlay: Region<OverlayKey>,
+    /// A stand-in in the overlay that, rebuilt once after a dialog is laid out, notes where each
+    /// open dialog stands (see `views::common::DialogPin`). Keyed by the overlay's build and
+    /// whether that build was measured.
+    pub dialog_pin: Region<(u64, bool)>,
     /// The docked panel on the right of the shell.
     pub dock: Region<DockKey>,
     /// The banners at the top of a room list: an incoming verification request, and on the DM
@@ -2031,6 +2043,10 @@ pub(crate) struct Regions {
     pub call_panel: Region<CallPanelKey>,
 }
 
+/// An open dialog's title, its top in the dialog layer and the window size it was measured
+/// in.
+pub type DialogTop = (String, f32, (u32, u32));
+
 pub(crate) struct Inner {
     pub core: RefCell<Core>,
     pub sink: Box<dyn CommandSink>,
@@ -2095,6 +2111,16 @@ pub(crate) struct Inner {
     pub add_open: Cell<bool>,
     /// The window's size in logical pixels, as the host last reported it.
     pub window: Cell<(f32, f32)>,
+    /// Where each open dialog stands, by its title: its top in the dialog layer and the window
+    /// size it was measured in. A dialog opens in the middle of the window. Built again while it
+    /// is open, it keeps the top it opened at, so a line that appears in it grows it downward and
+    /// does not move its title or its buttons.
+    pub dialog_tops: RefCell<Vec<DialogTop>>,
+    /// Counts the overlay's builds with a dialog in them, for `Regions::dialog_pin`.
+    pub overlay_builds: Cell<u64>,
+    /// The width of the side panel beside the pane: it grows in a wide window
+    /// (`theme::dock_for`).
+    pub dock_w: Signal<f32>,
     /// The device dropdown of Audio and calls whose list shows.
     pub device_open: Cell<Option<DevicePick>>,
     /// The home page fills the main pane.
@@ -2464,6 +2490,9 @@ impl Ui {
             add_open: Cell::new(false),
             device_open: Cell::new(None),
             window: Cell::new((0.0, 0.0)),
+            dialog_tops: RefCell::new(Vec::new()),
+            overlay_builds: Cell::new(0),
+            dock_w: create_signal(size::dock()),
             home_open: Cell::new(false),
             add_submitted: Cell::new(false),
             dm_open: Cell::new(false),
@@ -2598,6 +2627,7 @@ impl Ui {
                 typing: Region::new(),
                 mentions: Region::new(),
                 overlay: Region::new(),
+                dialog_pin: Region::new(),
                 dock: Region::new(),
                 settings_tabs: Region::new(),
                 settings_page: Region::new(),
@@ -4377,6 +4407,18 @@ impl Ui {
                 out.push(SubtreeReplacement::new(reference, view, "gacast lock call"));
             }
         }
+        // A dialog laid out once has its place noted, before the overlay may be built again in
+        // this batch: the build then keeps that place.
+        let pin = *inner.regions.dialog_pin.key.borrow();
+        if let Some((serial, false)) = pin
+            && let Some(reference) = inner.regions.dialog_pin.update(&(serial, true))
+        {
+            out.push(SubtreeReplacement::new(
+                reference,
+                views::dialog_pin(self),
+                "gacast dialog places",
+            ));
+        }
         let overlay_key = self.overlay_key();
         if let Some(reference) = inner.regions.overlay.update(&overlay_key) {
             let view = views::overlay(self, &overlay_key);
@@ -5474,16 +5516,34 @@ impl Ui {
     /// [`Ui::list_yields`] with a side panel open or not.
     fn list_yields_docked(&self, docked: bool) -> Option<Breakpoint> {
         if self.main_is_idle() {
-            docked.then_some(Breakpoint::ListAlone)
+            if docked {
+                Some(Breakpoint::ListAlone)
+            } else {
+                self.overview_has_list().then_some(Breakpoint::ListFolds)
+            }
         } else if self.room_is_open() {
             Some(if docked {
                 Breakpoint::DockBeside
             } else {
-                Breakpoint::Narrow
+                Breakpoint::ListFolds
             })
         } else {
             docked.then_some(Breakpoint::Narrow)
         }
+    }
+
+    /// Whether the pane's overview of a server lists all that its room list does, so the list
+    /// may fold away in a narrow window: at 628 the list beside the overview left the page about
+    /// 300 pixels and cut its header. Not while the list holds what the overview does not show:
+    /// an invite, which is answered in the list, a filter, typed in the list, or a call, whose
+    /// controls are at the list's foot.
+    fn overview_has_list(&self) -> bool {
+        self.room_filter().trim().is_empty()
+            && self.with_state(|s| {
+                matches!(s.selection, Selection::Homeserver | Selection::Space(_))
+                    && s.active_call.is_none()
+                    && !visible_rooms(s).iter().any(RoomSummary::is_invited)
+            })
     }
 
     /// The width the room list takes in this window: none where it gave its place away.
@@ -5512,7 +5572,7 @@ impl Ui {
     /// opened it.
     fn list_taken_bare(&self) -> f32 {
         use crate::theme::{size, space};
-        if self.room_is_open() && self.inner.window.get().0 < size::NARROW {
+        if self.room_is_open() && self.inner.window.get().0 < crate::theme::list_folds() {
             space::none()
         } else {
             size::room_list()
@@ -5563,7 +5623,7 @@ impl Ui {
         use crate::theme::size;
         let width = self.inner.window.get().0;
         let dock = if self.dock_key().is_open() && !self.main_gone() {
-            size::dock()
+            crate::theme::dock_for(width)
         } else {
             0.0
         };
@@ -5596,7 +5656,7 @@ impl Ui {
         let dock = if self.main_gone() {
             width - size::sidebar() - self.list_taken_docked(true)
         } else {
-            size::dock()
+            crate::theme::dock_for(width)
         };
         // The panel's rule down its left edge takes its width too.
         let inner = (dock - size::RULE - 2.0 * space::l()).clamp(space::none(), cap);
@@ -5784,6 +5844,11 @@ impl Ui {
             use crate::theme::size;
             self.inner.window.get().0 - size::sidebar() - self.list_taken_bare()
         });
+        // Only where the window folds the list away, not where it yields to a side panel: the
+        // button that opened the panel keeps its place, and Escape finds it there.
+        let list_folded = pane.is_some()
+            && !matches!(self.list_key(), ListKey::Hidden { .. })
+            && self.list_taken_docked(false) <= 0.0;
         self.with_state(|s| {
             let Selection::Room(id) = &s.selection else {
                 return HeaderKey {
@@ -5797,6 +5862,7 @@ impl Ui {
                     folded: false,
                     crowded: false,
                     no_nav: false,
+                    list_folded: false,
                     room: None,
                     tag: None,
                     mode: None,
@@ -5825,6 +5891,7 @@ impl Ui {
                 folded,
                 crowded: false,
                 no_nav: false,
+                list_folded,
                 room: Some(id.clone()),
                 tag: gacast_core::tag_of(s, id),
                 mode: gacast_core::room_mode(s, id),
@@ -5918,6 +5985,7 @@ impl Ui {
     /// Tells the views how large the window is. The call's layout follows it.
     pub fn set_window_size(&self, width: f32, height: f32) {
         self.inner.window.set((width, height));
+        set_if(self.inner.dock_w, crate::theme::dock_for(width));
         if crate::theme::note_window_width(width) {
             self.refresh_all_messages();
         }
@@ -5975,7 +6043,7 @@ impl Ui {
     /// pane's place.
     fn dock_taken(&self) -> f32 {
         if self.dock_key().is_open() && !self.main_gone() {
-            size::dock()
+            crate::theme::dock_for(self.inner.window.get().0)
         } else {
             0.0
         }

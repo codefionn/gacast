@@ -534,6 +534,8 @@ dialog.close_running = "Schließen bricht die Anfrage nicht ab."
 
 # Die Raumliste.
 rooms.list = "Räume"
+rooms.show_list = "Räume anzeigen"
+rooms.show_dms = "Direktnachrichten anzeigen"
 rooms.no_dms = "Noch keine Direktnachrichten"
 rooms.none_outside = "Noch keine Räume außerhalb eines Spaces"
 rooms.none_in_space = "In diesem Space gibt es noch keine Räume"

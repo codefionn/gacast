@@ -2575,7 +2575,7 @@ pub const fn list_rows(base: Theme) -> Theme {
                     base.text.r,
                     base.text.g,
                     base.text.b,
-                    LIST_HOVER,
+                    list_hover(base.text),
                 )),
                 ..rows.interactions.hover
             },
@@ -3883,19 +3883,6 @@ pub fn dialog_edge() -> f32 {
     DIALOG_EDGE
 }
 
-/// Where a dialog of `width` stands in a window of `window` (width, height), from the corner
-/// inside [`dialog_edge`]: in the middle of the width, [`dialog_top`] under the top. With
-/// the most height it may take there, so its buttons never fall off the window's bottom.
-#[must_use]
-pub fn dialog_place(window: (f32, f32), width: f32) -> (f32, f32, f32) {
-    let (w, h) = window;
-    let stage = (w - 2.0 * DIALOG_EDGE).max(0.0);
-    let left = ((stage - width.min(stage)) / 2.0).floor();
-    let top = dialog_top(h) - DIALOG_EDGE;
-    let most = (h - dialog_top(h) - DIALOG_EDGE).max(0.0);
-    (left, top, most)
-}
-
 /// Window width under which a room and an open side panel no longer fit beside the rail with
 /// [`ROOM_BESIDE_PANEL`] for the room: the panel takes the room's place. Above it the
 /// room list steps aside first (under `size::dock_beside()`), so the messages keep their
@@ -4058,6 +4045,82 @@ pub fn tile_name_least() -> f32 {
 
 // ---- end calls r4 additions ----
 
+// ---- resp r4 additions ----
+
+/// The least room between a dialog standing in the middle of the window and the window's top
+/// and bottom: a dialog taller than the window less twice this scrolls inside.
+#[must_use]
+pub fn dialog_most(window_h: f32) -> f32 {
+    (window_h - 2.0 * DIALOG_EDGE).max(0.0)
+}
+
+/// Where a dialog of `width` stands in a window of `window` (width, height) once it was laid
+/// out with its top `top` under the corner inside [`dialog_edge`]: the same left and top, and
+/// the most height it may take, the same as in the middle. It grows downward from there; one
+/// that grows past the window's bottom edge is moved up by the toolkit until it fits, so its
+/// buttons are never cut off. See `views::common::dialog_shell`.
+#[must_use]
+pub fn dialog_pinned(window: (f32, f32), width: f32, top: f32) -> (f32, f32, f32) {
+    let (w, h) = window;
+    let stage = (w - 2.0 * DIALOG_EDGE).max(0.0);
+    let left = ((stage - width.min(stage)) / 2.0).floor();
+    (left, top.clamp(0.0, dialog_most(h)), dialog_most(h))
+}
+
+/// Window width under which the room list folds away beside an open room or a server's
+/// overview, and the pane has the width right of the rail. At 720 a room kept about 390 pixels
+/// beside the list: its header folded its buttons into the menu and short lines wrapped. The
+/// overview lists the rooms itself, and the room's header gets a button that shows the list.
+#[must_use]
+pub fn list_folds() -> f32 {
+    LIST_FOLDS
+}
+
+/// See [`list_folds`].
+const LIST_FOLDS: f32 = 760.0;
+
+/// The width of the side panel beside the pane in a window `window_w` wide. At 320 a thread
+/// reply wrapped every four or five words in a wide window that had hundreds of pixels to spare
+/// at both sides of the room's column, so from [`DOCK_WIDE_FROM`] the panel takes some of that.
+#[must_use]
+pub fn dock_for(window_w: f32) -> f32 {
+    if window_w >= DOCK_WIDEST_FROM {
+        size::dock() + DOCK_WIDEST_MORE
+    } else if window_w >= DOCK_WIDE_FROM {
+        size::dock() + DOCK_WIDE_MORE
+    } else {
+        size::dock()
+    }
+}
+
+/// Window width from which the side panel is [`DOCK_WIDE_MORE`] wider: 360 at 1600.
+const DOCK_WIDE_FROM: f32 = 1600.0;
+const DOCK_WIDE_MORE: f32 = 40.0;
+/// Window width from which the side panel is [`DOCK_WIDEST_MORE`] wider: 440 at 1920.
+const DOCK_WIDEST_FROM: f32 = 1920.0;
+const DOCK_WIDEST_MORE: f32 = 120.0;
+
+/// How much of the text color lies over a room or space row under the pointer: on a dark
+/// ground the light tint of a light page hardly showed, so a dark or night list takes more.
+const fn list_hover(text: Color) -> u8 {
+    if text.r as u16 + text.g as u16 + text.b as u16 > 384 {
+        LIST_HOVER_DARK
+    } else {
+        LIST_HOVER
+    }
+}
+/// [`list_hover`] on a dark ground.
+const LIST_HOVER_DARK: u8 = 0x22;
+/// A window size in whole pixels, so two reports of one size compare equal.
+#[must_use]
+pub fn window_key(window: (f32, f32)) -> (u32, u32) {
+    (
+        window.0.max(0.0).floor() as u32,
+        window.1.max(0.0).floor() as u32,
+    )
+}
+// ---- end resp r4 additions ----
+
 #[cfg(test)]
 mod gate_scale_tests {
     use super::gate_scale;
@@ -4083,29 +4146,12 @@ pub fn share_split(percent: u32) -> (f32, f32) {
 
 // ---- Sign-in, lock, setup and Settings page sizes ----
 
-/// The height the sign-in card's place in the window is centred on: about the tallest card of
-/// the sign-in flow (the password form with an error, the QR code). Every step's card hangs
-/// from the top of that place, so the logo and title stay put from step to step and only the
-/// bottom grows, while the card as a whole sits in the middle of the window.
-#[must_use]
-pub fn auth_slot() -> f32 {
-    31.0 * space::l()
-}
-
 /// The least width inside a side panel for the thread's Send to stand beside the reply
 /// field. A panel docked beside the room has less: Send goes under the field there, so the
 /// words keep the panel's width and do not wrap after two or three of them.
 #[must_use]
 pub fn send_beside_min() -> f32 {
     360.0
-}
-
-/// The height of the first sign-in card, the homeserver step, and about that of the steps
-/// after it: the card of that height stands in the middle of the window, and a taller one
-/// grows down from the same top. See `login::screen_in`.
-#[must_use]
-pub fn auth_card() -> f32 {
-    18.0 * space::l()
 }
 
 /// The place of the registration form, which is taller than every sign-in step.
@@ -4138,7 +4184,7 @@ pub fn auth_edge() -> f32 {
 /// taller the tops of the letters still showed under the bar's rule.
 #[must_use]
 pub fn settings_fade() -> f32 {
-    space::xxl()
+    fade_height() + space::xs()
 }
 
 /// Air under the last card of a Settings page, so its last row of buttons clears the fade and
@@ -4227,14 +4273,11 @@ pub fn dimmed(t: &Theme) -> Theme {
 }
 
 // ---------------------------------------------------------------------------------------
-// Dialog placement, one rule for every dialog. A dialog stands a fixed share of the window's
-// height under its top edge and grows downward, so a line that appears in it (an error, a
-// status) does not move its title and its buttons under the pointer, as re-centering on every
-// change of height did. A short window keeps only [`DIALOG_EDGE`] above it: at 700 pixels the
-// large layout's tall dialogs needed every pixel to show their buttons. Each pixel of height
-// past [`DIALOG_TOP_FROM`] adds a share to the room above, so a tall window opens the dialog
-// under the room's header and not glued to the top edge. Under the dialog only
-// [`DIALOG_EDGE`] stays free: a tall dialog grows down to there and not further.
+// The room a dialog whose form grows with the window plans with. A dialog opens in the middle
+// of the window (`views::common::dialog_shell`), and a form as tall as the window allows
+// keeps a share of a tall window's height free above it, so it does not reach from the top
+// edge to the bottom one. A short window keeps only [`DIALOG_EDGE`] above it: at 700 pixels
+// the large layout's tall dialogs needed every pixel to show their buttons.
 // ---------------------------------------------------------------------------------------
 
 /// The window height up to which a dialog keeps only [`DIALOG_EDGE`] above it.
