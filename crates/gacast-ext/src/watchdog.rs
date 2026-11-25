@@ -40,22 +40,21 @@ impl Watchdog {
         grace: Duration,
         flag: Arc<AtomicBool>,
         on_stuck: impl FnOnce() + Send + 'static,
-    ) -> Self {
+    ) -> std::io::Result<Self> {
         let shared = Arc::new((Mutex::new(State::default()), Condvar::new()));
         let thread = {
             let shared = Arc::clone(&shared);
             let flag = Arc::clone(&flag);
             std::thread::Builder::new()
                 .name("gacast-ext-watchdog".to_owned())
-                .spawn(move || run(&shared, &flag, grace, on_stuck))
-                .ok()
+                .spawn(move || run(&shared, &flag, grace, on_stuck))?
         };
-        Self {
+        Ok(Self {
             shared,
             flag,
-            thread,
+            thread: Some(thread),
             slice,
-        }
+        })
     }
 
     /// Starts a slice.

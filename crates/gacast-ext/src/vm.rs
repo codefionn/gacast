@@ -86,17 +86,20 @@ pub struct Grants {
 }
 
 impl Grants {
-    /// Keeps only what the manifest asked for.
+    /// Keeps only what the manifest asked for and the user granted.
     #[must_use]
     pub fn new(requested: &[Capability], grants: &[CapabilityGrant]) -> Self {
         let mut out = Self::default();
-        for g in grants.iter().filter(|g| requested.contains(&g.capability)) {
+        for g in grants
+            .iter()
+            .filter(|g| g.granted && requested.contains(&g.capability))
+        {
             match g.capability {
                 Capability::MessagesRead => out.read_rooms.clone_from(&g.rooms),
                 Capability::MessagesSend => out.send_rooms.clone_from(&g.rooms),
                 Capability::CallsRead => out.call_rooms.clone_from(&g.rooms),
-                Capability::Panel => out.panel = g.granted,
-                Capability::Storage => out.storage = g.granted,
+                Capability::Panel => out.panel = true,
+                Capability::Storage => out.storage = true,
             }
         }
         out
@@ -188,6 +191,8 @@ const PANEL_MAX_ITEMS: usize = 50;
 const PANEL_TEXT_MAX_BYTES: usize = 2 * 1024;
 const PANEL_SHORT_MAX_BYTES: usize = 256;
 const PANEL_UPDATES_PER_CALL: usize = 100;
+/// Maximum number of event handlers an extension may register via `gacast.on`.
+const MAX_HANDLERS: usize = 32;
 /// The reason when an extension used up its time slice.
 fn slice_message() -> Message {
     Message::new("ext.reason.slice")
@@ -250,7 +255,15 @@ thread_local! {
 
 fn with_state<T>(f: impl FnOnce(&mut State) -> VmResult<T>) -> VmResult<T> {
     STATE.with(|cell| match cell.borrow_mut().as_mut() {
-        Some(state) => f(state),
+        Some(state) => {
+            if state.out.stopped.load(Ordering::SeqCst) || state.out.shutdown.load(Ordering::SeqCst)
+            {
+                // Release the storage database lock immediately if the VM was stopped/abandoned.
+                state.storage = None;
+                return Err(fail("extension is stopped"));
+            }
+            f(state)
+        }
         None => Err(fail("extension state is gone")),
     })
 }
@@ -291,19 +304,37 @@ const STORAGE_REMOVE: u64 = 9;
 const STORAGE_KEYS: u64 = 10;
 const CALLS_ACTIVE: u64 = 11;
 
+fn sanitize_log(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if crate::manifest::is_unsafe_display_char(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 fn cb_log(_: &mut Vm, _: u64, args: &[Value]) -> VmResult<Vec<Value>> {
-    let line = match args.first() {
-        Some(Value::String(s)) => String::from_utf8_lossy(s.as_bytes()).into_owned(),
-        Some(Value::Integer(n)) => n.to_string(),
-        Some(Value::Number(n)) => n.to_string(),
-        Some(Value::Boolean(b)) => b.to_string(),
-        Some(other) => format!("<{}>", other.type_name()),
-        None => String::new(),
-    };
     with_state(|st| {
-        if st.logs.allow(Instant::now(), LOG_PER_MINUTE) {
-            tracing::info!(extension = %st.id, "{}", truncate(&line, LOG_MAX_BYTES));
+        if !st.logs.allow(Instant::now(), LOG_PER_MINUTE) {
+            return Ok(Vec::new());
         }
+        let line = match args.first() {
+            Some(Value::String(s)) => {
+                let raw = s.as_bytes();
+                let slice = &raw[..raw.len().min(LOG_MAX_BYTES + 4)];
+                String::from_utf8_lossy(slice).into_owned()
+            }
+            Some(Value::Integer(n)) => n.to_string(),
+            Some(Value::Number(n)) => n.to_string(),
+            Some(Value::Boolean(b)) => b.to_string(),
+            Some(other) => format!("<{}>", other.type_name()),
+            None => String::new(),
+        };
+        let clean = sanitize_log(truncate(&line, LOG_MAX_BYTES));
+        tracing::info!(extension = %st.id, "{clean}");
         Ok(Vec::new())
     })
 }
@@ -314,7 +345,14 @@ fn cb_on(vm: &mut Vm, _: u64, args: &[Value]) -> VmResult<Vec<Value>> {
     if !is_callable(&handler) {
         return Err(fail("gacast.on needs a function as the second argument"));
     }
-    let (registry, n) = with_state(|st| Ok((st.registry, st.handlers.len() as i64 + 1)))?;
+    let (registry, n) = with_state(|st| {
+        if st.handlers.len() >= MAX_HANDLERS {
+            return Err(fail(format!(
+                "gacast.on: at most {MAX_HANDLERS} handlers may be registered"
+            )));
+        }
+        Ok((st.registry, st.handlers.len() as i64 + 1))
+    })?;
     with_state(|st| {
         let missing = match event.as_str() {
             "message" => (st.grants.read_rooms.is_empty()).then_some("messages.read"),
@@ -654,12 +692,37 @@ fn install(vm: &mut Vm, id: &str, grants: &Grants, storage_on: bool) -> VmResult
 
 /// Removes what `package` offers beyond reading Lua sources from the extension directory.
 /// Hand-made bytecode is the usual way out of a Lua sandbox, so extensions only get text
-/// chunks: `load` always runs in mode "t", and `string.dump` is gone. Files are covered by
+/// chunks: `load` buffers reader functions up to `MAX_SOURCE` and always runs in mode "t",
+/// `loadfile` always runs in mode "t", and `string.dump` is gone. Files are covered by
 /// [`Sources::read`], which refuses binary chunks. `...` forwards `env` only when the caller
 /// passed one, because an explicit nil env would replace `_ENV`.
 const TEXT_ONLY: &str = r#"
 local raw_load = load
-load = function(chunk, name, _, ...) return raw_load(chunk, name, "t", ...) end
+local raw_loadfile = loadfile
+local raw_type = type
+local raw_concat = table.concat
+load = function(chunk, name, _, ...)
+  if raw_type(chunk) == "function" then
+    local parts, total = {}, 0
+    while true do
+      local piece = chunk()
+      if piece == nil or piece == "" then break end
+      if raw_type(piece) ~= "string" then
+        return nil, "reader function must return a string"
+      end
+      total = total + #piece
+      if total > 1048576 then
+        return nil, "chunk is too large"
+      end
+      parts[#parts + 1] = piece
+    end
+    chunk = raw_concat(parts)
+  end
+  return raw_load(chunk, name, "t", ...)
+end
+loadfile = function(filename, _, ...)
+  return raw_loadfile(filename, "t", ...)
+end
 string.dump = nil
 "#;
 
@@ -792,7 +855,7 @@ pub(crate) fn run(p: Params) {
     let watchdog = {
         let stuck = reporter.clone();
         let abandoned = Arc::clone(&abandoned);
-        Watchdog::spawn(
+        match Watchdog::spawn(
             limits.slice,
             limits.grace,
             Arc::clone(&interrupt),
@@ -800,7 +863,10 @@ pub(crate) fn run(p: Params) {
                 abandoned.store(true, Ordering::SeqCst);
                 stuck.stop(slice_message());
             },
-        )
+        ) {
+            Ok(w) => w,
+            Err(e) => return reporter.stop(Message::with_error("ext.stop.thread", e)),
+        }
     };
 
     reporter.send(Raw::Error(None));
@@ -875,19 +941,25 @@ pub(crate) fn run(p: Params) {
                     .collect()
             })
         });
+        if handlers.is_empty() {
+            continue;
+        }
+        // All handlers for one event share a single time slice and panel-update budget.
+        reset_slice();
+        watchdog.arm();
         for handler in handlers {
-            reset_slice();
-            watchdog.arm();
             let result = lua.vm_mut().call_value(handler, vec![arg.clone()]);
-            let fired = watchdog.disarm();
             if reporter.shutdown.load(Ordering::SeqCst) {
+                watchdog.disarm();
                 return;
             }
-            if fired {
+            let Err(e) = result else { continue };
+            if is_interrupt(&e) {
+                watchdog.disarm();
                 return reporter.stop(slice_message());
             }
-            let Err(e) = result else { continue };
-            let text = e.to_string();
+            let raw_text = e.to_string();
+            let text = truncate(&raw_text, LOG_MAX_BYTES).to_owned();
             tracing::warn!(extension = %id, "handler for {event} failed: {text}");
             let now = Instant::now();
             errors.push_back(now);
@@ -899,16 +971,22 @@ pub(crate) fn run(p: Params) {
             }
             reporter.send(Raw::Error(Some(text.clone())));
             if errors.len() >= ERRORS_BEFORE_STOP {
+                watchdog.disarm();
                 return reporter.stop(Message::with_error("ext.stop.errors", &text));
             }
-            if is_interrupt(&e) {
-                return reporter.stop(slice_message());
-            }
+        }
+        let fired = watchdog.disarm();
+        if reporter.shutdown.load(Ordering::SeqCst) {
+            return;
+        }
+        if fired {
+            return reporter.stop(slice_message());
         }
     }
 }
 
 fn fail_load(reporter: &Reporter, id: &str, text: &str) {
+    let text = truncate(text, LOG_MAX_BYTES);
     tracing::warn!(extension = %id, "load failed: {text}");
     reporter.send(Raw::Error(Some(text.to_owned())));
     reporter.stop(Message::with_error("ext.stop.load", text));

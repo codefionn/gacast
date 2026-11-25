@@ -14,6 +14,8 @@ pub const LABEL_SDK_STORE: &str = "gacast/v1/sdk-store";
 pub const LABEL_SEAL: &str = "gacast/v1/seal";
 /// HKDF label of the key that hashes table names and row keys.
 pub const LABEL_LOOKUP: &str = "gacast/v1/lookup";
+/// HKDF label of the key that seals an account's log database.
+pub const LABEL_LOG: &str = "gacast/v1/log";
 
 /// A 32 byte secret. Zeroed on drop. `Debug` never prints the bytes.
 pub struct Key([u8; 32]);
@@ -54,6 +56,17 @@ impl Key {
 
     pub fn lookup(&self) -> Key {
         self.derive(LABEL_LOOKUP)
+    }
+
+    /// Domain-separated key for an account's sealed log database.
+    pub fn log(&self) -> Key {
+        self.derive(LABEL_LOG)
+    }
+
+    /// Domain-separated key for one extension's sealed database. Swapping two extension
+    /// database files on disk will fail decryption.
+    pub fn extension(&self, id: &str) -> Key {
+        self.derive(&format!("gacast/v1/ext/{id}"))
     }
 }
 

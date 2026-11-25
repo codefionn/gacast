@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 pub const MAX_KEY_BYTES: usize = 256;
 pub const MAX_VALUE_BYTES: usize = 64 * 1024;
 pub const MAX_TOTAL_BYTES: usize = 1024 * 1024;
+/// Maximum number of distinct keys per extension database (bounds per-row AEAD/B-tree overhead).
+pub const MAX_KEYS: usize = 2048;
 
 /// Where one extension keeps its values. [`gacast_store::ExtensionDb`] is the real one.
 pub trait ExtensionStorage {
@@ -75,6 +77,9 @@ impl Limited {
         }
         let new = key.len() + value.len();
         let old = self.sizes.get(key).copied().unwrap_or(0);
+        if !self.sizes.contains_key(key) && self.sizes.len() >= MAX_KEYS {
+            return Err(format!("storage is full: at most {MAX_KEYS} keys"));
+        }
         if self.total - old + new > MAX_TOTAL_BYTES {
             return Err(format!(
                 "storage is full: the limit is {} MiB in total",

@@ -209,6 +209,16 @@ fn safe_relative(path: &str) -> bool {
     path.components().count() > 0 && path.components().all(|c| matches!(c, Component::Normal(_)))
 }
 
+/// Returns true when `name` is a single safe directory name without separators, traversal, or
+/// drive prefixes.
+fn safe_single_dir(name: &str) -> bool {
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', ':', '\0']) {
+        return false;
+    }
+    let mut comps = Path::new(name).components();
+    matches!(comps.next(), Some(Component::Normal(_))) && comps.next().is_none()
+}
+
 async fn blocking<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Res<R> {
     spawn_blocking(f)
         .await
@@ -541,7 +551,11 @@ impl Engine {
                 }
                 let blob =
                     blob.ok_or_else(|| Message::new("app.session_missing").with("user", &user))?;
-                (key, blob.to_vec(), Protection::SecretStore { backend })
+                (
+                    key,
+                    Zeroizing::new(blob.to_vec()),
+                    Protection::SecretStore { backend },
+                )
             }
             StoredProtection::Passphrase => {
                 if let Err(msg) = storage {
@@ -579,11 +593,11 @@ impl Engine {
                 };
                 let session = session
                     .ok_or_else(|| Message::new("app.session_missing").with("user", &user))?;
-                (key, session, Protection::Passphrase)
+                (key, Zeroizing::new(session), Protection::Passphrase)
             }
         };
-        let blob = String::from_utf8(session)
-            .map(SessionBlob::from_string)
+        let blob = std::str::from_utf8(&session)
+            .map(|s| SessionBlob::from_string(s.to_owned()))
             .map_err(|_| Message::new("app.session_damaged").with("user", &user))?;
         if let Ok(id) = AccountId::new(user.clone())
             && let Some(store) = blob.store_name()
@@ -864,7 +878,11 @@ impl Engine {
         };
         let on_secret_store = backend.is_some();
         {
-            let (user, key, bytes) = (user.to_owned(), p.key.clone(), blob.as_bytes().to_vec());
+            let (user, key, bytes) = (
+                user.to_owned(),
+                p.key.clone(),
+                Zeroizing::new(blob.as_bytes().to_vec()),
+            );
             let files = self.account_files.clone();
             blocking(move || -> Res<()> {
                 assert_off_ui_thread("account write");
@@ -925,7 +943,9 @@ impl Engine {
         let Some(book) = self.logbook.clone() else {
             return;
         };
-        let Some(key) = lock(&self.keys).get(id).cloned() else {
+        // `ext_keys` holds the account key for every unlocked account (both SecretStore and
+        // Passphrase), whereas `keys` only holds Passphrase accounts.
+        let Some(key) = lock(&self.ext_keys).get(id).cloned() else {
             return;
         };
         let dir = self.data_dir.join(account_dir_name(id.as_str()));
@@ -1596,6 +1616,10 @@ impl Engine {
     /// adapter left behind.
     async fn forget(&self, id: &AccountId) {
         if let Some(store) = self.forget_local(id).await {
+            if !safe_single_dir(&store) {
+                tracing::warn!("refusing to remove unsafe session store path {store:?}");
+                return;
+            }
             let dir = self.data_dir.join(store);
             let _ = blocking(move || remove_dir(&dir)).await;
         }

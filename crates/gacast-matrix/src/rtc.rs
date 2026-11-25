@@ -243,6 +243,16 @@ fn parse_member(sender: &str, origin_ts: u64, content: &Value) -> Option<Tracked
     }
     let device = loose.device_id.filter(|d| !d.is_empty())?;
     let began = loose.created_ts.unwrap_or(origin_ts);
+    // Clamp expiry so a malicious member cannot send `expires = u64::MAX` or a far-future
+    // `created_ts` to persist indefinitely in the call roster and keep receiving media keys.
+    let max_expires_at = if origin_ts > 0 {
+        origin_ts.saturating_add(DEFAULT_EXPIRES_MS)
+    } else {
+        began.saturating_add(DEFAULT_EXPIRES_MS)
+    };
+    let expires_at = began
+        .saturating_add(loose.expires.unwrap_or(DEFAULT_EXPIRES_MS))
+        .min(max_expires_at);
     Some(Tracked {
         user: sender.to_owned(),
         member_id: loose
@@ -256,7 +266,7 @@ fn parse_member(sender: &str, origin_ts: u64, content: &Value) -> Option<Tracked
             .iter()
             .filter_map(Focus::parse)
             .collect(),
-        expires_at: began.saturating_add(loose.expires.unwrap_or(DEFAULT_EXPIRES_MS)),
+        expires_at,
     })
 }
 
@@ -316,7 +326,16 @@ impl Focus {
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
         };
-        let (service_url, url) = (text("livekit_service_url"), text("url"));
+        // Reject malformed or non-HTTP(S)/WS(S) transport URLs up front.
+        let valid_url = |raw: Option<String>, schemes: &[&str]| {
+            raw.filter(|s| {
+                url::Url::parse(s)
+                    .ok()
+                    .is_some_and(|u| schemes.contains(&u.scheme()) && u.host_str().is_some())
+            })
+        };
+        let service_url = valid_url(text("livekit_service_url"), &["https", "http"]);
+        let url = valid_url(text("url"), &["wss", "ws"]);
         if service_url.is_none() && url.is_none() {
             return None;
         }
@@ -545,6 +564,9 @@ enum Update {
         origin_ts: u64,
         content: Value,
     },
+    /// A room's `m.room.member` state changed: re-check active call members so kicked, banned
+    /// or departed users are evicted immediately instead of receiving future media keys.
+    RoomMember { room: Room },
 }
 
 /// What the active account has for calls. Cheap to clone.
@@ -580,11 +602,18 @@ pub(crate) async fn watch(
         let tx = tx.clone();
         client.add_event_handler(move |raw: Raw<AnySyncStateEvent>, room: Room| {
             // The SDK awaits handlers inline: only queue.
-            if let Ok(v) = raw.deserialize_as_unchecked::<Value>()
-                && v.get("type").and_then(Value::as_str) == Some(MEMBER_EVENT)
-                && let Some(update) = update_of(room, &v)
-            {
-                let _ = tx.send(update);
+            if let Ok(v) = raw.deserialize_as_unchecked::<Value>() {
+                match v.get("type").and_then(Value::as_str) {
+                    Some(MEMBER_EVENT) => {
+                        if let Some(update) = update_of(room, &v) {
+                            let _ = tx.send(update);
+                        }
+                    }
+                    Some("m.room.member") => {
+                        let _ = tx.send(Update::RoomMember { room });
+                    }
+                    _ => {}
+                }
             }
             async {}
         })
@@ -674,7 +703,16 @@ fn incoming_key(ev: &Value, info: Option<&EncryptionInfo>) -> Option<Incoming> {
     })
 }
 
-/// Keeps the member lists, drops expired members when their time comes, and says what changed.
+/// Whether `state_key` belongs to `sender` per MSC3401/MSC3757 (`{sender}` or `_{sender}_...`).
+fn state_key_matches_sender(state_key: &str, sender: &str) -> bool {
+    state_key == sender
+        || state_key
+            .strip_prefix('_')
+            .and_then(|rest| rest.strip_prefix(sender))
+            .is_some_and(|rest| rest.starts_with('_'))
+}
+
+/// Keeps the member lists, drops expired or departed members, and says what changed.
 async fn track(
     mut rx: mpsc::UnboundedReceiver<Update>,
     sink: Arc<dyn EventSink>,
@@ -682,6 +720,7 @@ async fn track(
     peers: Peers,
     updates: broadcast::Sender<MembersUpdate>,
 ) {
+    use matrix_sdk::ruma::events::room::member::MembershipState;
     // Per room, by state key.
     let mut state: HashMap<String, (Room, BTreeMap<String, Tracked>)> = HashMap::new();
     // What was last reported, per room.
@@ -699,22 +738,36 @@ async fn track(
         let mut touched: BTreeSet<String> = BTreeSet::new();
         tokio::select! {
             update = rx.recv() => {
-                let Some(Update::State { room, state_key, sender, origin_ts, content }) = update
-                else {
-                    return;
-                };
-                let id = room.room_id().to_string();
-                let entry = state.entry(id.clone()).or_insert_with(|| (room.clone(), BTreeMap::new()));
-                entry.0 = room;
-                match parse_member(&sender, origin_ts, &content) {
-                    Some(t) => {
-                        entry.1.insert(state_key, t);
+                match update {
+                    Some(Update::State { room, state_key, sender, origin_ts, content }) => {
+                        if !state_key_matches_sender(&state_key, &sender) {
+                            tracing::debug!(
+                                "ignoring call.member state_key {state_key:?} from mismatched sender {sender:?}"
+                            );
+                            continue;
+                        }
+                        let id = room.room_id().to_string();
+                        let entry = state.entry(id.clone()).or_insert_with(|| (room.clone(), BTreeMap::new()));
+                        entry.0 = room;
+                        match parse_member(&sender, origin_ts, &content) {
+                            Some(t) => {
+                                entry.1.insert(state_key, t);
+                            }
+                            None => {
+                                entry.1.remove(&state_key);
+                            }
+                        }
+                        touched.insert(id);
                     }
-                    None => {
-                        entry.1.remove(&state_key);
+                    Some(Update::RoomMember { room }) => {
+                        let id = room.room_id().to_string();
+                        if let Some(entry) = state.get_mut(&id) {
+                            entry.0 = room;
+                            touched.insert(id);
+                        }
                     }
+                    None => return,
                 }
-                touched.insert(id);
             }
             () = tokio::time::sleep(wait) => {
                 // Something expired: look at every room.
@@ -726,19 +779,32 @@ async fn track(
             let Some((room, members)) = state.get(&id) else {
                 continue;
             };
-            let mut live: Vec<(String, String)> = members
-                .values()
-                .filter(|t| t.expires_at > now)
-                .map(|t| (t.user.clone(), t.device.clone()))
+            // Only keep call members who are not expired and have not left / been kicked or banned.
+            let mut active: Vec<(&Tracked, Option<String>)> = Vec::new();
+            for t in members.values().filter(|t| t.expires_at > now) {
+                let member = match OwnedUserId::try_from(t.user.as_str()) {
+                    Ok(u) => room.get_member_no_sync(&u).await.ok().flatten(),
+                    Err(_) => continue,
+                };
+                if let Some(m) = &member
+                    && *m.membership() != MembershipState::Join
+                {
+                    continue;
+                }
+                let display_name = member.and_then(|m| m.display_name().map(str::to_owned));
+                active.push((t, display_name));
+            }
+            let mut live: Vec<(String, String)> = active
+                .iter()
+                .map(|(t, _)| (t.user.clone(), t.device.clone()))
                 .collect();
             live.sort();
             live.dedup();
             // Who they are on LiveKit and where they publish, for the media side. A changed
             // transport is news to it even when the same people are in the call.
-            let mut detail: Vec<CallPeer> = members
-                .values()
-                .filter(|t| t.expires_at > now)
-                .map(|t| CallPeer {
+            let mut detail: Vec<CallPeer> = active
+                .iter()
+                .map(|(t, _)| CallPeer {
                     user: t.user.clone(),
                     device: t.device.clone(),
                     member_id: t.member_id.clone(),
@@ -770,15 +836,10 @@ async fn track(
                 let Ok(uid) = UserId::new(user.clone()) else {
                     continue;
                 };
-                let display_name = match OwnedUserId::try_from(user.as_str()) {
-                    Ok(u) => room
-                        .get_member_no_sync(&u)
-                        .await
-                        .ok()
-                        .flatten()
-                        .and_then(|m| m.display_name().map(str::to_owned)),
-                    Err(_) => None,
-                };
+                let display_name = active
+                    .iter()
+                    .find(|(t, _)| t.user == *user)
+                    .and_then(|(_, name)| name.clone());
                 out.push(CallMember {
                     user: uid,
                     device: device.clone(),
@@ -1263,13 +1324,26 @@ impl KeySender {
         device: &str,
         ask_server: bool,
     ) -> Option<matrix_sdk::encryption::identities::Device> {
+        use matrix_sdk::ruma::events::room::member::MembershipState;
         let user = OwnedUserId::try_from(user).ok()?;
+        // Never send media keys to someone who is no longer joined to the room.
+        if let Ok(room_id) = matrix_sdk::ruma::RoomId::parse(self.room.as_str())
+            && let Some(room) = self.client.get_room(&room_id)
+            && let Ok(Some(member)) = room.get_member_no_sync(&user).await
+            && *member.membership() != MembershipState::Join
+        {
+            return None;
+        }
         let device = OwnedDeviceId::from(device);
         let enc = self.client.encryption();
         if ask_server {
             let _ = enc.request_user_identity(&user).await;
         }
-        enc.get_device(&user, &device).await.ok().flatten()
+        enc.get_device(&user, &device)
+            .await
+            .ok()
+            .flatten()
+            .filter(|d| !d.is_blacklisted())
     }
 }
 
@@ -1743,5 +1817,40 @@ mod tests {
         let got = pick_focus(Discovery::Advertised(own.clone()), None, Some(other));
         assert_eq!(got.unwrap(), own);
         assert!(pick_focus(Discovery::NotAdvertised, None, None).is_err());
+    }
+
+    #[test]
+    fn call_member_expires_is_clamped_and_state_key_must_match_sender() {
+        let content = json!({
+            "application": "m.call",
+            "call_id": "",
+            "scope": "m.room",
+            "device_id": "DEV",
+            "expires": u64::MAX,
+            "foci_preferred": [{"type": "livekit", "url": "wss://sfu.x"}],
+        });
+        let t = parse_member("@alice:example.org", 1_000, &content).unwrap();
+        assert_eq!(t.expires_at, 1_000 + DEFAULT_EXPIRES_MS);
+
+        assert!(state_key_matches_sender(
+            "_@alice:example.org_DEV_m.call",
+            "@alice:example.org"
+        ));
+        assert!(state_key_matches_sender(
+            "@alice:example.org",
+            "@alice:example.org"
+        ));
+        assert!(!state_key_matches_sender(
+            "_@bob:example.org_DEV_m.call",
+            "@alice:example.org"
+        ));
+        assert!(!state_key_matches_sender(
+            "_@alice:example.org.evil_DEV",
+            "@alice:example.org"
+        ));
+        assert_eq!(
+            Focus::parse(&json!({"type": "livekit", "url": "file:///etc/passwd"})),
+            None
+        );
     }
 }

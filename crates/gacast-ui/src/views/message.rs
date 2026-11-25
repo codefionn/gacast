@@ -1811,7 +1811,9 @@ fn chip_colors(t: &Theme, mine: bool) -> (Color, Color) {
 }
 
 /// What a pill shows: a room on the user's own server by its alias alone ("#general"), the
-/// way the room list names it. The server only tells rooms apart across servers.
+/// way the room list names it. The server only tells rooms apart across servers. Only strips
+/// `:<home>` when the mention target itself belongs to `<home>`, preventing a cross-server link
+/// with spoofed display text from appearing local.
 fn pill_label<'a>(
     label: &'a str,
     target: &gacast_core::MentionTarget,
@@ -1821,11 +1823,18 @@ fn pill_label<'a>(
         .and_then(|me| me.as_str().split_once(':'))
         .map(|(_, server)| server);
     match (target, home) {
-        (gacast_core::MentionTarget::Room(_), Some(home)) if label.starts_with('#') => label
-            .trim()
-            .strip_suffix(home)
-            .and_then(|alias| alias.strip_suffix(':'))
-            .unwrap_or(label),
+        (gacast_core::MentionTarget::Room(room_target), Some(home))
+            if label.starts_with('#')
+                && room_target
+                    .strip_suffix(home)
+                    .is_some_and(|prefix| prefix.ends_with(':')) =>
+        {
+            label
+                .trim()
+                .strip_suffix(home)
+                .and_then(|alias| alias.strip_suffix(':'))
+                .unwrap_or(label)
+        }
         _ => label,
     }
 }

@@ -15,7 +15,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel},
+        mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -37,6 +37,10 @@ const KEEP: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const KEEP_LINES: i64 = 200_000;
 /// A line longer than this is cut.
 const MAX_LINE: usize = 4_000;
+/// Maximum queued log notes waiting to be written (drops excess lines under log storms).
+const LOG_QUEUE_CAP: usize = 4_096;
+/// Maximum bytes returned by [`LogBook::text`] to avoid OOM on huge exports.
+const MAX_EXPORT_BYTES: usize = 16 * 1024 * 1024;
 /// How long lines wait for the next write at most.
 const WRITE_EVERY: Duration = Duration::from_secs(1);
 /// A batch this large is written at once.
@@ -61,7 +65,7 @@ pub struct LogBook {
     db: Arc<Mutex<LogDb>>,
     /// The log of the open account, while one is open.
     sealed: Arc<Mutex<Option<LogDb>>>,
-    notes: Sender<Note>,
+    notes: SyncSender<Note>,
 }
 
 fn now_ms() -> i64 {
@@ -98,7 +102,7 @@ impl LogBook {
     /// Opens `log.redb` in `data_dir` and starts the thread that writes it.
     pub fn open(data_dir: &Path) -> Result<Arc<Self>, StoreError> {
         let db = Arc::new(Mutex::new(LogDb::open(data_dir)?));
-        let (notes, waiting) = channel();
+        let (notes, waiting) = sync_channel(LOG_QUEUE_CAP);
         let sealed: Arc<Mutex<Option<LogDb>>> = Arc::default();
         let (writer, writer_sealed) = (db.clone(), sealed.clone());
         std::thread::Builder::new()
@@ -194,13 +198,18 @@ impl LogBook {
             stamp(now),
         );
         for line in &lines {
-            out.push_str(&format!(
+            let entry = format!(
                 "{} {:>5} {}: {}\n",
                 stamp(line.at_ms),
                 line.level,
                 line.target,
                 line.text
-            ));
+            );
+            if out.len().saturating_add(entry.len()) > MAX_EXPORT_BYTES {
+                out.push_str("... [truncated]\n");
+                break;
+            }
+            out.push_str(&entry);
         }
         Ok(Some(out))
     }
@@ -270,7 +279,7 @@ fn write_loop(db: &Mutex<LogDb>, sealed: &Mutex<Option<LogDb>>, waiting: &Receiv
 
 /// The layer of [`LogBook::layer`].
 pub struct BookLayer {
-    notes: Sender<Note>,
+    notes: SyncSender<Note>,
 }
 
 /// Collects the message of an event and its fields behind it, as `key=value`.
@@ -310,7 +319,7 @@ impl<S: Subscriber> Layer<S> for BookLayer {
         let mut words = Words::default();
         event.record(&mut words);
         words.message.push_str(&words.fields);
-        let _ = self.notes.send(Note::Line(
+        let _ = self.notes.try_send(Note::Line(
             LogLine {
                 at_ms: next_stamp(),
                 level: meta.level().as_str().to_owned(),
@@ -343,24 +352,54 @@ fn token_char(c: char) -> bool {
 
 /// What starts a token by itself.
 const TOKEN_STARTS: [&str; 5] = ["syt_", "syr_", "mat_", "mct_", "eyJ"];
-/// Words whose value is a secret: `access_token=..`, `"password": ".."`, `Bearer ..`.
-const SECRET_NAMES: [&str; 7] = [
+/// Words whose value is a secret (matched case-insensitively): `access_token=..`,
+/// `"password": ".."`, `Bearer ..`, `Basic ..`, `cookie: ..`.
+const SECRET_NAMES: [&str; 12] = [
     "access_token",
     "refresh_token",
     "id_token",
-    "password",
+    "recovery_key",
     "passphrase",
-    "Bearer",
+    "password",
+    "bearer",
+    "basic",
+    "secret",
+    "cookie",
+    "token",
     "jwt",
 ];
 const REDACTED: &str = "[redacted]";
 
-/// `line` without what looks like a token or a password, on one row and no longer than
-/// [`MAX_LINE`].
+fn starts_with_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    haystack
+        .as_bytes()
+        .get(..needle.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
+/// `line` without what looks like a token, loopback media URL, or password, on one row and no
+/// longer than [`MAX_LINE`].
 fn scrub(line: &str) -> String {
     let mut out = String::with_capacity(line.len().min(MAX_LINE));
     let mut rest = line;
     'scan: while !rest.is_empty() {
+        // Redact loopback media server URLs (`http://127.0.0.1:<port>/<token>`).
+        if starts_with_ignore_ascii_case(rest, "http://127.0.0.1:") {
+            let after = &rest["http://127.0.0.1:".len()..];
+            if let Some(slash) = after.find('/')
+                && after[..slash].bytes().all(|b| b.is_ascii_digit())
+                && slash > 0
+            {
+                let end = after[slash..]
+                    .find(|c: char| !token_char(c))
+                    .map_or(after.len(), |i| slash + i);
+                if end > slash + 8 {
+                    out.push_str("[local-media]");
+                    rest = &after[end..];
+                    continue 'scan;
+                }
+            }
+        }
         for start in TOKEN_STARTS {
             // Only at the start of a word, and only when more follows: "eyJ" alone is no token.
             let boundary = out.chars().next_back().is_none_or(|c| !token_char(c));
@@ -373,26 +412,72 @@ fn scrub(line: &str) -> String {
                 }
             }
         }
-        for name in SECRET_NAMES {
-            if rest.starts_with(name) {
-                out.push_str(name);
-                rest = &rest[name.len()..];
-                // The separators between the name and its value.
-                let skip = rest
-                    .find(|c: char| !matches!(c, '"' | '\'' | '\\' | ':' | '=' | ' '))
-                    .unwrap_or(rest.len());
-                // A name with nothing set to it is a word of a sentence.
-                let set = rest[..skip].contains([':', '=']) || (name == "Bearer" && skip > 0);
-                if set {
-                    out.push_str(&rest[..skip]);
-                    rest = &rest[skip..];
-                    let len = rest.find(|c| !token_char(c)).unwrap_or(rest.len());
-                    if len > 0 {
-                        out.push_str(REDACTED);
-                        rest = &rest[len..];
+        let word_boundary = out
+            .chars()
+            .next_back()
+            .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'));
+        if word_boundary {
+            for name in SECRET_NAMES {
+                if starts_with_ignore_ascii_case(rest, name) {
+                    let after_name = &rest[name.len()..];
+                    if after_name
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+                    {
+                        continue;
                     }
+                    out.push_str(&rest[..name.len()]);
+                    rest = after_name;
+                    // The separators between the name and its value.
+                    let skip = rest
+                        .find(|c: char| !matches!(c, '"' | '\'' | '\\' | ':' | '=' | ' '))
+                        .unwrap_or(rest.len());
+                    let sep = &rest[..skip];
+                    let auth_scheme = matches!(name, "bearer" | "basic");
+                    // A name with nothing set to it is a word of a sentence.
+                    let set = sep.contains([':', '=']) || (auth_scheme && skip > 0);
+                    if set {
+                        let opening_quote = sep.chars().rev().find(|&c| c == '"' || c == '\'');
+                        let quoted = opening_quote.is_some()
+                            && sep.ends_with(['"', '\''])
+                            && sep.contains([':', '=']);
+                        out.push_str(sep);
+                        rest = &rest[skip..];
+                        if let Some(q) = opening_quote.filter(|_| quoted) {
+                            // Redact the full quoted value, including spaces and symbols.
+                            let mut end = 0;
+                            let mut escaped = false;
+                            for (i, ch) in rest.char_indices() {
+                                if escaped {
+                                    escaped = false;
+                                } else if ch == '\\' {
+                                    escaped = true;
+                                } else if ch == q {
+                                    end = i;
+                                    break;
+                                }
+                                end = i + ch.len_utf8();
+                            }
+                            if end > 0 {
+                                out.push_str(REDACTED);
+                                rest = &rest[end..];
+                            }
+                        } else {
+                            let len = rest
+                                .find(|c: char| {
+                                    c.is_whitespace()
+                                        || matches!(c, ',' | '&' | '}' | ']' | ';' | '"' | '\'')
+                                })
+                                .unwrap_or(rest.len());
+                            if len > 0 {
+                                out.push_str(REDACTED);
+                                rest = &rest[len..];
+                            }
+                        }
+                    }
+                    continue 'scan;
                 }
-                continue 'scan;
             }
         }
         let Some(c) = rest.chars().next() else { break };
@@ -455,7 +540,7 @@ mod tests {
         );
         assert_eq!(
             scrub(r#"body {"password": "hunter2!", "user": "alice"}"#),
-            r#"body {"password": "[redacted]!", "user": "alice"}"#
+            r#"body {"password": "[redacted]", "user": "alice"}"#
         );
         assert_eq!(
             scrub("Authorization: Bearer abc.def.ghi and more"),

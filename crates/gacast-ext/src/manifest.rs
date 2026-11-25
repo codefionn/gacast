@@ -42,6 +42,45 @@ fn default_entry() -> String {
     "main.lua".to_owned()
 }
 
+/// Whether `c` is a control or Unicode bidirectional override/isolate character that could
+/// spoof UI text or forge log lines.
+pub(crate) fn is_unsafe_display_char(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        )
+}
+
+fn is_windows_reserved(id: &str) -> bool {
+    let stem = id.split('.').next().unwrap_or("");
+    matches!(
+        stem,
+        "con"
+            | "prn"
+            | "aux"
+            | "nul"
+            | "com1"
+            | "com2"
+            | "com3"
+            | "com4"
+            | "com5"
+            | "com6"
+            | "com7"
+            | "com8"
+            | "com9"
+            | "lpt1"
+            | "lpt2"
+            | "lpt3"
+            | "lpt4"
+            | "lpt5"
+            | "lpt6"
+            | "lpt7"
+            | "lpt8"
+            | "lpt9"
+    )
+}
+
 impl Manifest {
     /// Parses and validates a manifest. The error is an `ext.invalid.*` message that says what
     /// is wrong, with the raw parser text as its `error` argument.
@@ -49,13 +88,34 @@ impl Manifest {
         let raw: Raw = toml::from_str(text)
             .map_err(|e| Message::with_error("ext.invalid.parse", e.message()))?;
         check_id(&raw.id)?;
-        if raw.name.trim().is_empty() || raw.name.chars().count() > 100 {
+        if raw.name.trim().is_empty()
+            || raw.name.chars().count() > 100
+            || raw.name.chars().any(is_unsafe_display_char)
+        {
             return Err(Message::new("ext.invalid.name"));
+        }
+        if raw.version.len() > 64 {
+            return Err(
+                Message::with_error("ext.invalid.version", "version string is too long")
+                    .with("version", &raw.version[..64]),
+            );
         }
         semver::Version::parse(&raw.version).map_err(|e| {
             Message::with_error("ext.invalid.version", e).with("version", raw.version.as_str())
         })?;
-        if raw.description.chars().count() > 500 {
+        if raw.description.chars().count() > 500
+            || raw.description.chars().any(|c| {
+                (c.is_control() && c != '\n' && c != '\t')
+                    || matches!(
+                        c,
+                        '\u{061C}'
+                            | '\u{200E}'
+                            | '\u{200F}'
+                            | '\u{202A}'..='\u{202E}'
+                            | '\u{2066}'..='\u{2069}'
+                    )
+            })
+        {
             return Err(Message::new("ext.invalid.description"));
         }
         if raw.api != API_VERSION {
@@ -100,7 +160,11 @@ pub fn check_id(id: &str) -> Result<(), Message> {
         return Err(Message::new("ext.invalid.id_chars"));
     }
     let edge = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
-    if !edge(id.as_bytes()[0]) || !edge(id.as_bytes()[id.len() - 1]) || id.contains("..") {
+    if !edge(id.as_bytes()[0])
+        || !edge(id.as_bytes()[id.len() - 1])
+        || id.contains("..")
+        || is_windows_reserved(id)
+    {
         return Err(Message::new("ext.invalid.id_edges"));
     }
     Ok(())

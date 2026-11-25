@@ -978,15 +978,31 @@ pub fn build(config: AppConfig) -> (App, AppHandle) {
                             e.set_lock_passphrase(passphrase).await;
                         });
                     }
-                    // Core already shows the lock screen. Nothing is released or closed.
-                    Command::Lock => {}
+                    Command::Lock => {
+                        // Stop active local media capture/playback and tear down loopback video
+                        // servers when locking the app.
+                        engine.player.clear_for_lock();
+                        engine.recorder.cancel();
+                        engine.calls.test_microphone(false);
+                        engine.calls.cancel_echo_setup();
+                        engine.calls.video().stop_scan();
+                        engine.calls.video().stop_preview();
+                    }
                     Command::SwitchAccount(ref id) => {
                         // The call belongs to the account that goes away.
                         engine.calls.leave_within_timeout().await;
-                        // Extensions are per account: follow the switch.
-                        engine.activate_extensions(id);
-                        engine.load_call_settings(id);
+                        // Stop the outgoing account's extensions before switching so its queued
+                        // commands cannot race into the incoming account's Matrix session.
+                        if let Some(prev) = engine.active_account()
+                            && prev != *id
+                        {
+                            engine.deactivate_extensions(&prev).await;
+                        }
+                        let next = id.clone();
                         matrix.send(command);
+                        // Extensions are per account: follow the switch.
+                        engine.activate_extensions(&next);
+                        engine.load_call_settings(&next);
                     }
                     Command::ExportData => {
                         let engine = engine.clone();
@@ -1028,6 +1044,23 @@ pub fn build(config: AppConfig) -> (App, AppHandle) {
     )
 }
 
+/// Commands from background tasks or OS callbacks that are safe to process while the app is
+/// locked. Everything else (for example notification clicks or late file-picker results) is
+/// dropped so it cannot act on the unlocked session behind the lock screen.
+fn allowed_while_locked(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::Unlock
+            | Command::UnlockWithPassphrase(_)
+            | Command::Lock
+            | Command::StopQrScan
+            | Command::PreviewCamera(false)
+            | Command::TestMicrophone(false)
+            | Command::AutoAway(_)
+            | Command::WatchPresence(_)
+    )
+}
+
 impl AppHandle {
     pub fn ui(&self) -> &Ui {
         &self.ui
@@ -1052,7 +1085,11 @@ impl AppHandle {
             match msg {
                 UiMsg::Event(event) => self.apply(event),
                 UiMsg::Scanned(code) => self.scanned(code),
-                UiMsg::Command(command) => self.ui.dispatch(command),
+                UiMsg::Command(command) => {
+                    if !self.ui.with_state(|s| s.lock.locked) || allowed_while_locked(&command) {
+                        self.ui.dispatch(command);
+                    }
+                }
                 UiMsg::Prompt { request, reply } => {
                     self.ui.prompt_passphrase(request, move |answer| {
                         let _ = reply.send(answer);
@@ -1161,12 +1198,16 @@ impl AppHandle {
     /// The scanner read a code. What the camera view is for (core's `qr_scan`) decides which
     /// command the bytes become.
     fn scanned(&self, code: Vec<u8>) {
-        let (purpose, server) = self.ui.with_state(|s| {
+        let (locked, purpose, server) = self.ui.with_state(|s| {
             (
+                s.lock.locked,
                 s.qr_scan,
                 s.login_methods.as_ref().map(|(server, _)| server.clone()),
             )
         });
+        if locked {
+            return;
+        }
         match purpose {
             // The camera stays open until the flow moves on, so a wrong code can be retried.
             Some(QrPurpose::Verification) => {

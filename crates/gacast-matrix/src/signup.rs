@@ -94,9 +94,12 @@ fn policies(info: &UiaaInfo) -> Vec<Policy> {
                         .map(|(_, v)| v)
                 })
                 .or_else(|| t.values().next())?;
+            let url = url::Url::parse(&pick.url)
+                .ok()
+                .filter(|u| matches!(u.scheme(), "https" | "http") && u.host_str().is_some())?;
             Some(Policy {
                 name: pick.name.clone(),
-                url: pick.url.clone(),
+                url: url.into(),
             })
         })
         .collect()
@@ -407,10 +410,28 @@ fn client_secret() -> Result<OwnedClientSecret> {
 
 /// The server's page that completes `stage` of `session` in the browser.
 pub(crate) fn fallback_url(client: &Client, stage: &str, session: &str) -> Result<String> {
-    let mut url = client
-        .homeserver()
-        .join(&format!("_matrix/client/v3/auth/{stage}/fallback/web"))
-        .map_err(Error::external)?;
+    fallback_url_from_base(client.homeserver(), stage, session)
+}
+
+fn fallback_url_from_base(mut url: url::Url, stage: &str, session: &str) -> Result<String> {
+    let valid_stage = !stage.is_empty()
+        && stage != "."
+        && stage != ".."
+        && stage
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    if !valid_stage {
+        return Err(Error::other("signup.stage_failed"));
+    }
+    {
+        let mut segments = url
+            .path_segments_mut()
+            .map_err(|()| Error::other("signup.stage_failed"))?;
+        segments.pop_if_empty();
+        segments.extend(["_matrix", "client", "v3", "auth", stage, "fallback", "web"]);
+    }
+    url.set_query(None);
+    url.set_fragment(None);
     url.query_pairs_mut().append_pair("session", session);
     Ok(url.into())
 }
@@ -552,5 +573,41 @@ mod tests {
         assert_eq!(v["session"], "sess");
         assert_eq!(v["threepid_creds"]["sid"], "sid1");
         assert_eq!(v["threepid_creds"]["client_secret"], secret.as_str());
+    }
+
+    #[test]
+    fn fallback_url_rejects_traversal_and_query_injection() {
+        let base = url::Url::parse("https://matrix.example.org/").unwrap();
+        let ok = fallback_url_from_base(base.clone(), "m.login.recaptcha", "sess1").unwrap();
+        assert!(ok.contains("/_matrix/client/v3/auth/m.login.recaptcha/fallback/web"));
+        assert!(fallback_url_from_base(base.clone(), "../evil", "sess1").is_err());
+        assert!(fallback_url_from_base(base.clone(), "a/b", "sess1").is_err());
+        assert!(fallback_url_from_base(base.clone(), "a?x=1", "sess1").is_err());
+        assert!(fallback_url_from_base(base, "a#frag", "sess1").is_err());
+    }
+
+    #[test]
+    fn policies_drop_non_http_urls() {
+        let i = info(json!({
+            "session": "s",
+            "flows": [],
+            "params": {
+                "m.login.terms": {
+                    "policies": {
+                        "evil": {
+                            "version": "1",
+                            "en": {"name": "Evil", "url": "javascript:alert(1)"}
+                        },
+                        "good": {
+                            "version": "1",
+                            "en": {"name": "Good", "url": "https://example.org/terms"}
+                        }
+                    }
+                }
+            }
+        }));
+        let s = signup_of(&i);
+        assert_eq!(s.policies.len(), 1);
+        assert_eq!(s.policies[0].name, "Good");
     }
 }

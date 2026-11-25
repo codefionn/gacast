@@ -235,3 +235,13 @@ fn plain_select_returns_primary_key_order() {
         .collect();
     assert_eq!(ids, (0..10).map(Value::I64).collect::<Vec<_>>());
 }
+
+#[test]
+fn existing_db_missing_check_token_is_rejected_as_corrupt() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tampered.redb");
+    // Create an existing redb file with no META check token.
+    drop(redb::Database::create(&path).unwrap());
+    let err = SealedDb::open(&path, &key(1), &[]).unwrap_err();
+    assert!(matches!(err, StoreError::Corrupt(_)), "{err:?}");
+}

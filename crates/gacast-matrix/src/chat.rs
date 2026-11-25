@@ -486,6 +486,31 @@ pub(crate) async fn media_bytes(inner: &Inner, source: MediaSource) -> Result<Ve
     Ok(client.media().get_media_content(&request, true).await?)
 }
 
+/// Limits concurrent auto-loaded images/stickers to cap memory pressure on image-heavy rooms.
+static MEDIA_LOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
+/// Maximum image dimensions and decoder buffer allocation (guards against decompression bombs).
+const MAX_IMAGE_SIDE: u32 = 8192;
+const MAX_IMAGE_ALLOC: u64 = 64 * 1024 * 1024;
+/// Maximum byte length of auto-fetched image/avatar/preview downloads.
+pub(crate) const MAX_AUTO_MEDIA_BYTES: usize = 32 * 1024 * 1024;
+
+/// Decodes an image with strict dimension and memory limits to guard against decompression bombs.
+pub(crate) fn decode_bounded_image(bytes: &[u8]) -> Result<image::DynamicImage> {
+    if bytes.len() > MAX_AUTO_MEDIA_BYTES {
+        return Err(Error::external("media exceeds maximum allowed size"));
+    }
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(Error::external)?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_SIDE);
+    limits.max_image_height = Some(MAX_IMAGE_SIDE);
+    limits.max_alloc = Some(MAX_IMAGE_ALLOC);
+    reader.limits(limits);
+    reader.decode().map_err(Error::external)
+}
+
 /// Decodes a picture and scales it down to fit [`PICTURE_SIDE`].
 fn decode_picture(bytes: &[u8]) -> Result<Thumbnail> {
     decode_scaled(bytes, PICTURE_SIDE)
@@ -493,7 +518,7 @@ fn decode_picture(bytes: &[u8]) -> Result<Thumbnail> {
 
 /// Decodes a picture and scales it down to fit `side` by `side`.
 pub(crate) fn decode_scaled(bytes: &[u8], side: u32) -> Result<Thumbnail> {
-    let img = image::load_from_memory(bytes).map_err(Error::external)?;
+    let img = decode_bounded_image(bytes)?;
     let img = if img.width() > side || img.height() > side {
         img.thumbnail(side, side)
     } else {
@@ -511,6 +536,7 @@ pub(crate) fn decode_scaled(bytes: &[u8], side: u32) -> Result<Thumbnail> {
 /// decrypted with the key its message carries.
 pub(crate) async fn load_media(inner: &Inner, room: RoomId, media: MediaId) {
     let result = async {
+        let _turn = MEDIA_LOADS.acquire().await.map_err(Error::external)?;
         let (tl, _) = open_timeline(inner, &room).await?;
         let (source, _) = find_media(&tl, |_, s| timeline::media_id(s) == media)
             .await
@@ -625,40 +651,114 @@ pub(crate) fn decode_audio(bytes: Vec<u8>, name: &str) -> Result<AudioClip> {
     })
 }
 
+fn is_bidi_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+fn is_windows_reserved_stem(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("");
+    matches!(
+        stem.to_ascii_lowercase().as_str(),
+        "con"
+            | "prn"
+            | "aux"
+            | "nul"
+            | "com1"
+            | "com2"
+            | "com3"
+            | "com4"
+            | "com5"
+            | "com6"
+            | "com7"
+            | "com8"
+            | "com9"
+            | "lpt1"
+            | "lpt2"
+            | "lpt3"
+            | "lpt4"
+            | "lpt5"
+            | "lpt6"
+            | "lpt7"
+            | "lpt8"
+            | "lpt9"
+    )
+}
+
+/// Truncates `s` to at most `max` bytes on a UTF-8 character boundary.
+fn truncate_bytes(s: &str, max: usize) -> &str {
+    if s.len() <= max {
+        return s;
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
 /// A path in `dir` for a new file called `name`: the name itself, or `stem (n).ext` when that
-/// exists. Path separators and leading dots in the name are dropped, so a message cannot write
-/// outside the folder or make a hidden file.
+/// exists. Path separators, Windows drive/ADS/wildcard characters, Unicode BiDi overrides,
+/// Windows reserved device names, and leading/trailing dots are neutralized so a message cannot
+/// write outside the folder, spoof an extension, or make a hidden file.
 fn free_path(dir: &Path, name: &str) -> Option<PathBuf> {
     let clean: String = name
         .chars()
+        .filter(|&c| !is_bidi_format(c))
         .map(|c| {
-            if matches!(c, '/' | '\\' | '\0') || c.is_control() {
+            if matches!(
+                c,
+                '/' | '\\' | '\0' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+            ) || c.is_control()
+            {
                 '_'
             } else {
                 c
             }
         })
         .collect();
-    let clean = clean.trim().trim_start_matches('.').to_owned();
-    let clean = if clean.is_empty() {
+    let clean = clean
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches(['.', ' '])
+        .to_owned();
+    let mut clean = if clean.is_empty() {
         "file".to_owned()
     } else {
         clean
     };
+    if is_windows_reserved_stem(&clean) {
+        clean.insert(0, '_');
+    }
     let as_path = Path::new(&clean);
-    let stem = as_path.file_stem()?.to_str()?.to_owned();
+    let stem = truncate_bytes(as_path.file_stem()?.to_str()?, 160).to_owned();
     let ext = as_path
         .extension()
         .and_then(|e| e.to_str())
-        .map(str::to_owned);
+        .map(|e| truncate_bytes(e, 32).to_owned())
+        .filter(|e| !e.is_empty());
+    let base_name = match &ext {
+        Some(ext) => format!("{stem}.{ext}"),
+        None => stem.clone(),
+    };
     (0..1000u32)
-        .map(|n| {
+        .filter_map(|n| {
             let file = match (n, &ext) {
-                (0, _) => clean.clone(),
+                (0, _) => base_name.clone(),
                 (n, Some(ext)) => format!("{stem} ({n}).{ext}"),
                 (n, None) => format!("{stem} ({n})"),
             };
-            dir.join(file)
+            let rel = Path::new(&file);
+            let mut comps = rel.components();
+            if !matches!(comps.next(), Some(std::path::Component::Normal(_)))
+                || comps.next().is_some()
+            {
+                return None;
+            }
+            let candidate = dir.join(rel);
+            (candidate.parent() == Some(dir)).then_some(candidate)
         })
         .find(|p| !p.exists())
 }
@@ -681,10 +781,16 @@ pub(crate) async fn save_attachment(inner: &Inner, room: RoomId, item: TimelineI
             let path = free_path(&dir, &name).ok_or_else(|| {
                 Error::other(Message::new("err.attach_no_name").with("name", name.clone()))
             })?;
-            // `create_new`: never write over a file that appeared meanwhile.
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
+            // `create_new` + mode 0600 on Unix: never overwrite an existing file or expose
+            // decrypted attachments to other local users.
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options
                 .open(&path)
                 .map_err(|e| attach_error("err.attach_save", &name, e))?;
             std::io::Write::write_all(&mut file, &bytes)
@@ -899,5 +1005,41 @@ mod tests {
         let t = decode_picture(&png).unwrap();
         assert_eq!(t.width, PICTURE_SIDE);
         assert!(decode_picture(b"junk").is_err());
+    }
+
+    #[test]
+    fn free_path_neutralizes_traversal_windows_reserved_ads_and_bidi() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "../escape.txt",
+            "D:evil.exe",
+            "file:ads.txt",
+            "CON.txt",
+            "NUL",
+            "invoice_\u{202E}fdp.exe",
+            "trailing. . ",
+        ] {
+            let p = free_path(dir.path(), name).expect("sanitized fallback path");
+            assert_eq!(
+                p.parent(),
+                Some(dir.path()),
+                "escaped dir for {name:?}: {p:?}"
+            );
+            let fname = p.file_name().unwrap().to_str().unwrap();
+            assert!(!fname.contains(':'), "colon left in {fname:?}");
+            assert!(!fname.contains('\u{202E}'), "bidi left in {fname:?}");
+            assert!(
+                !fname.ends_with(['.', ' ']),
+                "trailing dot/space in {fname:?}"
+            );
+            let stem = fname.split('.').next().unwrap_or("");
+            assert!(
+                !matches!(
+                    stem.to_ascii_uppercase().as_str(),
+                    "CON" | "NUL" | "PRN" | "AUX"
+                ),
+                "reserved device stem in {fname:?}"
+            );
+        }
     }
 }

@@ -38,9 +38,9 @@ pub use capture::{
 pub use capture::{PipeWireTarget, open_pipewire_fd, open_pipewire_socket, pipewire_cameras};
 #[cfg(any(test, feature = "testing"))]
 pub use capture::{SyntheticCamera, SyntheticScreen};
-pub use fs::create_private;
 #[cfg(any(test, feature = "testing"))]
 pub use fs::symlink;
+pub use fs::{create_private, create_private_dir};
 
 pub use harden::{HardeningReport, SealedBox, SealedBytes, SealedString, harden_process};
 

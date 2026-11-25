@@ -249,3 +249,12 @@ fn the_probe_reads_the_size_a_film_shows_at() {
     let served = serve(film(&ffmpeg, 320, 180, false)).unwrap();
     assert_eq!(ffmpeg.probe(served.url()).unwrap().size, Some((320, 180)));
 }
+
+#[test]
+fn ffmpeg_rejects_hls_playlists_and_non_loopback_urls() {
+    let Some(ffmpeg) = ffmpeg() else { return };
+    assert!(ffmpeg.probe("https://example.invalid/video.mp4").is_err());
+    let playlist = b"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXTINF:10.0,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n";
+    let served = serve(Arc::from(&playlist[..])).unwrap();
+    assert!(ffmpeg.probe(served.url()).is_err());
+}

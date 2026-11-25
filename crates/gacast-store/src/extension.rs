@@ -20,11 +20,44 @@ const MIGRATIONS: &[Migration] = &[Migration(
     "CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT);",
 )];
 
+/// Windows reserved DOS device names that must not appear as the leading stem of a filename.
+fn is_windows_reserved(id: &str) -> bool {
+    let stem = id.split('.').next().unwrap_or("");
+    matches!(
+        stem,
+        "con"
+            | "prn"
+            | "aux"
+            | "nul"
+            | "com1"
+            | "com2"
+            | "com3"
+            | "com4"
+            | "com5"
+            | "com6"
+            | "com7"
+            | "com8"
+            | "com9"
+            | "lpt1"
+            | "lpt2"
+            | "lpt3"
+            | "lpt4"
+            | "lpt5"
+            | "lpt6"
+            | "lpt7"
+            | "lpt8"
+            | "lpt9"
+    )
+}
+
 /// `<account_dir>/ext/<id>.db`. The id must be lowercase ASCII letters, digits, `.` or `-`, and
-/// must not start with `.`, so it cannot leave the directory.
+/// must not start with `.` or name a Windows reserved device, so it cannot leave the directory.
 pub fn extension_db_path(account_dir: &Path, id: &str) -> Result<PathBuf> {
     let ok = !id.is_empty()
         && !id.starts_with('.')
+        && !id.ends_with('.')
+        && !id.contains("..")
+        && !is_windows_reserved(id)
         && id
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-');
@@ -50,14 +83,23 @@ pub struct ExtensionDb {
 }
 
 impl ExtensionDb {
-    /// Opens or creates the database of extension `id` under `account_dir`.
+    /// Opens or creates the database of extension `id` under `account_dir`, deriving a
+    /// domain-separated subkey from the account master `key`.
     pub fn open(account_dir: &Path, id: &str, key: &Key) -> Result<Self> {
+        let ext_key = key.extension(id);
+        Self::open_with_derived_key(account_dir, id, &ext_key)
+    }
+
+    /// Opens or creates the database of extension `id` under `account_dir` using an already
+    /// derived extension key ([`Key::extension`]), so an extension VM thread never receives the
+    /// account master key.
+    pub fn open_with_derived_key(account_dir: &Path, id: &str, ext_key: &Key) -> Result<Self> {
         let path = extension_db_path(account_dir, id)?;
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+            crate::sealed::create_private_dir(dir)?;
         }
         Ok(Self {
-            db: SealedDb::open(&path, key, MIGRATIONS)?,
+            db: SealedDb::open(&path, ext_key, MIGRATIONS)?,
         })
     }
 

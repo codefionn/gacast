@@ -1068,3 +1068,78 @@ fn a_call_running_at_start_is_visible_at_load_and_hides_devices() {
     host.start(sp).unwrap();
     assert_eq!(texts(&next_panel(&mut host)), ["2", "nil", "@bob:x"]);
 }
+
+#[test]
+fn lua_sandbox_blocks_binary_chunks_via_load_reader_and_caps_handlers() {
+    let out = report_of(
+        r#"
+        local lines = {}
+        local function add(n, v) lines[#lines + 1] = n .. "=" .. tostring(v) end
+        -- Reader function returning Lua bytecode header must be rejected in text-only mode.
+        local sent = false
+        local f, err = load(function()
+            if sent then return nil end
+            sent = true
+            return "\27LuaQ"
+        end)
+        add("reader_binary", f == nil)
+        -- Registering more than MAX_HANDLERS (32) must error.
+        local ok_all = true
+        for i = 1, 32 do
+            local ok = pcall(gacast.on, "panel_button", function() end)
+            if not ok then ok_all = false end
+        end
+        add("thirty_two", ok_all)
+        local ok33 = pcall(gacast.on, "panel_button", function() end)
+        add("thirty_three", ok33)
+        report(lines)
+        "#,
+        &[],
+    );
+    assert_eq!(
+        out,
+        [
+            "reader_binary=true",
+            "thirty_two=true",
+            "thirty_three=false"
+        ]
+    );
+}
+
+#[test]
+fn bom_or_shebang_prefixed_binary_lua_files_are_refused() {
+    let root = tempfile::tempdir().unwrap();
+    for (id, payload) in [
+        ("org.test.bombin", b"\xEF\xBB\xBF\x1BLuaQ".as_slice()),
+        ("org.test.shbin", b"#!/usr/bin/env lua\n\x1BLuaQ".as_slice()),
+    ] {
+        let dir = root.path().join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let toml =
+            format!("id = '{id}'\nname = 'Bin'\nversion = '1.0.0'\napi = 1\nentry = 'main.lua'\n");
+        std::fs::write(dir.join("extension.toml"), &toml).unwrap();
+        std::fs::write(dir.join("main.lua"), payload).unwrap();
+        let manifest = gacast_ext::Manifest::parse(&toml).unwrap();
+        let mut host = ExtensionHost::new();
+        host.start(spec(&dir, &manifest, vec![])).unwrap();
+        let events = collect_until(&mut host, Duration::from_secs(2), |e| {
+            matches!(
+                e,
+                HostEvent::Status {
+                    id: sid,
+                    status: ExtStatus::Stopped(_)
+                } if sid == id
+            )
+        });
+        let stopped = events.iter().any(|e| {
+            matches!(
+                e,
+                HostEvent::Status {
+                    id: sid,
+                    status: ExtStatus::Stopped(_)
+                } if sid == id
+            )
+        });
+        assert!(stopped, "{id} should have failed to load: {events:#?}");
+    }
+}

@@ -26,7 +26,6 @@
 pub mod authenticode;
 pub mod keys;
 
-use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -142,12 +141,20 @@ pub fn target(replaces_own_files: bool) -> Target {
     let Ok(exe) = std::env::current_exe() else {
         return Target::Notify;
     };
-    target_for(
-        &exe,
-        replaces_own_files,
-        std::env::var_os("APPIMAGE").map(PathBuf::from),
-        cargo_home().as_deref(),
-    )
+    // Only trust `APPIMAGE` when the running executable actually lives inside `APPDIR`
+    // (as set by the AppImage runtime). Otherwise a native binary launched from inside
+    // another AppImage (e.g. a terminal or launcher) would inherit that AppImage's env
+    // and overwrite an unrelated file.
+    let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|_| {
+        let Some(appdir) = std::env::var_os("APPDIR").map(PathBuf::from) else {
+            return false;
+        };
+        let (Ok(exe_canon), Ok(dir_canon)) = (exe.canonicalize(), appdir.canonicalize()) else {
+            return false;
+        };
+        exe_canon.starts_with(&dir_canon)
+    });
+    target_for(&exe, replaces_own_files, appimage, cargo_home().as_deref())
 }
 
 fn target_for(
@@ -469,7 +476,18 @@ impl Channel {
 
     async fn download_from(&self, url: &str, file: &FileEntry, target: &Path) -> Result<(), Error> {
         let mut response = self.get(url).await?;
-        let mut out = File::create(target)?;
+        // Remove any stale download or pre-planted symlink, then create exclusively so we never
+        // follow a symlink at the temporary download path.
+        match std::fs::remove_file(target) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(Error::Io(e)),
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut out = options.open(target)?;
         let mut hasher = Sha3_256::new();
         let mut size = 0u64;
         while let Some(chunk) = response.chunk().await.map_err(|e| Error::Http {

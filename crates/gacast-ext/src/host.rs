@@ -190,6 +190,9 @@ pub struct ExtensionHost {
     tx: Sender<Tagged>,
     rx: Receiver<Tagged>,
     instances: HashMap<String, Instance>,
+    /// Abandoned VM threads that have not exited yet; prevents spawning duplicate threads for
+    /// the same extension while a stuck VM is still running.
+    abandoned: HashMap<String, Done>,
     generation: u64,
 }
 
@@ -207,6 +210,7 @@ impl ExtensionHost {
             tx,
             rx,
             instances: HashMap::new(),
+            abandoned: HashMap::new(),
             generation: 0,
         }
     }
@@ -216,6 +220,15 @@ impl ExtensionHost {
     pub fn start(&mut self, spec: StartSpec) -> Result<(), Message> {
         let id = spec.manifest.id.clone();
         self.stop(&id);
+        if let Some(done) = self.abandoned.get(&id) {
+            if !done.wait(Duration::ZERO) {
+                return Err(Message::with_error(
+                    "ext.stop.thread",
+                    "previous extension instance is still stuck",
+                ));
+            }
+            self.abandoned.remove(&id);
+        }
         self.generation += 1;
         let generation = self.generation;
         let grants = Grants::new(&spec.manifest.capabilities, &spec.grants);
@@ -277,12 +290,18 @@ impl ExtensionHost {
     pub fn stop(&mut self, id: &str) {
         if let Some(mut inst) = self.instances.remove(id) {
             inst.shut_down();
+            if inst.abandoned.load(Ordering::SeqCst) {
+                self.abandoned.insert(id.to_owned(), inst.done);
+            }
         }
     }
 
     pub fn stop_all(&mut self) {
-        for (_, mut inst) in self.instances.drain() {
+        for (id, mut inst) in self.instances.drain() {
             inst.shut_down();
+            if inst.abandoned.load(Ordering::SeqCst) {
+                self.abandoned.insert(id, inst.done);
+            }
         }
     }
 

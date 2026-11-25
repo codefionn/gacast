@@ -214,12 +214,32 @@ const MAX_LAYOUT_FILE: u64 = 256 * 1024;
 /// that name is taken.
 fn write_layout_file(dir: &Path, name: &str, json: &str) -> Result<PathBuf, NewFileError> {
     use std::io::Write as _;
+    let safe_name: String = name
+        .chars()
+        .map(|c| {
+            if matches!(
+                c,
+                '/' | '\\' | '\0' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+            ) || c.is_control()
+            {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let safe_name = safe_name.trim().trim_matches('.').to_owned();
+    let safe_name = if safe_name.is_empty() {
+        "layout".to_owned()
+    } else {
+        safe_name
+    };
     std::fs::create_dir_all(dir)?;
     for n in 1..100 {
         let file = if n == 1 {
-            format!("{name}.gacast-layout.json")
+            format!("{safe_name}.gacast-layout.json")
         } else {
-            format!("{name}-{n}.gacast-layout.json")
+            format!("{safe_name}-{n}.gacast-layout.json")
         };
         let path = dir.join(file);
         match std::fs::OpenOptions::new()
@@ -240,17 +260,35 @@ fn write_layout_file(dir: &Path, name: &str, json: &str) -> Result<PathBuf, NewF
 
 /// The text of the layout file at `path`, if it is a readable file of a sane size.
 fn read_layout_file(path: &Path) -> Result<String, Message> {
+    use std::io::Read as _;
     let shown = path.display().to_string();
     let read_error = |e: std::io::Error| {
         Message::new("app.layout_read")
             .with("path", shown.clone())
             .with("error", e.to_string())
     };
-    let size = std::fs::metadata(path).map_err(read_error)?.len();
-    if size > MAX_LAYOUT_FILE {
+    let file = std::fs::File::open(path).map_err(read_error)?;
+    let meta = file.metadata().map_err(read_error)?;
+    if !meta.is_file() {
+        return Err(Message::new("app.layout_read")
+            .with("path", shown)
+            .with("error", "not a regular file"));
+    }
+    if meta.len() > MAX_LAYOUT_FILE {
         return Err(Message::new("app.layout_too_big").with("path", shown));
     }
-    std::fs::read_to_string(path).map_err(read_error)
+    let mut bytes = Vec::new();
+    file.take(MAX_LAYOUT_FILE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(read_error)?;
+    if bytes.len() as u64 > MAX_LAYOUT_FILE {
+        return Err(Message::new("app.layout_too_big").with("path", shown));
+    }
+    String::from_utf8(bytes).map_err(|e| {
+        Message::new("app.layout_read")
+            .with("path", shown)
+            .with("error", e.to_string())
+    })
 }
 
 /// `gacast-alice-example.org-20261111-162300` for `@alice:example.org`. Anything a file name

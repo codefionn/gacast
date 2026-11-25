@@ -2,6 +2,23 @@
 
 use std::{fs::File, io, path::Path};
 
+/// Creates a directory (and any missing parents) readable only by the current user on Unix
+/// (mode 0700).
+///
+/// # Errors
+///
+/// If the OS refuses to create the directory.
+pub fn create_private_dir(path: impl AsRef<Path>) -> io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path)
+}
+
 /// Creates a new, empty file at `path` that only the user may read and write.
 ///
 /// Unix sets mode 0600 when the file is made, so it is never readable by others, not even

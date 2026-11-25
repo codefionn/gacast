@@ -180,13 +180,32 @@ pub fn date_time(timestamp_ms: u64) -> String {
     date_time_in(timestamp_ms, DateStyle::Iso)
 }
 
-/// A homeserver address without its scheme and trailing slash.
+/// A homeserver address without its scheme, userinfo, and trailing slash.
 pub fn host(homeserver: &str) -> &str {
-    let rest = homeserver
-        .strip_prefix("https://")
-        .or_else(|| homeserver.strip_prefix("http://"))
-        .unwrap_or(homeserver);
-    rest.trim_end_matches('/')
+    let rest = if homeserver
+        .as_bytes()
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"https://"))
+    {
+        &homeserver[8..]
+    } else if homeserver
+        .as_bytes()
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"http://"))
+    {
+        &homeserver[7..]
+    } else {
+        homeserver
+    };
+    let rest = rest.trim_end_matches('/');
+    // Strip any `user:pass@` authority prefix in the host segment so `https://trusted@evil.org`
+    // shows `evil.org` rather than spoofing `trusted`.
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    if let Some(at) = rest[..authority_end].rfind('@') {
+        &rest[at + 1..]
+    } else {
+        rest
+    }
 }
 
 /// An unread count for a badge: empty for none, "99+" past the cap.
@@ -334,6 +353,12 @@ mod tests {
     #[test]
     fn host_strips_scheme() {
         assert_eq!(host("https://matrix.example.org/"), "matrix.example.org");
+        assert_eq!(host("HTTPS://matrix.example.org/"), "matrix.example.org");
+        assert_eq!(host("https://trusted.org@evil.example/"), "evil.example");
+        assert_eq!(
+            host("http://user:pass@evil.example/path"),
+            "evil.example/path"
+        );
         assert_eq!(host("example.org"), "example.org");
     }
 

@@ -144,74 +144,119 @@ fn attr(node: &NodeRef, name: &str) -> Option<String> {
         .map(|a| a.value.to_string())
 }
 
-/// All the text under `node`, verbatim.
-fn text_of(node: &NodeRef, out: &mut String) {
-    match node.data() {
-        NodeData::Text(text) => out.push_str(&text.borrow()),
-        NodeData::Element(e) if e.name.local.as_ref() == "br" => out.push('\n'),
-        _ => {
-            for child in node.children() {
-                text_of(&child, out);
+/// Maximum HTML nesting depth for formatting/list context (prevents adversarial nesting).
+const MAX_DEPTH: usize = 64;
+/// Maximum blocks produced from a single HTML message (caps allocation on crafted messages).
+const MAX_BLOCKS: usize = 512;
+
+/// All the text under `node`, verbatim. Iterative to prevent stack overflow on deeply nested DOMs.
+fn text_of(root: &NodeRef, out: &mut String) {
+    let mut stack = vec![root.clone()];
+    while let Some(node) = stack.pop() {
+        match node.data() {
+            NodeData::Text(text) => out.push_str(&text.borrow()),
+            NodeData::Element(e) if e.name.local.as_ref() == "br" => out.push('\n'),
+            _ => {
+                let children: Vec<NodeRef> = node.children().collect();
+                for child in children.into_iter().rev() {
+                    stack.push(child);
+                }
             }
         }
     }
 }
 
+enum Step {
+    Visit(NodeRef, Ctx, usize),
+    Flush(Ctx),
+    ResetMarked,
+}
+
 impl Walker {
-    fn node(&mut self, node: &NodeRef, ctx: &Ctx) {
-        match node.data() {
-            NodeData::Text(text) => self.text(&text.borrow(), ctx),
-            NodeData::Element(element) => {
-                let tag = element.name.local.as_ref().to_ascii_lowercase();
-                self.element(node, &tag, ctx);
+    fn node(&mut self, root: &NodeRef, root_ctx: &Ctx) {
+        let mut stack = vec![Step::Visit(root.clone(), root_ctx.clone(), 0)];
+        while let Some(step) = stack.pop() {
+            if self.blocks.len() >= MAX_BLOCKS {
+                break;
             }
-            NodeData::Document | NodeData::Other => {}
+            match step {
+                Step::Flush(ctx) => self.flush(&ctx),
+                Step::ResetMarked => self.marked = false,
+                Step::Visit(node, ctx, depth) => match node.data() {
+                    NodeData::Text(text) => self.text(&text.borrow(), &ctx),
+                    NodeData::Element(element) => {
+                        let tag = element.name.local.as_ref().to_ascii_lowercase();
+                        self.element(&node, &tag, &ctx, depth, &mut stack);
+                    }
+                    NodeData::Document | NodeData::Other => {}
+                },
+            }
         }
     }
 
-    fn children(&mut self, node: &NodeRef, ctx: &Ctx) {
-        for child in node.children() {
-            self.node(&child, ctx);
+    fn push_children(node: &NodeRef, ctx: &Ctx, depth: usize, stack: &mut Vec<Step>) {
+        let children: Vec<NodeRef> = node.children().collect();
+        let next_depth = depth.saturating_add(1);
+        for child in children.into_iter().rev() {
+            stack.push(Step::Visit(child, ctx.clone(), next_depth));
         }
     }
 
-    fn element(&mut self, node: &NodeRef, tag: &str, ctx: &Ctx) {
+    fn element(
+        &mut self,
+        node: &NodeRef,
+        tag: &str,
+        ctx: &Ctx,
+        depth: usize,
+        stack: &mut Vec<Step>,
+    ) {
+        // Past MAX_DEPTH, still descend iteratively to keep plain text without adding more
+        // nested formatting or block structures.
+        if depth >= MAX_DEPTH {
+            if !matches!(
+                tag,
+                "mx-reply" | "script" | "style" | "head" | "title" | "template"
+            ) {
+                Self::push_children(node, ctx, depth, stack);
+            }
+            return;
+        }
         let mut inner = ctx.clone();
         match tag {
             "mx-reply" | "script" | "style" | "head" | "title" | "template" => {}
             "b" | "strong" => {
                 inner.style.bold = true;
-                self.children(node, &inner);
+                Self::push_children(node, &inner, depth, stack);
             }
             "i" | "em" => {
                 inner.style.italic = true;
-                self.children(node, &inner);
+                Self::push_children(node, &inner, depth, stack);
             }
             "u" => {
                 inner.style.underline = true;
-                self.children(node, &inner);
+                Self::push_children(node, &inner, depth, stack);
             }
             "s" | "del" | "strike" => {
                 inner.style.strike = true;
-                self.children(node, &inner);
+                Self::push_children(node, &inner, depth, stack);
             }
             "code" => {
                 inner.style.code = true;
-                self.children(node, &inner);
+                Self::push_children(node, &inner, depth, stack);
             }
             "a" => {
                 inner.link = attr(node, "href")
                     .map(|h| h.trim().to_owned())
                     .filter(|h| safe_link(h));
                 inner.mention = inner.link.as_deref().and_then(crate::mention::target_of);
-                self.children(node, &inner);
+                Self::push_children(node, &inner, depth, stack);
             }
             "span" if attr(node, "data-mx-spoiler").is_some() => {
                 if inner.spoiler.is_none() {
                     inner.spoiler = Some(self.spoilers);
                     self.spoilers = self.spoilers.saturating_add(1);
                 }
-                self.children(node, &inner);
+                Self::push_children(node, &inner, depth, stack);
             }
             "img" => {
                 if let Some(alt) = attr(node, "alt").filter(|a| !a.trim().is_empty()) {
@@ -227,21 +272,21 @@ impl Walker {
             }
             "p" | "div" => {
                 self.flush(ctx);
-                self.children(node, ctx);
-                self.flush(ctx);
+                stack.push(Step::Flush(ctx.clone()));
+                Self::push_children(node, ctx, depth, stack);
             }
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                 self.flush(ctx);
                 let level = tag[1..].parse().unwrap_or(1);
                 inner.container = Container::Heading(level);
-                self.children(node, &inner);
-                self.flush(&inner);
+                stack.push(Step::Flush(inner.clone()));
+                Self::push_children(node, &inner, depth, stack);
             }
             "blockquote" => {
                 self.flush(ctx);
                 inner.container = Container::Quote;
-                self.children(node, &inner);
-                self.flush(&inner);
+                stack.push(Step::Flush(inner.clone()));
+                Self::push_children(node, &inner, depth, stack);
             }
             "pre" => {
                 self.flush(ctx);
@@ -258,29 +303,39 @@ impl Walker {
                 let mut number = attr(node, "start")
                     .and_then(|s| s.trim().parse::<u32>().ok())
                     .unwrap_or(1);
-                let depth = ctx.lists;
+                let list_depth = ctx.lists;
                 inner.lists = ctx.lists.saturating_add(1);
-                for child in node.children() {
+                let children: Vec<NodeRef> = node.children().collect();
+                let mut items: Vec<(NodeRef, Option<Ctx>)> = Vec::with_capacity(children.len());
+                for child in children {
                     let is_item = child
                         .as_element()
                         .is_some_and(|e| e.name.local.as_ref().eq_ignore_ascii_case("li"));
                     if is_item {
                         let mut item = inner.clone();
                         item.container = Container::Item {
-                            depth,
+                            depth: list_depth,
                             number: ordered.then_some(number),
                         };
                         number = number.saturating_add(1);
-                        self.marked = false;
-                        self.children(&child, &item);
-                        self.flush(&item);
+                        items.push((child, Some(item)));
                     } else {
-                        self.node(&child, &inner);
+                        items.push((child, None));
+                    }
+                }
+                let next_depth = depth.saturating_add(1);
+                for (child, item_ctx) in items.into_iter().rev() {
+                    if let Some(item) = item_ctx {
+                        stack.push(Step::Flush(item.clone()));
+                        Self::push_children(&child, &item, depth, stack);
+                        stack.push(Step::ResetMarked);
+                    } else {
+                        stack.push(Step::Visit(child, inner.clone(), next_depth));
                     }
                 }
             }
             // An unknown tag, or `li` outside a list: its words stay.
-            _ => self.children(node, ctx),
+            _ => Self::push_children(node, ctx, depth, stack),
         }
     }
 
@@ -620,5 +675,21 @@ mod tests {
             .collect();
         assert_eq!(pills, [("@room", false), ("@room", true)]);
         assert_eq!(rich.words(), "@room look, @room @roomy @room");
+    }
+
+    #[test]
+    fn deeply_nested_html_does_not_stack_overflow() {
+        let depth = 5_000;
+        let mut html = String::with_capacity(depth * 11 + 8);
+        for _ in 0..depth {
+            html.push_str("<div>");
+        }
+        html.push_str("deep");
+        for _ in 0..depth {
+            html.push_str("</div>");
+        }
+        // Should terminate cleanly without overflowing the call stack.
+        let blocks = parse(&html);
+        assert!(blocks.len() <= super::MAX_BLOCKS);
     }
 }

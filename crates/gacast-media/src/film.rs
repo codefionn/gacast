@@ -40,6 +40,19 @@ pub const FFMPEG_ENV: &str = "GACAST_FFMPEG";
 /// The longest film gacast plays: its sound is decoded whole, about 5.8 MB a minute.
 pub const MAX_FILM_MS: u64 = 30 * 60 * 1000;
 
+/// Container demuxers FFmpeg/ffprobe may select. Playlist, manifest and script demuxers (`hls`,
+/// `dash`, `concat`, `sdp`, `subfile`, `crypto`, `rtp`, `rtsp`, etc.) are deliberately excluded
+/// so an untrusted attachment cannot trigger outbound network requests (SSRF) or local file reads.
+const FORMAT_WHITELIST: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ogg,mp3,flac,wav,avi,asf,flv,mpeg,mpegts,mxf,aiff,aac,ac3,opus";
+
+/// Maximum bytes read from `ffprobe` stdout, `ffmpeg` poster stdout, and stderr.
+const MAX_PROBE_OUT: usize = 2 * 1024 * 1024;
+const MAX_POSTER_OUT: usize = 16 * 1024 * 1024;
+const MAX_STDERR: usize = 64 * 1024;
+/// Maximum wall-clock time for synchronous FFmpeg/ffprobe helpers.
+const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const SOUND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// The proxy settings FFmpeg reads, in both spellings.
 const PROXY_VARS: [&str; 6] = [
     "http_proxy",
@@ -201,6 +214,28 @@ impl Ffmpeg {
         cmd
     }
 
+    /// Restricts protocols and demuxers for `input`. Loopback HTTP URLs from [`serve`] allow only
+    /// `http,tcp`; local file paths allow only `file`. Non-loopback URLs and FFmpeg protocol
+    /// prefixes (such as `concat:`, `subfile:`, `https://`) are rejected.
+    fn restrict_input(cmd: &mut Command, input: &str) -> Result<(), FilmError> {
+        let protocols = if input.starts_with("http://127.0.0.1:") {
+            "http,tcp"
+        } else if input.starts_with("file:") && !input.starts_with("file://") {
+            "file"
+        } else if input.contains("://") || has_protocol_prefix(input) {
+            return Err(FilmError::Codec("remote media URLs are not allowed".into()));
+        } else {
+            "file"
+        };
+        cmd.args([
+            "-protocol_whitelist",
+            protocols,
+            "-format_whitelist",
+            FORMAT_WHITELIST,
+        ]);
+        Ok(())
+    }
+
     /// Reads the length and the streams of the film at `url`.
     ///
     /// # Errors
@@ -218,9 +253,10 @@ impl Ffmpeg {
             // side data that carries a video's rotation.
             "-show_streams",
             "-show_format",
-            url,
         ]);
-        let out = run(cmd)?;
+        Self::restrict_input(&mut cmd, url)?;
+        cmd.args(["-i", url]);
+        let out = run(cmd, MAX_PROBE_OUT, PROBE_TIMEOUT)?;
         parse_probe(&out)
     }
 
@@ -266,11 +302,18 @@ impl Ffmpeg {
     /// The first sound stream of `url` as 48 kHz mono.
     fn sound(&self, url: &str) -> Result<Vec<i16>, FilmError> {
         let mut cmd = self.ffmpeg();
-        cmd.args(["-i", url, "-map", "0:a:0", "-vn", "-ac", "1", "-ar"])
+        Self::restrict_input(&mut cmd, url)?;
+        // Cap decode duration at MAX_FILM_MS + 1s so containers with missing/forged duration
+        // metadata cannot stream unbounded PCM into memory.
+        let max_secs = (MAX_FILM_MS / 1000) + 1;
+        cmd.args(["-i", url, "-t"])
+            .arg(max_secs.to_string())
+            .args(["-map", "0:a:0", "-vn", "-ac", "1", "-ar"])
             .arg(SAMPLE_RATE.to_string())
             .args(["-f", "s16le", "-"]);
-        let bytes = run(cmd)?;
         let max = ms_to_samples(MAX_FILM_MS);
+        let max_bytes = (max + 2).saturating_mul(2);
+        let bytes = run(cmd, max_bytes, SOUND_TIMEOUT)?;
         let samples: Vec<i16> = bytes
             .chunks_exact(2)
             .take(max + 1)
@@ -289,10 +332,11 @@ impl Ffmpeg {
     /// If FFmpeg cannot decode the picture.
     pub fn poster(&self, url: &str) -> Result<VideoFrame, FilmError> {
         let mut cmd = self.ffmpeg();
+        Self::restrict_input(&mut cmd, url)?;
         cmd.args(["-i", url, "-map", "0:v:0", "-an", "-frames:v", "1", "-vf"])
             .arg(filter(None))
             .args(["-f", "yuv4mpegpipe", "-"]);
-        let out = run(cmd)?;
+        let out = run(cmd, MAX_POSTER_OUT, PROBE_TIMEOUT)?;
         let mut reader = y4m::Reader::new(out.as_slice())
             .map_err(|e| FilmError::Codec(format!("no picture: {e}")))?;
         reader
@@ -305,6 +349,8 @@ impl Ffmpeg {
     /// scaled to [`MAX_SIDE`]. The caller reads them from the child's stdout as YUV4MPEG.
     fn frames(&self, url: &str, from_ms: u64, fps: Option<f64>) -> std::io::Result<Child> {
         let mut cmd = self.ffmpeg();
+        Self::restrict_input(&mut cmd, url)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string()))?;
         cmd.arg("-ss")
             .arg(format!("{}.{:03}", from_ms / 1000, from_ms % 1000))
             .args(["-i", url, "-map", "0:v:0", "-an", "-vf"])
@@ -354,8 +400,35 @@ fn ms_to_samples(ms: u64) -> usize {
     usize::try_from(ms * u64::from(SAMPLE_RATE) / 1000).unwrap_or(usize::MAX)
 }
 
-/// Runs `cmd` to its end and returns its stdout. A failure carries its last line of stderr.
-fn run(mut cmd: Command) -> Result<Vec<u8>, FilmError> {
+/// Replaces any loopback media URL (`http://127.0.0.1:<port>/<token>`) so the secret path never
+/// leaks into error messages or logs.
+fn redact_local_urls(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("http://127.0.0.1:") {
+        out.push_str(&rest[..at]);
+        out.push_str("[local-media]");
+        let after = &rest[at + "http://127.0.0.1:".len()..];
+        let end = after
+            .find(|c: char| {
+                !(c.is_ascii_alphanumeric() || matches!(c, '/' | ':' | '.' | '-' | '_'))
+            })
+            .unwrap_or(after.len());
+        // Preserve trailing ':' that FFmpeg uses as a separator (`http://127.0.0.1:1234/tok: Invalid`).
+        let trimmed = after[..end].trim_end_matches(':').len();
+        rest = &after[trimmed..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Runs `cmd` to its end within `timeout` and at most `max_stdout` bytes, returning its stdout.
+/// A failure carries its last line of stderr with loopback media URLs redacted.
+fn run(
+    mut cmd: Command,
+    max_stdout: usize,
+    timeout: std::time::Duration,
+) -> Result<Vec<u8>, FilmError> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -363,23 +436,57 @@ fn run(mut cmd: Command) -> Result<Vec<u8>, FilmError> {
         std::io::ErrorKind::NotFound => FilmError::Missing,
         _ => FilmError::Io(e.to_string()),
     })?;
-    // stderr is read on its own thread so a chatty FFmpeg never fills its pipe and stalls.
+    // Read stdout and stderr on dedicated threads with byte caps so a stalling or oversized
+    // FFmpeg output never blocks wait/timeout or exhausts memory.
     let mut stderr = child.stderr.take();
     let words = std::thread::spawn(move || {
-        let mut s = String::new();
+        let mut buf = Vec::new();
         if let Some(e) = stderr.as_mut() {
-            let _ = e.read_to_string(&mut s);
+            let _ = e.take(MAX_STDERR as u64).read_to_end(&mut buf);
         }
-        s
+        String::from_utf8_lossy(&buf).into_owned()
     });
-    let mut out = Vec::new();
-    if let Some(mut stdout) = child.stdout.take() {
-        stdout
-            .read_to_end(&mut out)
-            .map_err(|e| FilmError::Io(e.to_string()))?;
-    }
-    let status = child.wait().map_err(|e| FilmError::Io(e.to_string()))?;
+    let mut stdout = child.stdout.take();
+    let out_reader = std::thread::spawn(move || -> std::io::Result<(Vec<u8>, bool)> {
+        let mut out = Vec::new();
+        if let Some(s) = stdout.as_mut() {
+            s.take(max_stdout as u64 + 1).read_to_end(&mut out)?;
+        }
+        let overflowed = out.len() > max_stdout;
+        if overflowed {
+            out.truncate(max_stdout);
+        }
+        Ok((out, overflowed))
+    });
+    let deadline = std::time::Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = out_reader.join();
+                    let _ = words.join();
+                    return Err(FilmError::Io("FFmpeg timed out".into()));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(FilmError::Io(e.to_string()));
+            }
+        }
+    };
+    let (out, overflowed) = out_reader
+        .join()
+        .map_err(|_| FilmError::Io("FFmpeg stdout reader panicked".into()))?
+        .map_err(|e| FilmError::Io(e.to_string()))?;
     let words = words.join().unwrap_or_default();
+    if overflowed {
+        return Err(FilmError::TooLong);
+    }
     if status.success() {
         return Ok(out);
     }
@@ -388,9 +495,8 @@ fn run(mut cmd: Command) -> Result<Vec<u8>, FilmError> {
         .rev()
         .find(|l| !l.trim().is_empty())
         .unwrap_or("it stopped without saying why")
-        .trim()
-        .to_owned();
-    Err(FilmError::Codec(last))
+        .trim();
+    Err(FilmError::Codec(redact_local_urls(last)))
 }
 
 #[derive(serde::Deserialize)]
@@ -488,6 +594,19 @@ fn parse_probe(json: &[u8]) -> Result<FilmInfo, FilmError> {
     })
 }
 
+/// Whether `input` starts with an RFC 3986 / FFmpeg protocol prefix (`scheme:...`, 2+ chars),
+/// excluding single-letter Windows drive prefixes (`C:\...`) and absolute Unix paths.
+fn has_protocol_prefix(input: &str) -> bool {
+    let Some((scheme, _)) = input.split_once(':') else {
+        return false;
+    };
+    scheme.len() >= 2
+        && scheme.as_bytes()[0].is_ascii_alphabetic()
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -538,5 +657,21 @@ mod tests {
         assert_eq!(fps_arg(23.976), "23.976");
         assert_eq!(fps_arg(0.0), "25.000");
         assert_eq!(fps_arg(f64::NAN), "25.000");
+    }
+
+    #[test]
+    fn local_media_tokens_are_redacted_and_remote_urls_refused() {
+        assert_eq!(
+            redact_local_urls("http://127.0.0.1:41234/deadbeef01234567: Invalid data"),
+            "[local-media]: Invalid data"
+        );
+        let check = |url: &str| Ffmpeg::restrict_input(&mut Command::new("ffmpeg"), url);
+        assert!(check("http://127.0.0.1:1234/abcd").is_ok());
+        assert!(check("file:/tmp/clip 12:34.mp4").is_ok());
+        assert!(check("/tmp/clip 12:34.mp4").is_ok());
+        assert!(check(r"C:\Users\alice\video.mp4").is_ok());
+        assert!(check("https://evil.example/video.mp4").is_err());
+        assert!(check("http://169.254.169.254/latest/meta-data").is_err());
+        assert!(check("concat:/etc/passwd").is_err());
     }
 }

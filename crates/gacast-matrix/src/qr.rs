@@ -248,6 +248,7 @@ pub(crate) async fn link_device(
     let r: Result<()> = tokio::select! {
         r = run => r,
         _ = &mut cancel => Err(Error::Cancelled),
+        () = tokio::time::sleep(crate::login::FLOW_TIMEOUT) => Err(Error::other("err.sign_in_timeout")),
     };
     drop_check_code(inner, flow);
     match r {

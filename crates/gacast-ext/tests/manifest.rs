@@ -93,7 +93,19 @@ fn ids_are_lowercase_reverse_dns() {
         "org example",
         &"a".repeat(65),
         "org.é",
+        "con",
+        "nul.ext",
+        "com1.test",
     ] {
         assert!(check_id(bad).is_err(), "{bad:?}");
     }
+}
+
+#[test]
+fn manifest_rejects_control_bidi_and_oversized_version() {
+    assert!(err(&with("name = \"Ping\"", "name = \"Ping\\u0007\"")).is("ext.invalid.name"));
+    assert!(err(&with("name = \"Ping\"", "name = \"Ping\\u202E\"")).is("ext.invalid.name"));
+    assert!(err(&with("Answers !ping", "Answers \\u202Eping")).is("ext.invalid.description"));
+    let long_ver = format!("1.0.0+{}", "a".repeat(70));
+    assert!(err(&with("1.2.3", &long_ver)).is("ext.invalid.version"));
 }

@@ -56,8 +56,11 @@ async fn fetch(inner: &Inner, room: &RoomId, url: &str) -> Result<LinkPreview> {
     })
 }
 
+static PREVIEW_LOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
 /// A failed picture leaves the card without one; the words still show.
 async fn picture(inner: &Inner, mxc: OwnedMxcUri) -> Option<gacast_core::Thumbnail> {
+    let _turn = PREVIEW_LOADS.acquire().await.ok()?;
     let bytes = media_bytes(inner, MediaSource::Plain(mxc))
         .await
         .inspect_err(|e| tracing::info!("preview picture failed: {e}"))

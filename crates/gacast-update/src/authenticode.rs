@@ -20,29 +20,39 @@ struct Layout {
 }
 
 fn read_u16(file: &[u8], at: usize) -> Result<u16, String> {
-    file.get(at..at + 2)
+    let end = at
+        .checked_add(2)
+        .ok_or_else(|| "its headers are cut off".to_owned())?;
+    file.get(at..end)
         .map(|b| u16::from_le_bytes([b[0], b[1]]))
         .ok_or_else(|| "its headers are cut off".to_owned())
 }
 
 fn read_u32(file: &[u8], at: usize) -> Result<u32, String> {
-    file.get(at..at + 4)
+    let end = at
+        .checked_add(4)
+        .ok_or_else(|| "its headers are cut off".to_owned())?;
+    file.get(at..end)
         .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         .ok_or_else(|| "its headers are cut off".to_owned())
 }
 
 fn layout(file: &[u8]) -> Result<Layout, String> {
+    let add = |a: usize, b: usize| {
+        a.checked_add(b)
+            .ok_or_else(|| "its headers are cut off".to_owned())
+    };
     if file.get(..2) != Some(b"MZ") {
         return Err("it is not a Windows program".to_owned());
     }
     let pe = read_u32(file, 0x3c)? as usize;
-    if file.get(pe..pe + 4) != Some(b"PE\0\0") {
+    if file.get(pe..add(pe, 4)?) != Some(b"PE\0\0") {
         return Err("it has no PE header".to_owned());
     }
-    let optional = pe + 24;
+    let optional = add(pe, 24)?;
     let (count, directories) = match read_u16(file, optional)? {
-        0x10b => (optional + 92, optional + 96),
-        0x20b => (optional + 108, optional + 112),
+        0x10b => (add(optional, 92)?, add(optional, 96)?),
+        0x20b => (add(optional, 108)?, add(optional, 112)?),
         magic => {
             return Err(format!(
                 "its optional header has the unknown magic {magic:#x}"
@@ -52,10 +62,10 @@ fn layout(file: &[u8]) -> Result<Layout, String> {
     if read_u32(file, count)? as usize <= CERTIFICATE_TABLE {
         return Err("it has no certificate table entry".to_owned());
     }
-    let certificate_table = directories + CERTIFICATE_TABLE * 8;
-    read_u32(file, certificate_table + 4)?;
+    let certificate_table = add(directories, CERTIFICATE_TABLE * 8)?;
+    read_u32(file, add(certificate_table, 4)?)?;
     Ok(Layout {
-        checksum: optional + CHECKSUM,
+        checksum: add(optional, CHECKSUM)?,
         certificate_table,
     })
 }

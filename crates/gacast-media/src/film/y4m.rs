@@ -74,8 +74,11 @@ impl<R: Read> Reader<R> {
                 _ => {}
             }
         }
-        if width == 0 || height == 0 {
-            return Err(broken("the stream has no size"));
+        /// Maximum frame side accepted from a YUV4MPEG2 stream.
+        const MAX_Y4M_SIDE: u32 = 4096;
+
+        if width == 0 || height == 0 || width > MAX_Y4M_SIDE || height > MAX_Y4M_SIDE {
+            return Err(broken("the stream has an invalid size"));
         }
         Ok(Self {
             input,

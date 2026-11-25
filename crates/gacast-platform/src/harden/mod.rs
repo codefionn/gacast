@@ -173,8 +173,8 @@ fn virtual_lock(data: *const core::ffi::c_void, len: usize) -> ::windows::core::
     let process = unsafe { GetCurrentProcess() };
     let (mut min, mut max) = (0usize, 0usize);
     unsafe { GetProcessWorkingSetSize(process, &mut min, &mut max) }?;
-    let min = min + len + SLACK;
-    let max = max.max(min) + len + SLACK;
+    let min = min.saturating_add(len).saturating_add(SLACK);
+    let max = max.max(min).saturating_add(len).saturating_add(SLACK);
     unsafe { SetProcessWorkingSetSize(process, min, max) }?;
     unsafe { VirtualLock(data, len) }
 }
@@ -184,8 +184,8 @@ fn page_size() -> usize {
     4096
 }
 
-fn round_up(len: usize, align: usize) -> usize {
-    len.div_ceil(align) * align
+fn round_up(len: usize, align: usize) -> Option<usize> {
+    len.checked_next_multiple_of(align)
 }
 
 /// How a raw region was allocated.
@@ -205,10 +205,12 @@ pub(super) struct RawRegion {
     /// Start of the whole allocation, guards included. Null only for zero-length heap.
     base: *mut u8,
     total: usize,
-    /// Start of the usable part, page aligned.
+    /// Start of the usable part, page aligned (or at least `align` on the heap fallback).
     data: *mut u8,
     /// Usable length in bytes (a page multiple on unix/Windows).
     data_len: usize,
+    /// Alignment used for heap allocations.
+    align: usize,
     kind: Kind,
     locked: bool,
 }
@@ -217,25 +219,36 @@ impl RawRegion {
     /// A region with room for `len` usable bytes. Never fails: when guarded allocation is
     /// unavailable it falls back to the heap, which still gets zeroized on drop.
     pub(super) fn alloc(len: usize) -> RawRegion {
+        Self::alloc_aligned(len, 16)
+    }
+
+    /// A region with room for `len` usable bytes aligned to at least `align` (a power of two).
+    pub(super) fn alloc_aligned(len: usize, align: usize) -> RawRegion {
         let len = len.max(1);
+        let align = align.max(1);
+        debug_assert!(align.is_power_of_two());
         #[cfg(unix)]
-        if let Some(r) = Self::alloc_mmap(len) {
+        if let Some(r) = Self::alloc_mmap(len, align) {
             return r;
         }
         #[cfg(windows)]
-        if let Some(r) = Self::alloc_virtual(len) {
+        if let Some(r) = Self::alloc_virtual(len, align) {
             return r;
         }
-        Self::alloc_heap(len)
+        Self::alloc_heap(len, align)
     }
 
     /// `mmap` a `PROT_NONE` region with a guard page on each side, then make the middle
     /// readable and writable, lock it into RAM and mark it `MADV_DONTDUMP` (Linux).
     #[cfg(unix)]
-    fn alloc_mmap(len: usize) -> Option<RawRegion> {
+    fn alloc_mmap(len: usize, align: usize) -> Option<RawRegion> {
         let page = page_size();
-        let data_len = round_up(len, page);
-        let total = data_len + 2 * page;
+        if align > page {
+            return None;
+        }
+        let data_len = round_up(len, page)?;
+        let guards = page.checked_mul(2)?;
+        let total = data_len.checked_add(guards)?;
         let base = unsafe {
             libc::mmap(
                 std::ptr::null_mut(),
@@ -273,14 +286,18 @@ impl RawRegion {
         }
         // Linux excludes these pages from core dumps even if the process is dumpable again.
         #[cfg(target_os = "linux")]
-        unsafe {
-            libc::madvise(data as *mut libc::c_void, data_len, libc::MADV_DONTDUMP);
+        if unsafe { libc::madvise(data as *mut libc::c_void, data_len, libc::MADV_DONTDUMP) } != 0 {
+            log::warn!(
+                "madvise(MADV_DONTDUMP) of a sealed region failed: {}",
+                std::io::Error::last_os_error()
+            );
         }
         Some(RawRegion {
             base,
             total,
             data,
             data_len,
+            align: page,
             kind: Kind::Mmap,
             locked,
         })
@@ -289,14 +306,18 @@ impl RawRegion {
     /// `VirtualAlloc` a `PAGE_NOACCESS` region with a guard block on each side, then make the
     /// middle read/write and `VirtualLock` it so it never lands in the pagefile.
     #[cfg(windows)]
-    fn alloc_virtual(len: usize) -> Option<RawRegion> {
+    fn alloc_virtual(len: usize, align: usize) -> Option<RawRegion> {
         use ::windows::Win32::System::Memory::{
             MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc,
             VirtualFree, VirtualProtect,
         };
         let page = page_size();
-        let data_len = round_up(len, page);
-        let total = data_len + 2 * page;
+        if align > page {
+            return None;
+        }
+        let data_len = round_up(len, page)?;
+        let guards = page.checked_mul(2)?;
+        let total = data_len.checked_add(guards)?;
         let base = unsafe { VirtualAlloc(None, total, MEM_RESERVE | MEM_COMMIT, PAGE_NOACCESS) };
         if base.is_null() {
             return None;
@@ -331,16 +352,18 @@ impl RawRegion {
             total,
             data,
             data_len,
+            align: page,
             kind: Kind::Virtual,
             locked,
         })
     }
 
     /// The fallback: plain heap. Zeroized on drop, nothing else.
-    fn alloc_heap(len: usize) -> RawRegion {
-        let total = round_up(len, 16);
-        let layout = std::alloc::Layout::from_size_align(total, 16).expect("layout in range");
-        let base = unsafe { std::alloc::alloc(layout) };
+    fn alloc_heap(len: usize, align: usize) -> RawRegion {
+        let align = align.max(16);
+        let total = round_up(len, align).expect("sealed allocation size overflow");
+        let layout = std::alloc::Layout::from_size_align(total, align).expect("layout in range");
+        let base = unsafe { std::alloc::alloc_zeroed(layout) };
         if base.is_null() {
             std::alloc::handle_alloc_error(layout);
         }
@@ -349,6 +372,7 @@ impl RawRegion {
             total,
             data: base,
             data_len: total,
+            align,
             kind: Kind::Heap,
             locked: false,
         }
@@ -362,7 +386,12 @@ impl RawRegion {
     /// Zero the usable bytes with volatile writes, then release the region.
     fn destroy(&mut self) {
         unsafe {
-            std::slice::from_raw_parts_mut(self.data, self.data_len).zeroize();
+            // Raw volatile byte writes avoid forming `&mut [u8]` over any uninitialized padding
+            // bytes that a `SealedBox<T>` value may leave behind.
+            for i in 0..self.data_len {
+                std::ptr::write_volatile(self.data.add(i), 0);
+            }
+            std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
             match &self.kind {
                 #[cfg(unix)]
                 Kind::Mmap => {
@@ -382,7 +411,7 @@ impl RawRegion {
                     let _ = VirtualFree(self.base as *mut core::ffi::c_void, 0, MEM_RELEASE);
                 }
                 Kind::Heap => {
-                    let layout = std::alloc::Layout::from_size_align(self.total, 16)
+                    let layout = std::alloc::Layout::from_size_align(self.total, self.align)
                         .expect("layout in range");
                     std::alloc::dealloc(self.base, layout);
                 }
@@ -420,7 +449,8 @@ pub struct SealedBox<T> {
 
 impl<T> SealedBox<T> {
     pub fn new(value: T) -> Self {
-        let region = RawRegion::alloc(std::mem::size_of::<T>().max(1));
+        let region =
+            RawRegion::alloc_aligned(std::mem::size_of::<T>().max(1), std::mem::align_of::<T>());
         unsafe { region.data().cast::<T>().write(value) };
         Self {
             region,
@@ -502,8 +532,10 @@ impl From<&[u8]> for SealedBytes {
 }
 
 impl From<Vec<u8>> for SealedBytes {
-    fn from(bytes: Vec<u8>) -> Self {
-        Self::from_slice(&bytes)
+    fn from(mut bytes: Vec<u8>) -> Self {
+        let out = Self::from_slice(&bytes);
+        bytes.zeroize();
+        out
     }
 }
 
@@ -562,8 +594,10 @@ impl From<&str> for SealedString {
 }
 
 impl From<String> for SealedString {
-    fn from(s: String) -> Self {
-        Self::from(s.as_str())
+    fn from(mut s: String) -> Self {
+        let out = Self::from(s.as_str());
+        s.zeroize();
+        out
     }
 }
 
@@ -581,7 +615,15 @@ impl Clone for SealedString {
 
 impl PartialEq for SealedString {
     fn eq(&self, other: &Self) -> bool {
-        self.as_str() == other.as_str()
+        let (a, b) = (self.inner.as_slice(), other.inner.as_slice());
+        if a.len() != b.len() {
+            return false;
+        }
+        let mut diff = 0u8;
+        for (&x, &y) in a.iter().zip(b.iter()) {
+            diff |= x ^ y;
+        }
+        std::hint::black_box(diff) == 0
     }
 }
 
@@ -746,5 +788,22 @@ mod tests {
         let rlim = unsafe { rlim.assume_init() };
         assert_eq!(rlim.rlim_cur, 0);
         assert_eq!(rlim.rlim_max, 0);
+    }
+
+    #[test]
+    fn sealed_box_honors_overalignment_and_sealed_string_eq() {
+        #[repr(align(64))]
+        struct Aligned64([u8; 64]);
+
+        let boxed = SealedBox::new(Aligned64([0x42; 64]));
+        let ptr = (&*boxed) as *const Aligned64 as usize;
+        assert_eq!(ptr % 64, 0, "SealedBox must respect align_of::<T>()");
+        assert_eq!(boxed.0, [0x42; 64]);
+
+        let a = SealedString::from("hunter2");
+        let b = SealedString::from("hunter2".to_owned());
+        let c = SealedString::from("hunter3");
+        assert_eq!(a, b);
+        assert_ne!(a, c);
     }
 }

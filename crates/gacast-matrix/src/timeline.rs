@@ -512,18 +512,35 @@ async fn fresh_states(
             continue;
         };
         let mut state = info.verification_state.clone();
+        // Only retroactively upgrade `UnverifiedIdentity` (never `UnsignedDevice`), and bind
+        // the Megolm session's Curve25519 key (and claimed Ed25519 key, if present) to the
+        // currently verified device while ensuring the key was not forwarded (`forwarder.is_none()`).
         if matches!(
             state,
-            VerificationState::Unverified(
-                VerificationLevel::UnverifiedIdentity | VerificationLevel::UnsignedDevice
-            )
-        ) && let Some(device) = &info.sender_device
+            VerificationState::Unverified(VerificationLevel::UnverifiedIdentity)
+        ) && let matrix_sdk::deserialized_responses::AlgorithmInfo::MegolmV1AesSha2 {
+            curve25519_key,
+            sender_claimed_keys,
+            ..
+        } = &info.algorithm_info
+            && info.forwarder.is_none()
+            && let Some(device) = &info.sender_device
             && enc
                 .get_device(&sender, device)
                 .await
                 .ok()
                 .flatten()
-                .is_some_and(|d| d.is_verified())
+                .is_some_and(|d| {
+                    let claimed_ed25519_ok = sender_claimed_keys
+                        .get(&matrix_sdk::ruma::DeviceKeyAlgorithm::Ed25519)
+                        .is_none_or(|claimed| {
+                            d.ed25519_key().is_some_and(|k| k.to_base64() == *claimed)
+                        });
+                    d.is_verified()
+                        && d.curve25519_key()
+                            .is_some_and(|k| k.to_base64() == *curve25519_key)
+                        && claimed_ed25519_ok
+                })
         {
             state = VerificationState::Verified;
         }

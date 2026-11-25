@@ -22,6 +22,7 @@ use {
         aead::{Aead, OsRng, Payload, rand_core::RngCore},
     },
     std::fmt::Write,
+    zeroize::Zeroizing,
 };
 
 /// HKDF label of the key that seals the check value and wraps account keys.
@@ -92,13 +93,14 @@ fn seal(storage: &Key, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-fn unseal(storage: &Key, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>> {
+fn unseal(storage: &Key, aad: &[u8], sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
     if sealed.len() < NONCE_LEN {
         return Err(StoreError::Unseal);
     }
     let (nonce, ct) = sealed.split_at(NONCE_LEN);
     cipher(storage)
         .decrypt(XNonce::from_slice(nonce), Payload { msg: ct, aad })
+        .map(Zeroizing::new)
         .map_err(|_| StoreError::Unseal)
 }
 
@@ -109,7 +111,7 @@ pub fn seal_check(storage: &Key) -> Result<Vec<u8>> {
 
 /// True if `check` opens with `storage`: the key came from the right passphrase.
 pub fn check_matches(storage: &Key, check: &[u8]) -> bool {
-    unseal(storage, b"check", check).is_ok_and(|pt| pt == CHECK_PLAINTEXT)
+    unseal(storage, b"check", check).is_ok_and(|pt| pt.as_slice() == CHECK_PLAINTEXT)
 }
 
 fn wrap_aad(user: &str) -> Vec<u8> {
@@ -130,10 +132,14 @@ pub fn unwrap_key(storage: &Key, user: &str, wrapped: &[u8]) -> Result<Key> {
         StoreError::Unseal => StoreError::WrongKey,
         other => other,
     })?;
-    let bytes: [u8; 32] = bytes
-        .try_into()
-        .map_err(|_| StoreError::Corrupt("wrapped key has the wrong length".to_owned()))?;
-    Ok(Key::from_bytes(bytes))
+    if bytes.len() != 32 {
+        return Err(StoreError::Corrupt(
+            "wrapped key has the wrong length".to_owned(),
+        ));
+    }
+    let mut raw = Zeroizing::new([0u8; 32]);
+    raw.copy_from_slice(&bytes);
+    Ok(Key::from_bytes(*raw))
 }
 
 pub(crate) fn to_hex(bytes: &[u8]) -> String {

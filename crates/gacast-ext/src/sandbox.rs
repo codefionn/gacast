@@ -1,7 +1,7 @@
 //! The only way Lua code reaches a file: sources inside the extension directory.
 
 use std::{
-    io,
+    io::{self, Read},
     path::{Component, Path, PathBuf},
 };
 
@@ -54,16 +54,35 @@ impl Sources {
         if !full.starts_with(&self.root) {
             return Err(denied("path leaves the extension directory"));
         }
-        let meta = std::fs::metadata(&full)?;
+        if full.extension().is_none_or(|e| e != "lua") {
+            return Err(denied("only .lua files are available"));
+        }
+        let file = std::fs::File::open(&full)?;
+        let meta = file.metadata()?;
         if !meta.is_file() {
             return Err(io::Error::new(io::ErrorKind::NotFound, "not a file"));
         }
         if meta.len() > MAX_SOURCE {
             return Err(denied("source file is too large"));
         }
-        let bytes = std::fs::read(full)?;
-        // Binary chunks start with ESC; Lua source never does.
-        if bytes.first() == Some(&0x1b) {
+        let mut bytes = Vec::new();
+        file.take(MAX_SOURCE + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_SOURCE {
+            return Err(denied("source file is too large"));
+        }
+        // Mirror oximond's file loader prefix normalization (UTF-8 BOM + optional `#` shebang
+        // line) before rejecting binary chunks, so a prefixed binary chunk cannot bypass the check.
+        let mut check = bytes.as_slice();
+        if let Some(rest) = check.strip_prefix(&[0xef, 0xbb, 0xbf]) {
+            check = rest;
+        }
+        if check.starts_with(b"#") {
+            check = match check.iter().position(|&b| b == b'\n') {
+                Some(nl) => &check[nl + 1..],
+                None => &[],
+            };
+        }
+        if bytes.first() == Some(&0x1b) || check.first() == Some(&0x1b) {
             return Err(denied("binary chunks are not available"));
         }
         Ok(bytes)

@@ -57,15 +57,64 @@ fn frame(parts: &[&[u8]]) -> Vec<u8> {
     out
 }
 
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    std::hint::black_box(diff) == 0
+}
+
+pub(crate) fn create_private_dir(dir: &Path) -> Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir)?;
+    Ok(())
+}
+
+pub(crate) fn restrict_file(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
 impl SealedStorage {
     /// Opens or creates the file. `master` is the master key; subkeys are derived here.
     pub fn open(path: &Path, master: &Key) -> Result<Self> {
-        let db = if path.exists() {
-            Database::open(path)?
-        } else {
-            Builder::new()
-                .create_with_file_format_v3(true)
-                .create(path)?
+        let mut create = std::fs::OpenOptions::new();
+        create.read(true).write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            create.mode(0o600);
+        }
+        let (db, is_new) = match create.open(path) {
+            Ok(file) => (
+                Builder::new()
+                    .create_with_file_format_v3(true)
+                    .create_file(file)?,
+                true,
+            ),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
+                    return Err(StoreError::InvalidPath(path.display().to_string()));
+                }
+                (Database::open(path)?, false)
+            }
+            Err(e) => return Err(e.into()),
         };
         let mut this = Self {
             db,
@@ -73,11 +122,11 @@ impl SealedStorage {
             lookup: master.lookup(),
             active: None,
         };
-        this.verify_or_init_check()?;
+        this.verify_or_init_check(is_new)?;
         Ok(this)
     }
 
-    fn verify_or_init_check(&mut self) -> Result<()> {
+    fn verify_or_init_check(&mut self, is_new: bool) -> Result<()> {
         let existing = {
             let read = self.db.begin_read()?;
             match read.open_table(META) {
@@ -93,6 +142,9 @@ impl SealedStorage {
                 Ok(_) | Err(StoreError::Unseal) => Err(StoreError::WrongKey),
                 Err(e) => Err(e),
             },
+            None if !is_new => Err(StoreError::Corrupt(
+                "missing sealed check value in existing database".to_owned(),
+            )),
             None => {
                 let sealed = self.seal_bytes(&aad, CHECK_PLAINTEXT)?;
                 let txn = self.db.begin_write()?;
@@ -238,7 +290,7 @@ impl SealedStorage {
         // is bound without being needed to open it. The name inside is checked against the key.
         let pt = self.unseal(&frame(&[b"schema", stored]), sealed)?;
         let schema: Schema = bincode::deserialize(&pt)?;
-        if self.schema_key(&schema.table_name).as_slice() != stored {
+        if !ct_eq(self.schema_key(&schema.table_name).as_slice(), stored) {
             return Err(StoreError::Unseal);
         }
         Ok(schema)
@@ -260,7 +312,7 @@ impl SealedStorage {
     fn open_row(&self, table: &str, stored: &[u8], sealed: &[u8]) -> Result<(SqlKey, Vec<Value>)> {
         let pt = self.unseal(&Self::row_aad(table, stored), sealed)?;
         let (key, row): (SqlKey, Vec<Value>) = bincode::deserialize(&pt)?;
-        if self.row_key(table, &key)?.as_slice() != stored {
+        if !ct_eq(self.row_key(table, &key)?.as_slice(), stored) {
             return Err(StoreError::Unseal);
         }
         Ok((key, row))

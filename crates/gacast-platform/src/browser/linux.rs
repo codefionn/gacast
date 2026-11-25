@@ -26,12 +26,12 @@ const RESPONSE_WAIT: Duration = Duration::from_secs(120);
 /// Makes each request's handle token unique within the process.
 static NEXT_TOKEN: AtomicU32 = AtomicU32::new(0);
 
-/// Opens `url` through the portal, or `xdg-open` when the portal is missing, fails or the
-/// user cancels its chooser. Blocks until the portal answers, so callers run it off the UI
-/// thread.
+/// Opens `url` through the portal, or `xdg-open` when the portal is missing or fails. If the
+/// user explicitly cancelled the portal's chooser, nothing else is launched. Blocks until the
+/// portal answers, so callers run it off the UI thread.
 pub(super) fn open_uri(url: &Url) -> Result<(), BrowserError> {
     match async_io::block_on(portal(url)) {
-        Ok(()) => Ok(()),
+        Ok(()) | Err(PortalFail::Cancelled) => Ok(()),
         Err(e) => {
             log::debug!("the OpenURI portal did not open the link: {e}");
             xdg_open(url)

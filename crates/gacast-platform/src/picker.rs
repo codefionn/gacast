@@ -301,31 +301,32 @@ impl FilePicker for SystemFilePicker {
 #[cfg(target_os = "macos")]
 impl FilePicker for SystemFilePicker {
     fn pick_file(&self, request: &PickRequest) -> Result<Option<PathBuf>, FilePickerError> {
-        // The system's own chooser, asked through its scripting host.
-        let quote = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-        let script = if request.extensions.is_empty() {
-            format!(
-                "POSIX path of (choose file with prompt \"{}\")",
-                quote(&request.title)
-            )
+        // Pass prompt and extensions out-of-band via argv so untrusted strings are never
+        // interpolated into AppleScript source.
+        let mut cmd = std::process::Command::new("/usr/bin/osascript");
+        if request.extensions.is_empty() {
+            cmd.args([
+                "-e",
+                "on run argv\nreturn POSIX path of (choose file with prompt (item 1 of argv))\nend run",
+                "--",
+                &request.title,
+            ]);
         } else {
-            let types: Vec<String> = request
-                .extensions
-                .iter()
-                .map(|e| format!("\"{}\"", quote(e)))
-                .collect();
-            format!(
-                "POSIX path of (choose file with prompt \"{}\" of type {{{}}})",
-                quote(&request.title),
-                types.join(", ")
-            )
-        };
-        let out = std::process::Command::new("osascript")
-            .args(["-e", &script])
+            cmd.args([
+                "-e",
+                "on run argv\nreturn POSIX path of (choose file with prompt (item 1 of argv) of type (items 2 thru -1 of argv))\nend run",
+                "--",
+                &request.title,
+            ]);
+            cmd.args(&request.extensions);
+        }
+        let out = cmd
             .output()
             .map_err(|e| FilePickerError::new(e.to_string()))?;
         if out.status.success() {
-            let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            let path = String::from_utf8_lossy(&out.stdout)
+                .trim_end_matches(['\r', '\n'])
+                .to_owned();
             return Ok((!path.is_empty()).then(|| PathBuf::from(path)));
         }
         let err = String::from_utf8_lossy(&out.stderr);
@@ -342,18 +343,20 @@ impl FilePicker for SystemFilePicker {
         request: &PickRequest,
         name: &str,
     ) -> Result<Option<PathBuf>, FilePickerError> {
-        let quote = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-        let script = format!(
-            "POSIX path of (choose file name with prompt \"{}\" default name \"{}\")",
-            quote(&request.title),
-            quote(name)
-        );
-        let out = std::process::Command::new("osascript")
-            .args(["-e", &script])
+        let out = std::process::Command::new("/usr/bin/osascript")
+            .args([
+                "-e",
+                "on run argv\nreturn POSIX path of (choose file name with prompt (item 1 of argv) default name (item 2 of argv))\nend run",
+                "--",
+                &request.title,
+                name,
+            ])
             .output()
             .map_err(|e| FilePickerError::new(e.to_string()))?;
         if out.status.success() {
-            let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            let path = String::from_utf8_lossy(&out.stdout)
+                .trim_end_matches(['\r', '\n'])
+                .to_owned();
             return Ok((!path.is_empty()).then(|| PathBuf::from(path)));
         }
         let err = String::from_utf8_lossy(&out.stderr);

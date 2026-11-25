@@ -1065,7 +1065,11 @@ fn capture_loop(
     }
 }
 
-/// An I420 buffer as RGBA, or `None` for a buffer type this does not know.
+/// Maximum accepted remote video frame dimension in pixels per side (guards against OOM and
+/// integer overflow in `w * h * 4` / `to_argb` stride).
+const MAX_VIDEO_SIDE: u32 = 8192;
+
+/// An I420 buffer as RGBA, or `None` for a buffer type this does not know or invalid dimensions.
 fn rgba_of(buffer: &dyn VideoBuffer) -> Option<VideoFrame> {
     let converted;
     let i420 = match buffer.as_i420() {
@@ -1076,8 +1080,16 @@ fn rgba_of(buffer: &dyn VideoBuffer) -> Option<VideoFrame> {
         }
     };
     let (w, h) = (i420.width(), i420.height());
-    let mut data = vec![0u8; w as usize * h as usize * 4];
-    i420.to_argb(RGBA_FORMAT, &mut data, w * 4, w as i32, h as i32);
+    if w == 0 || h == 0 || w > MAX_VIDEO_SIDE || h > MAX_VIDEO_SIDE {
+        return None;
+    }
+    let stride = w.checked_mul(4)?;
+    let byte_len = usize::try_from(w)
+        .ok()?
+        .checked_mul(usize::try_from(h).ok()?)?
+        .checked_mul(4)?;
+    let mut data = vec![0u8; byte_len];
+    i420.to_argb(RGBA_FORMAT, &mut data, stride, w as i32, h as i32);
     VideoFrame::new(w, h, data)
 }
 

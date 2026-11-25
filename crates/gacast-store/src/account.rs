@@ -106,8 +106,10 @@ const STORAGE_CHECK: &str = "storage.check";
 impl Bootstrap {
     /// Opens `<data_dir>/bootstrap.redb`, creating the directory and file if needed.
     pub fn open(data_dir: &Path) -> Result<Self> {
-        std::fs::create_dir_all(data_dir)?;
-        let storage = RedbStorage::new(data_dir.join(BOOTSTRAP_FILE))?;
+        crate::sealed::create_private_dir(data_dir)?;
+        let path = data_dir.join(BOOTSTRAP_FILE);
+        let storage = RedbStorage::new(&path)?;
+        crate::sealed::restrict_file(&path)?;
         let mut glue = Glue::new(storage);
         glue.execute(
             "CREATE TABLE IF NOT EXISTS accounts (user_id TEXT PRIMARY KEY, homeserver TEXT, \
@@ -469,9 +471,22 @@ pub struct StoredEchoProfile {
     pub data: String,
 }
 
+/// Length-prefixed composite primary key encoding so delimiter characters inside fields
+/// cannot cause two distinct tuples to collide.
+fn composite_key(parts: &[&str]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            out.push('|');
+        }
+        let _ = write!(out, "{}:{part}", part.len());
+    }
+    out
+}
+
 fn echo_key(input: &str, output: &str) -> String {
-    // A device name holds no line break, so the key is unique.
-    format!("{input}\n{output}")
+    composite_key(&[input, output])
 }
 
 /// How loud the user hears one sound of one Matrix user in calls. `audio` names the sound
@@ -485,7 +500,7 @@ pub struct StoredVolume {
 }
 
 fn volume_key(user: &str, audio: &str) -> String {
-    format!("{user}|{audio}")
+    composite_key(&[user, audio])
 }
 
 /// One capability the user granted to an extension on this account. `room` is `None` for a
@@ -499,12 +514,11 @@ pub struct ExtensionGrant {
 
 impl ExtensionGrant {
     fn key(&self) -> String {
-        format!(
-            "{}|{}|{}",
-            self.extension,
-            self.capability,
-            self.room.as_deref().unwrap_or("")
-        )
+        composite_key(&[
+            &self.extension,
+            &self.capability,
+            self.room.as_deref().unwrap_or(""),
+        ])
     }
 }
 
@@ -519,7 +533,7 @@ pub struct AccountDb {
 impl AccountDb {
     /// Opens `<account_dir>/account.redb`, creating the directory and file if needed.
     pub fn open(account_dir: &Path, key: &Key) -> Result<Self> {
-        std::fs::create_dir_all(account_dir)?;
+        crate::sealed::create_private_dir(account_dir)?;
         let db = SealedDb::open(&account_dir.join(ACCOUNT_FILE), key, ACCOUNT_MIGRATIONS)?;
         Ok(Self { db })
     }

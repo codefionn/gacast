@@ -297,6 +297,18 @@ impl Player {
         s.next_generation();
     }
 
+    /// Stops playback and drops all cached media, including loopback HTTP video servers, so
+    /// decrypted media is neither playing nor served on localhost while the app is locked.
+    pub(crate) fn clear_for_lock(&self) {
+        let mut s = self.lock();
+        s.want = None;
+        s.next_generation();
+        for (media, _) in s.films.drain(..) {
+            self.frames.remove_clip(&media);
+        }
+        s.cache.clear();
+    }
+
     /// The speakers' level in percent. Applies at once to the clip that plays.
     pub(crate) fn set_level(&self, percent: u16) {
         self.level.set(percent);

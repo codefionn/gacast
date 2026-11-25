@@ -75,5 +75,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Harden process memory in release builds (disabling core dumps and tracing on Unix, blocking dynamic code injection on Windows) and seal long-lived secrets in guard-paged, memory-locked, zeroized allocations.
+- Isolate encrypted local databases with per-database cryptographic subkeys, strict 0600/0700 Unix permissions, symlink-safe file opens, constant-time integrity checks, and bounded Argon2 KDF parameters.
+- Restrict FFmpeg media probing and decoding to safe container formats and loopback-only inputs with bounded execution, add Host/Origin and constant-time token checks to the local media server, and enforce decoder sample-rate and dimension limits against decompression bombs.
+- Harden the Lua extension sandbox by blocking binary chunks in text loaders and reader functions, capping event handlers and storage keys, checking room-scoped grants strictly, and preventing duplicate VM threads on shutdown.
+- Harden Matrix and call handling by validating call server URLs against SSRF and OpenID token leaks, checking call member senders and room membership before distributing media keys, requiring verified device key binding on message trust upgrades, replacing recursive HTML parsing with bounded iterative traversal, and sanitizing downloaded attachment filenames and UI URL displays.
+- Tighten app lock, platform integration, and log scrubbing by stopping media capture, playback, and background commands while locked, sanitizing Linux notification markup and macOS file picker arguments, blocking attachment parameters in mailto links, and redacting additional secret formats in diagnostic logs.
 
 [Unreleased]: https://github.com/codefionn/gacast/commits/main

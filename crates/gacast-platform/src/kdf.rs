@@ -45,6 +45,12 @@ impl fmt::Display for KdfParams {
     }
 }
 
+/// Upper bounds on parsed Argon2id parameters so a tampered bootstrap database cannot trigger
+/// an out-of-memory allocation or multi-minute stall.
+const MAX_M_KIB: u32 = 1024 * 1024; // 1 GiB
+const MAX_T: u32 = 100;
+const MAX_P: u32 = 16;
+
 impl FromStr for KdfParams {
     type Err = KdfParamsParseError;
 
@@ -67,6 +73,9 @@ impl FromStr for KdfParams {
         let p = field("p")?;
         if parts.next().is_some() {
             return Err(err("trailing fields"));
+        }
+        if m_kib > MAX_M_KIB || t > MAX_T || p > MAX_P {
+            return Err(err("kdf parameters exceed safety bounds"));
         }
         Params::new(m_kib, t, p, Some(32)).map_err(|e| KdfParamsParseError(e.to_string()))?;
         Ok(Self { m_kib, t, p })
@@ -130,6 +139,9 @@ mod tests {
             "argon2id:m=8,t=1",
             "argon2id:m=8,t=1,p=1,x=2",
             "argon2id:m=0,t=0,p=0",
+            "argon2id:m=4000000,t=1,p=1",
+            "argon2id:m=8,t=1000,p=1",
+            "argon2id:m=8,t=1,p=64",
         ] {
             assert!(s.parse::<KdfParams>().is_err(), "{s}");
         }

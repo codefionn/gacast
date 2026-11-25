@@ -8,13 +8,36 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 /// The longest request head read.
 const MAX_HEAD: usize = 8 * 1024;
 /// How long a connection may sit idle.
 const IDLE: Duration = Duration::from_secs(30);
+/// Maximum total time allowed to read the request headers (prevents slowloris).
+const HEAD_DEADLINE: Duration = Duration::from_secs(5);
+/// Maximum concurrent handler threads per served media file.
+const MAX_CONNECTIONS: usize = 8;
+
+struct ConnGuard(Arc<AtomicUsize>);
+
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    std::hint::black_box(diff) == 0
+}
 
 /// A file being served. Dropping it stops the server.
 pub struct Served {
@@ -62,6 +85,8 @@ pub fn serve(bytes: Arc<[u8]>) -> io::Result<Served> {
     let url = format!("http://{addr}{path}");
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = stop.clone();
+    let active = Arc::new(AtomicUsize::new(0));
+    let expected_host = addr.to_string();
     std::thread::Builder::new()
         .name("gacast-film-serve".into())
         .spawn(move || {
@@ -70,14 +95,28 @@ pub fn serve(bytes: Arc<[u8]>) -> io::Result<Served> {
                     return;
                 }
                 let Ok(conn) = conn else { continue };
-                let (bytes, path) = (bytes.clone(), path.clone());
-                let _ = std::thread::Builder::new()
+                // Bound concurrent worker threads to prevent local thread/FD exhaustion.
+                if active
+                    .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                        (n < MAX_CONNECTIONS).then_some(n + 1)
+                    })
+                    .is_err()
+                {
+                    continue;
+                }
+                let guard = ConnGuard(active.clone());
+                let (bytes, path, host) = (bytes.clone(), path.clone(), expected_host.clone());
+                let spawned = std::thread::Builder::new()
                     .name("gacast-film-conn".into())
                     .spawn(move || {
-                        if let Err(e) = answer(conn, &bytes, &path) {
+                        let _guard = guard;
+                        if let Err(e) = answer(conn, &bytes, &path, &host) {
                             tracing::trace!("film request ended: {e}");
                         }
                     });
+                if spawned.is_err() {
+                    // `guard` was moved into closure only on spawn; drop happens on error too.
+                }
             }
         })?;
     Ok(Served { url, addr, stop })
@@ -106,13 +145,21 @@ fn range(header: &str, len: u64) -> Option<(u64, u64)> {
     (from <= to && from < len).then_some((from, to))
 }
 
-fn answer(conn: TcpStream, bytes: &[u8], path: &str) -> io::Result<()> {
-    conn.set_read_timeout(Some(IDLE))?;
+fn answer(conn: TcpStream, bytes: &[u8], path: &str, expected_host: &str) -> io::Result<()> {
+    conn.set_read_timeout(Some(HEAD_DEADLINE))?;
     conn.set_write_timeout(Some(IDLE))?;
     let mut reader = BufReader::new(conn.try_clone()?);
     let mut head = Vec::new();
     let mut lines = Vec::new();
+    let deadline = Instant::now() + HEAD_DEADLINE;
     loop {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return Ok(());
+        };
+        if remaining.is_zero() {
+            return Ok(());
+        }
+        conn.set_read_timeout(Some(remaining))?;
         let mut line = String::new();
         let n = (&mut reader)
             .take((MAX_HEAD - head.len().min(MAX_HEAD)) as u64)
@@ -126,6 +173,9 @@ fn answer(conn: TcpStream, bytes: &[u8], path: &str) -> io::Result<()> {
             break;
         }
         lines.push(line);
+        if head.len() >= MAX_HEAD {
+            return Ok(());
+        }
     }
     let mut conn = conn;
     let Some(request) = lines.first() else {
@@ -138,7 +188,26 @@ fn answer(conn: TcpStream, bytes: &[u8], path: &str) -> io::Result<()> {
         "HEAD" => false,
         _ => return reply(&mut conn, "405 Method Not Allowed", &[], &[]),
     };
-    if target != path {
+    // Reject cross-origin browser requests and DNS-rebinding Host headers.
+    let mut host_ok = false;
+    for l in lines.iter().skip(1) {
+        if let Some((name, value)) = l.split_once(':') {
+            let name = name.trim();
+            if name.eq_ignore_ascii_case("origin") {
+                return reply(&mut conn, "403 Forbidden", &[], &[]);
+            }
+            if name.eq_ignore_ascii_case("host") {
+                if !value.trim().eq_ignore_ascii_case(expected_host) {
+                    return reply(&mut conn, "403 Forbidden", &[], &[]);
+                }
+                host_ok = true;
+            }
+        }
+    }
+    if !host_ok {
+        return reply(&mut conn, "403 Forbidden", &[], &[]);
+    }
+    if !ct_eq(target.as_bytes(), path.as_bytes()) {
         return reply(&mut conn, "404 Not Found", &[], &[]);
     }
     let len = bytes.len() as u64;

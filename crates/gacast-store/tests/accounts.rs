@@ -631,3 +631,50 @@ fn echo_profiles_round_trip_one_row_per_pair_of_devices() {
         ]
     );
 }
+
+#[test]
+fn composite_keys_do_not_collide_across_pipe_delimiters() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = Key::from_bytes([8; 32]);
+    let mut a = AccountDb::open(dir.path(), &key).unwrap();
+    a.set_echo_profile(&StoredEchoProfile {
+        input: "a|b".into(),
+        output: "c".into(),
+        data: "first".into(),
+    })
+    .unwrap();
+    a.set_echo_profile(&StoredEchoProfile {
+        input: "a".into(),
+        output: "b|c".into(),
+        data: "second".into(),
+    })
+    .unwrap();
+    assert_eq!(a.echo_profiles().unwrap().len(), 2);
+}
+
+#[test]
+fn extension_dbs_are_cryptographically_isolated_per_id_and_reject_reserved_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let master = Key::from_bytes([9; 32]);
+    let mut ext_a = ExtensionDb::open(dir.path(), "org.example.alpha", &master).unwrap();
+    ext_a.set("secret", "alpha-only").unwrap();
+    drop(ext_a);
+
+    // Copying alpha's database over beta's must fail authentication because each extension
+    // derives a distinct domain-separated subkey.
+    let src = dir.path().join("ext").join("org.example.alpha.db");
+    let dst = dir.path().join("ext").join("org.example.beta.db");
+    std::fs::copy(&src, &dst).unwrap();
+    let err = ExtensionDb::open(dir.path(), "org.example.beta", &master).unwrap_err();
+    assert!(matches!(err, StoreError::WrongKey), "{err:?}");
+
+    // Windows reserved DOS device names must be rejected.
+    assert!(matches!(
+        ExtensionDb::open(dir.path(), "con", &master),
+        Err(StoreError::InvalidPath(_))
+    ));
+    assert!(matches!(
+        ExtensionDb::open(dir.path(), "aux.ext", &master),
+        Err(StoreError::InvalidPath(_))
+    ));
+}

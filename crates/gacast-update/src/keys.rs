@@ -10,7 +10,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ed25519_dalek::{Signer as _, Verifier as _};
 use ml_dsa::{EncodedSignature, EncodedVerifyingKey, Keypair as _, MlDsa65};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize as _, Zeroizing};
 
 /// Algorithm name in public key lines.
 pub const ALGORITHM: &str = "gacast-release-v1";
@@ -46,6 +46,7 @@ impl SigningKey {
         let mut ml_seed = ml_dsa::Seed::default();
         ml_seed.copy_from_slice(&seed[32..]);
         let ml = ml_dsa::SigningKey::<MlDsa65>::from_seed(&ml_seed);
+        ml_seed.as_mut_slice().zeroize();
         Self {
             seed: Zeroizing::new(*seed),
             ed,

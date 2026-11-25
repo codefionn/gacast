@@ -24,6 +24,12 @@ use crate::SAMPLE_RATE;
 
 /// The longest Opus frame: 120 ms at 48 kHz.
 const OPUS_MAX_FRAME: usize = 5760;
+/// Maximum decoded output samples: 30 minutes at 48 kHz (matching `film::MAX_FILM_MS`).
+const MAX_DECODED_SAMPLES: usize = 30 * 60 * SAMPLE_RATE as usize;
+/// Sane audio sample rate bounds to prevent decompression/resampling memory amplification
+/// (e.g., a crafted WAV header claiming `sample_rate = 1 Hz`).
+const MIN_SAMPLE_RATE: u32 = 8_000;
+const MAX_SAMPLE_RATE: u32 = 384_000;
 
 /// Why a file did not decode.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -108,6 +114,20 @@ fn decode_unguarded(bytes: Vec<u8>, mime: Option<&str>) -> Result<Pcm, DecodeErr
     };
     if mono.is_empty() {
         return Err(DecodeError::Empty);
+    }
+    if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&rate) {
+        return Err(DecodeError::Corrupt(format!(
+            "unsupported sample rate {rate} Hz"
+        )));
+    }
+    let out_len = u64::try_from(mono.len())
+        .ok()
+        .and_then(|n| n.checked_mul(u64::from(SAMPLE_RATE)))
+        .map(|n| n / u64::from(rate))
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or_else(|| DecodeError::Corrupt("audio length overflow".to_owned()))?;
+    if out_len > MAX_DECODED_SAMPLES {
+        return Err(DecodeError::Corrupt("audio clip is too long".to_owned()));
     }
     let samples = resample(&mono, rate, SAMPLE_RATE)
         .into_iter()
@@ -297,6 +317,11 @@ fn decode_symphonia(
         };
         let spec = *decoded.spec();
         rate = spec.rate;
+        if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&rate) {
+            return Err(DecodeError::Corrupt(format!(
+                "unsupported sample rate {rate} Hz"
+            )));
+        }
         let channels = spec.channels.count().max(1);
         let frames = decoded.capacity() as u64;
         let b = match &mut buf {
@@ -305,6 +330,14 @@ fn decode_symphonia(
         };
         b.copy_interleaved_ref(decoded);
         downmix(b.samples(), channels, &mut mono);
+        // Limit decoded samples proportionally to the source rate so we never exceed
+        // MAX_DECODED_SAMPLES after resampling.
+        let max_input = (MAX_DECODED_SAMPLES as u64 * u64::from(rate) / u64::from(SAMPLE_RATE))
+            as usize
+            + rate as usize;
+        if mono.len() > max_input {
+            return Err(DecodeError::Corrupt("audio clip is too long".to_owned()));
+        }
     }
     Ok((mono, rate))
 }
@@ -319,14 +352,20 @@ fn decode_opus(
         .map_err(|e| DecodeError::Unsupported(e.to_owned()))?;
     let mut frame = vec![0.0f32; OPUS_MAX_FRAME];
     let mut mono = Vec::new();
+    let skip = params.delay.unwrap_or(0) as usize;
+    let max_raw = MAX_DECODED_SAMPLES.saturating_add(skip);
     while let Some(packet) = next_packet(format, id)? {
         match decoder.decode(&packet.data, OPUS_MAX_FRAME, &mut frame) {
-            Ok(n) => mono.extend_from_slice(&frame[..n.min(OPUS_MAX_FRAME)]),
+            Ok(n) => {
+                mono.extend_from_slice(&frame[..n.min(OPUS_MAX_FRAME)]);
+                if mono.len() > max_raw {
+                    return Err(DecodeError::Corrupt("audio clip is too long".to_owned()));
+                }
+            }
             Err(e) => tracing::debug!("skipping an Opus packet: {e}"),
         }
     }
     // The encoder's lookahead, which the stream says to drop.
-    let skip = params.delay.unwrap_or(0) as usize;
     mono.drain(..skip.min(mono.len()));
     Ok(mono)
 }
@@ -511,5 +550,29 @@ mod noise_tests {
                 let _ = super::duration_ms(std::io::Cursor::new(bytes.clone()), mime);
             }
         }
+    }
+
+    #[test]
+    fn absurd_low_sample_rate_wav_is_rejected_without_oom() {
+        // Minimal 1-channel 16-bit PCM WAV header claiming 1 Hz sample rate and 1000 samples
+        // (which would expand to 48,000,000 samples if resampled to 48 kHz unchecked).
+        let data_len: u32 = 2000;
+        let mut wav = Vec::with_capacity(44 + data_len as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes()); // PCM fmt chunk size
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM format
+        wav.extend_from_slice(&1u16.to_le_bytes()); // 1 channel
+        wav.extend_from_slice(&1u32.to_le_bytes()); // 1 Hz sample rate
+        wav.extend_from_slice(&2u32.to_le_bytes()); // byte rate
+        wav.extend_from_slice(&2u16.to_le_bytes()); // block align
+        wav.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_len.to_le_bytes());
+        wav.resize(44 + data_len as usize, 0);
+
+        let err = super::decode(wav, Some("audio/wav")).unwrap_err();
+        assert!(matches!(err, super::DecodeError::Corrupt(_)), "{err:?}");
     }
 }

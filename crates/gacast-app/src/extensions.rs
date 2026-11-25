@@ -27,7 +27,7 @@ use gacast_ext::{
 };
 use gacast_matrix::MatrixHandle;
 use gacast_platform::SealedBox;
-use gacast_store::{AccountDb, ExtensionDb, ExtensionGrant, Key, StoreError, remove_extension_db};
+use gacast_store::{AccountDb, ExtensionDb, ExtensionGrant, Key, remove_extension_db};
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
 
 use crate::{bridge::Item, engine::AccountFiles, guard::assert_off_ui_thread};
@@ -234,6 +234,7 @@ impl Worker {
         self.status.clear();
         self.errors.clear();
         self.calls.clear();
+        self.room_names.clear();
     }
 
     fn forward_reports(&mut self) {
@@ -306,10 +307,14 @@ impl Worker {
     /// recorded for, together with its storage database. This keeps what a removed extension
     /// left on this account from applying to a later install of the same id.
     fn sync_installs(&self, installed: &[Installed]) -> Result<(), Message> {
-        let tokens: Vec<(String, String)> = installed
-            .iter()
-            .filter_map(|i| Some((i.id.clone(), install_token(&i.dir).ok()?)))
-            .collect();
+        let mut tokens = Vec::with_capacity(installed.len());
+        for i in installed {
+            // Fail closed if `.install-id` cannot be read or written: never silently inherit
+            // stale grants or storage for an extension whose install identity is unknown.
+            let token =
+                install_token(&i.dir).map_err(|e| Message::with_error("ext.read_failed", e))?;
+            tokens.push((i.id.clone(), token));
+        }
         let stale = self.with_db(|db| {
             let mut stale = Vec::new();
             for (id, token) in &tokens {
@@ -497,12 +502,25 @@ impl Worker {
                     .map_err(|e| Message::with_error("err.external", e))
                     .and_then(|()| {
                         // The install is per data dir, so the storage of every account goes.
-                        // Other accounts' grants die with the install token.
+                        // Continue cleaning up remaining accounts and grants even if one fails.
+                        let mut first_err: Option<Message> = None;
                         for dir in self.account_dirs() {
-                            remove_extension_db(&dir, &id)
-                                .map_err(|e: StoreError| Message::with_error("err.external", e))?;
+                            if let Err(e) = remove_extension_db(&dir, &id) {
+                                tracing::warn!("removing extension db for {id} failed: {e}");
+                                if first_err.is_none() {
+                                    first_err = Some(Message::with_error("err.external", e));
+                                }
+                            }
                         }
-                        self.with_db(|db| db.forget_extension(&id))
+                        if let Err(e) = self.with_db(|db| db.forget_extension(&id))
+                            && first_err.is_none()
+                        {
+                            first_err = Some(e);
+                        }
+                        match first_err {
+                            Some(e) => Err(e),
+                            None => Ok(()),
+                        }
                     });
                 if let Err(e) = removed {
                     tracing::warn!("removing {id} failed: {}", e.describe());
@@ -673,10 +691,14 @@ fn core_grants(manifest: &Manifest, id: &str, rows: &[ExtensionGrant]) -> Vec<Ca
         .collect()
 }
 
-/// Opens the extension's database on the extension's own thread.
+/// Opens the extension's database on the extension's own thread using a domain-separated
+/// per-extension subkey derived on the host thread, so the VM thread never receives the account
+/// master key.
 fn storage_factory(dir: PathBuf, id: String, key: KeyBytes) -> StorageFactory {
+    let ext_key = gacast_platform::SealedBox::new(*Key::from_bytes(*key).extension(&id).as_bytes());
     Box::new(move || {
-        let db = ExtensionDb::open(&dir, &id, &Key::from_bytes(*key)).map_err(|e| e.to_string())?;
+        let db = ExtensionDb::open_with_derived_key(&dir, &id, &Key::from_bytes(*ext_key))
+            .map_err(|e| e.to_string())?;
         Ok(Box::new(db) as Box<dyn ExtensionStorage>)
     })
 }

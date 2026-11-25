@@ -79,10 +79,13 @@ pub(super) fn lock_all_memory() -> (bool, String) {
     if let Err(why) = may_lock_all_memory() {
         return (false, why);
     }
-    // Linux 4.4+: lock future mappings on fault. Older kernels reject MCL_ONFAULT, so retry
-    // with plain MCL_FUTURE. Other unix systems only have MCL_CURRENT | MCL_FUTURE.
+    // Linux 4.4+: lock current and future mappings on fault. Older kernels reject MCL_ONFAULT,
+    // so retry with MCL_CURRENT | MCL_FUTURE.
     #[cfg(target_os = "linux")]
-    let attempts: [libc::c_int; 2] = [libc::MCL_FUTURE | libc::MCL_ONFAULT, libc::MCL_FUTURE];
+    let attempts: [libc::c_int; 2] = [
+        libc::MCL_CURRENT | libc::MCL_FUTURE | libc::MCL_ONFAULT,
+        libc::MCL_CURRENT | libc::MCL_FUTURE,
+    ];
     #[cfg(not(target_os = "linux"))]
     let attempts: [libc::c_int; 1] = [libc::MCL_CURRENT | libc::MCL_FUTURE];
     let mut last = String::new();

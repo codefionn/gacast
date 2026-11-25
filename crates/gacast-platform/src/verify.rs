@@ -144,17 +144,40 @@ pub fn hash_lock_passphrase(passphrase: Zeroizing<String>) -> Result<String, Ver
 }
 
 /// Checks `passphrase` against a PHC string made by [`hash_lock_passphrase`]. A wrong passphrase
-/// is [`VerifyError::NoMatch`]. A hash that does not parse is [`VerifyError::Failed`].
+/// is [`VerifyError::NoMatch`]. A hash that does not parse or exceeds Argon2 safety bounds is
+/// [`VerifyError::Failed`].
 pub fn verify_lock_passphrase(
     passphrase: &Zeroizing<String>,
     phc: &str,
 ) -> Result<(), VerifyError> {
+    const MAX_M_KIB: u32 = 1024 * 1024;
+    const MAX_T: u32 = 100;
+    const MAX_P: u32 = 16;
+
     let hash = PasswordHash::new(phc).map_err(|e| {
         VerifyError::Failed(gacast_core::Message::with_error(
             "verify.hash_unreadable",
             e,
         ))
     })?;
+    if hash.algorithm.as_str() != "argon2id" {
+        return Err(VerifyError::Failed(gacast_core::Message::with_error(
+            "verify.hash_unreadable",
+            "unsupported hash algorithm",
+        )));
+    }
+    let params = argon2::Params::try_from(&hash).map_err(|e| {
+        VerifyError::Failed(gacast_core::Message::with_error(
+            "verify.hash_unreadable",
+            e,
+        ))
+    })?;
+    if params.m_cost() > MAX_M_KIB || params.t_cost() > MAX_T || params.p_cost() > MAX_P {
+        return Err(VerifyError::Failed(gacast_core::Message::with_error(
+            "verify.hash_unreadable",
+            "hash parameters exceed safety bounds",
+        )));
+    }
     match Argon2::default().verify_password(passphrase.as_bytes(), &hash) {
         Ok(()) => Ok(()),
         Err(argon2::password_hash::Error::PasswordInvalid) => Err(VerifyError::NoMatch),
@@ -266,6 +289,21 @@ mod tests {
     fn unreadable_hash_is_a_failure_not_a_mismatch() {
         assert!(matches!(
             verify_lock_passphrase(&pass("x"), "not a phc string"),
+            Err(VerifyError::Failed(_))
+        ));
+        // Huge Argon2 memory cost and non-argon2id algorithms are rejected before running KDF.
+        assert!(matches!(
+            verify_lock_passphrase(
+                &pass("x"),
+                "$argon2id$v=19$m=4000000,t=1,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaA"
+            ),
+            Err(VerifyError::Failed(_))
+        ));
+        assert!(matches!(
+            verify_lock_passphrase(
+                &pass("x"),
+                "$argon2d$v=19$m=8,t=1,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaA"
+            ),
             Err(VerifyError::Failed(_))
         ));
     }

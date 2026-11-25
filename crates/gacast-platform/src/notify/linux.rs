@@ -217,7 +217,7 @@ impl DbusNotifier {
     ) -> Result<(), NotifyError> {
         let hints: HashMap<&str, Value<'_>> = HashMap::new();
         let actions = vec![DEFAULT_ACTION, ""];
-        let body = n.body.as_deref().unwrap_or("");
+        let body = n.body.as_deref().map(escape_markup).unwrap_or_default();
         // Held while the call runs, so the click thread finds the id once it knows it.
         let mut shown = lock(&self.shared.shown);
         let id: u32 = fdo
@@ -228,7 +228,7 @@ impl DbusNotifier {
                     0u32,
                     "",
                     n.title.as_str(),
-                    body,
+                    body.as_str(),
                     actions,
                     hints,
                     -1i32,
@@ -239,6 +239,23 @@ impl DbusNotifier {
         shown.remember(handle, n.room.clone());
         Ok(())
     }
+}
+
+/// Escapes HTML/Pango markup metacharacters for `org.freedesktop.Notifications`, whose `body`
+/// field is interpreted as markup by daemons advertising `body-markup`.
+fn escape_markup(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 impl Default for DbusNotifier {
@@ -368,5 +385,13 @@ mod tests {
         assert!(shown.rooms.contains_key(&newest));
         shown.forget(newest);
         assert_eq!(shown.order.len(), REMEMBERED - 1);
+    }
+
+    #[test]
+    fn escape_markup_neutralizes_pango_and_html_tags() {
+        assert_eq!(
+            escape_markup(r#"<a href="http://evil">click & 'run'</a>"#),
+            "&lt;a href=&quot;http://evil&quot;&gt;click &amp; &apos;run&apos;&lt;/a&gt;"
+        );
     }
 }

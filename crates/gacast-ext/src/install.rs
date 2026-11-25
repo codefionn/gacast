@@ -14,6 +14,8 @@ use {
 /// The most an extension directory may hold, in bytes of file content.
 pub const MAX_TOTAL_BYTES: u64 = 1024 * 1024;
 const MAX_DEPTH: usize = 16;
+/// Maximum number of files and directories an extension folder may contain.
+const MAX_ENTRIES: usize = 256;
 
 /// File in an install dir that names this install, so per-account grants follow the install
 /// and not the id. It is not a .lua file, so extensions never read it. [`install`] never copies
@@ -59,13 +61,33 @@ pub fn install(src: &Path, root: &Path) -> Result<Manifest, InstallError> {
     }
     let mut files = Vec::new();
     let mut total = 0;
-    walk(src, Path::new(""), 0, &mut files, &mut total)?;
+    let mut entries = 0;
+    walk(src, Path::new(""), 0, &mut files, &mut total, &mut entries)?;
 
     let manifest_path = Path::new(MANIFEST_FILE);
     if !files.iter().any(|(rel, _)| rel == manifest_path) {
         return Err(InstallError::NoManifest);
     }
-    let text = fs::read_to_string(src.join(MANIFEST_FILE))
+    let manifest_full = src.join(MANIFEST_FILE);
+    let manifest_meta = fs::symlink_metadata(&manifest_full)?;
+    if manifest_meta.file_type().is_symlink() {
+        return Err(InstallError::Symlink(manifest_full));
+    }
+    if !manifest_meta.file_type().is_file() {
+        return Err(InstallError::NotRegular(manifest_full));
+    }
+    let mut manifest_bytes = Vec::new();
+    let manifest_file = fs::File::open(&manifest_full)?;
+    if !manifest_file.metadata()?.is_file() {
+        return Err(InstallError::NotRegular(manifest_full));
+    }
+    manifest_file
+        .take(MAX_TOTAL_BYTES + 1)
+        .read_to_end(&mut manifest_bytes)?;
+    if manifest_bytes.len() as u64 > MAX_TOTAL_BYTES {
+        return Err(InstallError::TooLarge);
+    }
+    let text = String::from_utf8(manifest_bytes)
         .map_err(|e| InstallError::Manifest(Message::with_error("ext.invalid.not_text", e)))?;
     let manifest = Manifest::parse(&text).map_err(InstallError::Manifest)?;
     if !files
@@ -100,6 +122,7 @@ fn walk(
     depth: usize,
     files: &mut Vec<(PathBuf, u64)>,
     total: &mut u64,
+    entries: &mut usize,
 ) -> Result<(), InstallError> {
     if depth > MAX_DEPTH {
         return Err(InstallError::TooDeep);
@@ -109,6 +132,10 @@ fn walk(
         if depth == 0 && entry.file_name() == INSTALL_ID {
             continue;
         }
+        *entries += 1;
+        if *entries > MAX_ENTRIES {
+            return Err(InstallError::TooLarge);
+        }
         let rel = rel.join(entry.file_name());
         let full = base.join(&rel);
         let meta = fs::symlink_metadata(&full)?;
@@ -116,9 +143,9 @@ fn walk(
         if kind.is_symlink() {
             return Err(InstallError::Symlink(full));
         } else if kind.is_dir() {
-            walk(base, &rel, depth + 1, files, total)?;
+            walk(base, &rel, depth + 1, files, total, entries)?;
         } else if kind.is_file() {
-            *total += meta.len();
+            *total = total.saturating_add(meta.len());
             if *total > MAX_TOTAL_BYTES {
                 return Err(InstallError::TooLarge);
             }
@@ -134,6 +161,18 @@ fn copy_all(src: &Path, dest: &Path, files: &[(PathBuf, u64)]) -> Result<(), Ins
     fs::create_dir_all(dest)?;
     let mut total = 0;
     for (rel, _) in files {
+        let from = src.join(rel);
+        let meta = fs::symlink_metadata(&from)?;
+        if meta.file_type().is_symlink() {
+            return Err(InstallError::Symlink(from));
+        }
+        if !meta.file_type().is_file() {
+            return Err(InstallError::NotRegular(from));
+        }
+        let file = fs::File::open(&from)?;
+        if !file.metadata()?.is_file() {
+            return Err(InstallError::NotRegular(from));
+        }
         let to = dest.join(rel);
         if let Some(dir) = to.parent() {
             fs::create_dir_all(dir)?;
@@ -141,8 +180,7 @@ fn copy_all(src: &Path, dest: &Path, files: &[(PathBuf, u64)]) -> Result<(), Ins
         // Read at most what is left of the budget plus one byte, so a file that grew after the
         // scan cannot slip past the limit.
         let mut data = Vec::new();
-        fs::File::open(src.join(rel))?
-            .take(MAX_TOTAL_BYTES - total + 1)
+        file.take(MAX_TOTAL_BYTES - total + 1)
             .read_to_end(&mut data)?;
         total += data.len() as u64;
         if total > MAX_TOTAL_BYTES {

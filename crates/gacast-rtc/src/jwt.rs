@@ -24,6 +24,26 @@ pub struct SfuGrant {
     pub jwt: String,
 }
 
+/// Maximum JWT service response size we will buffer in memory.
+const MAX_JWT_BODY: usize = 64 * 1024;
+
+async fn read_body(mut resp: reqwest::Response, status: u16) -> Result<String> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if bytes.len().saturating_add(chunk.len()) > MAX_JWT_BODY {
+            return Err(Error::Jwt {
+                status,
+                body: "jwt service response too large".to_owned(),
+            });
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    String::from_utf8(bytes).map_err(|e| Error::Jwt {
+        status,
+        body: format!("jwt service response is not UTF-8: {e}"),
+    })
+}
+
 /// Posts `{room, openid_token, device_id}` to `<service_url>/sfu/get`. The LiveKit identity
 /// in the token is `{mxid}:{device_id}`.
 pub async fn get_jwt(
@@ -44,7 +64,7 @@ pub async fn get_jwt(
         .send()
         .await?;
     let status = resp.status();
-    let body = resp.text().await?;
+    let body = read_body(resp, status.as_u16()).await?;
     if !status.is_success() {
         return Err(Error::Jwt {
             status: status.as_u16(),
@@ -82,7 +102,7 @@ pub async fn get_listener_jwt(
     if matches!(status.as_u16(), 404 | 405) {
         return get_jwt(http, service_url, openid, room, device_id).await;
     }
-    let body = resp.text().await?;
+    let body = read_body(resp, status.as_u16()).await?;
     if !status.is_success() {
         return Err(Error::Jwt {
             status: status.as_u16(),

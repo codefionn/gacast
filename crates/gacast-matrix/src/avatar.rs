@@ -46,7 +46,7 @@ pub(crate) async fn load(inner: &crate::service::Inner, mxc: String) {
 }
 
 pub(crate) fn decode(bytes: &[u8]) -> Result<Thumbnail> {
-    let img = image::load_from_memory(bytes).map_err(Error::external)?;
+    let img = crate::chat::decode_bounded_image(bytes)?;
     let img = if img.width() > SIZE || img.height() > SIZE {
         img.thumbnail(SIZE, SIZE)
     } else {

@@ -89,24 +89,27 @@ fn rows(payloads: Vec<Payload>) -> Result<Vec<Vec<Value>>> {
 impl LogDb {
     /// Opens `<data_dir>/log.redb`, creating the directory and file if needed.
     pub fn open(data_dir: &Path) -> Result<Self> {
-        std::fs::create_dir_all(data_dir)?;
-        let storage = RedbStorage::new(data_dir.join(LOG_FILE))?;
+        crate::sealed::create_private_dir(data_dir)?;
+        let path = data_dir.join(LOG_FILE);
+        let storage = RedbStorage::new(&path)?;
+        crate::sealed::restrict_file(&path)?;
         let mut glue = Glue::new(storage);
         glue.execute(CREATE)?;
         Self::over(Store::Plain(Box::new(glue)))
     }
 
-    /// Opens `<account_dir>/log.redb`, sealed with the account key.
+    /// Opens `<account_dir>/log.redb`, sealed with a domain-separated subkey of the account key.
     pub fn open_sealed(account_dir: &Path, key: &Key) -> Result<Self> {
-        std::fs::create_dir_all(account_dir)?;
-        let db = SealedDb::open(&account_dir.join(LOG_FILE), key, &[Migration(CREATE)])?;
+        crate::sealed::create_private_dir(account_dir)?;
+        let log_key = key.log();
+        let db = SealedDb::open(&account_dir.join(LOG_FILE), &log_key, &[Migration(CREATE)])?;
         Self::over(Store::Sealed(Box::new(db)))
     }
 
     fn over(mut store: Store) -> Result<Self> {
         let last = rows(store.run("SELECT id FROM lines ORDER BY id DESC LIMIT 1", Vec::new())?)?;
         let next = match last.first().and_then(|r| r.first()) {
-            Some(v) => int(v)? + 1,
+            Some(v) => int(v)?.saturating_add(1),
             None => 1,
         };
         Ok(Self { store, next })
@@ -169,7 +172,7 @@ impl LogDb {
             "DELETE FROM lines WHERE at_ms < $1 OR id < $2",
             vec![
                 before_ms.into_param_literal(),
-                (self.next - keep).into_param_literal(),
+                self.next.saturating_sub(keep).into_param_literal(),
             ],
         )?;
         Ok(())

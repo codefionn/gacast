@@ -33,10 +33,24 @@ pub fn is_web_page(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https")
 }
 
-/// Whether [`SystemBrowser`] may open `url`: a web page or a mail link.
+/// Whether `url` is a safe `mailto:` link: only standard header query parameters are allowed,
+/// blocking mail-client extensions such as `attach=` / `attachment=` that attach local files.
+fn is_safe_mailto(url: &Url) -> bool {
+    if url.scheme() != "mailto" {
+        return false;
+    }
+    url.query_pairs().all(|(k, _)| {
+        matches!(
+            k.to_ascii_lowercase().as_str(),
+            "to" | "cc" | "bcc" | "subject" | "body"
+        )
+    })
+}
+
+/// Whether [`SystemBrowser`] may open `url`: a web page or a safe mail link.
 #[must_use]
 pub fn may_open(url: &Url) -> bool {
-    is_web_page(url) || url.scheme() == "mailto"
+    is_web_page(url) || is_safe_mailto(url)
 }
 
 /// Why a URL could not be opened.
@@ -155,5 +169,19 @@ mod tests {
     fn a_mail_link_is_no_web_page() {
         assert!(is_web_page(&url("https://example.org/")));
         assert!(!is_web_page(&url("mailto:alice@example.org")));
+    }
+
+    #[test]
+    fn mailto_blocks_attachment_and_unknown_headers() {
+        assert!(may_open(&url(
+            "mailto:alice@example.org?subject=Hi&body=Hello"
+        )));
+        assert!(!may_open(&url(
+            "mailto:alice@example.org?attach=/etc/passwd"
+        )));
+        assert!(!may_open(&url(
+            "mailto:alice@example.org?attachment=C:/secret.txt"
+        )));
+        assert!(!may_open(&url("mailto:alice@example.org?x-custom=1")));
     }
 }

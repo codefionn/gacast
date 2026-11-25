@@ -2742,8 +2742,21 @@ pub(crate) async fn signed_in(
     Ok(())
 }
 
+/// Whether `store` is a single normal directory name inside `data_dir` (no path traversal or
+/// separators).
+pub(crate) fn is_safe_store_name(store: &str) -> bool {
+    if store.is_empty() || store.contains(['/', '\\', ':', '\0']) || store == "." || store == ".." {
+        return false;
+    }
+    let mut comps = std::path::Path::new(store).components();
+    matches!(comps.next(), Some(std::path::Component::Normal(_))) && comps.next().is_none()
+}
+
 async fn restore(inner: &Arc<Inner>, blob: &SessionBlob, secrets: SdkSecrets) -> Result<()> {
     let stored = StoredSession::from_blob(blob)?;
+    if !is_safe_store_name(&stored.store) {
+        return Err(Error::external("invalid session store name"));
+    }
     let client = build_client(
         &inner.data_dir,
         &stored.store,
@@ -3468,6 +3481,10 @@ const REMOVAL_LIST: &str = "remove-at-start.txt";
 /// holds. Its name goes on the removal list, and the next start removes it before any client
 /// opens it.
 pub(crate) async fn remove_store(data_dir: &std::path::Path, store: &str) {
+    if !is_safe_store_name(store) {
+        tracing::warn!("refusing to remove unsafe store path {store:?}");
+        return;
+    }
     let dir = data_dir.join(store);
     let mut last = None;
     for attempt in 0..8 {

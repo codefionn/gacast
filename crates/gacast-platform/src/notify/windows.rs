@@ -21,7 +21,8 @@ fn failed(e: windows::core::Error) -> NotifyError {
     NotifyError::new(e.to_string())
 }
 
-/// Text for the toast XML.
+/// Text for the toast XML: escapes XML metacharacters and drops control characters that XML 1.0
+/// forbids (which would make `LoadXml` fail and hide the notification).
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -31,6 +32,8 @@ fn escape(text: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
+            '\t' | '\n' | '\r' => out.push(c),
+            c if (c as u32) < 0x20 || matches!(c, '\u{FFFE}' | '\u{FFFF}') => {}
             c => out.push(c),
         }
     }

@@ -169,6 +169,18 @@ pub(crate) async fn revoke(client: &Client) -> Result<()> {
         .full_session()
         .ok_or_else(|| Error::other("err.not_oauth"))?;
     let meta = oauth.server_metadata().await?;
+    // In production builds, refuse to send the access token to a non-HTTPS non-loopback
+    // revocation endpoint.
+    let endpoint = &meta.revocation_endpoint;
+    let is_loopback = matches!(
+        endpoint.host_str(),
+        Some("127.0.0.1" | "localhost" | "[::1]" | "::1")
+    );
+    if endpoint.scheme() != "https" && !(cfg!(any(test, feature = "testing")) || is_loopback) {
+        return Err(Error::other(
+            Message::new("err.revoke_failed").with("status", "insecure revocation endpoint"),
+        ));
+    }
     let resp = post_form(
         client.http_client(),
         meta.revocation_endpoint,
@@ -282,7 +294,14 @@ impl Flow<'_> {
             server: self.server.to_owned(),
             url: data.url.to_string(),
         });
-        let callback = match listener.wait(cancel, &self.secrets.browser_done).await {
+        let callback = match listener
+            .wait(
+                cancel,
+                &self.secrets.browser_done,
+                Some(("state", data.state.secret().as_str())),
+            )
+            .await
+        {
             Ok(url) => url,
             Err(e) => {
                 oauth.abort_login(&data.state).await;
@@ -339,7 +358,13 @@ impl Flow<'_> {
             server: self.server.to_owned(),
             url,
         });
-        let callback = listener.wait(cancel, &self.secrets.browser_done).await?;
+        let callback = listener
+            .wait(
+                cancel,
+                &self.secrets.browser_done,
+                Some(("n", nonce.as_str())),
+            )
+            .await?;
         if !callback.query_pairs().any(|(k, v)| k == "n" && v == nonce) {
             return Err(Error::other("err.redirect_mismatch"));
         }
@@ -396,6 +421,7 @@ impl Flow<'_> {
             tokio::select! {
                 r = run => r,
                 _ = &mut cancel => Err(Error::Cancelled),
+                () = tokio::time::sleep(FLOW_TIMEOUT) => Err(Error::other("err.sign_in_timeout")),
             }
         };
         qr::drop_check_code(self.inner, self.id);
@@ -709,9 +735,15 @@ impl Loopback {
             .expect("a loopback URL parses")
     }
 
-    /// Waits for the request to `/callback` that carries an answer. Other
-    /// requests (a favicon, a probe) get a 404 and are ignored.
-    pub async fn wait(self, mut cancel: oneshot::Receiver<()>, done: &str) -> Result<Url> {
+    /// Waits for the request to `/callback` that carries an answer (and matches `expected_param`
+    /// when supplied, so a stray or attacker-crafted loopback request cannot abort the flow).
+    /// Other requests (a favicon, a probe, a wrong state) get 404/400 and are ignored.
+    pub async fn wait(
+        self,
+        mut cancel: oneshot::Receiver<()>,
+        done: &str,
+        expected_param: Option<(&str, &str)>,
+    ) -> Result<Url> {
         let deadline = tokio::time::Instant::now() + FLOW_TIMEOUT;
         loop {
             let mut stream = tokio::select! {
@@ -732,19 +764,41 @@ impl Loopback {
                 .and_then(|l| l.strip_prefix("GET "))
                 .and_then(|l| l.split_whitespace().next())
                 .unwrap_or("/");
-            let url = Url::parse(&format!("http://127.0.0.1:{}{target}", self.port)).ok();
-            let answer = url.filter(|u| {
+            // Require an origin-form path starting with `/` (rejecting authority confusion like
+            // `GET @evil/callback`).
+            let url = target
+                .starts_with('/')
+                .then(|| Url::parse(&format!("http://127.0.0.1:{}{target}", self.port)).ok())
+                .flatten();
+            let is_callback = url.as_ref().is_some_and(|u| {
                 u.path() == CALLBACK_PATH
                     && u.query_pairs()
                         .any(|(k, _)| matches!(k.as_ref(), "code" | "error" | "loginToken"))
             });
+            let param_ok = match (&url, expected_param) {
+                (Some(u), Some((ek, ev))) => u
+                    .query_pairs()
+                    .any(|(k, v)| k == ek && ct_eq(v.as_bytes(), ev.as_bytes())),
+                (Some(_), None) => true,
+                (None, _) => false,
+            };
+            let answer = if is_callback && param_ok { url } else { None };
             let (status, body) = if answer.is_some() {
                 ("200 OK", done_page(done))
+            } else if is_callback {
+                ("400 Bad Request", String::new())
             } else {
                 ("404 Not Found", String::new())
             };
             let reply = format!(
-                "HTTP/1.1 {status}\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status}\r\n\
+                 content-type: text/html; charset=utf-8\r\n\
+                 cache-control: no-store\r\n\
+                 referrer-policy: no-referrer\r\n\
+                 x-content-type-options: nosniff\r\n\
+                 content-security-policy: default-src 'none'\r\n\
+                 content-length: {}\r\n\
+                 connection: close\r\n\r\n{body}",
                 body.len()
             );
             let _ = stream.write_all(reply.as_bytes()).await;
@@ -754,6 +808,17 @@ impl Loopback {
             }
         }
     }
+}
+
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    std::hint::black_box(diff) == 0
 }
 
 /// The page the browser shows once the redirect came back. `text` is the app's sentence.

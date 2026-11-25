@@ -30,7 +30,11 @@ impl VideoFrame {
     /// Wraps RGBA bytes. Returns `None` when `data` is not `width * height * 4` long.
     pub fn new(width: u32, height: u32, data: impl Into<Arc<[u8]>>) -> Option<Self> {
         let data = data.into();
-        (data.len() == width as usize * height as usize * 4).then(|| Self {
+        let expected = usize::try_from(width)
+            .ok()?
+            .checked_mul(usize::try_from(height).ok()?)?
+            .checked_mul(4)?;
+        (data.len() == expected).then(|| Self {
             width,
             height,
             data,
@@ -111,8 +115,14 @@ impl VideoFrame {
     /// Converts I420 back to RGBA with full alpha.
     pub fn from_i420(i420: &I420Frame) -> Self {
         let (w, h) = (i420.width as usize, i420.height as usize);
-        let cw = w.div_ceil(2);
-        let mut data = Vec::with_capacity(w * h * 4);
+        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+        let luma_len = w.checked_mul(h).expect("frame dimensions overflow");
+        let chroma_len = cw.checked_mul(ch).expect("chroma dimensions overflow");
+        assert!(
+            i420.y.len() >= luma_len && i420.u.len() >= chroma_len && i420.v.len() >= chroma_len,
+            "I420 plane shorter than frame dimensions"
+        );
+        let mut data = Vec::with_capacity(luma_len.checked_mul(4).expect("RGBA size overflow"));
         for row in 0..h {
             for col in 0..w {
                 let yy = i420.y[row * w + col];

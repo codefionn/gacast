@@ -734,7 +734,12 @@ impl Calls {
             video,
             video_tx,
             video_rx: Mutex::new(Some(video_rx)),
-            http: reqwest::Client::new(),
+            http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(15))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new()),
             generation: AtomicU64::new(0),
             live: AsyncMutex::new(None),
             mic_level: Mutex::new(None),
@@ -1989,6 +1994,110 @@ fn other_transports(peers: &[CallPeer], me: Option<&(String, String)>, own: &Foc
     out
 }
 
+/// Maximum number of additional peer SFUs listened to concurrently in one call.
+const MAX_LISTENERS: usize = 16;
+
+/// Whether `ip` is a loopback, private, link-local, unspecified, or multicast address that a
+/// peer-advertised call transport must not target in production builds.
+#[cfg(not(any(test, feature = "testing")))]
+fn is_non_public_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+                // 100.64.0.0/10 (CGNAT / shared address space)
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64)
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_non_public_ip(std::net::IpAddr::V4(mapped));
+            }
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00 // ULA fc00::/7
+                || (v6.segments()[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
+        }
+    }
+}
+
+/// Validates a LiveKit JWT service or SFU URL before sending a Matrix OpenID token or opening a
+/// WebSocket connection. Blocks non-HTTP(S)/WS(S) schemes, embedded credentials, and (outside
+/// test builds) plaintext HTTP/WS and private/loopback/link-local hosts to prevent SSRF and
+/// OpenID token exfiltration.
+async fn validate_call_url(raw: &str, websocket: bool) -> Result<(), JoinFailure> {
+    let bad = |why: &str| JoinFailure::other(Message::with_error("err.external", why));
+    let url = reqwest::Url::parse(raw).map_err(|_| bad("invalid call server URL"))?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(bad("call server URL must not contain credentials"));
+    }
+    let allowed = if websocket {
+        if cfg!(any(test, feature = "testing")) {
+            matches!(url.scheme(), "wss" | "ws")
+        } else {
+            url.scheme() == "wss"
+        }
+    } else if cfg!(any(test, feature = "testing")) {
+        matches!(url.scheme(), "https" | "http")
+    } else {
+        url.scheme() == "https"
+    };
+    if !allowed {
+        return Err(bad("call server URL scheme is not allowed"));
+    }
+    let Some(host) = url.host() else {
+        return Err(bad("call server URL has no host"));
+    };
+    #[cfg(not(any(test, feature = "testing")))]
+    {
+        match host {
+            url::Host::Ipv4(ip) => {
+                if is_non_public_ip(std::net::IpAddr::V4(ip)) {
+                    return Err(bad("call server address is not public"));
+                }
+            }
+            url::Host::Ipv6(ip) => {
+                if is_non_public_ip(std::net::IpAddr::V6(ip)) {
+                    return Err(bad("call server address is not public"));
+                }
+            }
+            url::Host::Domain(domain) => {
+                let lower = domain.to_ascii_lowercase();
+                if lower == "localhost"
+                    || lower.ends_with(".localhost")
+                    || lower.ends_with(".local")
+                {
+                    return Err(bad("call server address is not public"));
+                }
+                let domain_owned = domain.to_owned();
+                let port = url.port_or_known_default().unwrap_or(443);
+                if let Ok(Ok(addrs)) = tokio::task::spawn_blocking(move || {
+                    use std::net::ToSocketAddrs;
+                    (domain_owned.as_str(), port)
+                        .to_socket_addrs()
+                        .map(|iter| iter.collect::<Vec<_>>())
+                })
+                .await
+                {
+                    for addr in addrs {
+                        if is_non_public_ip(addr.ip()) {
+                            return Err(bad("call server resolves to a non-public address"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(any(test, feature = "testing"))]
+    let _ = host;
+    Ok(())
+}
+
 impl Calls {
     /// A LiveKit token for `focus`: from its JWT service for an OpenID token, or from our
     /// homeserver where the transport only names the SFU. `listen` asks for one to hear the
@@ -2000,8 +2109,9 @@ impl Calls {
         room: &RoomId,
         listen: bool,
     ) -> Result<SfuGrant, JoinFailure> {
-        match focus.auth() {
+        let grant = match focus.auth() {
             Some(FocusAuth::Service(service)) => {
+                validate_call_url(&service, false).await?;
                 let openid = rtc.openid_token().await.map_err(JoinFailure::from_matrix)?;
                 let openid = OpenIdToken {
                     access_token: openid.access_token,
@@ -2026,18 +2136,21 @@ impl Calls {
                 } else {
                     get_jwt(&self.http, &service, &openid, room.as_str(), &device).await
                 }
-                .map_err(jwt_failure)
+                .map_err(jwt_failure)?
             }
             Some(FocusAuth::Homeserver(url)) => {
+                validate_call_url(&url, true).await?;
                 let member = rtc.member_id().map_err(JoinFailure::from_matrix)?;
                 let jwt = rtc
                     .livekit_token(&url, focus.server_name.as_deref(), room, &member)
                     .await
                     .map_err(JoinFailure::from_matrix)?;
-                Ok(SfuGrant { url, jwt })
+                SfuGrant { url, jwt }
             }
-            None => Err(JoinFailure::other(Message::new("err.no_call_server"))),
-        }
+            None => return Err(JoinFailure::other(Message::new("err.no_call_server"))),
+        };
+        validate_call_url(&grant.url, true).await?;
+        Ok(grant)
     }
 
     /// Follows the members of the call for the media side. Every member publishes on the
@@ -2113,6 +2226,9 @@ impl Calls {
                 }
             }
             for focus in wanted {
+                if listeners.len() >= MAX_LISTENERS {
+                    break;
+                }
                 let address = same_address(focus.address()).to_owned();
                 if listeners.contains_key(&address) {
                     continue;
