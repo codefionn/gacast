@@ -18,14 +18,14 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       # schnellui and oximond are path dependencies next to gacast.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: gacast
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: codefionn/schnellui
           path: schnellui
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: codefionn/oximond
           path: oximond

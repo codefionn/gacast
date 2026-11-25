@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Space overview pages, sidebar pinning and drag/menu reordering (`m.space_order`), and a full context menu for spaces (Mark as read, Browse rooms, Add existing rooms, Invite, Copy link, Space settings, notification mode, and Leave space).
 - Shareable local log export in Settings > General, keeping a week of scrubbed plain and encrypted diagnostic logs on device.
 - Signed release update checks and self-updates for Linux AppImages and Windows per-user installations, verified with Ed25519 + ML-DSA-65 signatures and SHA3-256 file hashes.
+- The Windows programs and the installer of each release are signed with a Certum code signing certificate, so Windows names Fionn Langhans as their publisher. The uninstaller inside the installer is not signed yet.
+- `gacast-release check-signed UNSIGNED SIGNED` checks that a Windows program signed outside the release workflow is the unsigned program with only an Authenticode signature added.
 - Customizable appearance layouts, a first-run setup wizard, and English and German localization.
 - Changelog viewer in Settings showing notable changes per release.
 - A homeserver with one space of its own shows that space as the server: its sidebar entry has the space's name and picture, and the space's rooms are listed there. Pinning the space gives it an entry of its own again.
