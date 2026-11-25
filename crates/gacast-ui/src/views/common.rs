@@ -963,6 +963,16 @@ pub(crate) fn dialog_shell(
     t: &Theme,
     title: impl Into<std::borrow::Cow<'static, str>>,
 ) -> schnellui::widgets::Dialog {
+    dialog_shell_wide(ui, t, title, size::dialog())
+}
+
+/// [`dialog_shell`] `width` wide, for a dialog that is not a form: the viewer of a picture.
+pub(crate) fn dialog_shell_wide(
+    ui: &crate::ui::Ui,
+    t: &Theme,
+    title: impl Into<std::borrow::Cow<'static, str>>,
+    width: f32,
+) -> schnellui::widgets::Dialog {
     let title: std::borrow::Cow<'static, str> = title.into();
     let window = ui.inner.window.get();
     let measured = crate::theme::window_key(window);
@@ -978,7 +988,7 @@ pub(crate) fn dialog_shell(
         .backdrop(crate::theme::scrim(t))
         .modal()
         .non_fixed()
-        .width(size::dialog())
+        .width(width)
         .padding(space::l())
         .viewport_inset(crate::theme::dialog_edge_for(window.1));
     if window.0 <= space::none() || window.1 <= space::none() {
@@ -987,7 +997,7 @@ pub(crate) fn dialog_shell(
     }
     match kept {
         Some(top) => {
-            let (left, top, most) = crate::theme::dialog_pinned(window, size::dialog(), top);
+            let (left, top, most) = crate::theme::dialog_pinned(window, width, top);
             dialog.at(left, top).max_height(most)
         }
         None => dialog

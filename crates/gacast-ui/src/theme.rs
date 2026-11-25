@@ -5118,3 +5118,76 @@ pub fn dialog_window(window_h: f32) -> f32 {
     }
     window_h - (dialog_top(window_h) - DIALOG_EDGE)
 }
+
+// ---- media viewer ----
+
+/// How many times its own pixels the viewer draws a picture or a video at most. A small
+/// picture opened bigger has to come out bigger, and at twice its pixels it is still sharp
+/// enough to read.
+const VIEWER_SCALE_MAX: f32 = 2.0;
+
+/// The room a picture or a video has in the viewer of a window `window` (width, height):
+/// the window less the dialog's edge and padding all round, the title line above and
+/// `below` under it, which a video's controls take. A window not drawn yet has twice the
+/// timeline's room for a picture.
+fn viewer_room((width, height): (f32, f32), below: f32) -> (f32, f32) {
+    if width <= 0.0 || height <= 0.0 {
+        return (
+            size::IMAGE_MAX_W * VIEWER_SCALE_MAX,
+            size::IMAGE_MAX_H * VIEWER_SCALE_MAX,
+        );
+    }
+    let edge = dialog_edge_for(height);
+    let inset = 2.0 * (edge + space::l());
+    (
+        (width - inset).max(0.0),
+        (height - inset - viewer_head() - space::s() - below).max(0.0),
+    )
+}
+
+/// The size a picture or a video `pixels` (width, height) big is drawn at in the viewer of a
+/// window `window`, with `below` taken under it: as large as the room allows, its shape kept,
+/// never more than [`VIEWER_SCALE_MAX`] times its pixels. A size nobody gave is 16 by 9.
+#[must_use]
+pub fn viewer_fit(window: (f32, f32), pixels: Option<(u32, u32)>, below: f32) -> (f32, f32) {
+    let (most_w, most_h) = viewer_room(window, below);
+    let (width, height) = match pixels.filter(|(w, h)| *w > 0 && *h > 0) {
+        Some((w, h)) => (w as f32, h as f32),
+        None => (size::VIDEO_UNKNOWN_W, size::VIDEO_UNKNOWN_H),
+    };
+    let scale = (most_w / width)
+        .min(most_h / height)
+        .clamp(0.0, VIEWER_SCALE_MAX);
+    ((width * scale).floor(), (height * scale).floor())
+}
+
+/// Height of the viewer's title line: the height of the Close button in it.
+#[must_use]
+pub fn viewer_head() -> f32 {
+    size::SMALL
+}
+
+/// What a video's controls take under its picture in the viewer: the round Play and the gap
+/// above it.
+#[must_use]
+pub fn viewer_controls() -> f32 {
+    PLAY_ROUND + space::xs()
+}
+
+/// Width of what the viewer dialog `width` wide holds: the dialog less its padding.
+#[must_use]
+pub fn viewer_body(width: f32) -> f32 {
+    (width - 2.0 * space::l()).max(0.0)
+}
+
+/// Width of the viewer dialog around a picture or a video `media_w` wide in a window
+/// `window`: no narrower than any other dialog, so the name over a tall picture has room,
+/// and no wider than the window less its edges.
+#[must_use]
+pub fn viewer_width(media_w: f32, (width, height): (f32, f32)) -> f32 {
+    let wanted = (media_w + 2.0 * space::l()).max(size::dialog());
+    if width <= 0.0 {
+        return wanted;
+    }
+    wanted.min((width - 2.0 * dialog_edge_for(height)).max(0.0))
+}

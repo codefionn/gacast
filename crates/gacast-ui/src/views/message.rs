@@ -71,6 +71,14 @@ pub mod names {
     pub fn save(name: &str) -> String {
         format!("Save {name}")
     }
+
+    /// The button under a picture or a video that opens it bigger.
+    pub fn enlarge(name: &str) -> String {
+        format!("Make {name} bigger")
+    }
+
+    /// The entry of the More menu of a picture or a video that opens it bigger.
+    pub const ENLARGE: &str = "Make bigger";
 }
 
 /// A small square button with no outline that shows only `glyph`. `name` is its accessible
@@ -498,6 +506,22 @@ pub(super) fn toolbar(
             MdIcon::outlined("content_copy", outlined::ICON_CONTENT_COPY),
             t.text,
             move || copy_ui.copy_message(&copy_id),
+        ));
+    }
+    // A picture or a video that is on the server opens bigger from the menu too, for the
+    // keyboard: the button under it is one of many stops in the row.
+    let shown = match &item.body {
+        TimelineBody::Image(file) => file.media.is_some(),
+        TimelineBody::Video(video) => video.file.media.is_some(),
+        _ => false,
+    };
+    if shown {
+        let (enlarge_ui, enlarge_id) = (ui.clone(), item.id.clone());
+        entries.push(menu_entry(
+            ui.t("message.enlarge"),
+            MdIcon::outlined("open_in_full", outlined::ICON_OPEN_IN_FULL),
+            t.text,
+            move || enlarge_ui.enlarge_media(&enlarge_id),
         ));
     }
     if remote && can_forward {
@@ -1208,6 +1232,23 @@ pub(super) fn save_button(ui: &Ui, t: &Theme, item: &TimelineItem, file: &Attach
     )
 }
 
+/// The button beside Save that opens a picture or a video bigger, in a dialog over the app.
+pub(super) fn enlarge_button(
+    ui: &Ui,
+    t: &Theme,
+    item: &TimelineItem,
+    file: &Attachment,
+) -> AnyView {
+    let (open_ui, open_id) = (ui.clone(), item.id.clone());
+    square_icon_button(
+        size::SMALL,
+        ui.f("message.enlarge_named", &[("name", &file.name)]),
+        MdIcon::outlined("open_in_full", outlined::ICON_OPEN_IN_FULL),
+        t.text,
+        move || open_ui.enlarge_media(&open_id),
+    )
+}
+
 /// The words a sender wrote with a file or a picture, under it.
 pub(super) fn caption(file: &Attachment) -> Option<AnyView> {
     let words = file.caption.clone().filter(|c| !c.trim().is_empty())?;
@@ -1320,7 +1361,7 @@ fn fit(width: Option<u32>, height: Option<u32>) -> (f32, f32) {
 
 /// The place of a picture that is not on screen yet: a box of the picture's shape with the
 /// state in words, and what the user can do about it.
-fn picture_place(
+pub(super) fn picture_place(
     t: &Theme,
     (width, height): (f32, f32),
     words: String,
@@ -1536,6 +1577,7 @@ pub(super) fn image(ui: &Ui, t: &Theme, item: &TimelineItem, file: &Attachment) 
                                 .reactive_attr(Attribute::Color, move || muted),
                         ),
                 )
+                .child(enlarge_button(ui, t, item, file))
                 .child(save_button(ui, t, item, file)),
         );
     }

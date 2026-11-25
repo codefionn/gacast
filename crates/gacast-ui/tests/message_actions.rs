@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{button_names, click, mentions, serial, settle, start};
+use common::{button_names, click, flatten, mentions, serial, settle, start};
 use gacast_core::{Command, Event, ItemOpKind, ListDiff, Message, TimelineId, TimelineItem};
 use gacast_ui::names::message as names;
 use gacast_ui::{RecordingSink, Ui, fixtures};
@@ -1292,3 +1292,187 @@ fn a_sender_with_a_picture_shows_it_beside_their_messages() {
     assert!(images(&sim) > before);
     assert_eq!(loads(&sink), 1);
 }
+
+/// How many pictures, videos and other images named `name` show.
+fn images(sim: &Simulator, name: &str) -> usize {
+    flatten(&sim.tree())
+        .into_iter()
+        .filter(|n| n.role == "image" && n.name.as_deref() == Some(name))
+        .count()
+}
+
+/// Whether a dialog named `name` shows.
+fn dialog_shows(sim: &Simulator, name: &str) -> bool {
+    flatten(&sim.tree())
+        .into_iter()
+        .any(|n| n.role == "dialog" && n.name.as_deref() == Some(name))
+}
+
+/// Clicks the button `name` inside the dialog `dialog` with the pointer, as one of the same name
+/// under the scrim is found first by name.
+fn click_in_dialog(ui: &Ui, sim: &mut Simulator, dialog: &str, name: &str) {
+    let dialog = sim.find(Role::Dialog, Some(dialog)).expect("the dialog");
+    let scene = sim.app().scene();
+    let rect = scene
+        .subtree_nodes(dialog)
+        .into_iter()
+        .find(|id| scene.a11y(*id).and_then(|a| a.name.as_deref()) == Some(name))
+        .and_then(|id| scene.layout(id))
+        .unwrap_or_else(|| panic!("no {name:?} in the dialog"))
+        .rect;
+    sim.click_at(schnellui::scene::Point {
+        x: rect.x + rect.width / 2.0,
+        y: rect.y + rect.height / 2.0,
+    });
+    settle(ui, sim);
+}
+
+/// The attachments with the picture's pixels loaded.
+fn picture_loaded() -> (Ui, Simulator, RecordingSink) {
+    let (ui, mut sim, sink) = open_help(fixtures::attachment_messages());
+    ui.apply_event(Event::MediaLoaded {
+        media: fixtures::picture_media(),
+        result: Ok(fixtures::picture_pixels()),
+    });
+    settle(&ui, &mut sim);
+    (ui, sim, sink)
+}
+
+#[test]
+fn a_picture_opens_bigger_and_close_or_escape_shuts_it() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = picture_loaded();
+    let picture = "Picture sync-flow.png";
+    assert_eq!(images(&sim, picture), 1);
+    // A file has no picture to make bigger.
+    assert_eq!(count(&sim, &names::enlarge("release-notes.pdf")), 0);
+    // Nor has an own picture still on its way.
+    assert_eq!(count(&sim, &names::enlarge("server-log.txt")), 0);
+
+    click(&ui, &mut sim, Role::Button, &names::enlarge("sync-flow.png"));
+    assert!(dialog_shows(&sim, "sync-flow.png"));
+    // The viewer is modal: the reader has its picture, not the row's under the scrim.
+    assert_eq!(images(&sim, picture), 1);
+
+    click_in_dialog(&ui, &mut sim, "sync-flow.png", gacast_ui::names::viewer::CLOSE);
+    assert!(!dialog_shows(&sim, "sync-flow.png"));
+    assert_eq!(images(&sim, picture), 1);
+
+    click(&ui, &mut sim, Role::Button, &names::enlarge("sync-flow.png"));
+    assert!(dialog_shows(&sim, "sync-flow.png"));
+    sim.key(schnellui::UiKey::Escape);
+    settle(&ui, &mut sim);
+    assert!(!dialog_shows(&sim, "sync-flow.png"));
+}
+
+#[test]
+fn the_viewer_draws_the_picture_larger_than_the_row() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = picture_loaded();
+    let name = "Picture sync-flow.png";
+    let scene = sim.app().scene();
+    let row = sim.find(Role::Image, Some(name)).expect("the row's picture");
+    let small = scene.layout(row).expect("laid out").rect.width;
+    click(&ui, &mut sim, Role::Button, &names::enlarge("sync-flow.png"));
+    let dialog = sim
+        .find(Role::Dialog, Some("sync-flow.png"))
+        .expect("the viewer");
+    let scene = sim.app().scene();
+    let large = scene
+        .subtree_nodes(dialog)
+        .into_iter()
+        .find(|id| scene.a11y(*id).and_then(|a| a.name.as_deref()) == Some(name))
+        .and_then(|id| scene.layout(id))
+        .expect("the viewer's picture")
+        .rect
+        .width;
+    assert!(large > small, "the viewer's picture is {large} wide, the row's {small}");
+}
+
+#[test]
+fn a_picture_opens_bigger_from_the_more_menu() {
+    let _guard = serial();
+    let items = fixtures::attachment_messages();
+    let id = items[1].id.clone();
+    let (ui, mut sim, _sink) = open_help(items);
+    ui.apply_event(Event::MediaLoaded {
+        media: fixtures::picture_media(),
+        result: Ok(fixtures::picture_pixels()),
+    });
+    ui.toggle_message_actions(&id);
+    settle(&ui, &mut sim);
+    click(&ui, &mut sim, Role::Button, names::ENLARGE);
+    assert!(dialog_shows(&sim, "sync-flow.png"));
+    // The menu went with the click.
+    assert_eq!(count(&sim, names::ENLARGE), 0);
+}
+
+#[test]
+fn a_picture_still_loading_opens_with_its_place_and_fills_in() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = open_help(fixtures::attachment_messages());
+    click(&ui, &mut sim, Role::Button, &names::enlarge("sync-flow.png"));
+    assert!(dialog_shows(&sim, "sync-flow.png"));
+    assert_eq!(images(&sim, "Picture sync-flow.png"), 0);
+    ui.apply_event(Event::MediaLoaded {
+        media: fixtures::picture_media(),
+        result: Ok(fixtures::picture_pixels()),
+    });
+    settle(&ui, &mut sim);
+    assert_eq!(images(&sim, "Picture sync-flow.png"), 1);
+}
+
+#[test]
+fn the_viewer_closes_when_its_message_leaves_the_timeline() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = picture_loaded();
+    click(&ui, &mut sim, Role::Button, &names::enlarge("sync-flow.png"));
+    assert!(dialog_shows(&sim, "sync-flow.png"));
+    ui.apply_event(Event::TimelineChanged {
+        room: help(),
+        diff: ListDiff::Reset(fixtures::reply_messages()),
+    });
+    settle(&ui, &mut sim);
+    assert!(!dialog_shows(&sim, "sync-flow.png"));
+    // It stays shut when the picture comes back.
+    ui.apply_event(Event::TimelineChanged {
+        room: help(),
+        diff: ListDiff::Reset(fixtures::attachment_messages()),
+    });
+    settle(&ui, &mut sim);
+    assert!(!dialog_shows(&sim, "sync-flow.png"));
+}
+
+#[test]
+fn a_video_plays_in_the_viewer_and_on_in_its_row() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = open_help(fixtures::video_messages());
+    click(&ui, &mut sim, Role::Button, &names::enlarge("harbour-walk.mp4"));
+    assert!(dialog_shows(&sim, "harbour-walk.mp4"));
+    // The viewer is modal: its own Play over the picture is the one the reader has.
+    assert_eq!(count(&sim, gacast_ui::names::film::PLAY_VIDEO), 1);
+
+    sink.clear();
+    click_in_dialog(&ui, &mut sim, "harbour-walk.mp4", gacast_ui::names::film::PLAY_VIDEO);
+    assert!(
+        sink.commands()
+            .iter()
+            .any(|c| matches!(c, Command::StartVideo { media, .. } if *media == fixtures::video_media())),
+        "the viewer's Play plays the row's video: {:?}",
+        sink.commands()
+    );
+    ui.apply_event(Event::AudioStarted {
+        media: fixtures::video_media(),
+        duration_ms: 32_000,
+    });
+    settle(&ui, &mut sim);
+    // The clip the row plays is the viewer's: Pause and its frame are there.
+    assert_eq!(count(&sim, gacast_ui::names::audio::PAUSE), 1);
+    assert_eq!(images(&sim, "Video harbour-walk.mp4"), 1);
+    assert!(dialog_shows(&sim, "harbour-walk.mp4"));
+    // Closed, the row has the clip playing with its own Pause.
+    click_in_dialog(&ui, &mut sim, "harbour-walk.mp4", gacast_ui::names::viewer::CLOSE);
+    assert_eq!(count(&sim, gacast_ui::names::audio::PAUSE), 1);
+    assert!(!dialog_shows(&sim, "harbour-walk.mp4"));
+}
+

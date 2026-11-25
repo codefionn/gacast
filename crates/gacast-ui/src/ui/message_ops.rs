@@ -7,7 +7,7 @@ use gacast_core::{
     TimelineItem, excerpt,
 };
 
-use super::{DeleteAsk, EditHistoryKey, Ui, person_name};
+use super::{DeleteAsk, EditHistoryKey, EnlargedKey, Ui, person_name};
 
 impl Ui {
     /// The room whose timeline shows.
@@ -618,6 +618,77 @@ impl Ui {
             });
         }
         self.refresh_message(&id);
+    }
+
+    /// The message `id` of the timeline, or of the open thread.
+    fn timeline_or_thread_item(&self, id: &TimelineId) -> Option<TimelineItem> {
+        self.message(id).map(|(_, item)| item).or_else(|| {
+            self.with_state(|s| match (&s.thread, &s.side_panel) {
+                (Some(t), Some(gacast_core::SidePanel::Thread { root })) if t.root == *root => {
+                    t.items.iter().find(|i| i.id == *id).cloned()
+                }
+                _ => None,
+            })
+        })
+    }
+
+    /// Opens the picture or the video of the message `id` bigger, in a dialog over the app.
+    /// One still on its way to the server has nothing to show yet.
+    pub fn enlarge_media(&self, id: &TimelineId) {
+        let shows = self
+            .timeline_or_thread_item(id)
+            .is_some_and(|item| match &item.body {
+                TimelineBody::Image(file) => file.media.is_some(),
+                TimelineBody::Video(video) => video.file.media.is_some(),
+                _ => false,
+            });
+        if shows {
+            *self.inner.enlarged.borrow_mut() = Some(id.clone());
+        }
+        self.close_message_actions();
+    }
+
+    /// Closes the viewer. A video in it plays on in its row.
+    pub fn close_enlarged(&self) {
+        self.inner.enlarged.borrow_mut().take();
+    }
+
+    /// The viewer that shows: the message, and how far what it shows came.
+    pub(crate) fn enlarged_key(&self) -> Option<EnlargedKey> {
+        let id = self.inner.enlarged.borrow().clone()?;
+        let Some(item) = self.timeline_or_thread_item(&id) else {
+            // The message left the timeline, or another room opened: the viewer goes with it,
+            // and does not come back when the room does.
+            self.inner.enlarged.borrow_mut().take();
+            return None;
+        };
+        let pixels = |media: Option<&MediaId>| {
+            let media = media?;
+            self.with_state(|s| s.media.get(media).map(std::mem::discriminant))
+        };
+        let key = match &item.body {
+            TimelineBody::Image(file) => EnlargedKey {
+                pixels: pixels(file.media.as_ref()),
+                clip: None,
+                failed: false,
+                item: item.clone(),
+            },
+            TimelineBody::Video(video) => EnlargedKey {
+                pixels: pixels(video.thumbnail.as_ref()),
+                clip: self.audio_clip(&id).map(|c| (c.phase, c.duration_ms)),
+                failed: video
+                    .file
+                    .media
+                    .as_ref()
+                    .is_some_and(|m| self.audio_failed(m).is_some()),
+                item: item.clone(),
+            },
+            _ => {
+                self.inner.enlarged.borrow_mut().take();
+                return None;
+            }
+        };
+        Some(key)
     }
 
     /// Opens the edit history of the edited message `id`. Its versions load in the background.

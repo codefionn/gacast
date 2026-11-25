@@ -1435,6 +1435,8 @@ pub(crate) struct OverlayKey {
     pub delete_message: Option<DeleteAsk>,
     /// The edit history dialog of a message of the open room.
     pub edit_history: Option<EditHistoryKey>,
+    /// The picture or the video of a message of the open room, made bigger.
+    pub enlarged: Option<EnlargedKey>,
     /// The Forward dialog of a message of the open room.
     pub forward: Option<ForwardKey>,
     /// The Send location dialog of the open room.
@@ -1479,6 +1481,20 @@ pub(crate) struct EditHistoryKey {
     pub state: gacast_core::EditHistoryState,
     /// Spoilers revealed in the dialog, so a click on one rebuilds it.
     pub spoilers_shown: usize,
+}
+
+/// The viewer of a picture or a video: the message, and how far the pixels it shows came.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EnlargedKey {
+    pub item: TimelineItem,
+    /// Where the pixels of the picture, or of the video's poster, are: the viewer is built
+    /// again when they come. Their kind only, so no frame compares the pixels themselves.
+    pub pixels: Option<std::mem::Discriminant<gacast_core::MediaState>>,
+    /// What the clip of the video does and how long it is, for its controls. Its position is
+    /// a signal the controls read.
+    pub clip: Option<(gacast_core::ClipPhase, Option<u64>)>,
+    /// The video did not play.
+    pub failed: bool,
 }
 
 /// The create-poll dialog: where it is, how many answer rows it has and the chosen kind. The
@@ -1793,6 +1809,7 @@ impl OverlayKey {
             layout_ask: None,
             delete_message: None,
             edit_history: None,
+            enlarged: None,
             forward: None,
             location: None,
             moderation: None,
@@ -1821,6 +1838,7 @@ impl OverlayKey {
             || self.layout_ask.is_some()
             || self.delete_message.is_some()
             || self.edit_history.is_some()
+            || self.enlarged.is_some()
             || self.forward.is_some()
             || self.location.is_some()
             || self.moderation.is_some()
@@ -2226,6 +2244,8 @@ pub(crate) struct Inner {
     pub spoilers_shown: RefCell<std::collections::HashSet<(TimelineId, u16)>>,
     /// The message the Delete question is about.
     pub delete_ask: RefCell<Option<TimelineId>>,
+    /// The message whose picture or video the viewer shows bigger.
+    pub enlarged: RefCell<Option<TimelineId>>,
     /// What the filter of the Forward dialog holds.
     pub forward_filter: RefCell<String>,
     /// Counts the times the Forward dialog's filter was emptied by its button, so the dialog
@@ -2595,6 +2615,7 @@ impl Ui {
             reaction_picker: RefCell::new(None),
             spoilers_shown: RefCell::new(std::collections::HashSet::new()),
             delete_ask: RefCell::new(None),
+            enlarged: RefCell::new(None),
             forward_filter: RefCell::new(String::new()),
             forward_filter_serial: Cell::new(0),
             location_form: RefCell::default(),
@@ -6967,6 +6988,7 @@ impl Ui {
             layout_ask: self.inner.layout_ask.borrow().clone(),
             delete_message: self.delete_ask_key(),
             edit_history: self.edit_history_key(),
+            enlarged: self.enlarged_key(),
             forward: self.forward_key(),
             location: self.location_key(),
             moderation: self.moderation_key(),

@@ -7,7 +7,7 @@
 //! the round Play button, while the video does not play. A video that does not play falls back
 //! to the file card with the reason, as an audio clip does.
 
-use gacast_core::{MediaState, TimelineItem, VideoAttachment};
+use gacast_core::{MediaId, MediaState, TimelineItem, VideoAttachment};
 use schnellui::widgets::{
     Align, AnyView, Attribute, Column, Flex, Image, Justify, Panel, ReactiveAttr, Row, Slider,
     Stack, Text, Theme, View,
@@ -16,7 +16,7 @@ use schnellui_icons_md::{MdIcon, outlined};
 
 use super::audio::{play_button, timing};
 use super::common::boxed;
-use super::message::{caption, glyph_button, note, save_button, save_note};
+use super::message::{caption, enlarge_button, glyph_button, note, save_button, save_note};
 use crate::pictures::{PictureSpot, disc, live_image};
 use crate::theme::{GROW, SHRINK, size, space, text};
 use crate::ui::Ui;
@@ -106,6 +106,69 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
         return boxed(column);
     }
     let (width, height) = place(video.file.width, video.file.height);
+    let muted = t.text_muted;
+    let inside = player(ui, t, item, video, media, (width, height));
+    let detail = match video.file.size {
+        Some(bytes) => ui.f(
+            "message.detail",
+            &[("name", &video.file.name), ("size", &ui.file_size(bytes))],
+        ),
+        None => video.file.name.clone(),
+    };
+    // The picture and its controls in one card, as an audio clip's are: a play button, a thin
+    // slider and a save icon loose under the picture did not read as the film's own bar.
+    let card = Panel::new()
+        .padding(space::xs())
+        .radius(size::ROW_RADIUS)
+        .outline(t.separator)
+        .surface(t.surface_muted)
+        .child(inside);
+    // The name and size under the card with the save button at its right edge, as a
+    // picture has them.
+    let mut column = Column::new()
+        .gap(space::xs())
+        .align(Align::Start)
+        .child(card)
+        .child(
+            Row::new()
+                .width(width + space::xs() + space::xs())
+                .gap(space::xs())
+                .align(Align::Center)
+                .child(
+                    Flex::new()
+                        .grow(GROW)
+                        .shrink(SHRINK)
+                        .basis(space::none())
+                        .min_width(space::none())
+                        .child(
+                            Text::new(detail)
+                                .size(text::caption())
+                                .ellipsis()
+                                .reactive_attr(Attribute::Color, move || muted),
+                        ),
+                )
+                .child(enlarge_button(ui, t, item, &video.file))
+                .child(save_button(ui, t, item, &video.file)),
+        );
+    if let Some(line) = save_note(ui, t, item) {
+        column = column.child(line);
+    }
+    if let Some(words) = caption(&video.file) {
+        column = column.child(words);
+    }
+    boxed(column)
+}
+
+/// The picture of a video `width` by `height` with what lies over it, and under it the
+/// controls once it started. The row's card and the viewer that makes it bigger show the same.
+pub(super) fn player(
+    ui: &Ui,
+    t: &Theme,
+    item: &TimelineItem,
+    video: &VideoAttachment,
+    media: &MediaId,
+    (width, height): (f32, f32),
+) -> Column {
     let clip = ui.audio_clip(&item.id);
     let mut picture =
         Stack::new()
@@ -159,15 +222,6 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
                     .reactive_attr(Attribute::Color, move || muted),
             )
     });
-    let detail = match video.file.size {
-        Some(bytes) => ui.f(
-            "message.detail",
-            &[("name", &video.file.name), ("size", &ui.file_size(bytes))],
-        ),
-        None => video.file.name.clone(),
-    };
-    // The picture and its controls in one card, as an audio clip's are: a play button, a thin
-    // slider and a save icon loose under the picture did not read as the film's own bar.
     let mut inside = Column::new()
         .gap(space::xs())
         .align(Align::Start)
@@ -175,45 +229,7 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
     if let Some(controls) = controls {
         inside = inside.child(controls);
     }
-    let card = Panel::new()
-        .padding(space::xs())
-        .radius(size::ROW_RADIUS)
-        .outline(t.separator)
-        .surface(t.surface_muted)
-        .child(inside);
-    // The name and size under the card with the save button at its right edge, as a
-    // picture has them.
-    let mut column = Column::new()
-        .gap(space::xs())
-        .align(Align::Start)
-        .child(card)
-        .child(
-            Row::new()
-                .width(width + space::xs() + space::xs())
-                .gap(space::xs())
-                .align(Align::Center)
-                .child(
-                    Flex::new()
-                        .grow(GROW)
-                        .shrink(SHRINK)
-                        .basis(space::none())
-                        .min_width(space::none())
-                        .child(
-                            Text::new(detail)
-                                .size(text::caption())
-                                .ellipsis()
-                                .reactive_attr(Attribute::Color, move || muted),
-                        ),
-                )
-                .child(save_button(ui, t, item, &video.file)),
-        );
-    if let Some(line) = save_note(ui, t, item) {
-        column = column.child(line);
-    }
-    if let Some(words) = caption(&video.file) {
-        column = column.child(words);
-    }
-    boxed(column)
+    inside
 }
 
 /// The length of a video that has not started, in a dark chip at the picture's bottom right
@@ -255,7 +271,12 @@ fn length_chip(ms: u64) -> AnyView {
 
 /// The bottom layer: the sender's poster once its pixels are here, else the dark place of
 /// the video. The Play button over it is the mark that a video is there.
-fn backdrop(ui: &Ui, t: &Theme, video: &VideoAttachment, (width, height): (f32, f32)) -> AnyView {
+pub(super) fn backdrop(
+    ui: &Ui,
+    t: &Theme,
+    video: &VideoAttachment,
+    (width, height): (f32, f32),
+) -> AnyView {
     if let Some(poster) = &video.thumbnail {
         match ui.media_state(poster) {
             Some(MediaState::Ready(pixels)) => {

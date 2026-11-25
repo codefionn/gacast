@@ -58,6 +58,7 @@ pub(crate) mod timeline;
 pub(crate) mod tombstone;
 mod trust;
 mod video;
+mod viewer;
 
 /// The accessible names the e2e tests click and type into, by screen.
 pub mod names {
@@ -111,6 +112,7 @@ pub mod names {
     pub use super::tombstone::names as tombstone;
     pub use super::trust::names as trust;
     pub use super::video::names as video;
+    pub use super::viewer::names as viewer;
 }
 
 pub(crate) use ignore::{IgnoreKey, ignored_region};
@@ -897,6 +899,9 @@ pub(crate) fn overlay(ui: &Ui, key: &OverlayKey) -> AnyView {
         }
         if let Some(history) = &key.edit_history {
             column = column.child(edit_history::dialog(&ui, t, history));
+        }
+        if let Some(enlarged) = &key.enlarged {
+            column = column.child(viewer::dialog(&ui, t, enlarged));
         }
         if let Some(forward) = &key.forward {
             column = column.child(forward::dialog(&ui, t, forward));

@@ -161,6 +161,8 @@ pub enum Scenario {
     RoomReply,
     /// A saved file, a loaded picture with a caption and an own file on its way.
     RoomAttachments,
+    /// The loaded picture of the attachments made bigger, in the viewer over the room.
+    RoomPictureEnlarged,
     /// An audio clip and a voice message that nothing plays yet.
     RoomAudioIdle,
     /// The audio clip playing, twelve seconds in.
@@ -176,6 +178,8 @@ pub enum Scenario {
     RoomVideoIdle,
     /// The video playing, eight seconds in, its frame in the picture.
     RoomVideoPlaying,
+    /// The playing video made bigger: its frame and its controls in the viewer.
+    RoomVideoEnlarged,
     /// The video did not play because FFmpeg is missing: the file card with the reason.
     RoomVideoFailed,
     /// The empty composer with its microphone button beside Send.
@@ -753,6 +757,7 @@ impl Scenario {
             Scenario::RoomPinnedOne => "room-pinned-one",
             Scenario::RoomReply => "room-reply",
             Scenario::RoomAttachments => "room-attachments",
+            Scenario::RoomPictureEnlarged => "room-picture-enlarged",
             Scenario::RoomAudioIdle => "room-audio-idle",
             Scenario::RoomAudioPlaying => "room-audio-playing",
             Scenario::RoomAudioPaused => "room-audio-paused",
@@ -760,6 +765,7 @@ impl Scenario {
             Scenario::RoomAudioFailed => "room-audio-failed",
             Scenario::RoomVideoIdle => "room-video-idle",
             Scenario::RoomVideoPlaying => "room-video-playing",
+            Scenario::RoomVideoEnlarged => "room-video-enlarged",
             Scenario::RoomVideoFailed => "room-video-failed",
             Scenario::RoomVoiceIdle => "room-voice-idle",
             Scenario::RoomVoiceRecording => "room-voice-recording",
@@ -1384,6 +1390,21 @@ fn build_attachments() -> Result<Built, String> {
     Ok(built)
 }
 
+/// The attachments with the picture made bigger.
+fn build_picture_enlarged() -> Result<Built, String> {
+    let mut built = open_help(fixtures::attachment_messages())?;
+    built.ui.apply_event(Event::MediaLoaded {
+        media: fixtures::picture_media(),
+        result: Ok(fixtures::picture_pixels()),
+    });
+    settle(&built.ui, &mut built.app);
+    let enlarge = names::message::enlarge("sync-flow.png");
+    click(&built.ui, &mut built.app, Role::Button, &enlarge)?;
+    built.app.pointer_focus(None);
+    settle(&built.ui, &mut built.app);
+    Ok(built)
+}
+
 /// The room with an audio clip and a voice message; `play` is the one that plays, `seconds`
 /// in, and `pause` holds it there.
 fn build_audio(play: Option<usize>, seconds: u64, pause: bool) -> Result<Built, String> {
@@ -1457,6 +1478,16 @@ fn build_video(play: bool) -> Result<Built, String> {
         media,
         position_ms: 8000,
     });
+    settle(&built.ui, &mut built.app);
+    Ok(built)
+}
+
+/// The playing video made bigger.
+fn build_video_enlarged() -> Result<Built, String> {
+    let mut built = build_video(true)?;
+    let enlarge = names::message::enlarge("harbour-walk.mp4");
+    click(&built.ui, &mut built.app, Role::Button, &enlarge)?;
+    built.app.pointer_focus(None);
     settle(&built.ui, &mut built.app);
     Ok(built)
 }
@@ -2428,6 +2459,7 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
         }
         Scenario::RoomReply => open_help(after_history(fixtures::reply_messages())),
         Scenario::RoomAttachments => build_attachments(),
+        Scenario::RoomPictureEnlarged => build_picture_enlarged(),
         Scenario::RoomAudioIdle => build_audio(None, 0, false),
         Scenario::RoomAudioPlaying => build_audio(Some(0), 12, false),
         Scenario::RoomAudioPaused => build_audio(Some(0), 12, true),
@@ -2435,6 +2467,7 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
         Scenario::RoomAudioFailed => build_audio_failed(),
         Scenario::RoomVideoIdle => build_video(false),
         Scenario::RoomVideoPlaying => build_video(true),
+        Scenario::RoomVideoEnlarged => build_video_enlarged(),
         Scenario::RoomVideoFailed => build_video_failed(),
         Scenario::RoomVoiceIdle => open_help(fixtures::audio_messages()),
         Scenario::RoomVoiceRecording => build_recording(None),
@@ -7864,6 +7897,19 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::RoomReply => check_reply(&tree),
         Scenario::RoomAttachments => check_attachments(&tree),
+        Scenario::RoomPictureEnlarged => {
+            need(&tree, "dialog", "sync-flow.png")?;
+            need(&tree, "button", names::viewer::CLOSE)?;
+            // The viewer is modal: the reader has its picture, not the row's under the scrim.
+            let pictures = flat(&tree)
+                .into_iter()
+                .filter(|n| n.role == "image" && n.name.as_deref() == Some("Picture sync-flow.png"))
+                .count();
+            if pictures != 1 {
+                return Err(format!("expected the picture once, found it {pictures} times"));
+            }
+            Ok(())
+        }
         Scenario::RoomAudioIdle => {
             need_text(&tree, "standup-notes.ogg")?;
             need_text(&tree, "0:00 / 0:45")?;
@@ -7920,6 +7966,25 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "image", "Video harbour-walk.mp4")?;
             // The screen recording waits with its own Play over its picture.
             need(&tree, "button", names::film::PLAY_VIDEO)
+        }
+        Scenario::RoomVideoEnlarged => {
+            need(&tree, "dialog", "harbour-walk.mp4")?;
+            need(&tree, "button", names::viewer::CLOSE)?;
+            // The viewer plays the row's clip: its frame and its Pause, once, as the viewer
+            // is modal.
+            for (role, name) in [
+                ("image", "Video harbour-walk.mp4"),
+                ("button", names::audio::PAUSE),
+            ] {
+                let found = flat(&tree)
+                    .into_iter()
+                    .filter(|n| n.role == role && n.name.as_deref() == Some(name))
+                    .count();
+                if found != 1 {
+                    return Err(format!("expected {role} {name:?} once, found {found}"));
+                }
+            }
+            need_text(&tree, "0:08 / 0:32")
         }
         Scenario::RoomVideoFailed => {
             need_text(&tree, "harbour-walk.mp4")?;

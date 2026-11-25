@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Back and forward navigation across chats, rooms, spaces, Home, Explore, and Settings using header buttons, mouse back/forward buttons, browser keys, and Ctrl+[ / Ctrl+] (Cmd+[ / Cmd+] on macOS).
 - gacast.exe carries its icon, version and publisher, so Explorer, Task Manager and the installer show them. On macOS the binary names itself and explains why it asks for the camera and microphone, and the AppImage ships AppStream metadata for software centers.
 - An MSIX package for the Microsoft Store. Builds without the new `self-update` feature (on by default) never check for or install updates, and Settings > Updates names the Microsoft Store as a place updates come from.
+- Pictures and videos in a chat have a Make bigger button beside Save, also in the message's More menu. It opens the picture or video in a dialog as large as the window allows, and a video plays there with its controls.
 
 ### Changed
 
