@@ -28,6 +28,10 @@ url = "2"
 zeroize = "1.9"
 
 [features]
+default = ["self-update"]
+# Looks for signed releases and installs them where this copy can take one. Without it the
+# updater never checks, and Settings > Updates says where new versions come from.
+self-update = []
 # Hooks for tests that need to hold the app at one point.
 testing = []
 # Patent-pooled codecs: AAC audio files, H.264 and H.265 video in calls. Off by default.
@@ -37,7 +41,8 @@ patented-codecs = ["gacast-media/patented-codecs", "gacast-rtc/patented-codecs"]
 extensions = ["dep:gacast-ext"]
 
 [dev-dependencies]
-gacast-app = { path = ".", features = ["testing", "extensions"] }
+# No default features: `--no-default-features` must reach the tests too.
+gacast-app = { path = ".", default-features = false, features = ["testing", "extensions"] }
 gacast-platform = { path = "../gacast-platform", features = ["testing"] }
 gacast-testbed = { path = "../gacast-testbed" }
 tempfile = "3"

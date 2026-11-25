@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- crates/gacast/build.rs fills in @VERSION@ and links this into the gacast binary's
+     __TEXT,__info_plist section, where macOS reads it for a binary outside an app bundle.
+     A .app bundle takes the same file as Contents/Info.plist. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>eu.codefionn.gacast</string>
+  <key>CFBundleName</key>
+  <string>gacast</string>
+  <key>CFBundleDisplayName</key>
+  <string>gacast</string>
+  <key>CFBundleExecutable</key>
+  <string>gacast</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleShortVersionString</key>
+  <string>@VERSION@</string>
+  <key>CFBundleVersion</key>
+  <string>@VERSION@</string>
+  <key>NSHumanReadableCopyright</key>
+  <string>Copyright (c) 2026 Fionn Langhans</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.social-networking</string>
+  <!-- Shown in the permission prompts. Without them macOS ends the process on first use. -->
+  <key>NSCameraUsageDescription</key>
+  <string>gacast shows your camera in calls you join.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>gacast sends your voice in calls and voice messages.</string>
+</dict>
+</plist>

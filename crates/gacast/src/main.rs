@@ -1,6 +1,10 @@
 //! The gacast binary: parse the config, set up logging, hand over to
 //! `gacast-app`.
 
+// Release builds are GUI programs on Windows: started from the Start menu they open no console
+// window. Debug builds keep the console for their log lines.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use std::{path::PathBuf, process::ExitCode};
 
 use clap::{Parser, ValueEnum};
@@ -50,6 +54,9 @@ impl Cli {
 const DEFAULT_LOG_FILTER: &str = "info,zbus=error";
 
 fn main() -> ExitCode {
+    // A GUI program started from a terminal has no console: borrow the terminal's, so --help,
+    // errors and log lines show there. Does nothing elsewhere.
+    schnellui::platform::attach_parent_console();
     let cli = Cli::parse();
     let data_dir = match cli.resolve_data_dir() {
         Ok(dir) => dir,

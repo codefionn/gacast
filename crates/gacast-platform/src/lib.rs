@@ -5,6 +5,7 @@
 //! The OS keyring is reached through [`KeyringSecretStore`]. When no keyring
 //! exists, the app asks for a passphrase and calls [`derive_key`].
 
+mod app_id;
 mod audio;
 mod browser;
 mod capture;
@@ -19,6 +20,7 @@ mod release;
 mod secret;
 mod verify;
 
+pub use app_id::{is_packaged, set_process_app_id};
 pub use audio::{
     AudioDefaults, AudioDefaultsWatch, audio_defaults, default_device_aliases,
     default_streams_follow,

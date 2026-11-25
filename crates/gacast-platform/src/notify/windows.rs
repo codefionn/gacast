@@ -1,7 +1,9 @@
 //! Notifications on Windows, as toast notifications.
 //!
 //! An unpackaged app shows toasts under its AppUserModelID. Windows shows nothing for an id no
-//! Start menu shortcut carries, so the installer must register it.
+//! Start menu shortcut carries, so the installer puts it on its shortcut
+//! (packaging/windows/gacast.iss). An MSIX package has an id of its own, and toasts under any
+//! other id fail there, so a packaged process takes the package's.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -42,7 +44,8 @@ fn escape(text: &str) -> String {
 
 /// Toasts under the app's AppUserModelID.
 pub struct ToastNotifier {
-    app_id: HSTRING,
+    /// `None` in an MSIX package: toasts go under the package's id.
+    app_id: Option<HSTRING>,
     next: AtomicU64,
     shown: Mutex<HashMap<NotificationHandle, ToastNotification>>,
     handler: Arc<Mutex<Option<ClickHandler>>>,
@@ -52,10 +55,19 @@ impl ToastNotifier {
     #[must_use]
     pub fn new(app_id: &str) -> Self {
         Self {
-            app_id: HSTRING::from(app_id),
+            app_id: (!crate::is_packaged()).then(|| HSTRING::from(app_id)),
             next: AtomicU64::new(1),
             shown: Mutex::new(HashMap::new()),
             handler: Arc::default(),
+        }
+    }
+}
+
+impl ToastNotifier {
+    fn notifier(&self) -> windows::core::Result<windows::UI::Notifications::ToastNotifier> {
+        match &self.app_id {
+            Some(id) => ToastNotificationManager::CreateToastNotifierWithId(id),
+            None => ToastNotificationManager::CreateToastNotifier(),
         }
     }
 }
@@ -85,9 +97,10 @@ impl Notifier for ToastNotifier {
                 Ok(())
             }))
             .map_err(failed)?;
-        let notifier =
-            ToastNotificationManager::CreateToastNotifierWithId(&self.app_id).map_err(failed)?;
-        notifier.Show(&toast).map_err(failed)?;
+        self.notifier()
+            .map_err(failed)?
+            .Show(&toast)
+            .map_err(failed)?;
         let handle = NotificationHandle(self.next.fetch_add(1, Ordering::Relaxed));
         lock(&self.shown).insert(handle, toast);
         Ok(handle)
@@ -97,8 +110,7 @@ impl Notifier for ToastNotifier {
         let Some(toast) = lock(&self.shown).remove(&handle) else {
             return;
         };
-        let hidden = ToastNotificationManager::CreateToastNotifierWithId(&self.app_id)
-            .and_then(|notifier| notifier.Hide(&toast));
+        let hidden = self.notifier().and_then(|notifier| notifier.Hide(&toast));
         if let Err(e) = hidden {
             log::debug!("hiding a toast failed: {e}");
         }

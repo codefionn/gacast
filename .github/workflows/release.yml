@@ -189,6 +189,44 @@ jobs:
             "/DSourceDir=$(cygpath -w "$GITHUB_WORKSPACE/dist/windows-x86_64")" \
             "/DOutputDir=$(cygpath -w "$RUNNER_TEMP/installer")" \
             gacast/packaging/windows/gacast.iss
+      # The Microsoft Store installs with these switches and no one at the keyboard: the
+      # install must finish without a dialog, register the shortcut with gacast's
+      # AppUserModelID (toasts need it) and the Add/Remove Programs entry, and uninstall
+      # the same way.
+      - name: Install and uninstall silently
+        shell: pwsh
+        env:
+          APP_ID: eu.codefionn.gacast
+          INNO_APP_ID: "{E2909E60-2635-4087-A498-7DBB0D9CBB72}_is1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $silent = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+          $setup = Get-ChildItem -LiteralPath "$env:RUNNER_TEMP\installer" -Filter '*-setup.exe' | Select-Object -First 1
+          if ($null -eq $setup) { throw 'no installer was built' }
+          $log = Join-Path $env:RUNNER_TEMP 'install.log'
+          $install = Start-Process -FilePath $setup.FullName -ArgumentList ($silent + "/LOG=$log") -Wait -PassThru
+          if ($install.ExitCode -ne 0) {
+            Get-Content -LiteralPath $log
+            throw "the silent install exited with $($install.ExitCode)"
+          }
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\gacast'
+          if (-not (Test-Path -LiteralPath (Join-Path $app 'gacast.exe'))) { throw "no gacast.exe in $app" }
+          $programs = [Environment]::GetFolderPath('Programs')
+          $shortcut = (New-Object -ComObject Shell.Application).Namespace($programs).ParseName('gacast.lnk')
+          if ($null -eq $shortcut) { throw "no gacast shortcut in $programs" }
+          $id = $shortcut.ExtendedProperty('System.AppUserModel.ID')
+          if ($id -ne $env:APP_ID) { throw "the shortcut's AppUserModelID is '$id', not $env:APP_ID" }
+          $entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$env:INNO_APP_ID"
+          $version = (Get-ItemProperty -LiteralPath $entry).DisplayVersion
+          if ($version -ne $env:VERSION) { throw "Add/Remove Programs lists $version, not $env:VERSION" }
+          $uninstall = Start-Process -FilePath (Join-Path $app 'unins000.exe') -ArgumentList $silent -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw "the silent uninstall exited with $($uninstall.ExitCode)" }
+          # The uninstaller hands over to a copy of itself in the temp directory.
+          for ($i = 0; $i -lt 60 -and (Test-Path -LiteralPath $entry); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path -LiteralPath $entry) { throw 'the Add/Remove Programs entry is still there' }
+          if (Test-Path -LiteralPath (Join-Path $app 'gacast.exe')) { throw "gacast.exe is still in $app" }
+          if (Test-Path -LiteralPath (Join-Path $programs 'gacast.lnk')) { throw 'the shortcut is still there' }
+          Write-Output "installed and removed gacast $version silently"
       # sign-release.sh signs these, and release-windows.yml checks that the signed copies
       # are these programs with only a signature added.
       - uses: actions/upload-artifact@v7

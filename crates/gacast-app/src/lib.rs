@@ -76,6 +76,8 @@ pub const APP_ID: &str = "eu.codefionn.gacast";
 /// gacast shares the empty id with every unsandboxed app, and a "no" stored for any of
 /// them refuses gacast's camera without a dialog.
 pub fn register_app_id() {
+    // Windows: the taskbar groups the windows under the installer's shortcut.
+    gacast_platform::set_process_app_id(APP_ID);
     if let Err(e) = schnellui::platform::set_app_id(APP_ID) {
         tracing::warn!(
             "{e}; camera permission is shared with every unsandboxed app. \

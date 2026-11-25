@@ -6,6 +6,10 @@ release to the user. This crate checks the releases, verifies what it finds and 
 files. `gacast-release` signs the manifests in the release workflows
 (`.github/workflows/release.yml` and `release-windows.yml`).
 
+A build without the `gacast` crate's `self-update` feature (on by default) never checks.
+The Microsoft Store's MSIX package is built that way (`packaging/windows/msix/pack.ps1`):
+the Store updates it, and its files are read-only.
+
 ### Release layout
 
 Every release is a GitHub release with the tag `v<version>`. Its assets are the files of

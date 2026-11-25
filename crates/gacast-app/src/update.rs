@@ -85,10 +85,22 @@ pub(crate) fn store_switch(
     }
 }
 
-/// Whether this build looks for releases: it trusts a release key and gacast publishes
-/// releases for this platform.
+/// Whether this build looks for releases: it has the `self-update` feature, trusts a release
+/// key and gacast publishes releases for this platform.
 pub(crate) fn supported() -> bool {
-    gacast_update::release_key().is_some() && gacast_platform::RELEASE_PLATFORM.is_some()
+    cfg!(feature = "self-update")
+        && gacast_update::release_key().is_some()
+        && gacast_platform::RELEASE_PLATFORM.is_some()
+}
+
+/// Where this copy takes a release. Without `self-update` nothing touches the installed files,
+/// not even leftovers: in an MSIX package they are read-only.
+fn target() -> Target {
+    if cfg!(feature = "self-update") {
+        gacast_update::target(gacast_platform::RELEASE_REPLACES_OWN_FILES)
+    } else {
+        Target::Notify
+    }
 }
 
 /// What follows a check.
@@ -171,7 +183,7 @@ impl Updater {
         Arc::new(Self {
             wake,
             channel,
-            target: gacast_update::target(gacast_platform::RELEASE_REPLACES_OWN_FILES),
+            target: target(),
             check: AtomicBool::new(settings.check),
             auto: AtomicBool::new(settings.auto),
             turn: tokio::sync::Mutex::new(()),
@@ -290,6 +302,14 @@ mod tests {
     use super::*;
 
     const REPO: &str = "codefionn/gacast";
+
+    /// `cargo test -p gacast-app --no-default-features` runs this one.
+    #[test]
+    #[cfg(not(feature = "self-update"))]
+    fn without_self_update_nothing_is_checked_or_replaced() {
+        assert!(!supported());
+        assert!(matches!(target(), Target::Notify));
+    }
 
     /// The bootstrap store on disk, as the app opens it.
     fn bootstrap() -> (tempfile::TempDir, gacast_store::Bootstrap) {

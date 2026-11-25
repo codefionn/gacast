@@ -8,14 +8,21 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
-gacast-app = { path = "../gacast-app" }
+# Without its default features, so `--no-default-features` here turns self-update off too.
+gacast-app = { path = "../gacast-app", default-features = false }
 gacast-platform = { path = "../gacast-platform" }
 clap = { version = "4.6.7", features = ["derive", "env"] }
 directories = "6"
+schnellui = { workspace = true }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 [features]
+default = ["self-update"]
+# Looks for signed releases and installs them (crates/gacast-update). Build with
+# `--no-default-features` where something else updates gacast, such as the Microsoft Store's
+# MSIX package (packaging/windows/msix): there it never checks for releases.
+self-update = ["gacast-app/self-update"]
 # Patent-pooled codecs: AAC audio files, H.264 and H.265 video in calls. Off by default, see
 # patches/webrtc-sys-0.3.53.patch. Build with `--features patented-codecs` to turn them on.
 patented-codecs = ["gacast-app/patented-codecs"]
@@ -24,6 +31,10 @@ extensions = ["gacast-app/extensions"]
 
 [dev-dependencies]
 tempfile = "3"
+
+# Embeds the icon, version information and manifest on Windows (build.rs).
+[build-dependencies]
+embed-resource = "3"
 
 [lints]
 workspace = true

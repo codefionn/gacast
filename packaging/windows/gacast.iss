@@ -2,6 +2,13 @@
 ;
 ;     iscc /DVersion=0.2.0 /DSourceDir=<dir with gacast.exe> /DOutputDir=<dir> gacast.iss
 ;
+; It installs silently with
+;
+;     gacast-<version>-windows-x86_64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+;
+; which is what the Microsoft Store runs. release.yml installs and uninstalls it that way on
+; every tag.
+;
 ; It installs every file in SourceDir into %LOCALAPPDATA%\Programs\gacast without admin
 ; rights. The app's self-update (crates/gacast-update) replaces the files in that directory,
 ; so it must stay writable by the user; an install under Program Files would not be.
@@ -30,6 +37,7 @@ DisableDirPage=yes
 DefaultGroupName=gacast
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\gacast.exe
+SetupIconFile=gacast.ico
 OutputDir={#OutputDir}
 OutputBaseFilename=gacast-{#Version}-windows-x86_64-setup
 ArchitecturesAllowed=x64compatible
@@ -37,8 +45,9 @@ ArchitecturesInstallIn64BitMode=x64compatible
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-; Asks a running gacast to close before files are replaced.
-CloseApplications=yes
+; Closes a running gacast before files are replaced. "force" also ends one that does not
+; answer, so a silent install never stops at a dialog or needs a restart.
+CloseApplications=force
 RestartApplications=no
 
 [Languages]
@@ -52,8 +61,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\gacast"; Filename: "{app}\gacast.exe"
-Name: "{autodesktop}\gacast"; Filename: "{app}\gacast.exe"; Tasks: desktopicon
+; The AppUserModelID must be gacast_app::APP_ID: Windows shows the app's toasts only for an id
+; that a Start menu shortcut carries.
+Name: "{autoprograms}\gacast"; Filename: "{app}\gacast.exe"; AppUserModelID: "eu.codefionn.gacast"
+Name: "{autodesktop}\gacast"; Filename: "{app}\gacast.exe"; AppUserModelID: "eu.codefionn.gacast"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\gacast.exe"; Description: "{cm:LaunchProgram,gacast}"; Flags: nowait postinstall skipifsilent

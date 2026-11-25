@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The room list groups rooms for chat and rooms for calls under their own captions, and a room for calls names up to four people in its call, those you have a direct message with first.
 - Starting a call tells the room: other clients ring in a direct message and show a notification in any other room.
 - Back and forward navigation across chats, rooms, spaces, Home, Explore, and Settings using header buttons, mouse back/forward buttons, browser keys, and Ctrl+[ / Ctrl+] (Cmd+[ / Cmd+] on macOS).
+- gacast.exe carries its icon, version and publisher, so Explorer, Task Manager and the installer show them. On macOS the binary names itself and explains why it asks for the camera and microphone, and the AppImage ships AppStream metadata for software centers.
+- An MSIX package for the Microsoft Store. Builds without the new `self-update` feature (on by default) never check for or install updates, and Settings > Updates names the Microsoft Store as a place updates come from.
 
 ### Changed
 
@@ -71,6 +73,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Deduplicate GPUs reported through both Vulkan and DX12 in the noise suppression device list on Windows.
 - On Windows, secrets are kept out of the pagefile again: locking their memory failed after the first few, and gacast now raises the process limit on locked memory when it needs more and locks 16 times less memory per secret.
 - On Windows, a failed sign-in or sign-up no longer leaves the half-created account's data behind.
+- Windows notifications show up: the installer now registers gacast's app ID on its Start menu shortcut, and the taskbar groups gacast's windows under that shortcut.
+- Release builds on Windows no longer open a console window next to the app. Started from a terminal, gacast still prints there.
+- The Windows installer installs and uninstalls silently without stopping at a dialog, and closes a running gacast that does not quit when asked.
 
 ### Security
 

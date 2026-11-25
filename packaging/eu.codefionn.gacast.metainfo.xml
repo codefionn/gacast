@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata: what software centers show for gacast. scripts/appimage.sh puts it
+     into the AppImage and checks it with appstreamcli when that is installed. -->
+<component type="desktop-application">
+  <id>eu.codefionn.gacast</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <name>gacast</name>
+  <summary>Matrix chat and calls</summary>
+  <description>
+    <p>
+      gacast is a native Matrix client with end-to-end encrypted chat, voice and video calls,
+      screen sharing and noise suppression that runs on your own machine.
+    </p>
+  </description>
+  <developer id="eu.codefionn">
+    <name>Fionn Langhans</name>
+  </developer>
+  <launchable type="desktop-id">eu.codefionn.gacast.desktop</launchable>
+  <url type="homepage">https://github.com/codefionn/gacast</url>
+  <url type="bugtracker">https://github.com/codefionn/gacast/issues</url>
+  <categories>
+    <category>Network</category>
+    <category>InstantMessaging</category>
+    <category>Chat</category>
+  </categories>
+  <provides>
+    <binary>gacast</binary>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+    <content_attribute id="social-audio">intense</content_attribute>
+    <content_attribute id="social-contacts">intense</content_attribute>
+    <content_attribute id="social-location">intense</content_attribute>
+  </content_rating>
+</component>

@@ -95,6 +95,7 @@ install -Dm755 "$bin" "$appdir/usr/bin/gacast"
 strip "$appdir/usr/bin/gacast"
 install -Dm644 "packaging/$id.desktop" "$appdir/usr/share/applications/$id.desktop"
 install -Dm644 "packaging/$id.svg" "$appdir/usr/share/icons/hicolor/scalable/apps/$id.svg"
+install -Dm644 "packaging/$id.metainfo.xml" "$appdir/usr/share/metainfo/$id.metainfo.xml"
 cp "packaging/$id.desktop" "packaging/$id.svg" "$appdir/"
 ln -s "$id.svg" "$appdir/.DirIcon"
 cat >"$appdir/AppRun" <<'APPRUN'
@@ -120,6 +121,11 @@ fi
 appimage=${APPIMAGE_OUT:-$out/gacast-$version-$arch.AppImage}
 mkdir -p "$(dirname "$appimage")"
 rm -f "$appimage"
+# appimagetool's own AppStream check (--no-appstream turns it off) may go online; this one
+# does not.
+if command -v appstreamcli >/dev/null; then
+  appstreamcli validate --no-net "packaging/$id.metainfo.xml"
+fi
 # Extract-and-run: no FUSE needed on the build machine.
 ARCH=$arch VERSION="$version-$rev" APPIMAGE_EXTRACT_AND_RUN=1 \
   "$tool" --no-appstream "$appdir" "$appimage"
