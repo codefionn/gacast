@@ -72,7 +72,7 @@ async fn picture(inner: &Inner, mxc: OwnedMxcUri) -> Option<gacast_core::Thumbna
 }
 
 /// Title, description and picture of the OpenGraph data. Blank text counts as none.
-fn parse(og: &Value) -> (Option<String>, Option<String>, Option<OwnedMxcUri>) {
+pub fn parse(og: &Value) -> (Option<String>, Option<String>, Option<OwnedMxcUri>) {
     let text = |key: &str| {
         og.get(key)
             .and_then(Value::as_str)

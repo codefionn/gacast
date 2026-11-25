@@ -80,5 +80,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Harden the Lua extension sandbox by blocking binary chunks in text loaders and reader functions, capping event handlers and storage keys, checking room-scoped grants strictly, and preventing duplicate VM threads on shutdown.
 - Harden Matrix and call handling by validating call server URLs against SSRF and OpenID token leaks, checking call member senders and room membership before distributing media keys, requiring verified device key binding on message trust upgrades, replacing recursive HTML parsing with bounded iterative traversal, and sanitizing downloaded attachment filenames and UI URL displays.
 - Tighten app lock, platform integration, and log scrubbing by stopping media capture, playback, and background commands while locked, sanitizing Linux notification markup and macOS file picker arguments, blocking attachment parameters in mailto links, and redacting additional secret formats in diagnostic logs.
+- Restrict the app's data directory to the user from the start, so newly created database files are never briefly readable by other local users before their own permissions are tightened.
 
 [Unreleased]: https://github.com/codefionn/gacast/commits/main

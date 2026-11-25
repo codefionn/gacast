@@ -77,6 +77,14 @@ pub(crate) fn create_private_dir(dir: &Path) -> Result<()> {
         builder.mode(0o700);
     }
     builder.create(dir)?;
+    // A directory that already existed keeps its old mode. Restrict it before any file is
+    // created inside, so a new database file's umask-default mode is never reachable by
+    // other users, not even until it is restricted itself.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
     Ok(())
 }
 

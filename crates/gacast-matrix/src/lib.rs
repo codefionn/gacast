@@ -220,3 +220,11 @@ pub use service::{EventSink, MatrixConfig, MatrixHandle, MatrixService, SdkSecre
 pub use session::SessionBlob;
 #[cfg(feature = "testing")]
 pub use trust::DmHold;
+/// Pure parsers at trust boundaries, exposed only for the fuzz harnesses in `tests/`.
+#[cfg(feature = "testing")]
+pub mod fuzz {
+    pub use crate::chat::{MAX_AUTO_MEDIA_BYTES, decode_bounded_image, decode_scaled};
+    pub use crate::html::{mark_everyone, parse, rich_body, safe_link};
+    pub use crate::mention::target_of;
+    pub use crate::preview::parse as parse_preview;
+}

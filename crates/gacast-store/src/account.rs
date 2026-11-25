@@ -914,6 +914,25 @@ fn delete_with(boot: &mut Bootstrap, data_dir: &Path, user_id: &str) -> Result<(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn the_bootstrap_dir_and_file_are_private_from_the_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let parent = tempfile::tempdir().unwrap();
+        // A data dir that already exists with loose permissions, as an older version left it.
+        let dir = parent.path().join("gacast");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = Bootstrap::open(&dir).unwrap();
+        let dir_mode = std::fs::metadata(&dir).unwrap().permissions().mode();
+        assert_eq!(dir_mode & 0o777, 0o700, "data dir must be 0700 before files appear");
+        let file_mode = std::fs::metadata(dir.join(BOOTSTRAP_FILE))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(file_mode & 0o777, 0o600, "bootstrap.redb must be 0600");
+    }
+
     #[test]
     fn failed_lock_write_keeps_the_old_settings() {
         let dir = tempfile::tempdir().unwrap();

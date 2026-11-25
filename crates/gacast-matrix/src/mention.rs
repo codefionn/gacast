@@ -149,7 +149,7 @@ pub(crate) fn add_everyone(body: &str, pills: &mut Vec<Mention>) {
 }
 
 /// What a `matrix.to` link names, when it is a user, a room alias or a room id.
-pub(crate) fn target_of(href: &str) -> Option<MentionTarget> {
+pub fn target_of(href: &str) -> Option<MentionTarget> {
     let uri = MatrixToUri::parse(href).ok()?;
     match uri.id() {
         MatrixId::User(user) => UserId::new(user.to_string()).ok().map(MentionTarget::User),

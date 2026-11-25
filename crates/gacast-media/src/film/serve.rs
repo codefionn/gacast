@@ -339,4 +339,126 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         assert!(TcpStream::connect_timeout(&host, Duration::from_millis(200)).is_err());
     }
+
+    /// Deterministic xorshift64* PRNG for the fuzz loops below.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            self.0 = x;
+            x.wrapping_mul(0x2545F4914F6CDD1D)
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+        fn bytes(&mut self, len: usize) -> Vec<u8> {
+            (0..len).map(|_| self.next() as u8).collect()
+        }
+        fn blob(&mut self, max: usize) -> Vec<u8> {
+            let len = self.below(max);
+            self.bytes(len)
+        }
+        fn text(&mut self, max: usize) -> String {
+            String::from_utf8_lossy(&self.blob(max)).into_owned()
+        }
+    }
+
+    #[test]
+    fn fuzz_range_parsing() {
+        let mut rng = Rng(0xBA5E_5EED_0000_0001);
+        for _ in 0..50_000 {
+            let len = rng.below(1_000) as u64;
+            let mut header = String::new();
+            if rng.below(4) > 0 {
+                header.push_str("bytes=");
+            }
+            for _ in 0..1 + rng.below(3) {
+                let piece = match rng.below(6) {
+                    0 => rng.below(2_000).to_string(),
+                    1 => format!("{}", u64::MAX / (1 + rng.below(3) as u64)),
+                    2 => rng.text(12),
+                    3 => "-".to_owned(),
+                    4 => ",".to_owned(),
+                    _ => " ".to_owned(),
+                };
+                header.push_str(&piece);
+            }
+            if let Some((from, to)) = range(&header, len) {
+                assert!(from <= to, "from > to: {header:?} len {len}");
+                assert!(from < len, "from past end: {header:?} len {len}");
+                assert!(to < len, "to past end: {header:?} len {len}");
+            }
+        }
+    }
+
+    #[test]
+    fn fuzz_request_heads_against_live_server() {
+        let served = serve(Arc::from(&b"0123456789abcdef"[..])).unwrap();
+        let rest = served.url().strip_prefix("http://").unwrap();
+        let host = rest.split('/').next().unwrap().to_owned();
+        let mut rng = Rng(0x5EED_5EED_5EED_5EED);
+        let methods = ["GET", "HEAD", "POST", "get", "", "OPTIONS"];
+        let paths = ["/", "/guess", "//", "/a/b", "@evil", "http://x/y"];
+        for _ in 0..2_000 {
+            let mut req = format!(
+                "{} {} HTTP/1.1\r\n",
+                methods[rng.below(methods.len())],
+                paths[rng.below(paths.len())]
+            );
+            let host_line = match rng.below(4) {
+                0 => host.clone(),
+                1 => "evil.example".to_owned(),
+                _ => format!("{} ", host).to_owned(),
+            };
+            req.push_str(&format!("Host: {host_line}\r\n"));
+            if rng.below(4) == 0 {
+                req.push_str("Origin: https://evil.example\r\n");
+            }
+            if rng.below(3) == 0 {
+                req.push_str(&format!(
+                    "Range: bytes={}-{}\r\n",
+                    rng.below(30),
+                    rng.below(30)
+                ));
+            }
+            if rng.below(8) == 0 {
+                // Header line without a colon, or with an empty name.
+                req.push_str(&format!(
+                    "{}\r\n",
+                    rng.text(40)
+                ));
+            }
+            req.push_str("\r\n");
+            let mut conn = match TcpStream::connect(&host) {
+                Ok(c) => c,
+                Err(_) => continue,
+            };
+            conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let _ = conn.write_all(req.as_bytes());
+            let mut out = Vec::new();
+            // The server closes after one answer; a timeout here means a hang.
+            let _ = conn.read_to_end(&mut out);
+            let head = String::from_utf8_lossy(&out);
+            if !head.is_empty() {
+                assert!(
+                    head.starts_with("HTTP/1.1 200")
+                        || head.starts_with("HTTP/1.1 206")
+                        || head.starts_with("HTTP/1.1 400")
+                        || head.starts_with("HTTP/1.1 403")
+                        || head.starts_with("HTTP/1.1 404")
+                        || head.starts_with("HTTP/1.1 405")
+                        || head.starts_with("HTTP/1.1 416"),
+                    "unexpected reply: {head:.60}"
+                );
+                // A 2xx only ever answers the secret path.
+                if head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.1 206") {
+                    assert!(head.contains("0123456789abcdef") || head.contains("Content-Range"));
+                }
+            }
+        }
+    }
 }

@@ -493,10 +493,10 @@ static MEDIA_LOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4
 const MAX_IMAGE_SIDE: u32 = 8192;
 const MAX_IMAGE_ALLOC: u64 = 64 * 1024 * 1024;
 /// Maximum byte length of auto-fetched image/avatar/preview downloads.
-pub(crate) const MAX_AUTO_MEDIA_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_AUTO_MEDIA_BYTES: usize = 32 * 1024 * 1024;
 
 /// Decodes an image with strict dimension and memory limits to guard against decompression bombs.
-pub(crate) fn decode_bounded_image(bytes: &[u8]) -> Result<image::DynamicImage> {
+pub fn decode_bounded_image(bytes: &[u8]) -> Result<image::DynamicImage> {
     if bytes.len() > MAX_AUTO_MEDIA_BYTES {
         return Err(Error::external("media exceeds maximum allowed size"));
     }
@@ -517,7 +517,7 @@ fn decode_picture(bytes: &[u8]) -> Result<Thumbnail> {
 }
 
 /// Decodes a picture and scales it down to fit `side` by `side`.
-pub(crate) fn decode_scaled(bytes: &[u8], side: u32) -> Result<Thumbnail> {
+pub fn decode_scaled(bytes: &[u8], side: u32) -> Result<Thumbnail> {
     let img = decode_bounded_image(bytes)?;
     let img = if img.width() > side || img.height() > side {
         img.thumbnail(side, side)

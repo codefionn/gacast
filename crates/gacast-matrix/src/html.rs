@@ -14,7 +14,7 @@ use matrix_sdk::ruma::html::{Html, NodeData, NodeRef};
 
 /// The rich body of a message of `kind` with the plain `body`, and `html` when the sender gave
 /// a formatted body. Without one, or when the HTML holds no words, the plain body is used.
-pub(crate) fn rich_body(kind: TextKind, body: &str, html: Option<&str>) -> RichBody {
+pub fn rich_body(kind: TextKind, body: &str, html: Option<&str>) -> RichBody {
     let blocks = html.map(parse).unwrap_or_default();
     if blocks.is_empty() {
         return RichBody::plain(kind, body);
@@ -27,7 +27,7 @@ pub(crate) fn rich_body(kind: TextKind, body: &str, html: Option<&str>) -> RichB
 }
 
 /// The blocks of `html`.
-pub(crate) fn parse(html: &str) -> Vec<RichBlock> {
+pub fn parse(html: &str) -> Vec<RichBlock> {
     let doc = Html::parse(html);
     let mut walker = Walker::default();
     let ctx = Ctx::default();
@@ -40,7 +40,7 @@ pub(crate) fn parse(html: &str) -> Vec<RichBlock> {
 
 /// Marks each `@room` in the words of `rich` as a pill of everyone. Words in a link, in a
 /// pill already or in code stay as they are; `@roomy` is a different word.
-pub(crate) fn mark_everyone(rich: &mut RichBody) {
+pub fn mark_everyone(rich: &mut RichBody) {
     for block in &mut rich.blocks {
         let spans = match block {
             RichBlock::Paragraph(spans)
@@ -86,7 +86,7 @@ pub(crate) fn mark_everyone(rich: &mut RichBody) {
 }
 
 /// Whether a link target may be opened.
-pub(crate) fn safe_link(href: &str) -> bool {
+pub fn safe_link(href: &str) -> bool {
     let lower = href.trim().to_ascii_lowercase();
     ["http://", "https://", "mailto:"]
         .iter()
