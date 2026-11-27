@@ -1,9 +1,12 @@
-# A `v*` tag builds a release: the AppImage for Linux with its signed update manifest, and
-# the Windows programs, unsigned, as the `windows-x86_64-unsigned` artifact. It leaves the
-# GitHub release as a draft. packaging/windows/sign-release.sh signs the Windows programs
-# with Certum on a Linux machine, builds the installer from them and starts
-# release-windows.yml, which checks the signatures, signs the Windows update manifest and
-# publishes the release. ci.yml has already checked and tested the commit.
+# A `v*` tag builds a release: the AppImage for Linux as the `linux-x86_64-unsigned`
+# artifact and the Windows programs as the `windows-x86_64-unsigned` artifact, both
+# unsigned, and creates an empty draft GitHub release. The GPG key and the Certum
+# certificate live on security keys, so the files are signed on a local machine:
+# packaging/appimage/sign-release.sh signs the AppImage with GPG and uploads it, then
+# packaging/windows/sign-release.sh signs the Windows programs with Certum, builds the
+# installer from them and starts publish.yml, which checks every signature, signs the
+# update manifests and publishes the release. ci.yml has already checked and tested the
+# commit.
 #
 # --- Releases ---------------------------------------------------------------
 # https://github.com/<repo>/releases/latest/download/manifest-<platform>.json
@@ -18,10 +21,11 @@
 #   GACAST_RELEASE_KEY          public release key line, built into the app
 #                               (`gacast-release keygen` prints it)
 #   WINDOWS_SIGNING_THUMBPRINTS SHA-1 thumbprints of the code signing certificates
-#                               release-windows.yml accepts
+#                               publish.yml accepts
 #
 # --- Secrets ----------------------------------------------------------------
-#   GACAST_RELEASE_SIGNING_KEY  secret release key (the keygen file)
+#   GACAST_RELEASE_SIGNING_KEY  secret release key (the keygen file), which publish.yml
+#                               signs manifests with
 
 name: release
 
@@ -109,7 +113,9 @@ jobs:
           workspaces: gacast
           key: release
       # The updater renames a downloaded AppImage over the running one, so its name carries
-      # no version: it stays right after an update.
+      # no version: it stays right after an update. packaging/appimage/sign-release.sh signs
+      # it, and publish.yml checks that the signed copy is this AppImage with only a
+      # signature added.
       - name: Build the AppImage
         working-directory: gacast
         env:
@@ -117,7 +123,7 @@ jobs:
         run: scripts/appimage.sh --host
       - uses: actions/upload-artifact@v7
         with:
-          name: linux-x86_64
+          name: linux-x86_64-unsigned
           path: dist/linux-x86_64
           if-no-files-found: error
 
@@ -227,7 +233,7 @@ jobs:
           if (Test-Path -LiteralPath (Join-Path $app 'gacast.exe')) { throw "gacast.exe is still in $app" }
           if (Test-Path -LiteralPath (Join-Path $programs 'gacast.lnk')) { throw 'the shortcut is still there' }
           Write-Output "installed and removed gacast $version silently"
-      # sign-release.sh signs these, and release-windows.yml checks that the signed copies
+      # sign-release.sh signs these, and publish.yml checks that the signed copies
       # are these programs with only a signature added.
       - uses: actions/upload-artifact@v7
         with:
@@ -235,71 +241,21 @@ jobs:
           path: dist/windows-x86_64
           if-no-files-found: error
 
+  # A draft: `releases/latest` and the mirror only see the release once publish.yml
+  # added the signed files and their manifests and published it, so nobody gets a manifest
+  # without its files.
   draft:
     needs: [version, appimage, windows]
     runs-on: ubuntu-24.04
     environment: release
     permissions:
       contents: write
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-    defaults:
-      run:
-        working-directory: gacast
     steps:
-      # Cargo loads the whole workspace, so the siblings and .patched/ must exist even
-      # though gacast-release uses none of them.
-      - uses: actions/checkout@v7
-        with:
-          path: gacast
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: codefionn/schnellui
-          path: schnellui
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: codefionn/oximond
-          path: oximond
-          persist-credentials: false
-      - name: Install toolchain from rust-toolchain.toml
-        run: rustup show active-toolchain || rustup toolchain install
-      - name: Patch crates
-        run: scripts/patch-crates.sh
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: gacast
-          key: publish
-      - name: Build gacast-release
-        run: cargo build --release --locked -p gacast-update --bin gacast-release
-      - uses: actions/download-artifact@v8
-        with:
-          name: linux-x86_64
-          path: gacast/dist/linux-x86_64
-      # `sign` copies the files into dist/assets under their asset names. `verify` checks the
-      # signature with the key the builds carry, so a signing key that does not match it
-      # fails here, not on users' machines. release-windows.yml signs the Windows manifest.
-      - name: Sign the Linux update manifest
-        env:
-          GACAST_RELEASE_SIGNING_KEY: ${{ secrets.GACAST_RELEASE_SIGNING_KEY }}
-          RELEASE_KEY: ${{ vars.GACAST_RELEASE_KEY }}
-        run: |
-          set -euo pipefail
-          assets=dist/assets
-          target/release/gacast-release sign --version "$VERSION" --platform linux-x86_64 \
-            --out "$assets" dist/linux-x86_64
-          target/release/gacast-release verify \
-            --public-key "$RELEASE_KEY" --platform linux-x86_64 "$assets"
-      # A draft: `releases/latest` and the mirror only see the release once
-      # release-windows.yml added the Windows files and published it, so nobody gets a
-      # manifest without its files.
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        working-directory: gacast/dist/assets
         run: |
           set -euo pipefail
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" \
-            --generate-notes --draft ./*
+            --generate-notes --draft

@@ -23,6 +23,7 @@
 //! This crate does no IO on its own thread: the app runs [`Channel::check`]
 //! and [`Channel::install`] on its runtime, never on the UI thread.
 
+pub mod appimage;
 pub mod authenticode;
 pub mod keys;
 

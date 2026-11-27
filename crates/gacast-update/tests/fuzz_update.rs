@@ -1,5 +1,6 @@
 //! Fuzz harness for the downloaded-release trust boundary: manifest verification
-//! (`verify`), platform/file validation and the `newer` version comparison.
+//! (`verify`), platform/file validation, the `newer` version comparison and the
+//! AppImage section parser the release tooling reads signatures with.
 //! Deterministic PRNG plus corpus replay from `security-audit/corpus/update/`.
 //!
 //! Run: `cargo test -p gacast-update --test fuzz_update --release`
@@ -140,5 +141,64 @@ fn fuzz_newer_is_a_strict_order() {
         let (ab, ba) = (newer(&a, &b), newer(&b, &a));
         assert!(!(ab && ba), "newer is symmetric for {a:?} / {b:?}");
         assert!(!newer(&a, &a), "newer(x, x) for {a:?}");
+    }
+}
+
+/// An ELF file that claims to be a type 2 AppImage, with section headers whose
+/// offsets, sizes and name indices are random: the parser must reject or bound them,
+/// never panic or read past the file.
+fn gen_appimage(rng: &mut Rng) -> Vec<u8> {
+    let len = 64 + rng.below(2048);
+    let mut file = rng.bytes(len);
+    file[..4].copy_from_slice(b"\x7fELF");
+    if rng.below(8) != 0 {
+        file[4] = 2;
+        file[5] = 1;
+        file[8..11].copy_from_slice(b"AI\x02");
+    }
+    let table = rng.below(len + 64) as u64;
+    file[0x28..0x30].copy_from_slice(&table.to_le_bytes());
+    let entry: u16 = if rng.below(4) == 0 {
+        rng.next() as u16
+    } else {
+        64
+    };
+    file[0x3a..0x3c].copy_from_slice(&entry.to_le_bytes());
+    let count = rng.below(12) as u16;
+    file[0x3c..0x3e].copy_from_slice(&count.to_le_bytes());
+    let names = rng.below(usize::from(count) + 2) as u16;
+    file[0x3e..0x40].copy_from_slice(&names.to_le_bytes());
+    // Sometimes plant the section names so the parser gets as far as the ranges.
+    if rng.below(2) == 0 && len > 128 {
+        let at = rng.below(len - 40);
+        file[at..at + 22].copy_from_slice(b"\0.sha256_sig\0.sig_key\0");
+    }
+    file
+}
+
+#[test]
+fn fuzz_appimage_sections() {
+    use gacast_update::appimage;
+    let mut rng = Rng(SEED ^ 0xA1);
+    for _ in 0..ITERS * 10 {
+        let file = gen_appimage(&mut rng);
+        let Ok(sections) = appimage::sections(&file) else {
+            assert!(appimage::digest(&file).is_err());
+            continue;
+        };
+        assert!(sections.signature.end <= file.len() && sections.key.end <= file.len());
+        assert!(!sections.signature.is_empty() && !sections.key.is_empty());
+        assert!(
+            sections.signature.end <= sections.key.start
+                || sections.key.end <= sections.signature.start
+        );
+        let digest = appimage::digest(&file).unwrap();
+        let mut signed = file.clone();
+        if appimage::embed(&mut signed, b"s", b"k").is_ok() {
+            assert_eq!(appimage::digest(&signed).unwrap(), digest);
+            appimage::same_appimage(&file, &signed).unwrap();
+        }
+        let _ = appimage::signature(&file);
+        let _ = appimage::same_appimage(&file, &file);
     }
 }

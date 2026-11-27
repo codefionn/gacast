@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Signed release update checks and self-updates for Linux AppImages and Windows per-user installations, verified with Ed25519 + ML-DSA-65 signatures and SHA3-256 file hashes.
 - The Windows programs and the installer of each release are signed with a Certum code signing certificate, so Windows names Fionn Langhans as their publisher. The uninstaller inside the installer is not signed yet.
 - `gacast-release check-signed UNSIGNED SIGNED` checks that a Windows program signed outside the release workflow is the unsigned program with only an Authenticode signature added.
+- Release AppImages carry a GPG signature from the key `BC070532FE313455FAFDDFA4D826169BC45EC7A9` in their `.sha256_sig` section, the way `appimagetool --sign` embeds one, so AppImageUpdate's `validate` and AppImageLauncher can check them. `packaging/appimage/sign-appimage.sh` signs an AppImage with a local gpg key, also one on a security key, and `packaging/appimage/verify-appimage.sh` checks one against `packaging/appimage/signing-key.asc`. `check-signed` also accepts an AppImage and its signed copy.
 - Customizable appearance layouts, a first-run setup wizard, and English and German localization.
 - Changelog viewer in Settings showing notable changes per release.
 - A homeserver with one space of its own shows that space as the server: its sidebar entry has the space's name and picture, and the space's rooms are listed there. Pinning the space gives it an entry of its own again.
