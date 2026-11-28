@@ -75,7 +75,9 @@ impl UserVerifier for LocalAuthVerifier {
         let reason = NSString::from_str(reason);
         // The context must outlive the check: releasing an LAContext invalidates it, and that
         // cancels an evaluation still in progress.
-        let context = LAContext::new();
+        // SAFETY: creating a fresh LAContext has no preconditions; it is a plain alloc+init.
+        #[allow(unsafe_code)]
+        let context = unsafe { LAContext::new() };
         // SAFETY: the reply block only sends on a channel, which is Send, and it lives until the
         // reply arrives because this thread waits for it.
         #[allow(unsafe_code)]
