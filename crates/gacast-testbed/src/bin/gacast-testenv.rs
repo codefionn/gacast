@@ -7,8 +7,8 @@
 //!
 //! ```text
 //! gacast-testenv [--state-dir DIR] [STACK...]
-//! STACK: synapse (default), conduit, mas, sso, federation, invite, email, closed,
-//!        conduit_invite
+//! STACK: synapse (default), conduit, mas, sso, federation, federation_rtc, invite,
+//!        email, closed, conduit_invite
 //! ```
 
 use std::{
@@ -38,6 +38,8 @@ Stacks (default: synapse conduit):
   mas         Synapse behind Matrix Authentication Service, Dex upstream (OAuth sign-in)
   sso         Synapse with Dex as its SSO provider
   federation  Synapse and Conduit federating over TLS
+  federation_rtc  Like federation, plus one LiveKit and jwt service shared by both
+              servers, so cross-server rooms and calls both work
   invite      Synapse whose sign-up asks for a registration token and the terms
   email       Synapse whose sign-up asks for an email address, Mailpit catches the mail
   closed      Synapse with sign-up off
@@ -60,6 +62,7 @@ fn parse_stack(arg: &str) -> Option<(&'static str, Stack)> {
         "mas" => ("mas", Stack::Mas),
         "sso" => ("sso", Stack::SynapseSso),
         "federation" => ("federation", Stack::Federation),
+        "federation_rtc" => ("federation_rtc", Stack::FederationRtc),
         "invite" => ("invite", Stack::SynapseInvite),
         "email" => ("email", Stack::SynapseEmail),
         "closed" => ("closed", Stack::SynapseClosed),
@@ -219,6 +222,38 @@ async fn seed(env: &mut Env) -> Result<(), String> {
                     users_on(ServerKind::Conduit)
                 ),
             ));
+        }
+        Stack::FederationRtc => {
+            let synapse = tb.homeserver(ServerKind::Synapse).map_err(err)?;
+            let conduit = tb.homeserver(ServerKind::Conduit).map_err(err)?;
+            let on_synapse = register_all(&synapse).await?;
+            let on_conduit = register_all(&conduit).await?;
+            // Local rooms on Synapse, and a room across the servers: alice on
+            // Synapse invites bob and carol on Conduit.
+            seed_rooms(&synapse, &on_synapse).await?;
+            let alice = &on_synapse[0];
+            let others: Vec<&UserCredentials> = on_conduit[1..].iter().collect();
+            create_room(&synapse, alice, &others, "Federated lobby", false).await?;
+            env.lines
+                .push(("synapse".into(), synapse.homeserver_url().to_string()));
+            env.lines
+                .push(("conduit".into(), conduit.homeserver_url().to_string()));
+            env.lines.push((
+                "users".into(),
+                format!(
+                    "{} and {} (password {PASSWORD})",
+                    users_on(ServerKind::Synapse),
+                    users_on(ServerKind::Conduit)
+                ),
+            ));
+            if let Some(rtc) = tb.rtc() {
+                env.lines.push((
+                    "call server".into(),
+                    format!("{} (works for users of both servers)", rtc.jwt_url),
+                ));
+                env.lines
+                    .push(("LiveKit".into(), rtc.livekit_url.to_string()));
+            }
         }
         // Registration is off and Conduit has no other way to make a user.
         Stack::ConduitClosed => {}
@@ -427,6 +462,13 @@ fn print_summary(envs: &[Env], env_file: &Path) {
     println!();
     println!("Each server has a room \"Lobby\" (alice, bob and carol invited) and a");
     println!("direct chat from alice to bob. Accept the invites as bob or carol.");
+    if envs
+        .iter()
+        .any(|e| matches!(e.testbed.stack(), Stack::Federation | Stack::FederationRtc))
+    {
+        println!("Synapse and Conduit federate: alice on Synapse invited bob and carol on");
+        println!("Conduit to \"Federated lobby\", so rooms span both servers.");
+    }
     println!("Addresses are in {}.", env_file.display());
     println!("Start the app with scripts/app.sh <alice|bob|carol> [stack]. Ctrl-C here stops all.");
 }

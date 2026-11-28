@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Customizable appearance layouts, a first-run setup wizard, and English and German localization.
 - Changelog viewer in Settings showing notable changes per release.
 - A homeserver with one space of its own shows that space as the server: its sidebar entry has the space's name and picture, and the space's rooms are listed there. Pinning the space gives it an entry of its own again.
+- `scripts/dev.sh` starts its Synapse and Conduit test servers federating with each other (new `federation_rtc` stack with a shared call server), so rooms and calls across the two servers can be tested in the same session.
 - The room list groups rooms for chat and rooms for calls under their own captions, and a room for calls names up to four people in its call, those you have a direct message with first.
 - Starting a call tells the room: other clients ring in a direct message and show a notification in any other room.
 - Back and forward navigation across chats, rooms, spaces, Home, Explore, and Settings using header buttons, mouse back/forward buttons, browser keys, and Ctrl+[ / Ctrl+] (Cmd+[ / Cmd+] on macOS).
@@ -66,6 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Calls no longer fail with "call server URL scheme is not allowed" against a local test server: loopback call server addresses (`ws://127.0.0.1`, `http://localhost`, …) are now accepted, plaintext included, because only the user's own machine can listen there. Saving an unencrypted call server address to a non-loopback host in Profile, Audio and calls now asks for a second click of Save first, and production builds still refuse to call through it.
+- `scripts/dev.sh` now prints the exact sign-in details (homeserver URL, user, password) for the windows it opens, and the Synapse test server it starts answers `/.well-known/matrix/client`, so signing in to the test servers in the opened windows works without relying on client-side fallback.
 - Starting gacast with a signed-in account no longer shows the sign-in screen first. The window says it is opening your account, and the account opens faster: the keyring is no longer probed at every start, the account key and session are read side by side, and a fingerprint reader check no longer delays the start when the app lock is off.
 - Filtering the room list no longer makes a space's overview claim it has no rooms or report the wrong room count.
 - The hint under the Share location paste field wraps instead of running past the dialog, and the parsed coordinates show in the latitude and longitude fields.

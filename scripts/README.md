@@ -22,10 +22,11 @@ below run it for you. To change a patch, edit the crate in `.patched/<crate>`, t
 scripts/dev.sh
 ```
 
-This starts Synapse and Conduit, each with LiveKit and the MatrixRTC jwt service, creates the
-users alice, bob and carol (password `gacast-dev`), and opens a gacast window for alice and one
-for bob on the Synapse server. Ctrl-C closes the windows and removes every container and
-network it made.
+This starts Synapse and Conduit federating with each other over TLS (so rooms and calls across
+the two servers can be tested too), each with LiveKit and a shared MatrixRTC jwt service,
+creates the users alice, bob and carol on both (password `gacast-dev`), and opens a gacast
+window for alice and one for bob on the Synapse server. Ctrl-C closes the windows and removes
+every container and network it made.
 
 On Windows, run `scripts\dev.ps1` from PowerShell instead; it takes the same stack names. It
 needs Docker Desktop and Git for Windows, whose bash runs `patch-crates.sh`. Press Ctrl-C to
@@ -51,10 +52,11 @@ scripts/testenv.sh synapse mas        # any of: synapse conduit mas sso federati
 | `mas`        | Synapse behind Matrix Authentication Service, Dex       | OAuth sign-in through the browser |
 | `sso`        | Synapse with Dex as its SSO provider                    | SSO sign-in                      |
 | `federation` | Synapse and Conduit federating over TLS                 | rooms across two servers         |
+| `federation_rtc` | Like `federation`, plus one LiveKit and jwt service shared by both | cross-server rooms and calls; this is what `dev.sh` starts |
 
 Every stack creates alice, bob and carol. Except on `mas`, alice owns a room "Lobby" with bob
-and carol invited, and a direct chat with bob. On `federation`, alice on Synapse invites bob
-and carol on Conduit.
+and carol invited, and a direct chat with bob. On `federation` and `federation_rtc`, alice on
+Synapse also invites bob and carol on Conduit to a "Federated lobby".
 
 Then open as many windows as you like, one per profile, in other terminals:
 

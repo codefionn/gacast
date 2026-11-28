@@ -131,10 +131,10 @@ pub use account::{
 };
 pub use call::{
     ActiveCall, AudioSettings, CallAudio, CallFailure, CallMember, CallParticipant, CallPhase,
-    DenoiseDevice, GpuDevice, GpuKind, MicMeter, MicTestPhase, QrPurpose, RoomCall, ScreenSource,
-    ScreenSourceId, VideoSettings, VoiceGate, VoiceGateMode, Volume,
+    CallServerSecurity, DenoiseDevice, GpuDevice, GpuKind, MicMeter, MicTestPhase, QrPurpose,
+    RoomCall, ScreenSource, ScreenSourceId, VideoSettings, VoiceGate, VoiceGateMode, Volume,
 };
-pub use call::{CALL_ROW_PEOPLE, call_people};
+pub use call::{CALL_ROW_PEOPLE, call_people, call_server_security, is_loopback_host};
 pub use diff::ListDiff;
 pub use echo_setup::{
     EchoChange, EchoProfile, EchoRound, EchoSetup, EchoSetupRun, EchoSetupStep, EchoTuning,

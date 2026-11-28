@@ -2,7 +2,8 @@
 # One command for a manual test session: start the test servers, open a gacast window for
 # alice and one for bob, and stop everything when you press Ctrl-C or close this terminal.
 #
-#   scripts/dev.sh                 Synapse and Conduit, windows on the first (Synapse)
+#   scripts/dev.sh                 Synapse and Conduit federating with each other (cross
+#                                  server), windows on Synapse
 #   scripts/dev.sh conduit         only Conduit, windows on it
 #   scripts/dev.sh synapse mas     several stacks, windows on the first
 set -euo pipefail
@@ -20,6 +21,12 @@ rm -f "$env_file"
 
 # Build both binaries first, so the servers do not wait on a long compile.
 "$cargo" build --quiet -p gacast-testbed -p gacast --bin gacast-testenv --bin gacast
+
+# No stack named: Synapse and Conduit federating with each other, so cross-server
+# rooms can be tested too.
+if [ $# -eq 0 ]; then
+  set -- federation_rtc
+fi
 
 "$root/target/debug/gacast-testenv" --state-dir "$state" "$@" >"$log" 2>&1 &
 testenv=$!
@@ -56,6 +63,20 @@ for profile in alice bob; do
   echo "Opened a window for $profile (log: $state/app-$profile.log)"
 done
 
+echo
+echo "Sign in each window: any passphrase first, then a homeserver URL below with"
+echo "user alice, bob or carol and password $TESTENV_PASSWORD."
+key=$(echo "$stack" | tr '[:lower:]' '[:upper:]')
+for which in SYNAPSE CONDUIT; do
+  url_var=TESTENV_${key}_${which}_URL
+  if [ -n "${!url_var:-}" ]; then
+    echo "  ${!url_var}"
+  fi
+done
+call_var=TESTENV_${key}_CALL_SERVER
+if [ -n "${!call_var:-}" ]; then
+  echo "Call server: ${!call_var} (only needed where the server advertises none)"
+fi
 echo
 echo "Press Ctrl-C to stop the windows and the servers."
 wait "$testenv"

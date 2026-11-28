@@ -876,6 +876,7 @@ call.note_advertised = "Dein Homeserver stellt einen Anrufserver bereit. Anrufe 
 call.note_none = "Dein Homeserver stellt keinen Anrufserver bereit. Gib die Adresse eines Anrufservers ein, um Anrufe zu führen."
 call.note_fallback = "Dein Homeserver stellt keinen Anrufserver bereit, daher nutzen Anrufe diese Adresse."
 call.note_unknown = "Anrufe nutzen den von deinem Homeserver bereitgestellten Anrufserver, falls vorhanden."
+call.insecure_confirm = "Unverschlüsselte Adresse (ws:// oder http://). Klicke erneut auf Speichern, um sie trotzdem zu verwenden."
 call.microphone_about = "Eingabegerät für Anrufe."
 call.speakers_about = "Ausgabegerät für Anrufe."
 call.mic_level = "Mikrofonlautstärke"

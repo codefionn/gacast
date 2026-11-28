@@ -123,6 +123,10 @@ pub enum Stack {
     /// Synapse and Conduit on one network, federating over TLS with a
     /// per-run test CA and certificate checks on.
     Federation,
+    /// Like [`Stack::Federation`], plus one LiveKit and jwt service shared by
+    /// both servers, so calls work for users of either. The jwt service accepts
+    /// OpenID tokens of `synapse.test` and `conduit.test`.
+    FederationRtc,
     /// Synapse with LiveKit and lk-jwt-service. Synapse lists the jwt service in
     /// `rtc/transports` and has delayed events.
     SynapseRtc,
@@ -285,6 +289,17 @@ impl Testbed {
                 tb.url = started.synapse_url;
                 tb.shared_secret = started.shared_secret;
                 tb.endpoints.conduit = Some(started.conduit_url);
+            }
+            Stack::FederationRtc => {
+                let started = start_with_port_retry(
+                    || stacks::start_federation_rtc(&docker, &tb.http, &run_id, &labels),
+                    || engine::remove_containers(&docker, &run_id),
+                )
+                .await?;
+                tb.url = started.synapse_url;
+                tb.shared_secret = started.shared_secret;
+                tb.endpoints.conduit = Some(started.conduit_url);
+                tb.endpoints.rtc = Some(started.rtc);
             }
             Stack::SynapseRtc | Stack::ConduitRtc => {
                 let kind = if stack == Stack::SynapseRtc {

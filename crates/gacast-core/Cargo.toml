@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 unicode-segmentation = "1"
+url = "2"
 zeroize = "1.9"
 
 [lints]

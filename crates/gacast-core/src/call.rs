@@ -57,6 +57,59 @@ pub enum CallPhase {
     Failed(Message, CallFailure),
 }
 
+/// How safe a call server address is, checked before a Matrix OpenID token is sent to it or
+/// a WebSocket is opened to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallServerSecurity {
+    /// `wss://`/`https://`. Encrypted in transit. A non-loopback host is still checked for a
+    /// public address at call time, so a token never goes to a private network address.
+    Encrypted,
+    /// `ws://`/`http://` to a loopback host (`127.0.0.0/8`, `::1`, `localhost`): plaintext, but
+    /// only the user's own machine can listen there, so no token leaves it. Local test servers
+    /// use this.
+    LocalPlaintext,
+    /// `ws://`/`http://` anywhere else: unencrypted over the network. Saving it asks the user
+    /// to confirm, and a production build refuses to call through it.
+    Plaintext,
+    /// Unparseable, the wrong scheme for the kind of address, embedded credentials, or no host.
+    Invalid,
+}
+
+/// Whether `host` is loopback: an IP in `127.0.0.0/8` or `::1`, or a `localhost` name.
+pub fn is_loopback_host(host: &url::Host<&str>) -> bool {
+    match host {
+        url::Host::Ipv4(ip) => ip.octets()[0] == 127,
+        url::Host::Ipv6(ip) => ip.is_loopback(),
+        url::Host::Domain(domain) => {
+            let lower = domain.to_ascii_lowercase();
+            lower == "localhost" || lower.ends_with(".localhost")
+        }
+    }
+}
+
+/// Classifies a LiveKit JWT service address (`websocket` false, expects `http(s)://`) or an
+/// SFU address (`websocket` true, expects `ws(s)://`).
+#[must_use]
+pub fn call_server_security(raw: &str, websocket: bool) -> CallServerSecurity {
+    let Ok(url) = url::Url::parse(raw) else {
+        return CallServerSecurity::Invalid;
+    };
+    if !url.username().is_empty() || url.password().is_some() {
+        return CallServerSecurity::Invalid;
+    }
+    let encrypted_scheme = if websocket { "wss" } else { "https" };
+    let plain_scheme = if websocket { "ws" } else { "http" };
+    match url.scheme() {
+        s if s == encrypted_scheme => CallServerSecurity::Encrypted,
+        s if s == plain_scheme => match url.host() {
+            Some(host) if is_loopback_host(&host) => CallServerSecurity::LocalPlaintext,
+            Some(_) => CallServerSecurity::Plaintext,
+            None => CallServerSecurity::Invalid,
+        },
+        _ => CallServerSecurity::Invalid,
+    }
+}
+
 /// Why a call failed, for the parts that decide something from it. The text is for reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallFailure {

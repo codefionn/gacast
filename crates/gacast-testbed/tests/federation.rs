@@ -158,3 +158,46 @@ fn neither_server_disables_certificate_verification() {
     assert!(!yaml.contains("federation_verify_certificates: false"));
     assert!(!yaml.contains("insecure"));
 }
+
+/// The `federation_rtc` stack: both servers federate and share one jwt service, so
+/// cross-server rooms and calls for users of either server work in one run.
+#[tokio::test]
+async fn federation_rtc_cross_server_join_and_calls_for_both_servers() {
+    let d = common::docker().await;
+    let tb = Testbed::start(Stack::FederationRtc).await.expect("start");
+    let http = common::http();
+    let synapse = tb.homeserver(ServerKind::Synapse).unwrap();
+    let conduit = tb.homeserver(ServerKind::Conduit).unwrap();
+    assert!(tb.rtc().is_some(), "federation_rtc has a call server");
+
+    let alice = synapse.register_user("alice", "pw-alice-1").await.unwrap();
+    let bob = conduit.register_user("bob", "pw-bob-1").await.unwrap();
+
+    // Cross-server room, both directions.
+    let on_synapse = create_public_room(&http, &synapse.homeserver_url(), &alice).await;
+    let joined = join(
+        &http,
+        &conduit.homeserver_url(),
+        &bob,
+        &on_synapse,
+        "synapse.test",
+    )
+    .await;
+    assert_eq!(joined["room_id"], json!(on_synapse), "join: {joined}");
+
+    // The shared jwt service accepts OpenID tokens of both servers.
+    for (kind, user) in [
+        (ServerKind::Synapse, &alice),
+        (ServerKind::Conduit, &bob),
+    ] {
+        let grant = tb
+            .sfu_get(kind, user, &on_synapse)
+            .await
+            .expect("sfu/get for a user of each server");
+        assert!(!grant.jwt.is_empty());
+    }
+
+    let run = tb.run_id().to_string();
+    tb.shutdown().await.unwrap();
+    assert_eq!(leftovers(&d, &run).await.unwrap(), Vec::<String>::new());
+}

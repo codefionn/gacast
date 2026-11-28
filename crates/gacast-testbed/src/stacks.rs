@@ -303,6 +303,93 @@ pub async fn start_federation(
     })
 }
 
+/// Host URLs of a federation stack that also has LiveKit and the jwt service.
+pub struct FederationRtcStarted {
+    pub synapse_url: Url,
+    pub conduit_url: Url,
+    pub shared_secret: String,
+    pub rtc: crate::rtc::Rtc,
+}
+
+/// One Synapse and one Conduit on the run's network that federate over TLS with certificates
+/// from a per-run test CA, like [`start_federation`], and additionally share one LiveKit and
+/// jwt service that accepts OpenID tokens of both servers. `synapse.test` and `conduit.test`
+/// resolve to the servers through network aliases, and both servers verify certificates.
+pub async fn start_federation_rtc(
+    docker: &Docker,
+    http: &reqwest::Client,
+    run_id: &str,
+    labels: &HashMap<String, String>,
+) -> Result<FederationRtcStarted> {
+    let pki = Pki::generate(synapse::SERVER_NAME, conduit::SERVER_NAME)?;
+    let synapse_port = free_port()?;
+    let conduit_port = free_port()?;
+    let synapse_url = loopback(synapse_port)?;
+    let conduit_url = loopback(conduit_port)?;
+    let ports = crate::rtc::Ports {
+        signal: free_port()?,
+        tcp: free_port()?,
+        udp: free_udp_port()?,
+        jwt: free_port()?,
+    };
+    let jwt_url = loopback(ports.jwt)?;
+    let shared_secret = random_token(48);
+
+    let syn = synapse::launch_with(
+        docker,
+        run_id,
+        run_id,
+        labels.clone(),
+        &Options {
+            shared_secret: shared_secret.clone(),
+            host_port: Some(synapse_port),
+            mode: Mode::Plain,
+            tls: Some(synapse::Tls {
+                ca_pem: pki.ca_pem.clone(),
+                cert_pem: pki.synapse.cert_pem.clone(),
+                key_pem: pki.synapse.key_pem.clone(),
+            }),
+            rtc_service_url: Some(jwt_url.to_string()),
+            public_base: Some(synapse_url.to_string()),
+            ..Default::default()
+        },
+    )
+    .await?;
+    let con = conduit::launch(
+        docker,
+        run_id,
+        run_id,
+        labels.clone(),
+        &conduit::Options {
+            host_port: Some(conduit_port),
+            ca_pem: Some(pki.ca_pem.clone()),
+            registration_token: None,
+            closed: false,
+        },
+    )
+    .await?;
+    conduit::launch_proxy(docker, run_id, run_id, labels.clone(), &pki.conduit).await?;
+    // One jwt service for both server names, so calls work for users of either server.
+    let rtc = crate::rtc::launch(
+        docker,
+        http,
+        run_id,
+        labels,
+        ports,
+        &pki.ca_pem,
+        &format!("{},{}", synapse::SERVER_NAME, conduit::SERVER_NAME),
+    )
+    .await?;
+    synapse::wait_ready(docker, http, &syn.container, &synapse_url).await?;
+    conduit::wait_ready(docker, http, &con.container, &conduit_url).await?;
+    Ok(FederationRtcStarted {
+        synapse_url,
+        conduit_url,
+        shared_secret,
+        rtc,
+    })
+}
+
 /// A homeserver with LiveKit and the jwt service. Both servers get the TLS front the jwt
 /// service needs for the OpenID check, signed by a per-run CA that the jwt service trusts.
 /// Synapse also advertises the jwt service through `rtc/transports`; Conduit has no such
@@ -343,6 +430,7 @@ pub async fn start_rtc(
                         key_pem: pki.synapse.key_pem.clone(),
                     }),
                     rtc_service_url: Some(jwt_url.to_string()),
+                    public_base: Some(server_url.to_string()),
                     ..Default::default()
                 },
             )

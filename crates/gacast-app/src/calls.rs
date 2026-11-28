@@ -2028,31 +2028,32 @@ fn is_non_public_ip(ip: std::net::IpAddr) -> bool {
 
 /// Validates a LiveKit JWT service or SFU URL before sending a Matrix OpenID token or opening a
 /// WebSocket connection. Blocks non-HTTP(S)/WS(S) schemes, embedded credentials, and (outside
-/// test builds) plaintext HTTP/WS and private/loopback/link-local hosts to prevent SSRF and
-/// OpenID token exfiltration.
+/// test builds) plaintext HTTP/WS to non-loopback hosts and private/link-local addresses, to
+/// prevent SSRF and OpenID token exfiltration. Loopback is always allowed, plaintext included:
+/// only the user's own machine can listen there, so a local test server costs no secrecy.
 async fn validate_call_url(raw: &str, websocket: bool) -> Result<(), JoinFailure> {
+    use gacast_core::{CallServerSecurity, call_server_security, is_loopback_host};
     let bad = |why: &str| JoinFailure::other(Message::with_error("err.external", why));
     let url = reqwest::Url::parse(raw).map_err(|_| bad("invalid call server URL"))?;
     if !url.username().is_empty() || url.password().is_some() {
         return Err(bad("call server URL must not contain credentials"));
     }
-    let allowed = if websocket {
-        if cfg!(any(test, feature = "testing")) {
-            matches!(url.scheme(), "wss" | "ws")
-        } else {
-            url.scheme() == "wss"
-        }
-    } else if cfg!(any(test, feature = "testing")) {
-        matches!(url.scheme(), "https" | "http")
-    } else {
-        url.scheme() == "https"
-    };
-    if !allowed {
-        return Err(bad("call server URL scheme is not allowed"));
-    }
     let Some(host) = url.host() else {
         return Err(bad("call server URL has no host"));
     };
+    let loopback = is_loopback_host(&host);
+    match call_server_security(raw, websocket) {
+        // Plaintext to loopback: the dev/test servers run there (ws://127.0.0.1, …).
+        CallServerSecurity::LocalPlaintext => return Ok(()),
+        // Encrypted to loopback needs no address check either.
+        CallServerSecurity::Encrypted if loopback => return Ok(()),
+        CallServerSecurity::Encrypted => {}
+        // Unencrypted to anywhere else: only test builds call through it.
+        CallServerSecurity::Plaintext if cfg!(any(test, feature = "testing")) => return Ok(()),
+        CallServerSecurity::Plaintext | CallServerSecurity::Invalid => {
+            return Err(bad("call server URL scheme is not allowed"));
+        }
+    }
     #[cfg(not(any(test, feature = "testing")))]
     {
         match host {
@@ -2266,6 +2267,22 @@ mod tests {
     use super::*;
     use crate::denoise::testing::FakeGpus;
     use crate::video::PlatformVideo;
+
+    #[tokio::test]
+    async fn loopback_call_urls_are_allowed_plaintext_included() {
+        // The dev/test servers: a jwt service and an SFU on the loopback, unencrypted.
+        assert!(validate_call_url("http://127.0.0.1:8080", false).await.is_ok());
+        assert!(validate_call_url("ws://127.0.0.1:7880", true).await.is_ok());
+        assert!(validate_call_url("ws://[::1]:7880", true).await.is_ok());
+        assert!(validate_call_url("http://localhost:8080", false).await.is_ok());
+        // Encrypted loopback is fine too, and so are encrypted remote addresses.
+        assert!(validate_call_url("wss://127.0.0.1:7880", true).await.is_ok());
+        assert!(validate_call_url("https://jwt.example.com", false).await.is_ok());
+        // Wrong scheme for the kind of address, credentials, junk: refused.
+        assert!(validate_call_url("https://sfu.example.com", true).await.is_err());
+        assert!(validate_call_url("ws://user:pw@127.0.0.1:7880", true).await.is_err());
+        assert!(validate_call_url("not a url", true).await.is_err());
+    }
 
     /// The UI puts the gate's meter on the threshold slider's scale from the gauge's ends, so
     /// they must be the media chain's.

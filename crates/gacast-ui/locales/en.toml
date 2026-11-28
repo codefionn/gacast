@@ -879,6 +879,7 @@ call.note_advertised = "Your homeserver provides a call server. Calls use it aut
 call.note_none = "Your homeserver does not provide a call server. Enter a call server address to make calls."
 call.note_fallback = "Your homeserver does not provide a call server, so calls use this address."
 call.note_unknown = "Calls use the call server provided by your homeserver, if available."
+call.insecure_confirm = "Unencrypted address (ws:// or http://). Click Save again to use it anyway."
 call.microphone_about = "Input device used for calls."
 call.speakers_about = "Output device used for call audio."
 call.mic_level = "Microphone volume"

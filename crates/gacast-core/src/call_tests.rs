@@ -853,3 +853,29 @@ fn the_people_of_a_call_are_each_once_with_friends_first_and_without_the_user() 
     assert_eq!(people, ["@dora:x", "@bob:x", "@carol:x"]);
     assert!(crate::call_people(c.state(), &rid("!two:x")).is_empty());
 }
+
+#[test]
+fn call_server_addresses_are_classified_by_scheme_and_host() {
+    use crate::{CallServerSecurity as S, call_server_security as sec};
+    // A websocket SFU address.
+    assert_eq!(sec("wss://sfu.example.com", true), S::Encrypted);
+    assert_eq!(sec("wss://127.0.0.1:7880", true), S::Encrypted);
+    assert_eq!(sec("ws://sfu.example.com", true), S::Plaintext);
+    assert_eq!(sec("ws://127.0.0.1:7880", true), S::LocalPlaintext);
+    assert_eq!(sec("ws://[::1]:7880", true), S::LocalPlaintext);
+    assert_eq!(sec("ws://localhost:7880", true), S::LocalPlaintext);
+    assert_eq!(sec("ws://myhost.localhost", true), S::LocalPlaintext);
+    // A jwt service address.
+    assert_eq!(sec("https://jwt.example.com", false), S::Encrypted);
+    assert_eq!(sec("http://127.0.0.1:8080", false), S::LocalPlaintext);
+    assert_eq!(sec("http://jwt.example.com", false), S::Plaintext);
+    // Wrong scheme for the kind of address, credentials, junk.
+    assert_eq!(sec("https://sfu.example.com", true), S::Invalid);
+    assert_eq!(sec("ws://sfu.example.com", false), S::Invalid);
+    assert_eq!(sec("ws://user:pw@127.0.0.1:7880", true), S::Invalid);
+    assert_eq!(sec("ftp://127.0.0.1", true), S::Invalid);
+    assert_eq!(sec("not a url", true), S::Invalid);
+    // A private but non-loopback address is plaintext-remote, not local.
+    assert_eq!(sec("ws://192.168.1.10:7880", true), S::Plaintext);
+    assert_eq!(sec("http://10.0.0.5:8080", false), S::Plaintext);
+}

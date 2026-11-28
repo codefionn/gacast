@@ -98,13 +98,14 @@ keys:
     )
 }
 
-/// Environment of the jwt service. `server_names` may use full access.
-pub fn jwt_env(ports: &Ports, secret: &str, server_name: &str) -> Vec<String> {
+/// Environment of the jwt service. `server_names` is the comma-separated list of
+/// server names it gives full access to.
+pub fn jwt_env(ports: &Ports, secret: &str, server_names: &str) -> Vec<String> {
     vec![
         format!("LIVEKIT_URL=ws://127.0.0.1:{}", ports.signal),
         format!("LIVEKIT_KEY={API_KEY}"),
         format!("LIVEKIT_SECRET={secret}"),
-        format!("LIVEKIT_FULL_ACCESS_HOMESERVERS={server_name}"),
+        format!("LIVEKIT_FULL_ACCESS_HOMESERVERS={server_names}"),
         format!("LIVEKIT_JWT_BIND=:{}", ports.jwt),
         // Go reads the trust list from here, instead of its system roots.
         format!("SSL_CERT_FILE=/{DIR}/ca.pem"),
@@ -112,7 +113,7 @@ pub fn jwt_env(ports: &Ports, secret: &str, server_name: &str) -> Vec<String> {
 }
 
 /// Starts LiveKit and the jwt service on the run network. `ca_pem` is the run's test CA, and
-/// `server_name` the homeserver the jwt service accepts tokens from.
+/// `server_names` the comma-separated homeserver names the jwt service accepts tokens from.
 pub async fn launch(
     docker: &Docker,
     http: &reqwest::Client,
@@ -120,7 +121,7 @@ pub async fn launch(
     labels: &HashMap<String, String>,
     ports: Ports,
     ca_pem: &str,
-    server_name: &str,
+    server_names: &str,
 ) -> Result<Rtc> {
     let secret = crate::synapse::random_token(48);
     let livekit = livekit_name(run_id);
@@ -149,7 +150,7 @@ pub async fn launch(
     let spec = Spec {
         name: jwt.clone(),
         image: JWT,
-        env: jwt_env(&ports, &secret, server_name),
+        env: jwt_env(&ports, &secret, server_names),
         cmd: None,
         labels: labels.clone(),
         network: run_id.to_string(),
@@ -288,5 +289,13 @@ mod tests {
         assert!(env.contains(&"LIVEKIT_JWT_BIND=:7004".to_string()));
         assert!(env.contains(&"SSL_CERT_FILE=/gacast/ca.pem".to_string()));
         assert!(!env.iter().any(|e| e.contains("INSECURE_SKIP_VERIFY")));
+    }
+
+    #[test]
+    fn the_jwt_service_takes_a_comma_separated_list_of_server_names() {
+        let env = jwt_env(&PORTS, "s3cret", "synapse.test,conduit.test");
+        assert!(
+            env.contains(&"LIVEKIT_FULL_ACCESS_HOMESERVERS=synapse.test,conduit.test".to_string())
+        );
     }
 }

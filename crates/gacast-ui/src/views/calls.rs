@@ -1705,6 +1705,11 @@ pub(super) fn audio_section(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
     let saved = key.call_server.clone().unwrap_or_default();
     let changed = ui.inner.sig.call_server_changed;
     changed.set(draft.trim() != saved.trim());
+    // An unencrypted address to a non-loopback host (ws:// or http://) is saved only on a
+    // second click of Save, as an armed Remove is: the first click arms it and says so.
+    let armed = schnellui::signal::create_signal(false);
+    let attention = t.attention;
+    let insecure_text = ui.t("call.insecure_confirm");
     let note = match (key.advertised, &key.call_server) {
         (Some(true), _) => ui.t("call.note_advertised"),
         (Some(false), None) => ui.t("call.note_none"),
@@ -1733,6 +1738,8 @@ pub(super) fn audio_section(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
                             if changed.get() != differs {
                                 changed.set(differs);
                             }
+                            // A new address is not confirmed yet.
+                            armed.set(false);
                         },
                     ),
                 ))
@@ -1749,12 +1756,38 @@ pub(super) fn audio_section(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
                         .appearance(ButtonAppearance::Outline)
                         .on_click(move || {
                             let text = save_ui.inner.forms.borrow().call_server.trim().to_owned();
-                            save_ui.dispatch(Command::SetCallServer(
-                                (!text.is_empty()).then_some(text),
-                            ));
+                            if text.is_empty() {
+                                armed.set(false);
+                                save_ui.dispatch(Command::SetCallServer(None));
+                                return;
+                            }
+                            // Unencrypted to a non-loopback host: arm first, save on the
+                            // second click. Loopback (a local test server) saves at once.
+                            let plaintext = gacast_core::call_server_security(&text, false)
+                                == gacast_core::CallServerSecurity::Plaintext;
+                            if plaintext && !armed.get() {
+                                armed.set(true);
+                                return;
+                            }
+                            armed.set(false);
+                            save_ui.dispatch(Command::SetCallServer(Some(text)));
                         })
                         .reactive_attr(Attribute::Disabled, move || !changed.get()),
-                )),
+                ))
+                // Armed, the reason says so in red beside the button, as the armed Remove
+                // of an extension does.
+                .child(
+                    schnellui::widgets::Text::dynamic(move || {
+                        if armed.get() {
+                            insecure_text.clone()
+                        } else {
+                            String::new()
+                        }
+                    })
+                    .size(text::caption())
+                    .role(schnellui::a11y::Role::Status)
+                    .reactive_attr(Attribute::Color, move || attention),
+                ),
         )
         .child(muted_wrapped(t, note));
     boxed(
