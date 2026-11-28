@@ -2271,16 +2271,40 @@ mod tests {
     #[tokio::test]
     async fn loopback_call_urls_are_allowed_plaintext_included() {
         // The dev/test servers: a jwt service and an SFU on the loopback, unencrypted.
-        assert!(validate_call_url("http://127.0.0.1:8080", false).await.is_ok());
+        assert!(
+            validate_call_url("http://127.0.0.1:8080", false)
+                .await
+                .is_ok()
+        );
         assert!(validate_call_url("ws://127.0.0.1:7880", true).await.is_ok());
         assert!(validate_call_url("ws://[::1]:7880", true).await.is_ok());
-        assert!(validate_call_url("http://localhost:8080", false).await.is_ok());
+        assert!(
+            validate_call_url("http://localhost:8080", false)
+                .await
+                .is_ok()
+        );
         // Encrypted loopback is fine too, and so are encrypted remote addresses.
-        assert!(validate_call_url("wss://127.0.0.1:7880", true).await.is_ok());
-        assert!(validate_call_url("https://jwt.example.com", false).await.is_ok());
+        assert!(
+            validate_call_url("wss://127.0.0.1:7880", true)
+                .await
+                .is_ok()
+        );
+        assert!(
+            validate_call_url("https://jwt.example.com", false)
+                .await
+                .is_ok()
+        );
         // Wrong scheme for the kind of address, credentials, junk: refused.
-        assert!(validate_call_url("https://sfu.example.com", true).await.is_err());
-        assert!(validate_call_url("ws://user:pw@127.0.0.1:7880", true).await.is_err());
+        assert!(
+            validate_call_url("https://sfu.example.com", true)
+                .await
+                .is_err()
+        );
+        assert!(
+            validate_call_url("ws://user:pw@127.0.0.1:7880", true)
+                .await
+                .is_err()
+        );
         assert!(validate_call_url("not a url", true).await.is_err());
     }
 

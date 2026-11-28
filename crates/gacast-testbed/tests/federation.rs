@@ -186,10 +186,7 @@ async fn federation_rtc_cross_server_join_and_calls_for_both_servers() {
     assert_eq!(joined["room_id"], json!(on_synapse), "join: {joined}");
 
     // The shared jwt service accepts OpenID tokens of both servers.
-    for (kind, user) in [
-        (ServerKind::Synapse, &alice),
-        (ServerKind::Conduit, &bob),
-    ] {
+    for (kind, user) in [(ServerKind::Synapse, &alice), (ServerKind::Conduit, &bob)] {
         let grant = tb
             .sfu_get(kind, user, &on_synapse)
             .await

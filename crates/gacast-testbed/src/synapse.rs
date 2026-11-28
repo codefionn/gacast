@@ -168,12 +168,9 @@ pub fn homeserver_yaml_for(opts: &Options) -> String {
         // With a public base the client listener also serves `/.well-known/matrix/client`
         // pointing at it, so a client given the loopback URL discovers the server instead
         // of falling back after a 404.
-        Mode::Plain => opts
-            .public_base
-            .as_ref()
-            .map_or_else(String::new, |base| {
-                format!("public_baseurl: \"{base}\"\nserve_server_wellknown: true\n")
-            }),
+        Mode::Plain => opts.public_base.as_ref().map_or_else(String::new, |base| {
+            format!("public_baseurl: \"{base}\"\nserve_server_wellknown: true\n")
+        }),
         Mode::Sso {
             public_base,
             provider,
