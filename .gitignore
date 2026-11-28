@@ -5,3 +5,5 @@
 /*.json
 /.zvec-grep
 /security-audit
+/release.key
+/release.key.pub
