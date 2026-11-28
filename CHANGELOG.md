@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A homeserver with one space of its own shows that space as the server: its sidebar entry has the space's name and picture, and the space's rooms are listed there. Pinning the space gives it an entry of its own again.
 - `scripts/dev.sh` starts its Synapse and Conduit test servers federating with each other (new `federation_rtc` stack with a shared call server), so rooms and calls across the two servers can be tested in the same session.
 - The room list groups rooms for chat and rooms for calls under their own captions, and a room for calls names up to four people in its call, those you have a direct message with first.
+- Each voice room in the room list has a call button at the end of its row, so one click joins its call without opening the room. It is green while people are in the call, and turns into the red hang-up button while you are in it. The row's menu has Join call or Leave call too, for the keyboard.
 - Starting a call tells the room: other clients ring in a direct message and show a notification in any other room.
 - Back and forward navigation across chats, rooms, spaces, Home, Explore, and Settings using header buttons, mouse back/forward buttons, browser keys, and Ctrl+[ / Ctrl+] (Cmd+[ / Cmd+] on macOS).
 - gacast.exe carries its icon, version and publisher, so Explorer, Task Manager and the installer show them. On macOS the binary names itself and explains why it asks for the camera and microphone, and the AppImage ships AppStream metadata for software centers.
@@ -80,6 +81,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The room list's scrollbar stands beside the rows instead of over their ends, where it covered the times, unread counts and call buttons of a list long enough to scroll.
 - Audio, camera video, and screen shares in end-to-end encrypted calls now keep arriving after participants leave and rejoin: local senders switch to the rotated key index on rotation and on newly published tracks, and delayed keys no longer lock out decryption of a remote track.
 - Audio capture, playback, and device selection on Linux now use PipeWire when available (falling back to cpal/ALSA), so named microphones and speakers work across simultaneous sessions without exclusive ALSA device locks, and echo cancellation monitors the selected output.
 - Linux screen sharing now requests mappable shared-memory buffers instead of unmappable GPU-only frames, and high-resolution screen shares and full-screen call pictures are scaled within the renderer's texture budget so they display instead of showing blank placeholders.

@@ -85,6 +85,42 @@ fn join_shows_the_member_count_and_dispatches_at_once() {
 }
 
 #[test]
+fn a_voice_room_row_joins_and_leaves_its_call() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = start(fixtures::signed_in_with_voice_rooms());
+    click(&ui, &mut sim, Role::Button, "Rust Lang");
+    assert!(has_button(&sim, &calls::leave_in("Standup")));
+    assert!(has_button(&sim, &calls::join_in("Lounge")));
+    assert!(
+        !has_button(&sim, &calls::join_in("general")),
+        "a room for chat has no call control"
+    );
+    sink.clear();
+
+    // Joining from the row does not open the room.
+    let before = ui.with_state(|s| s.selection.clone());
+    click(&ui, &mut sim, Role::Button, &calls::join_in("Lounge"));
+    let lounge = fixtures::room_id("lounge");
+    assert_eq!(
+        sink.commands(),
+        vec![Command::JoinCall {
+            room: lounge.clone()
+        }]
+    );
+    assert!(ui.with_state(|s| s.active_call.as_ref().is_some_and(|c| c.room == lounge)));
+    assert_eq!(ui.with_state(|s| s.selection.clone()), before);
+    // The rows follow: Lounge now leaves, Standup joins again.
+    assert!(has_button(&sim, &calls::leave_in("Lounge")));
+    assert!(has_button(&sim, &calls::join_in("Standup")));
+    sink.clear();
+
+    click(&ui, &mut sim, Role::Button, &calls::leave_in("Lounge"));
+    assert_eq!(sink.commands(), vec![Command::LeaveCall]);
+    assert!(ui.with_state(|s| s.active_call.is_none()));
+    assert!(has_button(&sim, &calls::join_in("Lounge")));
+}
+
+#[test]
 fn a_room_without_a_call_offers_a_plain_join() {
     let _guard = serial();
     let (ui, mut sim, _) = start(fixtures::signed_in_with_call());
@@ -592,16 +628,21 @@ fn the_call_bar_sits_at_the_bottom_of_the_list_column_at_its_full_width() {
     let leave = rect_of(&sim, calls::LEAVE);
     let mute = rect_of(&sim, calls::UNMUTE);
     let row = rect_of(&sim, "Bob");
-    // Not in the rail: right of it, inside the list column, as wide as a room row and
-    // starting where the row does.
+    // Not in the rail: right of it, inside the list column, as wide as the column's content and
+    // starting where a room row does. The rows are narrower by the strip the list keeps for
+    // its scrollbar.
     assert!(bar.x >= size::sidebar(), "{bar:?}");
     assert!(
         bar.x + bar.width <= size::sidebar() + size::room_list(),
         "{bar:?}"
     );
     assert!(
-        (bar.width - row.width).abs() < 1.0,
-        "{bar:?} next to {row:?}"
+        (bar.width - gacast_ui::theme::room_row()).abs() < 1.0,
+        "{bar:?}"
+    );
+    assert!(
+        (row.width - gacast_ui::theme::room_list_row()).abs() < 1.0,
+        "{row:?}"
     );
     assert!((bar.x - row.x).abs() < 1.0, "{bar:?} next to {row:?}");
     // The buttons sit inside the bar. Leave ends the state line, a row over the toggles, so a

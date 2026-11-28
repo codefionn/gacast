@@ -226,6 +226,10 @@ pub enum Scenario {
     /// Rust Lang's list with general muted (its mark beside the time) and the row menu of
     /// general open on the notification entries, Mute selected.
     RoomListMuted,
+    /// Rust Lang's list with three rooms for calls: Alice in Standup's call (the red hang-up
+    /// disc at its end), Bob and Carol in muted Pairing's (the green call glyph), Lounge empty
+    /// with two unread messages and its row menu open on Join call.
+    RoomListVoice,
     /// Settings, Notifications: DMs on all messages, group rooms on mentions, @room off and
     /// two keywords.
     SettingsNotifications,
@@ -802,6 +806,7 @@ impl Scenario {
             Scenario::SettingsOsNotificationsOff => "settings-os-notifications-off",
             Scenario::RoomListTagged => "room-list-tagged",
             Scenario::RoomListMuted => "room-list-muted",
+            Scenario::RoomListVoice => "room-list-voice",
             Scenario::SettingsNotifications => "settings-notifications",
             Scenario::SettingsNotificationsLoading => "settings-notifications-loading",
             Scenario::RoomTombstone => "room-tombstone",
@@ -2890,6 +2895,20 @@ fn build_rest(scenario: Scenario) -> Result<Built, String> {
                 &names::extensions::open_panel("Counter"),
             )?;
             Ok(built)
+        }
+        Scenario::RoomListVoice => {
+            let (ui, mut app, sink) = fresh(fixtures::signed_in_with_voice_rooms());
+            click(&ui, &mut app, Role::Button, "Rust Lang")?;
+            // The last row's menu, so it opens under the list and every row stays in view.
+            let id = find(&app, Role::Button, "Lounge")?;
+            app.dispatch_action(&ActionRequest {
+                action: Action::ShowContextMenu,
+                target_tree: TreeId::ROOT,
+                target_node: to_access_id(id),
+                data: None,
+            });
+            settle(&ui, &mut app);
+            Ok(Built { ui, app, sink })
         }
         Scenario::CallAvailable => {
             let (ui, mut app, sink) = fresh(fixtures::signed_in_with_call());
@@ -8836,6 +8855,25 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need_text(&tree, names::trust::VERIFIED)?;
             need(&tree, "button", names::trust::DONE)?;
             Ok(())
+        }
+        Scenario::RoomListVoice => {
+            // Each room for calls has its control: Leave for the call Alice is in, Join for
+            // the others, the empty one too.
+            need(&tree, "button", &calls::leave_in("Standup"))?;
+            for room in ["Pairing", "Lounge"] {
+                let join = calls::join_in(room);
+                need(&tree, "button", &join)?;
+                assert_enabled(&tree, "button", Some(&join))?;
+            }
+            if has_button(&tree, &calls::join_in("Standup")) {
+                return Err("the call Alice is in is offered again".to_owned());
+            }
+            // The rooms for chat have none.
+            if has_button(&tree, &calls::join_in("general")) {
+                return Err("a room for chat offers a call from its row".to_owned());
+            }
+            // Lounge's menu offers the same, for the keyboard.
+            need_named(&tree, calls::JOIN)
         }
         Scenario::CallAvailable => {
             // Bob is in the call, so the button carries the count and is enabled.

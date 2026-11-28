@@ -94,6 +94,18 @@ pub mod names {
     pub const ENCRYPTED: &str = "Encrypted";
     pub const NOT_ENCRYPTED: &str = "Not encrypted";
 
+    /// The call glyph at the end of the row of the room for calls `room`.
+    #[must_use]
+    pub fn join_in(room: &str) -> String {
+        format!("Join the call in {room}")
+    }
+
+    /// The hang-up disc at the end of the row of the room for calls `room` the user is in.
+    #[must_use]
+    pub fn leave_in(room: &str) -> String {
+        format!("Leave the call in {room}")
+    }
+
     /// The Join call button: with the member count when a call runs.
     #[must_use]
     pub fn join(members: usize) -> String {
@@ -305,6 +317,136 @@ pub(super) fn join_button(ui: &Ui, t: &Theme, key: &JoinKey) -> AnyView {
         }
     }
     boxed(column)
+}
+
+/// The control at the end of the row of a room for calls, so one click joins its call
+/// without opening the room first: the call glyph, green while people are in the call. While
+/// the user is in that call, or joining it, it is the red hang-up disc of the call bar, and a
+/// click leaves. `name` is the room's name, for the control's own name: a list of rows that
+/// all said "Join call" did not say which call. `selected` lifts the green on the open room's
+/// fill.
+pub(super) fn row_call_control(
+    ui: &Ui,
+    t: &Theme,
+    room: &gacast_core::RoomId,
+    name: &str,
+    selected: bool,
+) -> AnyView {
+    let Some(key) = ui.with_state(|s| crate::ui::join_key(s, room)) else {
+        return super::common::nothing();
+    };
+    let side = crate::theme::row_call();
+    let glyph_side = size::glyph();
+    let disc = |fill: Color| {
+        Panel::new()
+            .width(side)
+            .height(side)
+            .padding(space::none())
+            .radius(size::ROUND)
+            .no_outline()
+            .surface(fill)
+    };
+    let glyph = |icon: MdIcon, ink: Color| {
+        Row::new()
+            .width(side)
+            .height(side)
+            .justify(Justify::Center)
+            .align(Align::Center)
+            .child(icon.size(glyph_side).color(ink))
+    };
+    if key.here {
+        let (fill, ink) = crate::theme::white_ink_fill(crate::theme::HANG_UP);
+        let leave_ui = ui.clone();
+        return boxed(
+            Stack::new()
+                .size(side, side)
+                .child(disc(fill))
+                .child(glyph(
+                    MdIcon::outlined("call_end", outlined::ICON_CALL_END),
+                    ink,
+                ))
+                .child(ThemeProvider::new(
+                    crate::theme::hang_up_button(round(*t)),
+                    crate::views::common::button(ui.f("call.leave_in", &[("room", &name)]))
+                        .icon_only()
+                        .tooltip(ui.t("call.leave"))
+                        // Beside it: above or below, it covered the next room's control.
+                        .tooltip_side(TooltipSide::Before)
+                        .appearance(ButtonAppearance::Ghost)
+                        .width(side)
+                        .height(side)
+                        .on_click(move || leave_ui.dispatch(Command::LeaveCall)),
+                )),
+        );
+    }
+    let ground = if selected { t.selection } else { t.surface };
+    let ink = match key.blocked {
+        Some(_) => crate::theme::pale_ink(t),
+        None if key.members > 0 => crate::theme::readable_on(t, t.positive, ground),
+        None => crate::theme::readable_on(t, t.text_muted, ground),
+    };
+    // A call the user cannot join says why under the pointer, as the header's button does
+    // under itself.
+    let tip = ui.t(match key.blocked {
+        Some(CallBlock::NoServer) => "call.no_server",
+        Some(CallBlock::NoPower) => "call.no_power",
+        None => "call.join",
+    });
+    let join_ui = ui.clone();
+    let target = room.clone();
+    boxed(
+        Stack::new()
+            .size(side, side)
+            .child(glyph(MdIcon::outlined("call", outlined::ICON_CALL), ink))
+            .child(ThemeProvider::new(
+                // A disabled ghost button paints no ground of its own: the pale glyph says it.
+                Theme {
+                    disabled: crate::theme::CLEAR,
+                    ..crate::theme::call_control(*t)
+                },
+                crate::views::common::button(ui.f("call.join_in", &[("room", &name)]))
+                    .icon_only()
+                    .tooltip(tip)
+                    .tooltip_side(TooltipSide::Before)
+                    .appearance(ButtonAppearance::Ghost)
+                    .width(side)
+                    .height(side)
+                    .disabled(key.blocked.is_some())
+                    .on_click(move || {
+                        join_ui.dispatch(Command::JoinCall {
+                            room: target.clone(),
+                        });
+                    }),
+            )),
+    )
+}
+
+/// The entry of a room row's menu that does what the call control at the row's end does:
+/// Join call, or Leave call while the user is in the room's call. The list is one stop for
+/// Tab and its arrow keys move between the rows, so the menu is the keyboard's way to it.
+pub(super) fn row_call_item(
+    ui: &Ui,
+    room: &gacast_core::RoomId,
+) -> Option<schnellui::widgets::ContextMenuItem> {
+    use schnellui::widgets::ContextMenuItem;
+    let key = ui.with_state(|s| crate::ui::join_key(s, room))?;
+    let act_ui = ui.clone();
+    if key.here {
+        return Some(
+            ContextMenuItem::new(ui.t("call.leave"))
+                .on_select(move || act_ui.dispatch(Command::LeaveCall)),
+        );
+    }
+    let target = room.clone();
+    Some(
+        ContextMenuItem::new(ui.t("call.join"))
+            .enabled(key.blocked.is_none())
+            .on_select(move || {
+                act_ui.dispatch(Command::JoinCall {
+                    room: target.clone(),
+                });
+            }),
+    )
 }
 
 /// The words under a room row that has a call.

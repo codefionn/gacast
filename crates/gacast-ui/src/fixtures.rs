@@ -890,6 +890,52 @@ pub fn signed_in_with_call() -> Core {
     core
 }
 
+/// A room for calls in the space `parent`.
+pub fn voice_room(local: &str, name: &str, parent: &str) -> RoomSummary {
+    RoomSummary {
+        is_call: true,
+        ..room(local, name, false, 0, &[parent])
+    }
+}
+
+/// The fixture core with three rooms for calls in Rust Lang: Alice is in the call of Standup
+/// with Dave, Bob and Carol are in Pairing, which is muted, and nobody is in Lounge, which has
+/// two unread messages.
+pub fn signed_in_with_voice_rooms() -> Core {
+    let mut core = signed_in_with_spaces();
+    core.apply(Event::CallServerAdvertised(Some(true)));
+    core.apply(Event::RoomsChanged(ListDiff::Append(vec![
+        voice_room("standup", "Standup", "rust"),
+        voice_room("pairing", "Pairing", "rust"),
+        RoomSummary {
+            unread: 2,
+            preview: preview("carol", "Carol", "Anyone up for a game later?", 12),
+            ..voice_room("lounge", "Lounge", "rust")
+        },
+    ])));
+    core.apply(Event::RoomNotificationModeChanged {
+        room: room_id("pairing"),
+        mode: Some(gacast_core::NotificationMode::Mute),
+    });
+    core.apply(Event::RoomCallsChanged {
+        room: room_id("pairing"),
+        members: vec![call_member("bob", "Bob"), call_member("carol", "Carol")],
+    });
+    let standup = room_id("standup");
+    core.dispatch(gacast_core::Command::JoinCall {
+        room: standup.clone(),
+    });
+    core.apply(Event::CallState {
+        room: standup.clone(),
+        state: CallPhase::Connected,
+    });
+    core.apply(Event::RoomCallsChanged {
+        room: standup,
+        members: vec![call_member("alice", "Alice"), call_member("dave", "Dave")],
+    });
+    core
+}
+
 /// One person in the media room of a call.
 pub fn participant(
     local: &str,

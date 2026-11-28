@@ -2410,6 +2410,13 @@ pub fn content_body() -> f32 {
 pub fn room_row() -> f32 {
     size::room_list() - 2.0 * space::s()
 }
+/// Width of a row inside the room list's scroll area. The area runs into the column's right
+/// padding and keeps the strip of its scrollbar at its right edge, so the bar stands beside
+/// the rows and not over their times, counts and call controls.
+#[must_use]
+pub fn room_list_row() -> f32 {
+    room_row() + space::s() - size::GUTTER
+}
 /// Height of the name line of a room row that has a second line under it: the last message
 /// or the call marker. The second line adds its own height.
 #[must_use]
@@ -5585,6 +5592,18 @@ pub fn count_column() -> f32 {
 #[must_use]
 pub fn space_marks() -> f32 {
     size::glyph_small() + space::s() + count_column() + space::xs()
+}
+/// Edge of the call control at the end of a room row for calls: as large as the room's mark
+/// at the row's start.
+#[must_use]
+pub fn row_call() -> f32 {
+    size::row_mark()
+}
+/// The room a row for calls keeps at its end for that control, with a gap before its time and
+/// its count.
+#[must_use]
+pub fn row_call_room() -> f32 {
+    row_call() + space::s()
 }
 /// How far a muted room's bell stands in from the row's end: the row's padding, the pill's
 /// own and half the room its two em spaces keep beyond the bell.

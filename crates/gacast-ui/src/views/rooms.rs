@@ -145,11 +145,24 @@ pub(super) fn room_list(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
         ui.t("rooms.none_in_space"),
     );
     let (no_match_help, none_help) = (ui.t("rooms.no_match_help"), ui.t("rooms.none_help"));
+    // The column has no padding at its right: the list's scroll area runs into it, so the
+    // list's scrollbar stands in that strip beside the rows and not over their ends, where it
+    // covered the times, the counts and the call controls. The rest keeps the row's width,
+    // as if the padding were there.
+    let fit = |view: AnyView| {
+        Column::new()
+            .width(crate::theme::room_row())
+            .align(Align::Start)
+            .child(view)
+    };
     with_edge(
         t,
         Panel::new()
             .width(size::room_list())
-            .padding(space::s())
+            .insets(EdgeInsets {
+                right: space::none(),
+                ..EdgeInsets::all(space::s())
+            })
             .no_outline()
             .surface(crate::theme::list_surface(t))
             .child(
@@ -188,10 +201,10 @@ pub(super) fn room_list(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
                     // The rule stays under the bar, on the line of the room header's rule.
                     // A request card comes under the filter, over the list it belongs to, so
                     // the filter does not move when a request arrives.
-                    .child(Divider::new())
+                    .child(fit(boxed(Divider::new())))
                     .child(filter_bar(ui, t))
-                    .child(dm_banner(ui, t, is_dms))
-                    .child(space_rows(ui, t, key))
+                    .child(fit(dm_banner(ui, t, is_dms)))
+                    .child(fit(space_rows(ui, t, key)))
                     .child(
                         // The list takes the height that is left and no more. Without the
                         // zero basis a call bar under it made the column too tall, and the
@@ -212,6 +225,9 @@ pub(super) fn room_list(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
                                         })
                                         .label(ui.t("rooms.list"))
                                         .scrollbar(true)
+                                        // The bar's strip is always there, so the rows do not
+                                        // change width when the list starts to scroll.
+                                        .stable_gutter(true)
                                         // One Tab stop: Tab enters at the open room, the
                                         // arrow keys move between the rows.
                                         .roving(true),
@@ -252,7 +268,7 @@ pub(super) fn room_list(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
                                     )),
                             ),
                     )
-                    .child(call_bar(ui)),
+                    .child(fit(call_bar(ui))),
             ),
     )
 }
@@ -681,7 +697,7 @@ fn space_rows(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
         )
     };
     let mut rows = Column::new()
-        .width(crate::theme::room_row())
+        .width(crate::theme::room_list_row())
         .align(Align::Stretch)
         .child(caption(ui.t("spaces.heading")));
     // Where any space has a count or a pin, every space row keeps the room for both.
@@ -694,7 +710,7 @@ fn space_rows(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
         };
         let (click_ui, target) = (ui.clone(), home.id.clone());
         let mut row = ListRow::new(name.clone())
-            .width(crate::theme::room_row())
+            .width(crate::theme::room_list_row())
             .height(size::row())
             .title_size(text::body())
             .title_bold(home.unread > 0)
@@ -766,7 +782,7 @@ fn space_rows(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
             // A stack has no size of its own: the row's, with the gap under it.
             rows.child(
                 Stack::new()
-                    .size(crate::theme::room_row(), size::row() + space::xs())
+                    .size(crate::theme::room_list_row(), size::row() + space::xs())
                     .child(row)
                     .child(space_marks(t, home.unread, home.pinned)),
             )
@@ -988,7 +1004,7 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
         let mode = ui.with_state(|s| gacast_core::room_mode(s, &room.id));
         let muted = mode == Some(gacast_core::NotificationMode::Mute);
         let mut row = ListRow::new(display_name(&room))
-            .width(crate::theme::room_row())
+            .width(crate::theme::room_list_row())
             .title_size(text::body())
             // A room with something new stands out by its name, not only by the pill. A muted
             // room stays quiet: its title is never bold.
@@ -1025,7 +1041,13 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
             mode,
             joined: room.membership == gacast_core::Membership::Joined,
         };
-        for item in room_items(&ui, &about) {
+        let mut items = room_items(&ui, &about);
+        // A joined room for calls opens its menu on what its call control does.
+        let call_control = room.is_call && room.membership == Membership::Joined;
+        if call_control && let Some(item) = super::calls::row_call_item(&ui, &room.id) {
+            items.splice(1..1, [item, ContextMenuItem::separator()]);
+        }
+        for item in items {
             row = row.context_menu_item(item);
         }
         // A direct message shows its person's dot when the server reports presence.
@@ -1205,6 +1227,11 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
             }
             .tooltip(tip);
         }
+        // A joined room for calls has its call glyph at the end, so one click joins the call
+        // without opening the room. The row keeps room for it, and its time and pill end before.
+        if call_control {
+            row = row.end_room(crate::theme::row_call_room());
+        }
         // The list has no gap of its own, so each row brings the space under it.
         // The open room has the accent bar at its left edge, as the rail's and the settings
         // tabs' selection has.
@@ -1254,6 +1281,32 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
             ),
             None => boxed(row),
         };
+        // The control hangs back over the room the row keeps at its end, in the middle of the
+        // row's height, as the Invite dialog's word does.
+        let row: AnyView = if call_control {
+            boxed(
+                Row::new().align(Align::Stretch).child(row).child(
+                    Column::new()
+                        .width(space::none())
+                        .align(Align::End)
+                        .justify(Justify::Center)
+                        .child(
+                            Row::new()
+                                .align(Align::Center)
+                                .child(super::calls::row_call_control(
+                                    &ui,
+                                    t,
+                                    &room.id,
+                                    &display_name(&room),
+                                    selected,
+                                ))
+                                .child(Column::new().width(space::s())),
+                        ),
+                ),
+            )
+        } else {
+            row
+        };
         let row = row_gap(space::xs()).child(row);
         let row: AnyView = if muted {
             // On the open room's fill the muted ink alone is under 3:1.
@@ -1271,7 +1324,14 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
                         .width(space::none())
                         .align(Align::End)
                         .justify(Justify::End)
-                        .child(bell_mark(ink)),
+                        .child(bell_mark(
+                            ink,
+                            if call_control {
+                                crate::theme::row_call_room()
+                            } else {
+                                space::none()
+                            },
+                        )),
                 ),
             )
         } else {
@@ -1281,7 +1341,7 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
             let muted = t.text_muted;
             boxed(
                 Column::new()
-                    .width(crate::theme::room_row())
+                    .width(crate::theme::room_list_row())
                     .align(Align::Stretch)
                     .child(
                         Pad::all(space::s()).child(
@@ -1328,11 +1388,12 @@ const FAVOURITE_MARK: &str = "★";
 /// spaces, a little wider than the bell.
 const BELL_ROOM: &str = "\u{2003}\u{2003}";
 /// The struck bell of a muted row, drawn over the room `BELL_ROOM` keeps at the end of the
-/// row's pill on its second line. Only drawn: the row's value says "Muted".
-fn bell_mark(ink: schnellui::scene::Color) -> AnyView {
+/// row's pill on its second line. Only drawn: the row's value says "Muted". `end_room` is the
+/// room the row keeps at its end for a control, which moves the pill left by as much.
+fn bell_mark(ink: schnellui::scene::Color, end_room: f32) -> AnyView {
     boxed(
         Pad::insets(EdgeInsets {
-            right: crate::theme::bell_inset(),
+            right: crate::theme::bell_inset() + end_room,
             bottom: crate::theme::bell_drop(),
             ..EdgeInsets::default()
         })
@@ -1731,7 +1792,7 @@ fn invite_row(
                 .child(words),
         );
     let mut column = Column::new()
-        .width(crate::theme::room_row())
+        .width(crate::theme::room_list_row())
         .align(Align::Stretch);
     if first {
         column = column.child(

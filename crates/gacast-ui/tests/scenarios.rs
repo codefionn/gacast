@@ -101,6 +101,7 @@ fn spec_scenario_names_exist() {
             "settings-os-notifications-off",
             "room-list-tagged",
             "room-list-muted",
+            "room-list-voice",
             "settings-notifications",
             "settings-notifications-loading",
             "room-tombstone",

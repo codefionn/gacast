@@ -811,6 +811,14 @@ fn the_english_names_of_the_remaining_views_are_what_en_toml_says() {
         names::calls::join(3)
     );
     assert_eq!(
+        ui.f("call.join_in", &[("room", &"Lounge")]),
+        names::calls::join_in("Lounge")
+    );
+    assert_eq!(
+        ui.f("call.leave_in", &[("room", &"Lounge")]),
+        names::calls::leave_in("Lounge")
+    );
+    assert_eq!(
         ui.f("call.backend", &[("device", &"the CPU")]),
         names::calls::backend("the CPU")
     );

@@ -2596,8 +2596,9 @@ pub(crate) struct Inner {
     pub explore: KeyedList<RoomId, PublicRoom>,
     pub regions: Regions,
     pub secret: SecretFields,
-    /// How many devices each room's call had when the room rows were last refreshed.
-    pub call_counts: RefCell<std::collections::BTreeMap<RoomId, usize>>,
+    /// What each room's row showed of its call when the room rows were last refreshed: how
+    /// many devices are in it, whether the user is, and why the user cannot join.
+    pub call_counts: RefCell<std::collections::BTreeMap<RoomId, CallRow>>,
     /// The minute the direct messages' presence words were last told in.
     pub presence_minute: Cell<u64>,
     /// The call server core last reported, so the field follows core only when it changes.
@@ -3492,6 +3493,8 @@ impl Ui {
         if matches!(command, Command::CloseSidePanel) {
             self.inner.qr_shown.set(false);
         }
+        // Core joins and leaves at once, without a change: the rows' call controls follow.
+        let call_command = matches!(command, Command::JoinCall { .. } | Command::LeaveCall);
         let target = match &command {
             Command::RequestSelfVerification => Some(verify_target_self()),
             Command::RequestDeviceVerification { device } => Some(verify_target_device(device)),
@@ -3558,6 +3561,9 @@ impl Ui {
         }
         self.reload_scalars();
         self.reconcile_lists();
+        if call_command {
+            self.refresh_call_rows();
+        }
         if switching_account {
             self.reset_nav_history();
         } else if nav_command {
@@ -3827,7 +3833,6 @@ impl Ui {
                 | Change::Panels
                 // The call regions read state when they are built, and their keys carry what
                 // they show.
-                | Change::ActiveCall
                 | Change::CallVolumes
                 | Change::Audio
                 | Change::EchoSetup
@@ -3877,7 +3882,9 @@ impl Ui {
                 Change::JumpTo(event) => {
                     self.show_message(event);
                 }
-                Change::Calls => self.refresh_call_rows(),
+                // The call regions' keys carry the call; a room for calls has its control at
+                // the end of its row, which joins or leaves as the user is in its call or not.
+                Change::Calls | Change::ActiveCall => self.refresh_call_rows(),
                 // The row's menu says what a click does. The captions of the tags' groups
                 // stand over the first room of each group, which may be another row now.
                 Change::RoomTag(_) => {
@@ -3941,6 +3948,8 @@ impl Ui {
                     }
                 }
                 Change::CallServer => {
+                    // Without a call server the rows' call controls cannot join.
+                    self.refresh_call_rows();
                     let server = self.with_state(|s| s.call_server.clone());
                     let mut seen = inner.call_server_seen.borrow_mut();
                     if *seen != server {
@@ -5529,13 +5538,28 @@ impl Ui {
         }
     }
 
-    /// Refreshes the room rows whose call member count changed, so the call marker follows.
+    /// Refreshes the room rows whose call changed, so the call marker and the call control at
+    /// the end of a room for calls follow: its member count, the user joining or leaving it,
+    /// or a reason the user cannot join.
     fn refresh_call_rows(&self) {
         let inner = &self.inner;
-        let now: std::collections::BTreeMap<RoomId, usize> = self.with_state(|s| {
-            s.calls
-                .iter()
-                .map(|c| (c.room.clone(), c.members.len()))
+        let now: std::collections::BTreeMap<RoomId, CallRow> = self.with_state(|s| {
+            let mut rooms: std::collections::BTreeSet<&RoomId> =
+                s.calls.iter().map(|c| &c.room).collect();
+            rooms.extend(s.rooms.iter().filter(|r| r.is_call).map(|r| &r.id));
+            rooms.extend(s.active_call.iter().map(|c| &c.room));
+            rooms
+                .into_iter()
+                .map(|room| {
+                    let members = s
+                        .calls
+                        .iter()
+                        .find(|c| c.room == *room)
+                        .map_or(0, |c| c.members.len());
+                    let here = matches!(&s.active_call, Some(c) if c.room == *room);
+                    let blocked = if here { None } else { call_block(s, room) };
+                    (room.clone(), (members, here, blocked))
+                })
                 .collect()
         });
         let mut before = inner.call_counts.borrow_mut();
@@ -8054,16 +8078,13 @@ pub(crate) enum CallBlock {
 
 /// The Join call button of `room`: how many are in its call and why it is disabled, if it is.
 /// `None` while the user is in this room's call.
-fn join_key(s: &AppState, room: &RoomId) -> Option<JoinKey> {
-    let here = matches!(&s.active_call, Some(c) if c.room == *room);
-    let members = s
-        .calls
-        .iter()
-        .find(|c| c.room == *room)
-        .map_or(0, |c| c.members.len());
-    let blocked = if here {
-        None
-    } else if s.call_advertised == Some(false) && s.call_server.is_none() {
+/// What a room row shows of the room's call: how many devices are in it, whether the user is,
+/// and why the user cannot join it.
+pub(crate) type CallRow = (usize, bool, Option<CallBlock>);
+
+/// Why the user cannot join the call of `room`, when they are not in it. `None` when they can.
+fn call_block(s: &AppState, room: &RoomId) -> Option<CallBlock> {
+    if s.call_advertised == Some(false) && s.call_server.is_none() {
         Some(CallBlock::NoServer)
     } else if s.call_denied.contains(room)
         || s.rooms.iter().any(|r| r.id == *room && !r.can_join_call)
@@ -8071,7 +8092,17 @@ fn join_key(s: &AppState, room: &RoomId) -> Option<JoinKey> {
         Some(CallBlock::NoPower)
     } else {
         None
-    };
+    }
+}
+
+pub(crate) fn join_key(s: &AppState, room: &RoomId) -> Option<JoinKey> {
+    let here = matches!(&s.active_call, Some(c) if c.room == *room);
+    let members = s
+        .calls
+        .iter()
+        .find(|c| c.room == *room)
+        .map_or(0, |c| c.members.len());
+    let blocked = if here { None } else { call_block(s, room) };
     let in_call = gacast_core::call_people(s, room);
     let people = in_call.len();
     let faces = in_call
