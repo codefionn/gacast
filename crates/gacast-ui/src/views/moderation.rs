@@ -327,7 +327,23 @@ fn refusal(ui: &Ui, t: &Theme, why: &gacast_core::Message, unsupported: Option<&
         }
         None => lines = lines.child(body_wrapped(ui.why(why))),
     }
-    boxed(lines)
+    // The warning mark before the lines, in the attention color, so a refusal does not look
+    // like one more question with a Close button under it.
+    boxed(
+        Row::new()
+            .gap(space::s())
+            .align(schnellui::widgets::Align::Start)
+            .child(
+                schnellui_icons_md::MdIcon::outlined(
+                    "warning",
+                    schnellui_icons_md::outlined::ICON_WARNING,
+                )
+                .size(size::glyph())
+                .color(t.attention),
+            )
+            // The lines take what the mark leaves of the dialog's width, so their words wrap.
+            .child(lines.width(dialog_body() - size::glyph() - space::s())),
+    )
 }
 
 /// The status of a dialog under its field: on the way, or refused with the server's words.

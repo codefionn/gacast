@@ -7,7 +7,7 @@ use super::common::{
     body_wrapped, boxed, error_line, label_line, muted, muted_wrapped, nothing, qr_image,
     settings_card, status_line,
 };
-use super::login::{check_code_continue, check_code_form, user_code_view};
+use super::login::{check_code_form, check_code_stack, user_code_view};
 use super::video;
 use crate::theme::{space, text};
 use crate::ui::{LinkKey, Ui};
@@ -149,7 +149,8 @@ pub(super) fn link_section(ui: &Ui, t: &Theme, key: &LinkKey) -> AnyView {
             column = column
                 .child(muted_wrapped(t, ui.t("link.check_enter")))
                 .child(boxed(check_code_form(ui, &key.message, t, true)))
-                .child(footer([check_code_continue(ui, true), cancel()]));
+                // The same stacked buttons as the sign-in card's check code.
+                .child(check_code_stack(ui, true, Command::CancelLinkDevice));
         }
         Some(LinkDeviceState::ShowCheckCode { code }) => {
             column = column

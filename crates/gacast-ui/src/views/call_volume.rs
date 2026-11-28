@@ -18,7 +18,7 @@ use crate::ui::{PanelCall, TileId, Ui, is_own_device};
 
 /// Names the tests click and read.
 pub mod names {
-    /// The row that mutes the sound for the user; it carries a check while it is muted.
+    /// The row that mutes the sound for the user; its switch is on while it is muted.
     pub const MUTE: &str = "Mute for me";
     pub const RESET: &str = "Back to 100%";
     /// The mark under a tile the user muted.
@@ -121,6 +121,12 @@ pub(super) fn menu(ui: &Ui, call: &PanelCall, id: &TileId) -> Option<(String, Co
     // Each move sets the level and leaves muting as it is: a muted sound stays muted until
     // its row unmutes it.
     let (slide_ui, slide_user) = (ui.clone(), user.clone());
+    let end = |percent: u16| {
+        ui.f(
+            "call.level_percent",
+            &[("percent", &ui.number(f32::from(percent)))],
+        )
+    };
     let slider = ContextMenuItem::slider(
         title.clone(),
         f32::from(now.percent),
@@ -128,6 +134,7 @@ pub(super) fn menu(ui: &Ui, call: &PanelCall, id: &TileId) -> Option<(String, Co
         f32::from(Volume::MAX_PERCENT),
     )
     .step(f32::from(Volume::STEP_PERCENT))
+    .ends(end(Volume::MIN_PERCENT), end(Volume::MAX_PERCENT))
     .on_change(move |percent| {
         slide_ui.dispatch(Command::SetCallVolume {
             user: slide_user.clone(),
@@ -150,20 +157,26 @@ pub(super) fn menu(ui: &Ui, call: &PanelCall, id: &TileId) -> Option<(String, Co
     }
     let (reset_ui, reset_user) = (ui.clone(), user.clone());
     // The words of the app's controls on full rows, as the room list's menu has them. Mute is
-    // one row that carries a check while the sound is muted, as a switch in a menu does: its
-    // words do not flip between two commands.
+    // one row with a switch at its end, on while the sound is muted: its words do not flip
+    // between two commands, and a check mark read as one choice of several.
+    // Under the button, a gap off it: over it the menu covered the very tile whose volume it
+    // sets. Under it lie the call's controls, which a menu open for a moment may cover.
     let mut menu = ContextMenu::new()
+        .spaced(true)
+        // Wide enough for a slider of about 160 pixels: as wide as its words, it was a
+        // hundred, and a step of 10% was a few pixels of travel.
+        .min_width(crate::theme::volume_menu_w())
         .name(title.clone())
         .text_size(crate::theme::text::control())
         .row_height(crate::theme::menu_row())
         .item(ContextMenuItem::heading(heading))
-        // No line with the slider's ends under it: "From 10% to 200%" in a caption read as a
-        // technical range, and its small "10" as "13". The heading over the slider says the
+        // The slider's ends under its track, as the settings' volume sliders have them: with
+        // nothing at the ends, the range was a guess. The heading over the slider says the
         // level as it moves.
         .item(slider)
         .item(
             ContextMenuItem::new(ui.t("call.volume.mute"))
-                .selected(now.muted)
+                .switch(now.muted)
                 .on_select(set(now.with_muted(!now.muted))),
         );
     // Only a sound the user changed has a way back: a greyed row at 100% said nothing of why.

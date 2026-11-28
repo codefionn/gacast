@@ -90,7 +90,7 @@ fn profile_opens_settings_with_a_tab_list_in_order_and_account_selected() {
     let names: Vec<String> = tab_nodes(&sim).into_iter().map(|(n, _)| n).collect();
     assert_eq!(names, labels());
     assert_eq!(selected(&sim), "Account");
-    assert!(mentions(&sim, "Protected by Secret Service"));
+    assert!(mentions(&sim, "Protected by your system keyring"));
 }
 
 #[test]

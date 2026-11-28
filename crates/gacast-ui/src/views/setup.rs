@@ -70,6 +70,30 @@ pub(super) fn screen(ui: &Ui, t: &Theme, key: &RootKey) -> AnyView {
             // title is a word or two.
             Text::new(title(ui, step)).size(text::title()).bold(),
         );
+    // One segment per step, filled up to this one: where the wizard stands at a glance, and
+    // how much is left.
+    let mut bar = Row::new().gap(space::xs()).align(Align::Center);
+    for n in 1..=SetupStep::COUNT {
+        let fill = if n <= step.number() {
+            t.accent
+        } else {
+            t.outline
+        };
+        bar = bar.child(
+            Flex::new().grow(GROW).basis(space::none()).child(
+                schnellui::widgets::Panel::new()
+                    .height(size::progress_bar())
+                    .radius(size::progress_bar())
+                    .no_outline()
+                    .surface(fill),
+            ),
+        );
+    }
+    let words = Column::new()
+        .gap(space::s())
+        .align(Align::Stretch)
+        .child(words)
+        .child(bar);
     // The app's mark stands left of the step's words, so it costs the step no height.
     let head = Row::new()
         .gap(space::m())
@@ -225,8 +249,8 @@ fn buttons(ui: &Ui, step: SetupStep, again: bool, signed_in: bool, embedded: boo
         SetupStep::SignIn => {
             if !signed_in {
                 row = row.child(
-                    // The skip path, a button at the footer's forward end as Next is on the
-                    // other steps. The card's own Sign in is the filled one.
+                    // The skip path, outlined at the footer's forward end: the form's own Sign
+                    // in is the filled button of the step.
                     super::common::button(ui.t("setup.sign_in_later"))
                         .appearance(ButtonAppearance::Outline)
                         .on_click(dispatch(Command::SetupSignInLater))
@@ -407,9 +431,8 @@ fn appearance_step(ui: &Ui, t: &Theme) -> AnyView {
             continue;
         }
         // Three cards share a row once the column has room for them, two in a narrow window.
-        // Empty cells fill the last row, so its cards are as wide as the others and stand at
-        // the left: a card is never stretched. Spacers that centered a short row broke the
-        // grid where only two cards share a row.
+        // Half fillers at both sides of the last row keep its cards as wide as the others'
+        // and put them in the middle (see below).
         let over = mine.len() % size::SETUP_ROWS_OF;
         let fillers = if over == 0 {
             0
@@ -417,7 +440,21 @@ fn appearance_step(ui: &Ui, t: &Theme) -> AnyView {
             size::SETUP_ROWS_OF - over
         };
         let mut list = Row::new().wrap().gap(space::s()).align(Align::Stretch);
-        for card in mine {
+        // The last row stands in the middle: a half filler of each missing card at both
+        // sides, so its cards keep the width of the others' and the grid reads as finished.
+        let (count, first_of_last) = (mine.len(), mine.len() - over.min(mine.len()));
+        let half = |list: Row| {
+            list.child(
+                Flex::new()
+                    .grow(fillers as f32 * crate::theme::HALF)
+                    .basis(crate::theme::setup_card() * fillers as f32 * crate::theme::HALF)
+                    .child(Column::new()),
+            )
+        };
+        for (at, card) in mine.into_iter().enumerate() {
+            if over != 0 && at == first_of_last && count > over {
+                list = half(list);
+            }
             let (mut pick, on) = (card.pick, card.on);
             let reference = ui.kept_ref(&format!("{LAYOUT_GROUP}/{}", card.name));
             // The card of the system's colors shows a short form, so the words clear the
@@ -451,13 +488,8 @@ fn appearance_step(ui: &Ui, t: &Theme) -> AnyView {
                     )),
             );
         }
-        for _ in 0..fillers {
-            list = list.child(
-                Flex::new()
-                    .grow(GROW)
-                    .basis(crate::theme::setup_card())
-                    .child(Column::new()),
-            );
+        if over != 0 && count > over {
+            list = half(list);
         }
         // The group's name as Settings has it over the same choices: body text, bold.
         groups = groups.child(

@@ -2,14 +2,13 @@
 //! the time it was sent and its words drawn the way the timeline draws them.
 
 use gacast_core::{EditHistoryState, TimelineBody};
-use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, Column, Justify, Panel, RichBlock, RichDoc, RichSpan, RichText, Row,
+    Align, AnyView, Attribute, Column, Justify, RichBlock, RichDoc, RichSpan, RichText, Row,
     Scroll, Spacer, SpanStyle, Text, Theme, View,
 };
 
 use super::common::{boxed, button};
-use crate::theme::{dialog_body, size, space, text};
+use crate::theme::{dialog_body, space, text};
 use crate::ui::{EditHistoryKey, Ui};
 
 /// Names the tests look for.
@@ -20,6 +19,7 @@ pub mod names {
     pub const ORIGINAL: &str = "Original";
     pub const VERSIONS: &str = "Versions";
     pub const CLOSE: &str = "Close";
+    pub const RETRY: &str = "Try again";
 }
 
 pub(super) fn dialog(ui: &Ui, t: &Theme, key: &EditHistoryKey) -> AnyView {
@@ -36,9 +36,11 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &EditHistoryKey) -> AnyView {
         EditHistoryState::Loaded(versions) => {
             // Which marks the versions use, so the key under the list names only those.
             let (mut added, mut removed) = (false, false);
+            // A wide gap on both sides of the rule between two versions, so each reads as
+            // one entry and the rule does not crowd the words over it.
             let mut list = Column::new()
                 .align(Align::Stretch)
-                .gap(space::m())
+                .gap(space::l())
                 .width(dialog_body());
             for (index, version) in versions.iter().enumerate() {
                 let Some(item) = ui.edit_version_item(&key.item, index, version) else {
@@ -78,47 +80,54 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &EditHistoryKey) -> AnyView {
                 };
                 list = list.child(Column::new().gap(space::xs()).child(line).child(words));
             }
-            // As tall as the versions, up to the list's height, then it scrolls: a fixed
-            // height left a blank band under two short versions. The title's rule is over it
-            // already: only the rule under it, as other dialog lists have.
-            let list_view = super::common::scroll_under_title(
-                schnellui::widgets::Flex::new()
-                    .max_height(size::dialog_list())
-                    .child(
-                        Scroll::new()
-                            .label(ui.t("edit_history.versions"))
-                            .scrollbar(true)
-                            .fit_width()
-                            .min_width(dialog_body())
-                            .child(
-                                schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
-                                    top: space::s(),
-                                    bottom: space::m(),
-                                    ..schnellui::layout::EdgeInsets::default()
-                                })
-                                .child(list),
-                            ),
-                    ),
-            );
+            // The list takes what the key under it leaves of the place, then it scrolls. The
+            // title's rule is over it already: only the rule under it, as other dialog lists
+            // have.
+            let list_view = schnellui::widgets::Flex::new()
+                .grow(crate::theme::GROW)
+                .shrink(crate::theme::SHRINK)
+                .basis(space::none())
+                .min_height(space::none())
+                .child(
+                    Scroll::new()
+                        .label(ui.t("edit_history.versions"))
+                        .scrollbar(true)
+                        .fit_width()
+                        .min_width(dialog_body())
+                        .child(
+                            schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                                top: space::s(),
+                                bottom: space::m(),
+                                ..schnellui::layout::EdgeInsets::default()
+                            })
+                            .child(list),
+                        ),
+                );
             let legend = match (added, removed) {
                 (false, false) => None,
                 (true, false) => Some("edit_history.legend_added"),
                 (false, true) => Some("edit_history.legend_removed"),
                 (true, true) => Some("edit_history.legend"),
             };
+            // As tall as the place in every state, so the dialog keeps its height from the
+            // wait to the versions. A short history leaves air under its last version.
+            let mut place = Column::new()
+                .height(crate::theme::edit_history_wait())
+                .align(Align::Stretch)
+                .child(list_view)
+                .child(schnellui::widgets::Divider::new());
             if let Some(legend) = legend {
                 // What the marks mean, once, under the list: a green wash with no key read as
                 // a highlight of unknown purpose.
-                boxed(
-                    Column::new()
-                        .align(Align::Stretch)
-                        .gap(space::s())
-                        .child(list_view)
-                        .child(super::common::muted_wrapped(t, ui.t(legend))),
-                )
-            } else {
-                list_view
+                place = place.child(
+                    schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                        top: space::s(),
+                        ..schnellui::layout::EdgeInsets::default()
+                    })
+                    .child(super::common::muted_wrapped(t, ui.t(legend))),
+                );
             }
+            boxed(place)
         }
     };
     // A failure the server may not repeat offers Try again before Close. A message the
@@ -157,17 +166,27 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &EditHistoryKey) -> AnyView {
     })
 }
 
-/// `content` in the place of the versions' list, with the content in its middle: a few
-/// lines tall, not the whole list's height, which left a lone spinner or error in a blank box.
+/// `content` in the place of the versions' list, with the content in its middle. The place is
+/// as tall as the loaded list's, so the dialog does not change height between the states.
 fn list_place(content: AnyView) -> AnyView {
     // In the middle both ways: at the left edge of the box the line read as the first entry
     // of a list that failed to draw the rest.
-    super::common::scroll_under_title(
+    // Equal air over and under the content, and the list's rule at the bottom, all inside
+    // the place's height.
+    let air = || {
+        schnellui::widgets::Flex::new()
+            .grow(crate::theme::GROW)
+            .basis(space::none())
+            .child(Column::new())
+    };
+    boxed(
         Column::new()
             .height(crate::theme::edit_history_wait())
             .align(Align::Stretch)
-            .justify(Justify::Center)
-            .child(Row::new().justify(Justify::Center).child(content)),
+            .child(air())
+            .child(Row::new().justify(Justify::Center).child(content))
+            .child(air())
+            .child(schnellui::widgets::Divider::new()),
     )
 }
 
@@ -192,33 +211,12 @@ fn failure(ui: &Ui, t: &Theme, why: &gacast_core::Message) -> AnyView {
     )
 }
 
-/// A small rounded badge with `words`: "Current" on the selection's tint, "Original" on the
-/// muted surface.
+/// A badge with `words`: "Current" in the accent's tint, "Original" in the muted one. The
+/// round pill every state mark of the app is (Joined, Space, the member marks): the square
+/// tag with a hair of padding looked smaller than the time beside it.
 fn badge(t: &Theme, words: String, current: bool) -> AnyView {
-    let fill = if current {
-        t.selection
-    } else {
-        t.surface_muted
-    };
-    let ink = t.text;
-    boxed(
-        Panel::new()
-            .insets(EdgeInsets {
-                left: space::xs(),
-                right: space::xs(),
-                top: space::none(),
-                bottom: space::none(),
-            })
-            .radius(size::ROW_RADIUS)
-            .no_outline()
-            .surface(fill)
-            .child(
-                Text::new(words)
-                    .size(text::caption())
-                    .bold()
-                    .reactive_attr(Attribute::Color, move || ink),
-            ),
-    )
+    let hue = if current { t.accent } else { t.text_muted };
+    super::explore::pill(t, hue, words)
 }
 
 /// The words of `now` with what changed from `before` marked, and whether words were added

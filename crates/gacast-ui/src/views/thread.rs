@@ -68,15 +68,20 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
     let replaced = d.replaced;
     // A text area like the room's composer: it grows with the words up to a few rows and
     // then scrolls. Enter sends, Shift+Enter starts a new line.
+    // The caret keeps off the placeholder's first letter, as in the room's composer.
+    let input_name = ui.t("thread.input");
     let field = TextArea::new(ui.thread_draft())
-        .placeholder(ui.t("thread.input"))
+        .placeholder(format!("{}{input_name}", crate::theme::PLACEHOLDER_AIR))
         .rows(size::COMPOSER_ROWS)
         .size(text::body())
         .wrap(WrapMode::Word)
         .on_input(move |typed| input_ui.set_thread_draft(typed))
         // A replaced room takes no messages, in a thread neither.
         .reactive_attr(Attribute::Disabled, move || replaced);
-    let field = AnyViewRef::new(ui.kept_ref(THREAD_INPUT), field);
+    let field = AnyViewRef::new(
+        ui.kept_ref(THREAD_INPUT),
+        super::common::with_label(field, input_name),
+    );
     let field = super::common::boxed(field);
     // The `@` and `#` suggestions above the field, as above the room's composer.
     let mentions = AnyViewRef::new(
@@ -106,11 +111,27 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
     // Send is the room composer's square at the field's end, filled once there are words: a
     // worded button made the field two lines tall in a narrow panel, and the two composers
     // looked like two kinds of thing.
-    let off = replaced || ui.inner.sig.thread_empty.peek(|empty| *empty);
+    // While the draft is empty the square is the microphone, as in the room's composer.
+    let key = ui.thread_send_key(replaced);
     let send = AnyViewRef::new(
-        ui.inner.regions.thread_send.begin(off),
-        send_button(ui, t, off),
+        ui.inner.regions.thread_send.begin(key),
+        send_button(ui, t, key),
     );
+    // Attach before the words, as in the room's composer; the thread's answer is the file.
+    // A replaced room takes no file.
+    let attach = if replaced {
+        super::common::nothing()
+    } else {
+        let attach_ui = ui.clone();
+        super::composer::tool(
+            ui,
+            t,
+            ui.t("composer.attach"),
+            MdIcon::outlined("attach_file", outlined::ICON_ATTACH_FILE),
+            false,
+            move || attach_ui.attach_thread_file(),
+        )
+    };
     // Emoji, as in the room's composer: the picker opens over this field and its emoji goes
     // into the reply. Without it a thread took no emoji but typed ones.
     let emoji_ui = ui.clone();
@@ -146,6 +167,7 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
     // two hairlines in the focus color, as thick as the room composer's focus edge.
     let (rest, lit, ground) = (t.outline, t.focus_color(), t.surface);
     let ring = move || if focus.get() { lit } else { ground };
+    let within = schnellui::signal::create_signal(false);
     let frame = Panel::new()
         .padding(size::HAIRLINE)
         .radius(size::CARD_RADIUS)
@@ -159,33 +181,55 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
                 .surface(ground)
                 .child(
                     // The room composer's insets and lift, so the two fields are the same
-                    // height and their words and Send stand at the same places.
-                    Panel::new()
-                        .padding(space::xs())
-                        .radius(size::CARD_RADIUS - size::HAIRLINE - size::HAIRLINE)
-                        .no_outline()
-                        .surface(ground)
-                        // Send at the end of the last line, as in the room's composer.
-                        .child(
-                            Row::new()
-                                .gap(space::xs())
-                                .align(Align::End)
-                                // No spacer before the words, as the field has no
-                                // buttons there: in the narrow panel the words kept
-                                // more room before they wrapped.
-                                .child(text)
-                                .child(emoji)
-                                .child(Column::new().width(space::xs()))
-                                .child(super::composer::lifted(send))
-                                .child(Column::new().width(space::xs())),
-                        ),
+                    // height and their words and Send stand at the same places. The keyboard
+                    // on Emoji or Send lights the outer line, as it does there.
+                    FocusWithin::new(
+                        Panel::new()
+                            .padding(space::xs())
+                            .radius(size::CARD_RADIUS - size::HAIRLINE - size::HAIRLINE)
+                            .no_outline()
+                            .surface(ground)
+                            // Send at the end of the last line, as in the room's composer.
+                            .child(
+                                Row::new()
+                                    .gap(space::xs())
+                                    .align(Align::End)
+                                    .child(attach)
+                                    .child(text)
+                                    .child(emoji)
+                                    .child(Column::new().width(space::xs()))
+                                    .child(super::composer::lifted(send))
+                                    .child(Column::new().width(space::xs())),
+                            ),
+                    )
+                    .on_change(move |inside| {
+                        if within.get() != inside {
+                            within.set(inside);
+                        }
+                    }),
                 )
                 .reactive_attr(Attribute::Color, ring),
         )
-        .reactive_attr(
-            Attribute::Color,
-            move || if focus.get() { lit } else { rest },
-        );
+        .reactive_attr(Attribute::Color, move || {
+            if focus.get() || within.get() {
+                lit
+            } else {
+                rest
+            }
+        });
+    // A voice message being recorded takes the field's place, as in the room's composer. One
+    // that could not start says so above the field, which stays there to type into.
+    let frame: AnyView = match &d.recording {
+        Some(rec) if matches!(rec.phase, gacast_core::RecordPhase::Failed(_)) => boxed(
+            Column::new()
+                .gap(space::s())
+                .align(Align::Stretch)
+                .child(super::recording::recording_bar(ui, t, rec))
+                .child(frame),
+        ),
+        Some(rec) => super::recording::recording_bar(ui, t, rec),
+        None => boxed(frame),
+    };
     // The picker lies over the thread's messages, above the field's right end where its
     // Emoji button is, as over the room's composer. It takes no place in the panel.
     body =
@@ -202,6 +246,7 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
                     bottom: true,
                     left: false,
                     level: Some(crate::theme::POPOVER_LEVEL),
+                    top_in_view: false,
                     child: super::composer::picker(ui, t, grid, space::none()),
                 },
             ))
@@ -235,8 +280,18 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
 }
 
 /// The Send of the thread composer: the room composer's square, filled once there are words,
-/// and off in the disabled fill while the draft is empty or the room takes no messages.
-pub(super) fn send_button(ui: &Ui, t: &Theme, off: bool) -> AnyView {
+/// and off in the disabled fill while the room takes no messages. While the draft is empty
+/// it is the microphone, off when the last recording found none. `key` is
+/// [`Ui::thread_send_key`].
+pub(super) fn send_button(ui: &Ui, t: &Theme, key: (bool, bool, bool)) -> AnyView {
+    let (replaced, empty, mic_off) = key;
+    if !replaced && empty {
+        let record_ui = ui.clone();
+        return super::composer::microphone(ui, t, mic_off, move || {
+            record_ui.start_thread_recording()
+        });
+    }
+    let off = replaced || empty;
     let send_ui = ui.clone();
     let (fill, ink) = if off {
         (t.disabled, t.text_muted)
@@ -303,7 +358,10 @@ pub(super) fn thread_rows(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
         let name = super::timeline::sender(item);
         // A reply right after one of the same sender continues it, as in the room: no face and
         // no name, so two replies of one person read as one turn and not as two posts.
+        // A reply that mentions the user starts a turn of its own, with face and name, so its
+        // tinted block does not stand nameless under the one before.
         let continues = at > 1
+            && !item.mentions_me
             && items.get(at - 1).is_some_and(|before| {
                 before.sender == item.sender
                     && item.timestamp_ms.saturating_sub(before.timestamp_ms)
@@ -428,7 +486,7 @@ pub(super) fn thread_list(ui: &Ui, t: &Theme, d: &ThreadsDock) -> AnyView {
                 ThreadsPaging::Loading => rows.child(more_threads(ui, t, d.paging, true, width)),
                 // No list to stand under: the failure, what to do and its Retry stand in the
                 // middle of the panel, not at its top over an empty page.
-                ThreadsPaging::Failed => return list_frame(ui, t, d, first_failed(ui, t)),
+                ThreadsPaging::Failed => return list_frame(ui, t, d, first_failed(ui, t, width)),
                 _ => rows.child(muted_wrapped(t, ui.t("thread.none"))),
             };
         }
@@ -540,7 +598,7 @@ fn list_frame(ui: &Ui, t: &Theme, d: &ThreadsDock, body: AnyView) -> AnyView {
 
 /// The first page failed: the error, a sentence on what to do and Retry, in the middle of the
 /// panel.
-fn first_failed(ui: &Ui, t: &Theme) -> AnyView {
+fn first_failed(ui: &Ui, t: &Theme, width: f32) -> AnyView {
     let (retry_ui, muted) = (ui.clone(), t.text_muted);
     boxed(
         Column::new()
@@ -557,10 +615,13 @@ fn first_failed(ui: &Ui, t: &Theme) -> AnyView {
                     .reactive_attr(Attribute::Color, move || muted),
             )
             .child(Column::new().height(space::xs()))
-            // Filled: with no list there is nothing else to do in the panel, and an outlined
-            // button in a blank column undersold the one way on.
+            // The one shape of every paging and Retry button of the side panels: outlined and
+            // as wide as the panel's rows. A small filled Retry here and wide outlined ones
+            // elsewhere looked like two kinds of thing.
             .child(
                 super::common::button(ui.t("thread.retry_more"))
+                    .appearance(ButtonAppearance::Outline)
+                    .width(width)
                     .on_click(move || retry_ui.load_more_threads()),
             ),
     )

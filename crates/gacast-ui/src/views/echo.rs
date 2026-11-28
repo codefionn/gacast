@@ -8,14 +8,13 @@ use gacast_core::{
     Command, EchoChange, EchoProfile, EchoRound, EchoSetupRun, EchoSetupStep, Speaker, SpeakerEcho,
 };
 use schnellui::widgets::{
-    Align, AnyView, Button, ButtonAppearance, Column, Flex, LoadingSpinner, Panel, Row, Stack,
-    Text, Theme,
+    Align, AnyView, Button, ButtonAppearance, Column, Flex, Panel, Row, Stack, Text, Theme,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
 use super::common::{
-    body_wrapped, boxed, error_line, loading_line, muted, muted_wrapped, settings_card,
-    success_line, themed, warning_wrapped, with_name, with_value,
+    body_wrapped, boxed, error_line, muted, muted_wrapped, settings_card, success_line, themed,
+    warning_wrapped, with_name, with_value,
 };
 use crate::theme::{GROW, SHRINK, size, space, text};
 use crate::ui::{AnyViewRef, AudioKey, EchoKey, Ui};
@@ -29,14 +28,14 @@ pub mod names {
     pub const PROFILE: &str = "Echo profile";
     pub const START: &str = "Start echo setup";
     pub const CANCEL: &str = "Cancel echo setup";
-    pub const REMOVE: &str = "Remove echo profile";
+    pub const REMOVE: &str = "Delete echo profile";
     pub const OTHERS: &str = "Other echo profiles";
     /// The button that shows and hides what the setup measured.
     pub const DETAILS: &str = "Echo profile details";
 
-    /// The remove button of the profile for another microphone and speakers.
+    /// The delete button of the profile for another microphone and speakers.
     pub fn remove_other(input: &str, output: &str) -> String {
-        format!("Remove echo profile of {input} and {output}")
+        format!("Delete echo profile of {input} and {output}")
     }
 }
 
@@ -200,13 +199,14 @@ fn setup_card(ui: &Ui, t: &Theme, key: &EchoKey) -> AnyView {
                         .on_click(move || cancel_ui.dispatch(Command::CancelEchoSetup)),
                 ))
                 .child(
-                    LoadingSpinner::new()
-                        .size(size::glyph_small())
-                        .name(words.clone()),
-                )
-                .child(Text::new(words).size(text::body()));
+                    Text::new(words)
+                        .size(text::body())
+                        .role(schnellui::a11y::Role::Status),
+                );
             // How far the run is: the steps it took of the most it can take. A check that
-            // meets its target ends the run early, and the bar ends with it.
+            // meets its target ends the run early, and the bar ends with it. The bar is the
+            // run's one sign of work: with a spinner beside the step and another in the
+            // profile's card, one run looked like three.
             let (done, most) = echo_progress(*step);
             body = body.child(row).child(progress_track(ui, t, done, most));
             return settings_card(t, ui.t("echo.run"), ui.t("echo.page_about"), body);
@@ -341,7 +341,13 @@ fn round_line(ui: &Ui, n: usize, r: &EchoRound) -> String {
 /// removes. An outlined red Remove on every row of a list made the removals the loudest marks
 /// of the page; the bin is found where it is looked for and stays quiet elsewhere. Off
 /// (`on` false), it is pale and its tooltip says why.
-pub(super) fn remove_button(t: &Theme, tip: String, on: bool, button: Button) -> AnyView {
+pub(super) fn remove_button(
+    t: &Theme,
+    tip: String,
+    on: bool,
+    button: Button,
+    armed: schnellui::signal::Signal<bool>,
+) -> AnyView {
     use schnellui::widgets::View as _;
     let hot = schnellui::signal::create_signal(false);
     let (rest, danger) = if on {
@@ -360,7 +366,13 @@ pub(super) fn remove_button(t: &Theme, tip: String, on: bool, button: Button) ->
                             .size(size::glyph())
                             .color(rest)
                             .reactive_attr(schnellui::widgets::Attribute::Color, move || {
-                                if hot.get() { danger } else { rest }
+                                // Armed, the bin stays red until the second click, as an
+                                // armed Remove of an extension does.
+                                if hot.get() || armed.get() {
+                                    danger
+                                } else {
+                                    rest
+                                }
                             }),
                     ),
                 )
@@ -375,6 +387,48 @@ pub(super) fn remove_button(t: &Theme, tip: String, on: bool, button: Button) ->
                 ),
         )
         .on_change(move |inside| hot.set(inside)),
+    )
+}
+
+/// A bin that removes on its second click, as Remove of the storage passphrase asks again:
+/// the first click arms it and says beside it, in red, that a second click removes. A profile
+/// took a twenty-second run to measure, and one slip of the pointer threw it away.
+fn confirm_bin(
+    ui: &Ui,
+    t: &Theme,
+    tip: String,
+    on: bool,
+    name: String,
+    remove: impl Fn() + 'static,
+) -> AnyView {
+    use schnellui::widgets::View as _;
+    let armed = schnellui::signal::create_signal(false);
+    let (ink, again) = (t.attention, ui.t("echo.remove_again"));
+    let button = super::common::button(name).on_click(move || {
+        if armed.get() {
+            armed.set(false);
+            remove();
+        } else {
+            armed.set(true);
+        }
+    });
+    boxed(
+        Row::new()
+            .gap(space::s())
+            .align(Align::Center)
+            .child(
+                schnellui::widgets::Text::dynamic(move || {
+                    if armed.get() {
+                        again.clone()
+                    } else {
+                        String::new()
+                    }
+                })
+                .size(text::caption())
+                .role(schnellui::a11y::Role::Status)
+                .reactive_attr(schnellui::widgets::Attribute::Color, move || ink),
+            )
+            .child(remove_button(t, tip, on, button, armed)),
     )
 }
 
@@ -492,7 +546,7 @@ fn profile_card(ui: &Ui, t: &Theme, p: &EchoProfile, running: bool, open: bool) 
             t,
             ui.t("echo.profile"),
             about,
-            loading_line(t, ui.t("echo.profile_running")),
+            muted_wrapped(t, ui.t("echo.profile_running")),
         );
     }
     let remove_ui = ui.clone();
@@ -510,16 +564,18 @@ fn profile_card(ui: &Ui, t: &Theme, p: &EchoProfile, running: bool, open: bool) 
         )
         .child(AnyViewRef::new(
             ui.kept_ref(names::REMOVE),
-            remove_button(
+            confirm_bin(
+                ui,
                 t,
                 ui.t("echo.remove"),
                 true,
-                super::common::button(names::REMOVE).on_click(move || {
+                names::REMOVE.to_owned(),
+                move || {
                     remove_ui.dispatch(Command::RemoveEchoProfile {
                         input: input.clone(),
                         output: output.clone(),
                     });
-                }),
+                },
             ),
         ));
     let mut body = Column::new()
@@ -582,7 +638,8 @@ fn others_card(ui: &Ui, t: &Theme, others: &[EchoProfile], running: bool) -> Any
             .child(AnyViewRef::new(
                 ui.kept_ref(&name),
                 // A greyed bin says why under the pointer.
-                remove_button(
+                confirm_bin(
+                    ui,
                     t,
                     ui.t(if running {
                         "echo.remove_wait"
@@ -590,12 +647,13 @@ fn others_card(ui: &Ui, t: &Theme, others: &[EchoProfile], running: bool) -> Any
                         "echo.remove"
                     }),
                     !running,
-                    super::common::button(name.clone()).on_click(move || {
+                    name.clone(),
+                    move || {
                         remove_ui.dispatch(Command::RemoveEchoProfile {
                             input: input.clone(),
                             output: output.clone(),
                         });
-                    }),
+                    },
                 ),
             ));
         body = body.child(boxed(

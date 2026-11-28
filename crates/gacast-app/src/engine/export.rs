@@ -97,7 +97,12 @@ impl Engine {
     /// Opens the system's open-file dialog for any file and sends the one the user picks to
     /// `room`. A closed dialog says nothing. A dialog that cannot open shows as the error of
     /// the send.
-    pub(crate) async fn attach_file(self: &Arc<Self>, room: gacast_core::RoomId, title: String) {
+    pub(crate) async fn attach_file(
+        self: &Arc<Self>,
+        room: gacast_core::RoomId,
+        title: String,
+        thread: Option<gacast_core::EventId>,
+    ) {
         let picker = self.file_picker.clone();
         let request = gacast_platform::PickRequest {
             title,
@@ -114,7 +119,11 @@ impl Engine {
             Ok(Ok(Some(path))) => {
                 let _ = self
                     .queue
-                    .send(Item::Command(gacast_core::Command::SendFile { room, path }));
+                    .send(Item::Command(gacast_core::Command::SendFile {
+                        room,
+                        path,
+                        thread,
+                    }));
             }
             Ok(Ok(None)) => {}
             Ok(Err(error)) | Err(error) => {

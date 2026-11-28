@@ -427,10 +427,7 @@ mod tests {
             }
             if rng.below(8) == 0 {
                 // Header line without a colon, or with an empty name.
-                req.push_str(&format!(
-                    "{}\r\n",
-                    rng.text(40)
-                ));
+                req.push_str(&format!("{}\r\n", rng.text(40)));
             }
             req.push_str("\r\n");
             let mut conn = match TcpStream::connect(&host) {

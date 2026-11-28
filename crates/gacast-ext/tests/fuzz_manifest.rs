@@ -38,7 +38,10 @@ impl Rng {
 const SEED: u64 = 0xDEADBEEFCAFEF00D;
 const ITERS: usize = 20_000;
 fn iters() -> usize {
-    std::env::var("FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(ITERS)
+    std::env::var("FUZZ_ITERS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(ITERS)
 }
 
 const IDS: &[&str] = &[
@@ -60,11 +63,24 @@ const IDS: &[&str] = &[
 ];
 
 const CAPS: &[&str] = &[
-    "room.read", "room.write", "storage", "ui.panel", "bogus.cap", "", "ROOM.READ",
+    "room.read",
+    "room.write",
+    "storage",
+    "ui.panel",
+    "bogus.cap",
+    "",
+    "ROOM.READ",
 ];
 
 const KEYS: &[&str] = &[
-    "id", "name", "version", "description", "api", "entry", "capabilities", "unknown",
+    "id",
+    "name",
+    "version",
+    "description",
+    "api",
+    "entry",
+    "capabilities",
+    "unknown",
 ];
 
 fn gen_manifest(rng: &mut Rng) -> String {
@@ -90,7 +106,12 @@ fn gen_manifest(rng: &mut Rng) -> String {
     };
     out.push_str(&version);
     out.push_str("\"\napi = ");
-    out.push_str(&[1, 0, 2, -1, i64::MAX].get(rng.below(5)).unwrap_or(&1).to_string());
+    out.push_str(
+        &[1, 0, 2, -1, i64::MAX]
+            .get(rng.below(5))
+            .unwrap_or(&1)
+            .to_string(),
+    );
     out.push_str("\nentry = \"");
     let entry = match rng.below(5) {
         0 => "main.lua".to_owned(),
@@ -167,9 +188,12 @@ fn fuzz_check_id() {
         let id = rng.text(80);
         if check_id(&id).is_ok() {
             assert!((3..=64).contains(&id.len()));
-            assert!(id
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-'));
+            assert!(
+                id.bytes().all(|b| b.is_ascii_lowercase()
+                    || b.is_ascii_digit()
+                    || b == b'.'
+                    || b == b'-')
+            );
             assert!(!id.contains(".."));
             let first = id.as_bytes()[0];
             let last = id.as_bytes()[id.len() - 1];

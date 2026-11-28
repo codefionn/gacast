@@ -235,26 +235,31 @@ struct StoredLook {
     setup: Option<SetupStep>,
     /// "Check for updates automatically" and "Install updates automatically".
     update: update::UpdateSettings,
+    /// Accounts are stored, so the start opens them and the sign-in waits.
+    accounts: bool,
 }
 
 /// The language and the layout stored on this device. A missing or unreadable choice is the
 /// default: `System`. The store opens on a thread of its own: the UI thread touches no
-/// database.
-fn stored_look(data_dir: &std::path::Path, setup: SetupStart) -> StoredLook {
+/// database. The open store comes back too, so the engine does not open it a second time.
+fn stored_look(
+    data_dir: &std::path::Path,
+    setup: SetupStart,
+) -> (StoredLook, Option<gacast_store::Bootstrap>) {
     let dir = data_dir.to_owned();
     let stored = std::thread::spawn(move || {
         assert_off_ui_thread("GlueSQL");
         let mut boot = gacast_store::Bootstrap::open(&dir)?;
-        read_look(&mut boot, setup)
+        read_look(&mut boot, setup).map(|look| (look, boot))
     })
     .join();
     match stored {
-        Ok(Ok(look)) => look,
+        Ok(Ok((look, boot))) => (look, Some(boot)),
         Ok(Err(e)) => {
             tracing::warn!("could not read the language and layout: {e}");
-            StoredLook::default()
+            (StoredLook::default(), None)
         }
-        Err(_) => StoredLook::default(),
+        Err(_) => (StoredLook::default(), None),
     }
 }
 
@@ -298,9 +303,15 @@ fn read_look(boot: &mut impl LookStore, setup: SetupStart) -> gacast_store::Resu
         tracing::warn!("could not read the update settings: {e}");
         update::UpdateSettings::default()
     });
+    // Apart from the look too: unreadable, the sign-in shows while the restore tries anyway.
+    let accounts = boot.has_accounts().unwrap_or_else(|e| {
+        tracing::warn!("could not read whether accounts are stored: {e}");
+        false
+    });
     Ok(StoredLook {
         setup,
         update,
+        accounts,
         language: language
             .and_then(|code| Language::from_code(&code))
             .unwrap_or_default(),
@@ -413,7 +424,7 @@ pub fn build(config: AppConfig) -> (App, AppHandle) {
     // Before the first frame, so the window never shows in a language it then leaves.
     // The stored layouts are read even when the config fixes both choices: the first Save or
     // Import writes the whole list, so a list that started empty would drop the stored one.
-    let stored = stored_look(&config.data_dir, config.setup);
+    let (stored, bootstrap) = stored_look(&config.data_dir, config.setup);
     let mut core = Core::new();
     // Before the first frame too, so Settings never shows switches it then flips.
     core.apply(Event::Update(gacast_core::UpdateReport::Loaded {
@@ -424,6 +435,11 @@ pub fn build(config: AppConfig) -> (App, AppHandle) {
     if let Some(step) = stored.setup {
         // The step is already stored: what the call returns is for the app to save.
         core.dispatch(Command::StartSetup { step, again: false });
+    }
+    // Before the first frame too: with an account stored, the window waits for it instead of
+    // showing the sign-in until the restore answers.
+    if stored.accounts {
+        core.apply(Event::Restoring(true));
     }
     let ui = Ui::new(core, Forward(command_tx));
     ui.set_extensions_available(cfg!(feature = "extensions"));
@@ -560,6 +576,9 @@ pub fn build(config: AppConfig) -> (App, AppHandle) {
         },
     );
     engine.set_language(language, system_locale);
+    if let Some(boot) = bootstrap {
+        engine.adopt_bootstrap(boot);
+    }
     let _ = link.set(Arc::downgrade(&engine));
     ui.set_pictures(engine.calls.video().frames().clone());
 
@@ -767,11 +786,12 @@ pub fn build(config: AppConfig) -> (App, AppHandle) {
                     Command::PauseAudio => engine.player.pause(),
                     Command::SeekAudio { position_ms, .. } => engine.player.seek(position_ms),
                     Command::StopAudio => engine.player.stop(),
+                    Command::SetVideoMuted(on) => engine.player.set_video_muted(on),
                     // Core sends `StartAudio` for these.
                     Command::PlayAudio { .. } => {}
-                    Command::StartRecording { room } => {
+                    Command::StartRecording { room, thread } => {
                         let input = engine.calls.input();
-                        engine.recorder.start(room, input.as_deref());
+                        engine.recorder.start_in(room, thread, input.as_deref());
                     }
                     Command::CancelRecording => engine.recorder.cancel(),
                     Command::SendRecording => engine.recorder.finish(),
@@ -947,9 +967,13 @@ pub fn build(config: AppConfig) -> (App, AppHandle) {
                         let engine = engine.clone();
                         tokio::spawn(async move { engine.export_room_keys(command).await });
                     }
-                    Command::AttachFile { room, title } => {
+                    Command::AttachFile {
+                        room,
+                        title,
+                        thread,
+                    } => {
                         let engine = engine.clone();
-                        tokio::spawn(async move { engine.attach_file(room, title).await });
+                        tokio::spawn(async move { engine.attach_file(room, title, thread).await });
                     }
                     Command::PickRoomAvatar { room, title } => {
                         let engine = engine.clone();
@@ -1326,9 +1350,12 @@ impl AppHandle {
         let device = self
             .ui
             .with_state(|s| matches!(s.auth, AuthState::DeviceGrant { .. }));
-        // A call counts its seconds, so it needs the same frame a second.
-        self.ticking
-            .store(device || self.ui.shows_call_clock(), Ordering::Relaxed);
+        // A call counts its seconds, so it needs the same frame a second. An unpin's Undo
+        // line also needs it, so it goes on time without further input.
+        self.ticking.store(
+            device || self.ui.shows_call_clock() || self.ui.pin_undo_pending(),
+            Ordering::Relaxed,
+        );
         self.video_ticking
             .store(self.ui.shows_video(), Ordering::Relaxed);
         self.level_ticking.store(
@@ -1366,20 +1393,59 @@ impl AppHandle {
     /// # Errors
     ///
     /// If the window host fails.
-    pub fn run_windowed(self, app: App, title: &str) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn run_windowed(mut self, app: App, title: &str) -> Result<(), Box<dyn std::error::Error>> {
         app.run_windowed_with_viewport_updates(title, move |size| {
             // The call's layout follows the window.
             self.ui.set_window_size(size.width, size.height);
+            // Restart now, after an update was installed: stop as a closed window does, then
+            // start this program again.
+            if self.ui.take_restart_request() {
+                self.relaunch();
+            }
             self.pump()
         })
+    }
+
+    /// Stops the app as dropping it does, starts this program again and ends this process.
+    fn relaunch(&mut self) -> ! {
+        let (program, args) = restart_command(
+            std::env::var_os("APPIMAGE"),
+            std::env::current_exe().unwrap_or_default(),
+            std::env::args_os().skip(1).collect(),
+        );
+        self.stop();
+        if let Err(e) = std::process::Command::new(&program).args(&args).spawn() {
+            tracing::warn!("could not start {} again: {e}", program.display());
+        }
+        std::process::exit(0)
     }
 }
 
 /// How long dropping the app waits for the Matrix adapter to stop its sync.
 const MATRIX_SHUTDOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// What starts this program again: the AppImage when it runs from one (the executable inside
+/// it is gone once the image is replaced), else the executable itself, with the same arguments.
+fn restart_command(
+    appimage: Option<std::ffi::OsString>,
+    exe: std::path::PathBuf,
+    args: Vec<std::ffi::OsString>,
+) -> (std::path::PathBuf, Vec<std::ffi::OsString>) {
+    match appimage.filter(|p| !p.is_empty()) {
+        Some(image) => (image.into(), args),
+        None => (exe, args),
+    }
+}
+
 impl Drop for AppHandle {
     fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl AppHandle {
+    /// The shutdown of dropping the app: calls, sync and runtime end in order.
+    fn stop(&mut self) {
         // Answer an open passphrase prompt, so the blocked runtime thread
         // returns and shutdown does not wait for its timeout.
         self.ui.cancel_passphrase();
@@ -1533,6 +1599,7 @@ mod tests {
         assert_eq!(look.layout, "night");
         assert_eq!(look.layouts, "[]");
         assert_eq!(look.setup, None);
+        assert!(look.accounts, "the start waits for the stored account");
     }
 
     fn handle_in(core: Core) -> AppHandle {
@@ -1751,5 +1818,32 @@ mod tests {
         handle.note_input();
         handle.lock_when_idle();
         assert!(matches!(rx.try_recv(), Ok(Command::Lock)));
+    }
+}
+
+#[cfg(test)]
+mod restart_tests {
+    use super::restart_command;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    #[test]
+    fn an_appimage_restarts_through_the_image_and_else_through_the_executable() {
+        let args = vec![OsString::from("--flag")];
+        let (program, same) = restart_command(
+            Some(OsString::from("/apps/gacast.AppImage")),
+            PathBuf::from("/tmp/.mount_x/usr/bin/gacast"),
+            args.clone(),
+        );
+        assert_eq!(program, PathBuf::from("/apps/gacast.AppImage"));
+        assert_eq!(same, args);
+        let (program, _) = restart_command(None, PathBuf::from("/usr/bin/gacast"), args.clone());
+        assert_eq!(program, PathBuf::from("/usr/bin/gacast"));
+        let (program, _) = restart_command(
+            Some(OsString::new()),
+            PathBuf::from("/usr/bin/gacast"),
+            args,
+        );
+        assert_eq!(program, PathBuf::from("/usr/bin/gacast"));
     }
 }

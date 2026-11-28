@@ -7,6 +7,9 @@ use gacast_core::{
 
 use super::Ui;
 
+/// The kept reference key of Go back under the warning of a risky change.
+pub(crate) const POWER_BACK: &str = "power/back";
+
 /// The power levels editor: the dialog as core holds it, the role the form shows, and the
 /// member's name. The numbers typed stay in `Forms`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +20,10 @@ pub(crate) struct PowerKey {
     pub member_name: Option<String>,
     /// The room's requirements show under the member's role.
     pub rules_open: bool,
+    /// The requirements whose role choice is Custom, with their number field under it.
+    pub custom: Vec<PowerField>,
+    /// The requirement whose role choice is open.
+    pub open: Option<PowerField>,
 }
 
 impl Ui {
@@ -30,6 +37,8 @@ impl Ui {
             forms.power_custom = false;
             forms.power_rules_open = false;
             forms.power_requirements.clear();
+            forms.power_custom_fields.clear();
+            forms.power_open = None;
         }
         self.dispatch(Command::OpenPowerLevels { room, member });
     }
@@ -67,6 +76,38 @@ impl Ui {
             .iter()
             .map(|f| (*f, loaded.levels.requirement(*f).to_string()))
             .collect();
+        // A level that is no role's starts on Custom, with its number in sight.
+        forms.power_custom_fields = REQUIREMENTS
+            .iter()
+            .copied()
+            .filter(|f| Role::of(loaded.levels.requirement(*f)).is_custom())
+            .collect();
+    }
+
+    /// Opens or closes the role choice of the requirement `field`.
+    pub(crate) fn toggle_power_choice(&self, field: PowerField) {
+        let mut forms = self.inner.forms.borrow_mut();
+        forms.power_open = if forms.power_open == Some(field) {
+            None
+        } else {
+            Some(field)
+        };
+    }
+
+    /// Picks the level a role stands for as the requirement `field`, or Custom (`None`),
+    /// which keeps the number and shows its field.
+    pub(crate) fn pick_power_level(&self, field: PowerField, level: Option<i64>) {
+        {
+            let mut forms = self.inner.forms.borrow_mut();
+            forms.power_open = None;
+            forms.power_custom_fields.retain(|f| *f != field);
+            if level.is_none() {
+                forms.power_custom_fields.push(field);
+            }
+        }
+        if let Some(level) = level {
+            self.set_power_field(field, &level.to_string());
+        }
     }
 
     /// Shows or folds away the room's requirements under a member's role.
@@ -162,6 +203,17 @@ impl Ui {
         });
     }
 
+    /// Go back while the editor asks about a risky change: the keyboard starts on the way
+    /// back, not on the red button, so Enter does not save the risky change by habit.
+    pub(crate) fn power_focus(&self) -> Option<schnellui::scene::ComponentRef> {
+        self.with_state(|s| {
+            s.power_levels
+                .as_ref()
+                .is_some_and(|d| matches!(d.state, gacast_core::PowerDialogState::Confirm(_)))
+        })
+        .then(|| self.kept_ref(POWER_BACK))
+    }
+
     pub fn dismiss_power_warning(&self) {
         self.dispatch(Command::DismissPowerWarning);
     }
@@ -187,12 +239,14 @@ impl Ui {
                 _ => Role::Custom(typed.unwrap_or(0)),
             }
         });
-        let rules_open = self.inner.forms.borrow().power_rules_open;
+        let forms = self.inner.forms.borrow();
         Some(PowerKey {
             dialog,
             role,
             member_name,
-            rules_open,
+            rules_open: forms.power_rules_open,
+            custom: forms.power_custom_fields.clone(),
+            open: forms.power_open,
         })
     }
 }

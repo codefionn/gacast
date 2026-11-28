@@ -1194,6 +1194,39 @@ pub(crate) fn named_caption(label: impl Into<String>, input: impl View) -> AnyVi
     captioned(label.clone(), with_label(input, label))
 }
 
+/// A password field that can show its text: a plain text field while the group's show box is
+/// ticked, a password field otherwise. `$cfg` sets the field up from `$i` and runs for either.
+macro_rules! secret_input {
+    ($shown:expr, $value:expr, |$i:ident| $cfg:expr) => {
+        if $shown {
+            let $i = schnellui::widgets::TextInput::new($value);
+            $crate::views::common::boxed($cfg)
+        } else {
+            let $i = schnellui::widgets::PasswordInput::new($value);
+            $crate::views::common::boxed($cfg)
+        }
+    };
+}
+pub(crate) use secret_input;
+
+/// The box under a form's password fields that shows what they hold, so a typo is caught
+/// before it is sent. Call it before the fields of `group` are made: it starts the group.
+pub(crate) fn show_toggle(ui: &crate::ui::Ui, group: &'static str, label: String) -> AnyView {
+    ui.clear_secret_group(group);
+    let toggle_ui = ui.clone();
+    boxed(
+        Row::new()
+            .gap(space::s())
+            .align(Align::Center)
+            .child(
+                schnellui::widgets::Checkbox::new(ui.secret_shown(group))
+                    .name(label.clone())
+                    .on_toggle(move |on| toggle_ui.set_secret_shown(group, on)),
+            )
+            .child(Text::new(label).size(text::body())),
+    )
+}
+
 /// A one-line text field as tall as a button, with no words inside it. `label` is its
 /// accessible name: a caption or the row it sits in shows it.
 pub(crate) fn field_input(
@@ -1293,7 +1326,9 @@ pub(crate) fn face(
 pub(crate) fn avatar(t: &Theme, seed: &str, name: &str, edge: f32) -> AnyView {
     let tint = crate::theme::avatar_tint(t, seed);
     let ink = crate::theme::avatar_ink(t, seed);
-    let letters = if edge < size::member_avatar() {
+    let letters = if edge <= size::RECEIPT_AVATAR {
+        crate::theme::receipt_letters()
+    } else if edge < size::member_avatar() {
         text::caption()
     } else if edge < size::PERSON_AVATAR {
         text::body()
@@ -1301,14 +1336,8 @@ pub(crate) fn avatar(t: &Theme, seed: &str, name: &str, edge: f32) -> AnyView {
         text::title()
     };
     // Two letters, as on the rail: one letter tells few people apart. A read receipt's badge
-    // is too small for two, which touched its edge; it gets the first. The receipts' label
-    // names the readers.
+    // has them too, in smaller letters, so it names the reader as every other avatar does.
     let initials = gacast_core::space_initials(name);
-    let initials = if edge <= size::RECEIPT_AVATAR {
-        initials.chars().take(1).collect()
-    } else {
-        initials
-    };
     boxed(
         Stack::new()
             .size(edge, edge)
@@ -1491,7 +1520,39 @@ pub(crate) fn radio_list_keyed(
     keep: bool,
     choices: Vec<Choice>,
 ) -> AnyView {
+    radio_rows(ui, t, group, label, keep, choices, false)
+}
+
+/// [`radio_list_keyed`] with each choice's detail on a line of its own under its label, for
+/// details that say what the choice means ("invite-only", "anyone in the space"). The details
+/// start at one edge under the labels; beside labels of different lengths they started
+/// wherever the label ended. The mark stands in the middle of its two lines.
+pub(crate) fn radio_list_described(
+    ui: &crate::ui::Ui,
+    t: &Theme,
+    group: &str,
+    label: &str,
+    keep: bool,
+    choices: Vec<Choice>,
+) -> AnyView {
+    radio_rows(ui, t, group, label, keep, choices, true)
+}
+
+fn radio_rows(
+    ui: &crate::ui::Ui,
+    t: &Theme,
+    group: &str,
+    label: &str,
+    keep: bool,
+    choices: Vec<Choice>,
+    described: bool,
+) -> AnyView {
     let rows = choices.len();
+    let height = if described {
+        crate::theme::radio_row_described()
+    } else {
+        size::radio_row()
+    };
     let mut marks = Column::new().align(Align::Stretch);
     let mut labels = Column::new().align(Align::Start);
     for choice in choices {
@@ -1500,7 +1561,7 @@ pub(crate) fn radio_list_keyed(
         let radio = Radio::new(on)
             .name(choice.name)
             .arrows_select(false)
-            .row(size::radio_row())
+            .row(height)
             .on_select(move || {
                 // A click on the checked row changes nothing.
                 if !on {
@@ -1512,8 +1573,21 @@ pub(crate) fn radio_list_keyed(
             None => boxed(radio),
         };
         marks = marks.child(radio);
+        if described {
+            // The muted ink holds 4.5:1 on every card and dialog ground.
+            let mut lines = Column::new()
+                .height(height)
+                .align(Align::Start)
+                .justify(schnellui::widgets::Justify::Center)
+                .child(Text::new(choice.label).size(text::body()));
+            if let Some(detail) = choice.detail {
+                lines = lines.child(muted(t, detail));
+            }
+            labels = labels.child(lines);
+            continue;
+        }
         let mut row = Row::new()
-            .height(size::radio_row())
+            .height(height)
             .gap(space::s())
             .align(Align::Center);
         // A choice without a swatch adds no child, so no gap either.
@@ -1548,7 +1622,7 @@ pub(crate) fn radio_list_keyed(
                         .child(
                             Stack::new()
                                 .fill()
-                                .height(size::radio_row() * rows as f32)
+                                .height(height * rows as f32)
                                 .child(labels)
                                 .child(marks),
                         ),

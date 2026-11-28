@@ -7,7 +7,7 @@ use schnellui::widgets::{
     ThemeProvider, View as _,
 };
 
-use super::common::{body_wrapped, boxed, button, danger, error_line, muted_wrapped};
+use super::common::{body_wrapped, boxed, button, error_line, muted_wrapped};
 use crate::theme::{dialog_body, size, space, text};
 use crate::ui::Ui;
 
@@ -284,9 +284,10 @@ pub(super) fn requests(ui: &Ui, t: &Theme, key: &RequestsKey, width: u32) -> Any
                 .gap(space::s())
                 .align(Align::Center)
                 .child(super::common::label_line(ui.t("knock.requests")))
+                // In the accent: the requests wait for an answer, as an unread count does.
                 .child(super::explore::pill(
                     t,
-                    t.text_muted,
+                    t.accent,
                     key.list.requests.len().to_string(),
                 )),
         );
@@ -302,6 +303,48 @@ pub(super) fn requests(ui: &Ui, t: &Theme, key: &RequestsKey, width: u32) -> Any
             .clone()
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| request.user.as_str().to_owned());
+        let busy = key.answering;
+        let denying = key.list.can_kick && key.denying.as_ref() == Some(&request.user);
+        // The answers stand under the person, Deny then Approve, as labelled buttons at the
+        // row's right end. Icons alone beside the name told the two apart by color only. The
+        // rule between two requests keeps each pair with its person. While a denial's reason
+        // is open, its own Deny and Cancel stand under the field instead.
+        let mut answers = Row::new()
+            .gap(space::s())
+            .align(Align::Center)
+            .child(Spacer::new());
+        if key.list.can_kick && !denying {
+            let (deny_ui, user) = (ui.clone(), request.user.clone());
+            answers = answers.child(super::common::danger(
+                t,
+                button(ui.f("knock.deny_named", &[("name", &name)]))
+                    .display(ui.t("knock.deny"))
+                    .disabled(busy)
+                    .on_click(move || {
+                        if !busy {
+                            deny_ui.ask_deny_reason(Some(user.clone()));
+                        }
+                    }),
+            ));
+        }
+        if key.list.can_invite && !denying {
+            let (approve_ui, user, room) =
+                (ui.clone(), request.user.clone(), key.list.room.clone());
+            answers = answers.child(
+                button(ui.f("knock.approve_named", &[("name", &name)]))
+                    .display(ui.t("knock.approve"))
+                    .disabled(busy)
+                    .on_click(move || {
+                        if !busy {
+                            approve_ui.dispatch(Command::ApproveKnock {
+                                room: room.clone(),
+                                user: user.clone(),
+                            });
+                        }
+                    }),
+            );
+        }
+        let answering = (key.list.can_kick || key.list.can_invite) && !denying;
         let row = ListRow::new(name.clone())
             .width(width as f32)
             .height(crate::theme::row_title())
@@ -318,8 +361,7 @@ pub(super) fn requests(ui: &Ui, t: &Theme, key: &RequestsKey, width: u32) -> Any
             .subtitle(request.user.as_str().to_owned())
             .value(request.user.as_str().to_owned());
         column = column.child(ThemeProvider::new(crate::theme::rows(*t), row));
-        // What they said starts under their name, past the avatar, with a step of air under it,
-        // so the quote's rule does not run into Deny.
+        // What they said starts under their name, past the avatar, with a step of air under it.
         if let Some(reason) = &request.reason {
             column = column.child(
                 schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
@@ -330,57 +372,18 @@ pub(super) fn requests(ui: &Ui, t: &Theme, key: &RequestsKey, width: u32) -> Any
                 .child(said(ui, t, reason)),
             );
         }
-        let busy = key.answering;
+        if answering {
+            column = column.child(
+                Row::new()
+                    .width(width as f32)
+                    .child(answers.width(width as f32)),
+            );
+        }
         // Deny asks for the reason in the person's own row, so a reason can only go with the
         // request it was written for. One field under all the requests sent it with whichever
         // was denied next.
-        if key.list.can_kick && key.denying.as_ref() == Some(&request.user) {
+        if denying {
             column = column.child(deny_reason(ui, t, &name, &request.user, busy, width));
-            continue;
-        }
-        // The answers start under the name, past the avatar, as what they said does: at the
-        // panel's far edge they stood apart from the person they answer.
-        let mut actions = Row::new().gap(space::s());
-        if key.list.can_kick {
-            let (deny_ui, user) = (ui.clone(), request.user.clone());
-            actions = actions.child(boxed(danger(
-                t,
-                button(ui.f("knock.deny_named", &[("name", &name)]))
-                    .display(ui.t("knock.deny"))
-                    .on_click(move || {
-                        if !busy {
-                            deny_ui.ask_deny_reason(Some(user.clone()));
-                        }
-                    })
-                    .disabled(busy),
-            )));
-        }
-        if key.list.can_invite {
-            let (approve_ui, user, room) =
-                (ui.clone(), request.user.clone(), key.list.room.clone());
-            actions = actions.child(
-                button(ui.f("knock.approve_named", &[("name", &name)]))
-                    .display(ui.t("knock.approve"))
-                    .on_click(move || {
-                        if !busy {
-                            approve_ui.dispatch(Command::ApproveKnock {
-                                room: room.clone(),
-                                user: user.clone(),
-                            });
-                        }
-                    })
-                    .reactive_attr(Attribute::Disabled, move || busy),
-            );
-        }
-        if can_answer {
-            column = column.child(
-                schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
-                    left: space::s() + size::row_mark() + space::s(),
-                    bottom: space::xs(),
-                    ..schnellui::layout::EdgeInsets::default()
-                })
-                .child(actions),
-            );
         }
     }
     if !can_answer {

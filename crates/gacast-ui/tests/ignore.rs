@@ -23,6 +23,12 @@ fn open_help() -> (Ui, Simulator, RecordingSink) {
     (ui, sim, sink)
 }
 
+/// Ignore Bob from the menu at the end of the person panel's Message line.
+fn choose_ignore(ui: &Ui, sim: &mut Simulator) {
+    click(ui, sim, Role::Button, &names::people::more("Bob"));
+    click(ui, sim, Role::MenuItem, &names::ignore::ignore("Bob"));
+}
+
 fn dialog(sim: &Simulator, title: &str) -> bool {
     sim.find(Role::Dialog, Some(title)).is_ok()
 }
@@ -34,8 +40,7 @@ fn ignore_in_the_person_panel_asks_then_sends() {
     let bob = fixtures::user_id("bob");
     click(&ui, &mut sim, Role::Button, &names::people::show("Bob"));
     sink.clear();
-    let title = names::ignore::ignore("Bob");
-    click(&ui, &mut sim, Role::Button, &title);
+    choose_ignore(&ui, &mut sim);
     // The question goes nowhere: core holds it.
     assert!(sink.commands().is_empty());
     assert!(ui.with_state(|s| {
@@ -53,7 +58,7 @@ fn ignore_in_the_person_panel_asks_then_sends() {
     assert!(!dialog(&sim, &names::ignore::ask_ignore("Bob")));
     assert!(ui.with_state(|s| s.ignore_dialog.is_none()));
 
-    click(&ui, &mut sim, Role::Button, &title);
+    choose_ignore(&ui, &mut sim);
     sink.clear();
     click(&ui, &mut sim, Role::Button, names::ignore::CONFIRM_IGNORE);
     assert_eq!(
@@ -84,8 +89,7 @@ fn a_refused_ignore_stays_in_the_dialog_with_the_reason() {
     let _guard = serial();
     let (ui, mut sim, _sink) = open_help();
     click(&ui, &mut sim, Role::Button, &names::people::show("Bob"));
-    let title = names::ignore::ignore("Bob");
-    click(&ui, &mut sim, Role::Button, &title);
+    choose_ignore(&ui, &mut sim);
     ui.confirm_ignore();
     ui.apply_event(Event::IgnoreSet {
         user: fixtures::user_id("bob"),

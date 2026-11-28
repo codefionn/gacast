@@ -539,11 +539,9 @@ fn the_device_code_has_a_name_and_the_link_stays_the_link() {
     });
     settle(&ui, &mut sim);
     assert!(sim.find(Role::TextInput, Some("Sign-in link")).is_err());
-    assert!(
-        flatten(&sim.tree())
-            .into_iter()
-            .any(|n| n.name.as_deref() == Some("https://account.synapse.test/authorize?state=1"))
-    );
+    assert!(flatten(&sim.tree()).into_iter().any(|n| n.name.as_deref()
+        == Some("https://account.synapse.test/authorize?state=1")
+        || n.value.as_deref() == Some("https://account.synapse.test/authorize?state=1")));
 }
 
 #[test]

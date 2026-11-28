@@ -20,6 +20,19 @@ pub(crate) struct InviteKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InviteRowsKey {
     pub search: UserSearch,
+    /// The people already in the room, as far as its member list is loaded: their rows say
+    /// so and do not invite.
+    pub in_room: Vec<gacast_core::UserId>,
+}
+
+impl InviteRowsKey {
+    /// The first person found who is not in the room yet: Enter in the field takes them.
+    pub(crate) fn first_invitable(&self) -> Option<&gacast_core::UserProfile> {
+        match &self.search {
+            UserSearch::Found(found) => found.iter().find(|p| !self.in_room.contains(&p.user)),
+            _ => None,
+        }
+    }
 }
 
 impl Ui {
@@ -67,7 +80,10 @@ impl Ui {
     pub fn open_invite(&self) {
         if let Some(room) = self.inner.timeline_room.borrow().clone() {
             self.inner.invite_text.borrow_mut().clear();
-            self.dispatch(Command::OpenInvite { room });
+            self.dispatch(Command::OpenInvite { room: room.clone() });
+            // The rows of people already in the room say so: the member list is asked for
+            // when it is not loaded yet.
+            self.dispatch(Command::ListMembers { room });
         }
     }
 
@@ -157,6 +173,12 @@ impl Ui {
                 .invite
                 .as_ref()
                 .map_or(UserSearch::Empty, |d| d.search.clone()),
+            in_room: s
+                .invite
+                .as_ref()
+                .and_then(|d| s.members.as_ref().filter(|(room, _)| *room == d.room))
+                .map(|(_, members)| members.iter().map(|m| m.user.clone()).collect())
+                .unwrap_or_default(),
         })
     }
 }

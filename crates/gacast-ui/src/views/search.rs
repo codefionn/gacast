@@ -127,36 +127,41 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
     }
     // What failed first, then why, as every failure line says it.
     if let Some(error) = &d.error {
-        // Retry follows the reason, as on every failed list, unless the server refused the
-        // user: asking again gets the same answer.
         let retry_ui = ui.clone();
-        // The reason under the headline's words, as every failure block has it. A refusal
-        // says what the server refused, so the user knows asking again will not help.
+        // A refusal says what the server refused.
         let forbidden = error.id() == "err.forbidden";
         let why = if forbidden {
             ui.t("search.forbidden")
         } else {
             ui.why(error)
         };
-        body = body.child(super::common::error_with_cause(
-            t,
-            &ui.t("search.failed"),
-            &why,
-        ));
-        // A refusal's way on is out of the panel: Search stays off, and the panel with a
-        // greyed button and nothing to do looked stuck.
+        // The reason starts at the panel's edge, where Retry under it starts: indented under
+        // the headline's words it stood off the button's edge.
+        let ink = t.text;
         body = body.child(
-            // A button, not a link: it is the one way on from the failure.
-            schnellui::widgets::Row::new().child(if forbidden {
-                super::common::button(ui.t("dialog.close"))
-                    .appearance(schnellui::widgets::ButtonAppearance::Outline)
-                    .on_click(move || retry_ui.toggle_room_search())
-            } else {
+            Column::new()
+                .gap(space::xs())
+                .align(Align::Stretch)
+                .child(super::common::error_line(t, &ui.t("search.failed")))
+                .child(
+                    Text::new(super::common::full_stop(&why))
+                        .size(text::body())
+                        .wrap(schnellui::widgets::WrapMode::Word)
+                        .reactive_attr(Attribute::Color, move || ink),
+                ),
+        );
+        // Retry for a search that may go through another time, in the shape every paging and
+        // Retry button of the side panels has: outlined, as wide as the panel. Not for a
+        // refusal: the same search gets the same answer, and a button that cannot help only
+        // invites a second try. Search above stays on for another word.
+        if !forbidden {
+            body = body.child(
                 super::common::button(ui.t("search.retry"))
                     .appearance(schnellui::widgets::ButtonAppearance::Outline)
-                    .on_click(move || retry_ui.search_room())
-            }),
-        );
+                    .width(d.room as f32)
+                    .on_click(move || retry_ui.search_room()),
+            );
+        }
     }
     // The wait for a jump and its failure stand in the card of the hit that was clicked,
     // so with several hits it is plain which one they are about.
@@ -179,12 +184,11 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
                 ..schnellui::layout::EdgeInsets::default()
             })
             .child(
-                Row::new().child(
-                    super::common::button(ui.t("search.more"))
-                        .appearance(schnellui::widgets::ButtonAppearance::Outline)
-                        .on_click(move || more_ui.search_room_more())
-                        .reactive_attr(Attribute::Disabled, move || pending),
-                ),
+                super::common::button(ui.t("search.more"))
+                    .appearance(schnellui::widgets::ButtonAppearance::Outline)
+                    .width(d.room as f32)
+                    .on_click(move || more_ui.search_room_more())
+                    .reactive_attr(Attribute::Disabled, move || pending),
             ),
         );
     }
@@ -193,7 +197,15 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
         .label(ui.t("search.panel"))
         .scrollbar(true)
         .fit_width()
-        .child(rows);
+        // A little more air under the count than between the field and the count, so the
+        // count reads as about the list and the first card does not sit on it.
+        .child(
+            Pad::insets(schnellui::layout::EdgeInsets {
+                top: space::s(),
+                ..schnellui::layout::EdgeInsets::default()
+            })
+            .child(rows),
+        );
     body = body.child(Flex::new().grow(GROW).child(scroll));
     super::people::frame(
         t,
@@ -215,12 +227,11 @@ pub(super) fn search_panel(ui: &Ui, t: &Theme, d: &SearchDock) -> AnyView {
     )
 }
 
-/// The field and Search. Enter in the field searches too. After the server refused the
-/// search, Search is off: asking again gets the same answer.
+/// The field and Search. Enter in the field searches too. Search stays on after a failure,
+/// so the user can change the words and try again.
 fn field(ui: &Ui, d: &SearchDock) -> AnyView {
     let (input_ui, enter_ui, go_ui) = (ui.clone(), ui.clone(), ui.clone());
     let (pending, typed) = (d.pending, ui.inner.sig.search_typed);
-    let refused = d.error.as_ref().is_some_and(|e| e.id() == "err.forbidden");
     boxed(
         Row::new()
             .gap(space::s())
@@ -249,14 +260,10 @@ fn field(ui: &Ui, d: &SearchDock) -> AnyView {
                     )),
             )
             .child(
-                // Search waits for words, as every form's primary does. After the server
-                // refused to search the room it stays off, in its place and shape: asking
-                // again gets the same answer, and the failure under it says why.
+                // Search waits for words, as every form's primary does.
                 super::common::button(ui.t("search.go"))
                     .on_click(move || go_ui.search_room())
-                    .reactive_attr(Attribute::Disabled, move || {
-                        refused || pending || !typed.get()
-                    }),
+                    .reactive_attr(Attribute::Disabled, move || pending || !typed.get()),
             ),
     )
 }
@@ -305,6 +312,9 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         .title_bold(true)
         .meta_size(text::caption())
         .trailing(ui.date_time(found.timestamp_ms))
+        // Under the pointer the card says what a click does: a card of words alone did not
+        // read as something to click.
+        .tooltip(ui.t("search.jump"))
         .selected(picked)
         .value(plain)
         .on_click({
@@ -363,6 +373,24 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
         d.jump_error.as_ref().map(|error| {
             let (again_ui, again) = (ui.clone(), event.clone());
             let ink = t.attention;
+            // A message not in the whole history is not there on a second try either: no
+            // button. One further back than a jump reads is found by the next, which goes on
+            // from the pages loaded: "Load older history" says what it does.
+            let action = match error.id() {
+                "err.message_not_found" => super::common::nothing(),
+                id => {
+                    let words = if id == "err.message_too_far" {
+                        ui.t("search.load_older")
+                    } else {
+                        ui.t("search.retry")
+                    };
+                    boxed(
+                        super::common::button(words)
+                            .appearance(schnellui::widgets::ButtonAppearance::Outline)
+                            .on_click(move || again_ui.jump_to(&again)),
+                    )
+                }
+            };
             boxed(
                 Row::new()
                     .gap(space::s())
@@ -404,11 +432,7 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
                                     ),
                             ),
                     )
-                    .child(
-                        super::common::button(ui.t("search.retry"))
-                            .appearance(schnellui::widgets::ButtonAppearance::Outline)
-                            .on_click(move || again_ui.jump_to(&again)),
-                    ),
+                    .child(action),
             )
         })
     };
@@ -435,14 +459,23 @@ fn hit_row(ui: &Ui, t: &Theme, d: &SearchDock, found: &SearchHit, term: &str) ->
                 ..schnellui::layout::EdgeInsets::default()
             })
             .child(
-                Row::new().child(
-                    Flex::new()
-                        .grow(GROW)
-                        .shrink(SHRINK)
-                        .basis(space::none())
-                        .min_width(space::none())
-                        .child(excerpt),
-                ),
+                // A chevron at the words' end says a click goes to the message.
+                Row::new()
+                    .gap(space::s())
+                    .align(Align::Center)
+                    .child(
+                        Flex::new()
+                            .grow(GROW)
+                            .shrink(SHRINK)
+                            .basis(space::none())
+                            .min_width(space::none())
+                            .child(excerpt),
+                    )
+                    .child(
+                        MdIcon::outlined("chevron_right", outlined::ICON_CHEVRON_RIGHT)
+                            .size(size::glyph_small())
+                            .color(t.text_muted),
+                    ),
             ),
         );
     let card = match status {

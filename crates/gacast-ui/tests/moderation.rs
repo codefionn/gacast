@@ -81,7 +81,9 @@ fn an_admin_kicks_with_a_reason() {
     // Nobody at her own level or above, and not herself.
     let offered = menus(&sim);
     assert!(offered.contains(&members::moderate("Dave")));
-    assert!(offered.contains(&members::moderate("Mallory")));
+    // A banned person has Unban beside their row, not a menu.
+    assert!(!offered.contains(&members::moderate("Mallory")));
+    assert!(button_names(&sim).contains(&members::unban("Mallory")));
     assert!(!offered.contains(&members::moderate("Alice")));
     click(&ui, &mut sim, Role::Button, &members::moderate("Dave"));
     click(&ui, &mut sim, Role::MenuItem, members::KICK);
@@ -113,9 +115,8 @@ fn an_admin_kicks_with_a_reason() {
 fn a_banned_member_offers_only_unban_and_a_refusal_shows() {
     let _guard = serial();
     let (ui, mut sim, sink) = member_list(100);
-    click(&ui, &mut sim, Role::Button, &members::moderate("Mallory"));
-    assert!(!mentions(&sim, members::KICK));
-    click(&ui, &mut sim, Role::MenuItem, members::UNBAN);
+    assert!(!button_names(&sim).contains(&members::moderate("Mallory")));
+    click(&ui, &mut sim, Role::Button, &members::unban("Mallory"));
     click(&ui, &mut sim, Role::Button, &moderation::unban("Mallory"));
     assert_eq!(
         sink.commands(),
@@ -294,8 +295,8 @@ fn the_room_name_saves_when_its_field_loses_the_keyboard() {
     );
 }
 
-/// Enter sends the topic at once and the field keeps the keyboard. A refused topic is not
-/// sent again when the field is left, only by Enter.
+/// Enter sends the topic at once and the field keeps the keyboard. A topic that failed is
+/// not sent again when the field is left, only by Enter.
 #[test]
 fn enter_saves_the_topic_and_a_refusal_waits_for_enter() {
     use gacast_core::{SettingChange, SettingsField};
@@ -314,10 +315,11 @@ fn enter_saves_the_topic_and_a_refusal_waits_for_enter() {
         Some(room_settings::TOPIC),
         "the field keeps the keyboard"
     );
+    // A failure that is not about rights, so the field stays open for another try.
     ui.apply_event(Event::RoomSettingSaved {
         room: help(),
         field: SettingsField::Topic,
-        error: Some(gacast_core::Message::new("err.forbidden")),
+        error: Some(gacast_core::Message::new("err.external").with("error", "M_LIMIT_EXCEEDED")),
     });
     settle(&ui, &mut sim);
     assert!(sim.find(Role::Button, Some(room_settings::UNDO)).is_ok());
@@ -333,4 +335,51 @@ fn enter_saves_the_topic_and_a_refusal_waits_for_enter() {
     sim.key(UiKey::Enter);
     settle(&ui, &mut sim);
     assert_eq!(setting_changes(&sink), vec![topic]);
+}
+
+/// A topic the server refuses as not allowed keeps the typed words in a field that is not
+/// greyed, with Undo under it. It wears no lock, and the note over the tabs, which counts
+/// the locked settings, does not show: the refusal's own line says why.
+#[test]
+fn a_refusal_for_want_of_rights_keeps_the_words_with_undo() {
+    use gacast_core::SettingsField;
+    use schnellui::UiKey;
+    let _guard = serial();
+    let (ui, mut sim, _sink) = admin_settings();
+    assert!(!sim.has_state(Role::TextInput, Some(room_settings::TOPIC), "disabled"));
+    sim.focus(Role::TextInput, Some(room_settings::TOPIC))
+        .expect("focus");
+    sim.type_text("!");
+    sim.key(UiKey::Enter);
+    settle(&ui, &mut sim);
+    ui.apply_event(Event::RoomSettingSaved {
+        room: help(),
+        field: SettingsField::Topic,
+        error: Some(gacast_core::Message::new("err.forbidden")),
+    });
+    settle(&ui, &mut sim);
+    assert!(!sim.has_state(Role::TextInput, Some(room_settings::TOPIC), "disabled"));
+    assert!(sim.find(Role::Button, Some(room_settings::UNDO)).is_ok());
+    assert!(!mentions(&sim, room_settings::SOME_RIGHTS));
+    assert!(mentions(&sim, room_settings::NOT_SAVED));
+}
+
+/// The dialog opens on its first page. A tab shows its page, and the dialog opened again
+/// starts on the first page.
+#[test]
+fn the_tabs_show_one_page_at_a_time() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = admin_settings();
+    assert!(sim.find(Role::TextInput, Some(room_settings::NAME)).is_ok());
+    assert!(sim.find(Role::Radio, Some(room_settings::PUBLIC)).is_err());
+    click(&ui, &mut sim, Role::Tab, room_settings::ACCESS);
+    assert!(sim.find(Role::Radio, Some(room_settings::PUBLIC)).is_ok());
+    assert!(
+        sim.find(Role::TextInput, Some(room_settings::NAME))
+            .is_err()
+    );
+    click(&ui, &mut sim, Role::Button, room_settings::DONE);
+    click(&ui, &mut sim, Role::Button, members::ROOM_MENU);
+    click(&ui, &mut sim, Role::MenuItem, room_settings::OPEN);
+    assert!(sim.find(Role::TextInput, Some(room_settings::NAME)).is_ok());
 }

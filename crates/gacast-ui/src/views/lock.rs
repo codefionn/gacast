@@ -3,8 +3,8 @@
 
 use gacast_core::{Command, IDLE_CHOICES, Message};
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Form, Pad, Panel, PasswordInput,
-    Row, Stack, Switch, Text, View as _,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Form, Pad, Panel, Row, Stack,
+    Switch, Text, View as _,
 };
 
 use super::calls;
@@ -195,24 +195,37 @@ pub(super) fn screen(ui: &Ui, t: &schnellui::widgets::Theme, key: &RootKey) -> A
         body = body.child(muted_wrapped(t, ui.t("lock.passphrase_only")));
     }
     if *passphrase {
-        let (input_ui, submit_ui, button_ui) = (ui.clone(), ui.clone(), ui.clone());
-        body = body.child(login::captioned(
-            ui.t("lock.passphrase"),
-            AnyViewRef::new(
-                ui.kept_ref(FOCUS_PASSPHRASE),
-                with_label(
-                    PasswordInput::new(String::new())
-                        .text_size(text::body())
-                        .width(form_body())
-                        .height(size::field())
-                        .on_input(move |v| {
-                            input_ui.inner.forms.borrow_mut().lock_pass = v.to_owned();
-                        })
-                        .on_submit(move || submit_ui.submit_unlock_passphrase()),
+        let button_ui = ui.clone();
+        let reveal = crate::views::common::show_toggle(ui, "lock", ui.t("keys.show"));
+        let field_ui = ui.clone();
+        body = body
+            .child(login::captioned(
+                ui.t("lock.passphrase"),
+                ui.secret_field(
+                    "lock/passphrase",
+                    "lock",
                     ui.t("lock.passphrase"),
+                    move |shown| {
+                        let (input_ui, submit_ui) = (field_ui.clone(), field_ui.clone());
+                        let value = field_ui.inner.forms.borrow().lock_pass.clone();
+                        crate::views::common::boxed(AnyViewRef::new(
+                            field_ui.kept_ref(FOCUS_PASSPHRASE),
+                            with_label(
+                                crate::views::common::secret_input!(shown, value, |input| input
+                                    .text_size(text::body())
+                                    .width(form_body())
+                                    .height(size::field())
+                                    .on_input(move |v| {
+                                        input_ui.inner.forms.borrow_mut().lock_pass = v.to_owned();
+                                    })
+                                    .on_submit(move || submit_ui.submit_unlock_passphrase())),
+                                field_ui.t("lock.passphrase"),
+                            ),
+                        ))
+                    },
                 ),
-            ),
-        ));
+            ))
+            .child(reveal);
         // The line for what the check says holds a hint until the check says something, as
         // the platform check's line does, so the button under it does not move down when a
         // passphrase is refused, and no empty gap stands between the field and the button.
@@ -347,7 +360,7 @@ pub(super) fn call_controls(ui: &Ui, call: Option<bool>) -> AnyView {
             // buttons at the left under two full-width ones looked left over.
             .child(
                 Row::new()
-                    .gap(space::m())
+                    .gap(space::l())
                     .child(AnyViewRef::new(
                         ui.kept_ref(FOCUS_MUTE),
                         // Half the card is narrow for the call bar's long German words, so it
@@ -367,13 +380,16 @@ pub(super) fn call_controls(ui: &Ui, call: Option<bool>) -> AnyView {
                         .width(crate::theme::lock_call_button())
                         .on_click(move || mute_ui.dispatch(Command::SetMuted(!muted))),
                     ))
-                    // Hang up ends something: its red outline sets it apart from Mute.
+                    // Hang up ends something: the filled red of Leave in the call bar sets it
+                    // apart from Mute, a gap wider than the buttons' own apart from it.
                     .child({
                         let hang_up = crate::views::common::button(ui.t("lock.hang_up"))
                             .width(crate::theme::lock_call_button())
                             .on_click(move || leave_ui.dispatch(Command::LeaveCall));
                         crate::views::common::themed(move |t| {
-                            crate::views::common::boxed(crate::views::common::danger(t, hang_up))
+                            crate::views::common::boxed(crate::views::common::danger_confirm(
+                                t, hang_up,
+                            ))
                         })
                     }),
             ),
@@ -405,6 +421,7 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &LockKey) -> Any
     // asks the form, which says what is missing.
     let ready = ui.inner.sig.lock_ready;
     mark_lock_ready(ui);
+    let reveal_card = crate::views::common::show_toggle(ui, "lock-card", ui.t("keys.show"));
     let (switch_ui, now_ui, set_ui, remove_ui) = (ui.clone(), ui.clone(), ui.clone(), ui.clone());
     let (enabled, idle, has_passphrase) = (key.enabled, key.idle_minutes, key.has_passphrase);
     let can_unlock = key.method.is_some() || has_passphrase;
@@ -522,32 +539,47 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &LockKey) -> Any
         passphrase = passphrase.child(muted_wrapped(t, ui.t("lock.change_unlocked")));
     }
     passphrase = passphrase
-        .child(
-            Row::new().child(crate::views::common::named_caption(
+        .child(Row::new().child(crate::views::common::captioned(
+            ui.t("lock.new_passphrase"),
+            ui.secret_field(
+                "lock/new",
+                "lock-card",
                 ui.t("lock.new_passphrase"),
-                PasswordInput::new(String::new())
-                    .text_size(text::body())
-                    .height(size::field())
-                    .width(crate::theme::settings_field())
-                    .on_input(move |v| {
-                        new_ui.inner.forms.borrow_mut().lock_new = v.to_owned();
-                        mark_lock_ready(&new_ui);
-                    }),
-            )),
-        )
-        .child(
-            Row::new().child(crate::views::common::named_caption(
+                move |shown| {
+                    let new_ui = new_ui.clone();
+                    let value = new_ui.inner.forms.borrow().lock_new.clone();
+                    crate::views::common::secret_input!(shown, value, |input| input
+                        .text_size(text::body())
+                        .height(size::field())
+                        .width(crate::theme::settings_field())
+                        .on_input(move |v| {
+                            new_ui.inner.forms.borrow_mut().lock_new = v.to_owned();
+                            mark_lock_ready(&new_ui);
+                        }))
+                },
+            ),
+        )))
+        .child(Row::new().child(crate::views::common::captioned(
+            ui.t("lock.confirm_passphrase"),
+            ui.secret_field(
+                "lock/confirm",
+                "lock-card",
                 ui.t("lock.confirm_passphrase"),
-                PasswordInput::new(String::new())
-                    .text_size(text::body())
-                    .height(size::field())
-                    .width(crate::theme::settings_field())
-                    .on_input(move |v| {
-                        confirm_ui.inner.forms.borrow_mut().lock_confirm = v.to_owned();
-                        mark_lock_ready(&confirm_ui);
-                    }),
-            )),
-        )
+                move |shown| {
+                    let confirm_ui = confirm_ui.clone();
+                    let value = confirm_ui.inner.forms.borrow().lock_confirm.clone();
+                    crate::views::common::secret_input!(shown, value, |input| input
+                        .text_size(text::body())
+                        .height(size::field())
+                        .width(crate::theme::settings_field())
+                        .on_input(move |v| {
+                            confirm_ui.inner.forms.borrow_mut().lock_confirm = v.to_owned();
+                            mark_lock_ready(&confirm_ui);
+                        }))
+                },
+            ),
+        )))
+        .child(reveal_card)
         // No refusal, no line: an empty one reads as a hole between the fields and the
         // button.
         .child(super::create::collapsing(

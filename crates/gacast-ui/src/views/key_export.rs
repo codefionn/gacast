@@ -25,6 +25,8 @@ pub mod names {
     pub const EXPORT_TITLE: &str = "Export room keys";
     pub const IMPORT_TITLE: &str = "Import room keys";
     pub const CHOOSE: &str = "Choose file…";
+    /// The same button in the export, which picks where the file goes.
+    pub const CHOOSE_SAVE: &str = "Choose where to save…";
     pub const PASSPHRASE: &str = "Passphrase";
     pub const CONFIRM: &str = "Confirm passphrase";
     pub const SUBMIT_EXPORT: &str = "Export";
@@ -355,6 +357,26 @@ fn done_line(t: &Theme, words: String) -> AnyView {
     )
 }
 
+/// The line under a passphrase field that says what is asked of it and how strong it is so far.
+/// A strong passphrase says so in the positive colour, as a set lock passphrase does; the other
+/// hints stay muted help. Shared by the export dialog and the storage passphrase prompt.
+pub(super) fn strength_line(ui: &Ui, t: &schnellui::widgets::Theme) -> AnyView {
+    let (strength, hint_ui) = (ui.inner.sig.key_strength, ui.clone());
+    let (muted, good) = (t.text_muted, t.positive);
+    boxed(
+        schnellui::widgets::Text::dynamic(move || strength_words(&hint_ui, strength.get()))
+            .size(crate::theme::text::body())
+            .role(schnellui::a11y::Role::Status)
+            .reactive_attr(Attribute::Color, move || {
+                if strength.get() == Strength::Strong {
+                    good
+                } else {
+                    muted
+                }
+            }),
+    )
+}
+
 /// The words of a strength hint.
 fn strength_words(ui: &Ui, strength: Strength) -> String {
     match strength {
@@ -420,7 +442,19 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
             ),
             _ => body,
         };
-        let body = body.child(done_line(t, words)).child(
+        let body = body.child(done_line(t, words));
+        // The keys left out get a reason: the file counts every key in it.
+        let body = match &key.transfer.step {
+            KeyStep::Imported { imported, total } if imported < total => body.child(muted_wrapped(
+                t,
+                ui.f(
+                    "keys.imported_skipped",
+                    &[("skipped", &(total - imported).to_string())],
+                ),
+            )),
+            _ => body,
+        };
+        let body = body.child(
             Row::new()
                 .gap(space::s())
                 .width(dialog_body())
@@ -436,11 +470,19 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
     } else {
         "keys.import_about"
     })));
-    let file = key
-        .transfer
-        .path
-        .as_ref()
-        .map_or_else(|| ui.t("keys.no_file"), |p| p.display().to_string());
+    let file = key.transfer.path.as_ref().map_or_else(
+        || ui.t("keys.no_file"),
+        |p| {
+            // A chosen file is said to be the one the keys go to, so a path never reads
+            // as a default nobody picked.
+            let path = p.display().to_string();
+            if export {
+                ui.f("keys.saves_to", &[("path", &path)])
+            } else {
+                path
+            }
+        },
+    );
     // A file that is no key export is a fault of the file: the line stands right under the
     // path it is about, not under the passphrase, and the button that picks another follows.
     let bad_file = key.error.as_ref().filter(|why| why.id() == "keys.bad_file");
@@ -448,10 +490,14 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
     // anywhere: a path has no spaces to wrap at, and beside the button a long one ran into
     // the dialog's edge.
     let choose = Row::new().child(
-        button(ui.t("keys.choose"))
-            .appearance(ButtonAppearance::Outline)
-            .disabled(running)
-            .on_click(move || choose_ui.pick_key_file()),
+        button(ui.t(if export {
+            "keys.choose_save"
+        } else {
+            "keys.choose"
+        }))
+        .appearance(ButtonAppearance::Outline)
+        .disabled(running)
+        .on_click(move || choose_ui.pick_key_file()),
     );
     let muted = t.text_muted;
     let mut file_column = Column::new()
@@ -479,34 +525,13 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
         key.shown,
     ));
     if export {
-        let (strength, hint_ui) = (ui.inner.sig.key_strength, ui.clone());
-        body = body
-            // A strong passphrase says so in the positive colour, as a set lock passphrase
-            // does; the other hints stay muted help.
-            .child({
-                let (muted, good) = (t.text_muted, t.positive);
-                boxed(
-                    schnellui::widgets::Text::dynamic(move || {
-                        strength_words(&hint_ui, strength.get())
-                    })
-                    .size(crate::theme::text::body())
-                    .role(schnellui::a11y::Role::Status)
-                    .reactive_attr(Attribute::Color, move || {
-                        if strength.get() == Strength::Strong {
-                            good
-                        } else {
-                            muted
-                        }
-                    }),
-                )
-            })
-            .child(field(
-                ui,
-                KeyField::Confirm,
-                ui.t("keys.confirm"),
-                running,
-                key.shown,
-            ));
+        body = body.child(strength_line(ui, t)).child(field(
+            ui,
+            KeyField::Confirm,
+            ui.t("keys.confirm"),
+            running,
+            key.shown,
+        ));
     }
     // No refusal, no line: an empty one reads as a hole between the fields and the buttons.
     // The form's line and the refusal of the last try are one block right under the fields,
@@ -516,10 +541,13 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
     let mut said = Column::new()
         .gap(space::none())
         .align(Align::Stretch)
-        .child(super::create::collapsing(
-            error_dynamic(t, move || said_ui.said(local.get().as_ref())),
-            move || local.get().is_none(),
-        ));
+        // The line's height is kept, so the buttons do not jump when a refusal comes.
+        .child(
+            Column::new()
+                .min_height(size::status_line())
+                .align(Align::Stretch)
+                .child(error_dynamic(t, move || said_ui.said(local.get().as_ref()))),
+        );
     if let Some(why) = key.error.as_ref().filter(|_| bad_file.is_none()) {
         said = said.child(super::common::error_with_cause(
             t,

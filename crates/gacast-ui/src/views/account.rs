@@ -394,6 +394,15 @@ fn add_email(ui: &Ui, t: &Theme, key: &ThreePidKey, mut column: Column) -> Colum
     // A rule sets the form apart from the addresses above it. The field's caption says what
     // to add: a heading over it said the same thing twice.
     column = column.child(schnellui::widgets::Divider::new());
+    // An expired link is the state of the whole form, not a fault of the address typed: it is
+    // one line over the field, which stays as it was, and the button under it sends a new link.
+    let expired = key
+        .add_error
+        .as_ref()
+        .is_some_and(|why| why.is("err.email_not_requested"));
+    if let (EmailStep::Idle, true, Some(why)) = (&key.email, expired, &key.add_error) {
+        column = column.child(error_line(t, &ui.why(why)));
+    }
     match &key.email {
         EmailStep::Idle => {
             let (input_ui, send_ui) = (ui.clone(), ui.clone());
@@ -401,13 +410,9 @@ fn add_email(ui: &Ui, t: &Theme, key: &ThreePidKey, mut column: Column) -> Colum
             column = column.child(super::common::named_caption(
                 ui.t("threepid.email_field"),
                 TextInput::new(ui.email_text())
-                    // A refused address marks the field it is about, as every refused field.
-                    // An expired link is no fault of the address: the field stays as it was.
-                    .invalid(
-                        key.add_error
-                            .as_ref()
-                            .is_some_and(|why| !why.is("err.email_not_requested")),
-                    )
+                    // Every refusal marks the field it stands under with the same red edge and
+                    // line as the sign-in form's, an expired link too: one pattern on every form.
+                    .invalid(key.add_error.is_some() && !expired)
                     .text_size(text::body())
                     .height(size::field())
                     .width(crate::theme::settings_field())
@@ -418,14 +423,10 @@ fn add_email(ui: &Ui, t: &Theme, key: &ThreePidKey, mut column: Column) -> Colum
             }
             // The refusal stands right under the field, above the button just clicked, so
             // it shows where the user looks and not below the page's fold.
-            if let Some(why) = &key.add_error {
+            if let Some(why) = key.add_error.as_ref().filter(|_| !expired) {
                 column = column.child(error_line(t, &ui.why(why)));
             }
             // After an expired link the button says what it does now: send a new one.
-            let expired = key
-                .add_error
-                .as_ref()
-                .is_some_and(|why| why.is("err.email_not_requested"));
             column = column.child(
                 Row::new().child(
                     button(ui.t("threepid.send_link"))
@@ -464,6 +465,7 @@ fn add_email(ui: &Ui, t: &Theme, key: &ThreePidKey, mut column: Column) -> Colum
                 .child(super::common::named_caption(
                     ui.t("threepid.password"),
                     PasswordInput::new(ui.email_password())
+                        .invalid(key.add_error.is_some())
                         .text_size(text::body())
                         .height(size::field())
                         .width(crate::theme::settings_field())

@@ -98,6 +98,16 @@ impl Engine {
             }
         };
         *mutex(&self.app_lock.hash) = settings.passphrase_hash.clone();
+        if !settings.enabled {
+            // With the lock off the platform check only fills the Lock card. Asking for it
+            // (fprintd may have to start first) does not hold up the accounts.
+            let report = async {
+                let method = self.lock_method().await;
+                self.send_lock_settings(false, settings.idle_minutes, method);
+            };
+            tokio::join!(report, self.restore_all());
+            return;
+        }
         let method = self.lock_method().await;
         let can_unlock = method.is_some() || settings.passphrase_hash.is_some();
         self.send_lock_settings(settings.enabled, settings.idle_minutes, method.clone());

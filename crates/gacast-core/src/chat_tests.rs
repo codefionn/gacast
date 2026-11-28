@@ -379,6 +379,7 @@ fn sending_a_file_is_pending_until_it_is_queued() {
     let send = |room: &str| Command::SendFile {
         room: rid(room),
         path: "/tmp/a.png".into(),
+        thread: None,
     };
     assert!(c.dispatch(send("!other:x")).is_none());
     assert!(c.dispatch(send("!r:x")).is_some());
@@ -396,9 +397,29 @@ fn sending_a_file_is_pending_until_it_is_queued() {
     let attach = |room: &str| Command::AttachFile {
         room: rid(room),
         title: "Send a file".into(),
+        thread: None,
     };
     assert!(c.dispatch(attach("!other:x")).is_none());
     assert!(c.dispatch(attach("!r:x")).is_some());
+}
+
+#[test]
+fn a_file_for_a_thread_keeps_its_root_on_the_way_to_the_adapter() {
+    let mut c = open_room();
+    let root = Some(crate::EventId::new("$root").unwrap());
+    let attach = Command::AttachFile {
+        room: rid("!r:x"),
+        title: "Send a file".into(),
+        thread: root.clone(),
+    };
+    assert_eq!(c.dispatch(attach.clone()), Some(attach));
+    let send = Command::SendFile {
+        room: rid("!r:x"),
+        path: "/tmp/a.png".into(),
+        thread: root,
+    };
+    assert_eq!(c.dispatch(send.clone()), Some(send));
+    assert!(c.state().pending.contains(&PendingOp::SendFile));
 }
 
 fn public(id: &str) -> PublicRoom {

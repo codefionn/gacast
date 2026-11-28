@@ -96,6 +96,8 @@ pub struct Playback {
     pub clip: Option<ActiveClip>,
     /// Clips that did not decode or play, with why. They show the download row instead.
     pub failed: BTreeMap<MediaId, Message>,
+    /// The sound of videos is off, while the app runs.
+    pub video_muted: bool,
 }
 
 impl Playback {

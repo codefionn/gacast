@@ -55,6 +55,13 @@ pub struct KeyringSecretStore {
 }
 
 impl KeyringSecretStore {
+    /// The store without the probe, for reading entries a probed store wrote before. An
+    /// unusable store shows as an error on the first call.
+    #[must_use]
+    pub fn unprobed() -> Self {
+        Self { _private: () }
+    }
+
     /// Writes, reads back and deletes a probe entry. Returns `None` if the
     /// store is unusable, for example on a bare Linux session. Never panics.
     pub fn probe() -> Option<Self> {

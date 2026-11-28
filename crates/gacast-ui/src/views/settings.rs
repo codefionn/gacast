@@ -138,8 +138,11 @@ fn entry(
         SettingsTab::Changelog => ui.t("settings.tab_short.changelog"),
         _ => label.clone(),
     };
-    // Both modes show the label, so the tab needs no tooltip.
+    // The narrow strip may show a short form of the label ("Audio" for Audio and calls), so
+    // there the tooltip names the page in full.
     let view = Tab::new(label.clone())
+        .tooltip(label.clone())
+        .tooltip_when(narrow)
         .display("")
         .appearance(TabAppearance::Navigation)
         // The selection fill lies under the icon and label, so the tab paints none of its own.
@@ -313,7 +316,8 @@ fn language_card(ui: &Ui, t: &Theme) -> AnyView {
                 split: false,
                 label: name.clone(),
                 name,
-                detail: None,
+                detail: (language == crate::i18n::Language::System)
+                    .then(|| ui.t("language.system_hint")),
                 on: language == chosen,
                 pick: Box::new(move || pick_ui.choose_language(language)),
             }
@@ -428,8 +432,9 @@ fn labelled_switch_if(
             .align(align)
             .child(switch)
             .child(super::common::themed(move |t| {
-                // Off, the label is muted and of normal weight, as the faded switch is.
-                let ink = if enabled { t.text } else { t.text_muted };
+                // Off, the label is of normal weight, as the faded switch is, but in the text
+                // color: a muted label under a faded switch fell short of readable.
+                let ink = t.text;
                 let label = Text::new(words.clone()).size(text::body());
                 let label = if enabled { label.bold() } else { label };
                 let label = boxed(label.reactive_attr(Attribute::Color, move || ink));

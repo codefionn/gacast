@@ -554,3 +554,20 @@ fn a_video_can_be_saved() {
         })
     );
 }
+
+#[test]
+fn muting_videos_goes_to_the_player_once() {
+    let mut c = open_room();
+    assert!(!c.state().playback.video_muted);
+    assert_eq!(
+        c.dispatch(Command::SetVideoMuted(true)),
+        Some(Command::SetVideoMuted(true))
+    );
+    assert!(c.state().playback.video_muted);
+    // Again is nothing new.
+    assert_eq!(c.dispatch(Command::SetVideoMuted(true)), None);
+    assert_eq!(
+        c.dispatch(Command::SetVideoMuted(false)),
+        Some(Command::SetVideoMuted(false))
+    );
+}

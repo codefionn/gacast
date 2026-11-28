@@ -2,7 +2,8 @@
 //! addresses, encryption and the room directory. A control the user's power level does not
 //! allow is disabled. Each change goes out on its own and its section shows that it is saving,
 //! or why it failed: a choice the moment it is made, the name and the topic on Enter or when
-//! their field loses the keyboard. The foot has nothing to save, only Done.
+//! their field loses the keyboard. The settings stand on pages under a row of tabs. The foot
+//! has nothing to save: it says whether the changes went through, beside Done.
 
 use gacast_core::{
     HistoryVisibility, JoinRule, RoomSettings, RoomSettingsPanel, SettingChange, SettingsField,
@@ -11,16 +12,16 @@ use schnellui::a11y::Role;
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
     Align, AnyView, Attribute, ButtonAppearance, Column, Dropdown, DropdownOption, Flex,
-    FocusWithin, Pad, Radio, Row, Scroll, Stack, Switch, Text, TextInput, Theme, View as _,
-    WrapMode,
+    FocusWithin, Pad, Radio, Row, Scroll, Stack, Switch, Tab, TabAppearance, TabBar, Text,
+    TextInput, Theme, View as _, WrapMode,
 };
 
 use super::common::{
     boxed, button, cancel_button, dialog_footer, error_line, label_line, muted, muted_wrapped,
     with_label, with_role,
 };
-use crate::theme::{GROW, SHRINK, dialog_body, dialog_form, size, space, text};
-use crate::ui::{AnyViewRef, DropdownRef, RoomSettingsKey, Ui};
+use crate::theme::{GROW, SHRINK, dialog_body, size, space, text};
+use crate::ui::{AnyViewRef, DropdownRef, RoomSettingsKey, RoomSettingsPage, Ui};
 
 /// Names the tests look for.
 pub mod names {
@@ -53,8 +54,21 @@ pub mod names {
     pub const ENCRYPT_CONFIRM: &str = "Turn on";
     pub const PUBLISH: &str = "Publish to the room directory";
     pub const SAVING: &str = "Saving";
-    pub const SAVED: &str = "Saved";
+    /// The foot once every change went through.
+    pub const ALL_SAVED: &str = "All changes saved";
+    /// The foot before any change.
+    pub const SAVES_ITSELF: &str = "Changes save as you make them.";
+    /// The foot after a change failed.
+    pub const NOT_SAVED: &str = "This change was not saved.";
+    pub const DISCARD_CLOSE: &str = "Discard and close";
     pub const NO_RIGHTS: &str = "Only moderators and admins can change this room's settings.";
+    /// The note when the user may change some of the settings and not others.
+    pub const SOME_RIGHTS: &str = "Your role lets you change only some of this room's settings.";
+    /// The tabs over the pages.
+    pub const GENERAL: &str = "General";
+    pub const ACCESS: &str = "Access";
+    pub const ADDRESSES: &str = "Addresses";
+    pub const MESSAGES: &str = "Messages";
     pub const DONE: &str = "Done";
     /// The entry of a space's menu, and the title of the dialog it opens.
     pub const SPACE_OPEN: &str = "Space settings";
@@ -85,106 +99,230 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
         "room_settings.title",
         "room_settings.title_space",
     );
-    let mut form = Column::new()
-        .gap(space::l())
-        .width(dialog_form())
-        .align(Align::Stretch);
-    match &panel.settings {
-        // The loading line stands in the middle of the dialog at its full height, so the
-        // dialog does not jump from a strip to a page when the settings come.
-        None => {
-            form = form.child(
-                Column::new()
-                    .height(crate::theme::loading_body(crate::theme::dialog_window(
-                        ui.inner.window.get().1,
-                    )))
-                    .align(Align::Center)
-                    .justify(schnellui::widgets::Justify::Center)
-                    .child(super::common::loading_line(
-                        t,
-                        ui.t("room_settings.loading"),
-                    )),
-            );
-        }
-        Some(settings) => {
-            if settings.power == gacast_core::SettingsPower::default() {
-                form = form.child(read_only_note(
-                    t,
-                    words(
-                        ui,
-                        panel,
-                        "room_settings.no_rights",
-                        "room_settings.no_rights_space",
-                    ),
-                ));
-            }
-            form = form
-                .child(name_section(ui, t, panel, settings))
-                .child(topic_section(ui, t, panel, settings))
-                .child(avatar_section(ui, t, panel, settings))
-                .child(join_section(ui, t, key, settings));
-            // A space has no messages: nothing to read back, to encrypt or to be told of.
-            if !panel.space {
-                form = form.child(history_section(ui, t, panel, settings));
-            }
-            form = form
-                .child(alias_section(ui, t, panel, settings))
-                .child(directory_section(ui, t, panel, settings));
-            if !panel.space {
-                form = form
-                    .child(encryption_section(ui, t, panel, settings))
-                    // The user's own notifications are not the room's: they come last, behind
-                    // a rule, apart from what changes the room for everybody.
-                    .child(schnellui::widgets::Divider::new())
-                    .child(entering_saves(ui, notify_section(ui, key)));
-            }
-        }
-    }
-    let loading = panel.settings.is_none();
-    let height =
+    // As tall as the tallest page, up to what the window allows: the dialog keeps its size
+    // and its place when a tab is picked, and a short page leaves no empty foot taller than
+    // the page. Before the settings come it is as tall as a room's that may all be changed.
+    let window =
         crate::theme::room_form_height(crate::theme::dialog_window(ui.inner.window.get().1));
-    let scroll = super::common::scroll_edges(
-        t.surface,
-        Scroll::new()
-            .label(title.clone())
-            .scrollbar(true)
-            .fit_width()
-            .child(
-                Pad::insets(EdgeInsets {
-                    top: space::m(),
-                    bottom: space::m(),
-                    ..EdgeInsets::default()
-                })
-                .child(form),
-            ),
-    );
+    let most = crate::theme::room_settings_area(false, true, Some(true), true).min(window);
+    let area = match &panel.settings {
+        None => Column::new()
+            .width(dialog_body())
+            .height(most)
+            .align(Align::Center)
+            .justify(schnellui::widgets::Justify::Center)
+            .child(super::common::loading_line(
+                t,
+                ui.t("room_settings.loading"),
+            )),
+        Some(settings) => {
+            let pages = RoomSettingsPage::of(panel.space);
+            let page = if pages.contains(&key.page) {
+                key.page
+            } else {
+                RoomSettingsPage::General
+            };
+            let note = rights_note(ui, t, panel, settings);
+            let height = crate::theme::room_settings_area(
+                note.is_some(),
+                may(panel, SettingsField::JoinRule),
+                (!panel.space).then(|| may(panel, SettingsField::History)),
+                !panel.space
+                    && panel.allowed(SettingsField::JoinRule)
+                    && key.restricted
+                    && !key.spaces.is_empty(),
+            )
+            .min(window);
+            let mut area = Column::new()
+                .width(dialog_body())
+                .height(height)
+                .gap(space::none())
+                .align(Align::Stretch);
+            // Over the tabs, so it is in sight on every page, before anything is typed.
+            if let Some(note) = note {
+                area = area.child(
+                    Pad::insets(EdgeInsets {
+                        bottom: space::m(),
+                        ..EdgeInsets::default()
+                    })
+                    .child(note),
+                );
+            }
+            let scroll = super::common::scroll_edges(
+                t.surface,
+                Scroll::new()
+                    .label(ui.t(page.label_id()))
+                    .scrollbar(true)
+                    .fit_width()
+                    .child(super::common::scroll_pad(page_form(
+                        ui, t, key, settings, page,
+                    ))),
+            );
+            area.child(entering_saves(ui, tabs(ui, t, pages, page)))
+                .child(
+                    Flex::new()
+                        .grow(GROW)
+                        .shrink(SHRINK)
+                        .basis(space::none())
+                        .min_height(space::none())
+                        .child(scroll),
+                )
+        }
+    };
     let body = Column::new()
         .align(Align::Stretch)
         .gap(space::m())
         .width(dialog_body())
-        // As tall as the form, up to what the window allows.
-        .child(super::common::scroll_under_title(
-            Column::new()
-                .width(dialog_body())
-                .align(Align::Stretch)
-                .child(Flex::new().max_height(height).child(scroll)),
-        ))
-        .child(footer(ui, loading));
+        .child(super::common::scroll_under_title(area))
+        .child(footer(ui, t, key));
     // A click beside the dialog or Escape closes it as Done does, so a name still being
     // typed is saved and not lost.
     super::common::dialog_frame(ui, t, title, body, move || dismiss_ui.close_room_settings())
 }
 
-/// The dialog's foot. Every setting saves on its own, so there is nothing to save or drop
-/// here: Done closes. Before the settings are there, Cancel is the way out.
-fn footer(ui: &Ui, loading: bool) -> AnyView {
+/// The settings of `page`, one section under the other.
+fn page_form(
+    ui: &Ui,
+    t: &Theme,
+    key: &RoomSettingsKey,
+    settings: &RoomSettings,
+    page: RoomSettingsPage,
+) -> Column {
+    let panel = &key.panel;
+    // No width of its own: the scroll area hands it the body's width, less the scrollbar's
+    // strip only while the page overflows, so the fields reach the rules and tabs around them.
+    let form = Column::new().gap(space::l()).align(Align::Stretch);
+    match page {
+        RoomSettingsPage::General => form
+            .child(name_section(ui, t, panel, settings))
+            .child(topic_section(ui, t, panel, settings))
+            .child(avatar_section(ui, t, panel, settings)),
+        RoomSettingsPage::Access => {
+            let form = form.child(join_section(ui, t, key, settings));
+            // A space has no messages: nothing to read back.
+            if panel.space {
+                form
+            } else {
+                form.child(history_section(ui, t, panel, settings))
+            }
+        }
+        RoomSettingsPage::Addresses => form
+            .child(alias_section(ui, t, panel, settings))
+            .child(directory_section(ui, t, panel, settings)),
+        RoomSettingsPage::Messages => form
+            .child(encryption_section(ui, t, panel, settings))
+            // The user's own notifications are not the room's: they come behind a rule,
+            // apart from what changes the room for everybody.
+            .child(schnellui::widgets::Divider::new())
+            .child(entering_saves(ui, notify_section(ui, key))),
+    }
+}
+
+/// The row of tabs over the pages, with `shown` marked: the accent bar under it and its
+/// words in the text color, the others' in the muted ink. A rule runs under the whole row,
+/// so the bar stands on it.
+fn tabs(ui: &Ui, t: &Theme, pages: &[RoomSettingsPage], shown: RoomSettingsPage) -> AnyView {
+    let mut bar = TabBar::new().gap(space::none());
+    for &page in pages {
+        let on = page == shown;
+        let pick_ui = ui.clone();
+        let tab = Tab::new(ui.t(page.label_id()))
+            .appearance(TabAppearance::Underline)
+            .selected(on)
+            .indicator(t.accent, crate::theme::dialog_tab_mark())
+            .text_size(text::body())
+            .padding_h(space::m())
+            .min_height(size::field())
+            .on_select(move || pick_ui.show_room_settings_page(page));
+        let ink = if on { t.text } else { t.text_muted };
+        bar = bar.child(schnellui::widgets::ThemeProvider::new(
+            Theme { text: ink, ..*t },
+            boxed(AnyViewRef::new(ui.kept_ref(page.focus_key()), tab)),
+        ));
+    }
+    boxed(
+        Column::new()
+            .gap(space::none())
+            .align(Align::Stretch)
+            .child(with_label(bar, ui.t("room_settings.pages")))
+            .child(schnellui::widgets::Divider::new()),
+    )
+}
+
+/// The dialog's foot: how the changes stand at the left, Done at the right. Every setting
+/// saves on its own, so there is nothing to save or drop here: Done closes. Before the
+/// settings are there, Cancel is the way out.
+fn footer(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
     let close_ui = ui.clone();
+    let loading = key.panel.settings.is_none();
+    // While a change failed, closing drops it, and the button says so: Done read as if it
+    // kept the change after all.
+    let failed = !key.panel.errors.is_empty();
     let button = if loading {
         boxed(cancel_button(ui.t("dialog.cancel")).on_click(move || close_ui.close_room_settings()))
     } else {
-        boxed(button(ui.t("room_settings.done")).on_click(move || close_ui.close_room_settings()))
+        let id = if failed {
+            "room_settings.discard_close"
+        } else {
+            "room_settings.done"
+        };
+        boxed(button(ui.t(id)).on_click(move || close_ui.close_room_settings()))
     };
-    entering_saves(ui, dialog_footer(dialog_body(), None, vec![button]))
+    // The state keeps its own width while it fits and wraps in what Done leaves when it does
+    // not, so a long one does not push Done out of the dialog.
+    let state = (!loading).then(|| {
+        boxed(
+            Flex::new()
+                .shrink(SHRINK)
+                .min_width(space::none())
+                .child(save_state(ui, t, key)),
+        )
+    });
+    entering_saves(ui, dialog_footer(dialog_body(), state, vec![button]))
+}
+
+/// Whether the changes went through, in the foot where the eye looks before Done: a
+/// change that failed, one on its way, all saved, or before any change that they save on
+/// their own. A small Saved beside one caption was missed, and Done alone left the user
+/// unsure whether anything was kept. Beside a failure the button reads Discard and close,
+/// so closing does not read as saving the change.
+fn save_state(ui: &Ui, t: &Theme, key: &RoomSettingsKey) -> AnyView {
+    let panel = &key.panel;
+    if !panel.errors.is_empty() {
+        return error_line(t, &ui.t("room_settings.state_failed"));
+    }
+    if !panel.saving.is_empty() {
+        return super::common::loading_line(t, ui.t("room_settings.state_saving"));
+    }
+    let muted = t.text_muted;
+    if key.saved.is_empty() {
+        return boxed(
+            Text::new(ui.t("room_settings.state_idle"))
+                .size(text::body())
+                .role(Role::Status)
+                .reactive_attr(Attribute::Color, move || muted),
+        );
+    }
+    boxed(
+        Row::new()
+            .gap(space::xs())
+            .align(Align::Center)
+            .min_height(size::status_line())
+            .child(
+                schnellui_icons_md::MdIcon::outlined(
+                    "check",
+                    schnellui_icons_md::outlined::ICON_CHECK,
+                )
+                .size(size::glyph_small())
+                .color(t.positive),
+            )
+            .child(
+                Text::new(ui.t("room_settings.state_saved"))
+                    .size(text::body())
+                    .role(Role::Status)
+                    .reactive_attr(Attribute::Color, move || muted),
+            ),
+    )
 }
 
 /// `view`, a part of the dialog that is for no field of its own: the keyboard going into it
@@ -261,53 +399,30 @@ fn section(
     label: String,
     body: AnyView,
 ) -> AnyView {
-    // Saving stands on the caption's line, at its right end, so it takes no line of its own:
-    // under the field it pushed every section below down while the user moved on to the
-    // next field, and the field they aimed at moved under the pointer. The line is as tall as
-    // Saving on every section, so the field under it does not move when it comes. Once the
-    // change went through, Saved with a check takes its place.
-    let saved = ui
-        .inner
-        .room_settings_drafts
-        .borrow()
-        .saved
-        .contains(&field);
+    // Whether a change is on its way, went through or failed, the foot says, once for the
+    // whole dialog: a Saving beside one caption and an error beside another were two states
+    // at once. A refusal still stands under its own field, which it is about.
     let mut head = Row::new()
-        .gap(space::s())
+        .gap(space::xs())
         .align(Align::Center)
-        .min_height(size::status_line())
-        .child(
-            Flex::new()
-                .grow(GROW)
-                .shrink(SHRINK)
-                .basis(space::none())
-                .min_width(space::none())
-                .child(label_line(label)),
-        );
-    if panel.saving.contains(&field) {
-        head = head.child(super::common::loading_line(t, ui.t("room_settings.saving")));
-    } else if saved && !panel.errors.contains_key(&field) {
-        let muted = t.text_muted;
+        .min_height(size::status_line());
+    // A lock before the caption of a setting the user may not change, which the note over
+    // the tabs explains.
+    if locked(panel, field) {
         head = head.child(
-            Row::new()
-                .gap(space::xs())
-                .align(Align::Center)
-                .child(
-                    schnellui_icons_md::MdIcon::outlined(
-                        "check",
-                        schnellui_icons_md::outlined::ICON_CHECK,
-                    )
-                    .size(size::glyph_small())
-                    .color(t.positive),
-                )
-                .child(
-                    Text::new(ui.t("room_settings.saved"))
-                        .size(text::body())
-                        .role(schnellui::a11y::Role::Status)
-                        .reactive_attr(Attribute::Color, move || muted),
-                ),
+            schnellui_icons_md::MdIcon::outlined("lock", schnellui_icons_md::outlined::ICON_LOCK)
+                .size(size::glyph_small())
+                .color(t.text_muted),
         );
     }
+    head = head.child(
+        Flex::new()
+            .grow(GROW)
+            .shrink(SHRINK)
+            .basis(space::none())
+            .min_width(space::none())
+            .child(label_line(label)),
+    );
     let mut column = Column::new()
         .gap(space::xs())
         .align(Align::Stretch)
@@ -375,6 +490,87 @@ pub(super) fn forbidden(message: &gacast_core::Message) -> bool {
         })
 }
 
+/// Whether the user's power level lets them change `field` at all, whatever the room holds
+/// now: encryption that is on already is not locked for an admin.
+fn power_allows(settings: &RoomSettings, field: SettingsField) -> bool {
+    let p = &settings.power;
+    match field {
+        SettingsField::Name => p.name,
+        SettingsField::Topic => p.topic,
+        SettingsField::Avatar => p.avatar,
+        SettingsField::JoinRule => p.join_rule,
+        SettingsField::History => p.history,
+        SettingsField::Aliases => p.aliases,
+        SettingsField::Encryption => p.encryption,
+        SettingsField::Directory => p.directory,
+    }
+}
+
+/// Whether the user may change `field` now: their power level allows it, no change of it is
+/// on its way, and the server did not refuse one as not allowed.
+fn may(panel: &RoomSettingsPanel, field: SettingsField) -> bool {
+    panel.can_change(field) && !refused(panel, field)
+}
+
+/// Whether the server refused the last change of `field` because the user may not make it.
+fn refused(panel: &RoomSettingsPanel, field: SettingsField) -> bool {
+    panel.errors.get(&field).is_some_and(forbidden)
+}
+
+/// Whether the user's power level keeps `field` out of reach: it wears a lock and the note
+/// over the tabs counts it. A refusal by the server does not lock it; its error says why.
+fn locked(panel: &RoomSettingsPanel, field: SettingsField) -> bool {
+    panel
+        .settings
+        .as_ref()
+        .is_some_and(|s| !power_allows(s, field))
+}
+
+/// The note over the tabs when the user may not change some of the settings: that nothing
+/// may be changed, or that the ones with a lock may not. Shown before anything is typed, so
+/// a locked setting is not found out by a refusal.
+fn rights_note(
+    ui: &Ui,
+    t: &Theme,
+    panel: &RoomSettingsPanel,
+    settings: &RoomSettings,
+) -> Option<AnyView> {
+    let mut fields = vec![
+        SettingsField::Name,
+        SettingsField::Topic,
+        SettingsField::Avatar,
+        SettingsField::JoinRule,
+        SettingsField::Aliases,
+        SettingsField::Directory,
+    ];
+    if !panel.space {
+        fields.extend([SettingsField::History, SettingsField::Encryption]);
+    }
+    let shut = fields.iter().filter(|f| locked(panel, **f)).count();
+    if shut == 0 {
+        return None;
+    }
+    let all = shut == fields.len() && settings.power == gacast_core::SettingsPower::default();
+    Some(read_only_note(
+        t,
+        if all {
+            words(
+                ui,
+                panel,
+                "room_settings.no_rights",
+                "room_settings.no_rights_space",
+            )
+        } else {
+            words(
+                ui,
+                panel,
+                "room_settings.some_rights",
+                "room_settings.some_rights_space",
+            )
+        },
+    ))
+}
+
 /// The line over a dialog the user may only read: a lock and why nothing can be changed. It
 /// stands on the muted ground inside the outline every field has, so it reads as the state of
 /// the whole dialog and not as one more hint under a field: the pale ground alone barely
@@ -433,6 +629,19 @@ fn text_field(
     allowed: bool,
     input: impl FnMut(&str) + 'static,
 ) -> AnyView {
+    let setting = if name {
+        SettingsField::Name
+    } else {
+        SettingsField::Topic
+    };
+    // A refused change stays in the field as typed, in its usual fill with the error edge,
+    // the reason and Undo under it: greyed and locked, it read as a field that had broken,
+    // not as a change that did not go through.
+    let refused = ui.with_state(|s| {
+        s.room_settings
+            .as_ref()
+            .is_some_and(|p| p.errors.contains_key(&setting))
+    });
     // Someone who may not change it reads it: plain words, not a grey field that never
     // wakes up.
     if !allowed {
@@ -441,25 +650,16 @@ fn text_field(
         } else {
             value.to_owned()
         };
-        return boxed(with_label(super::common::body_wrapped(shown), label));
+        // The words are heard with what they are, as the choices read only are.
+        let heard = format!("{label}: {shown}");
+        return boxed(with_label(super::common::body_wrapped(shown), heard));
     }
     // A refused value keeps the error edge of the field, so the red line under it reads as
     // about this field and not the section's.
-    let setting = if name {
-        SettingsField::Name
-    } else {
-        SettingsField::Topic
-    };
-    let refused = ui.with_state(|s| {
-        s.room_settings
-            .as_ref()
-            .is_some_and(|p| p.errors.contains_key(&setting))
-    });
     let submit_ui = ui.clone();
     let field = with_label(
         TextInput::new(value)
             .invalid(refused)
-            .width(dialog_form())
             .text_size(text::body())
             .height(size::field())
             .on_input(input)
@@ -488,7 +688,6 @@ fn alias_row(
     let field = with_label(
         TextInput::new(value)
             .hint(hint)
-            .width(crate::theme::dialog_form_field_with_button())
             .text_size(text::body())
             .height(size::field())
             .on_input(input)
@@ -504,7 +703,15 @@ fn alias_row(
         Row::new()
             .gap(space::s())
             .align(Align::Center)
-            .child(AnyViewRef::new(ui.kept_ref("room-settings/alias"), field))
+            // The field takes what Add leaves, out to the form's edge.
+            .child(
+                Flex::new()
+                    .grow(GROW)
+                    .shrink(SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(AnyViewRef::new(ui.kept_ref("room-settings/alias"), field)),
+            )
             .child(
                 button(ui.t("room_settings.add_alias"))
                     .appearance(ButtonAppearance::Outline)
@@ -591,7 +798,7 @@ fn topic_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings
 }
 
 fn avatar_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings) -> AnyView {
-    let on = panel.can_change(SettingsField::Avatar);
+    let on = may(panel, SettingsField::Avatar);
     let (pick_ui, remove_ui) = (ui.clone(), ui.clone());
     // The picture itself, as the room list shows it, not words that say there is one. Until
     // its pixels are in, the initials on the room's color stand in.
@@ -763,7 +970,7 @@ fn radios(ui: &Ui, group: &str, label: String, enabled: bool, picks: Vec<Pick>) 
 
 fn join_section(ui: &Ui, t: &Theme, key: &RoomSettingsKey, s: &RoomSettings) -> AnyView {
     let panel = &key.panel;
-    let on = panel.can_change(SettingsField::JoinRule);
+    let on = may(panel, SettingsField::JoinRule);
     let pick = |rule: JoinRule| -> Box<dyn Fn()> {
         let ui = ui.clone();
         Box::new(move || ui.change_room_setting(SettingChange::JoinRule(rule.clone())))
@@ -831,10 +1038,21 @@ fn join_section(ui: &Ui, t: &Theme, key: &RoomSettingsKey, s: &RoomSettings) -> 
                 left: crate::theme::radio_text_indent(),
                 ..EdgeInsets::default()
             })
-            .child(super::common::captioned(
-                ui.t("room_settings.space"),
-                space_dropdown(ui, key, on && key.restricted),
-            )),
+            // As `captioned` lays it out, but stretched, so the dropdown ends at the form's
+            // edge with the fields.
+            .child(
+                Pad::insets(EdgeInsets {
+                    top: space::xs(),
+                    ..EdgeInsets::default()
+                })
+                .child(
+                    Column::new()
+                        .gap(space::xs())
+                        .align(Align::Stretch)
+                        .child(super::common::caption(ui.t("room_settings.space")))
+                        .child(space_dropdown(ui, key, on && key.restricted)),
+                ),
+            ),
         );
     }
     if s.join_rule == JoinRule::Other {
@@ -866,7 +1084,6 @@ fn space_dropdown(ui: &Ui, key: &RoomSettingsKey, on: bool) -> AnyView {
         .open(key.spaces_open && on)
         .text_size(text::body())
         .min_height(size::field())
-        .min_width(crate::theme::dialog_form_indented())
         .placeholder(current)
         .on_toggle(move || {
             if on {
@@ -935,7 +1152,7 @@ fn notify_section(ui: &Ui, key: &RoomSettingsKey) -> AnyView {
 }
 
 fn history_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings) -> AnyView {
-    let on = panel.can_change(SettingsField::History);
+    let on = may(panel, SettingsField::History);
     let picks = [
         (HistoryVisibility::Shared, "room_settings.history_shared"),
         (HistoryVisibility::Invited, "room_settings.history_invited"),
@@ -974,7 +1191,7 @@ fn history_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettin
 }
 
 fn alias_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings) -> AnyView {
-    let on = panel.can_change(SettingsField::Aliases);
+    let on = may(panel, SettingsField::Aliases);
     let mut column = Column::new().gap(space::xs()).align(Align::Stretch);
     let all = s.aliases();
     if all.is_empty() {
@@ -1114,7 +1331,7 @@ fn alias_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings
 }
 
 fn directory_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSettings) -> AnyView {
-    let on = panel.can_change(SettingsField::Directory);
+    let on = may(panel, SettingsField::Directory);
     // A member who may not change it reads where the room is listed, as the other settings
     // read: a switch that does not move looked like a live one.
     if !on {
@@ -1183,7 +1400,7 @@ fn encryption_section(ui: &Ui, t: &Theme, panel: &RoomSettingsPanel, s: &RoomSet
     let body = if s.encrypted {
         muted_wrapped(t, ui.t("room_settings.encrypted"))
     } else {
-        let on = panel.can_change(SettingsField::Encryption);
+        let on = may(panel, SettingsField::Encryption);
         let ask_ui = ui.clone();
         boxed(
             Column::new()

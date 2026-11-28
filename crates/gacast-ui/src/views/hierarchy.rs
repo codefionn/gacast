@@ -158,16 +158,17 @@ pub(super) fn hierarchy(ui: &Ui, t: &Theme, key: &HierarchyKey) -> AnyView {
         });
         let pending = key.pending;
         rows = rows.child(
-            // The next page is the list's last row: an outlined button in its middle, with
-            // the air of a row around it, so it reads as part of the list and not as a
-            // stray link under it.
+            // The next page is the list's last row: an outlined button at the rows' left
+            // edge, where their pictures start, with the air of a row around it, so it reads
+            // as part of the list and not as a stray link under it.
             Pad::insets(EdgeInsets {
                 top: space::m(),
                 bottom: space::m(),
+                left: space::s(),
                 ..EdgeInsets::default()
             })
             .child(
-                Row::new().justify(Justify::Center).child(
+                Row::new().justify(Justify::Start).child(
                     crate::views::common::button(ui.t("hierarchy.more"))
                         .display(label)
                         .appearance(ButtonAppearance::Outline)
@@ -402,7 +403,7 @@ fn row(ui: &Ui, t: &Theme, key: &HierarchyKey, room: &SpaceChild) -> AnyView {
     // Space is a kind, in the accent as Explore marks it; Suggested is the space's advice,
     // in the quiet grey, so the two pills on one row are not one state twice.
     if room.suggested {
-        title = title.child(pill(t, t.text_muted, ui.t("hierarchy.suggested")));
+        title = title.child(pill(t, t.text, ui.t("hierarchy.suggested")));
     }
     if room.is_space {
         title = title.child(pill(t, t.accent, ui.t("explore.space")));
@@ -495,7 +496,7 @@ fn row(ui: &Ui, t: &Theme, key: &HierarchyKey, room: &SpaceChild) -> AnyView {
             crate::views::common::button(ui.f("home.join_named", &[("room", &name)]))
                 .display(ui.t("home.join"))
                 .width(crate::theme::button_min())
-                .appearance(ButtonAppearance::Outline)
+                // Filled: joining is what the page is for. Browse beside it stays outlined.
                 .on_click(move || {
                     go.dispatch(Command::JoinSpaceChild {
                         room: id.clone(),
@@ -509,7 +510,7 @@ fn row(ui: &Ui, t: &Theme, key: &HierarchyKey, room: &SpaceChild) -> AnyView {
             crate::views::common::button(ui.f("hierarchy.open_named", &[("room", &name)]))
                 .display(ui.t("hierarchy.open"))
                 .width(crate::theme::button_min())
-                // Outlined, as Open is in Explore and as Join is beside it.
+                // Outlined, as Open is in Explore.
                 .appearance(schnellui::widgets::ButtonAppearance::Outline)
                 .on_click(move || go.dispatch(Command::SelectRoom(id.clone()))),
         );
@@ -620,15 +621,9 @@ fn skeleton_row(t: &Theme, index: usize) -> AnyView {
                                     .child(bar(topic)),
                             ),
                         )
-                        // The outline of the Join button each loaded row has at its end.
-                        .child(
-                            Panel::new()
-                                .width(crate::theme::button_min())
-                                .height(size::field())
-                                .radius(size::ROW_RADIUS)
-                                .outline(fill)
-                                .surface(t.page),
-                        ),
+                        // The room of the Join button each loaded row has at its end, empty: an
+                        // outline there read as a real button that did nothing.
+                        .child(Column::new().width(crate::theme::button_min())),
                 ),
             )
             // The rule the loaded rows have under them, so the list keeps its look when the

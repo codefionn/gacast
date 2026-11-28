@@ -28,9 +28,6 @@ impl Rng {
         let len = self.below(max);
         self.bytes(len)
     }
-    fn text(&mut self, max: usize) -> String {
-        String::from_utf8_lossy(&self.blob(max)).into_owned()
-    }
 }
 
 const SEED: u64 = 0xA0D10A0D10A0D10A;
@@ -38,7 +35,15 @@ const ITERS: usize = 2_000;
 /// 30 minutes at 48 kHz, the documented cap.
 const MAX_SAMPLES: usize = 30 * 60 * 48_000;
 
-const MAGICS: &[&[u8]] = &[b"OggS", b"fLaC", b"RIFF", b"ID3", b"\xFF\xFB", b"\xFF\xF3", b"ftyp"];
+const MAGICS: &[&[u8]] = &[
+    b"OggS",
+    b"fLaC",
+    b"RIFF",
+    b"ID3",
+    b"\xFF\xFB",
+    b"\xFF\xF3",
+    b"ftyp",
+];
 const MIMES: &[Option<&str>] = &[
     None,
     Some("audio/ogg"),

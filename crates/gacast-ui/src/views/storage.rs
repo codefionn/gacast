@@ -1,7 +1,7 @@
 //! The Storage card of the App lock tab: the app-wide storage passphrase. It shows only when
 //! the app keeps account keys itself, which is when no secret store is in use.
 
-use schnellui::widgets::{Align, AnyView, Attribute, Form, PasswordInput, Row, Text, View as _};
+use schnellui::widgets::{Align, AnyView, Attribute, Form, Row, Text, View as _};
 use schnellui_icons_md::{MdIcon, outlined};
 
 use super::common::{boxed, error_dynamic, error_line, muted_wrapped, nothing, settings_card};
@@ -107,6 +107,7 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &StorageKey) -> 
     }
     ui.inner.storage_confirm_remove.set(false);
     let has = key.has_passphrase;
+    let reveal = crate::views::common::show_toggle(ui, "storage", ui.t("keys.show"));
     // The button has nothing to send until every field has text. Enter in a field still asks
     // the form, which says what is missing.
     let ready = ui.inner.sig.storage_ready;
@@ -135,10 +136,25 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &StorageKey) -> 
         // state, across the card like the text above it. Red, not the amber of advice: anyone
         // who can read the computer's files can read the messages.
         .child(if has {
-            status(
-                MdIcon::outlined("lock", outlined::ICON_LOCK),
-                ui.t("storage.protected"),
-                t.positive,
+            // The state and what it means share a line where the card is wide enough, so the
+            // card stays short enough to show whole in a 700 pixel window.
+            boxed(
+                Row::new()
+                    .gap(space::s())
+                    .align(Align::Start)
+                    .child(status(
+                        MdIcon::outlined("lock", outlined::ICON_LOCK),
+                        ui.t("storage.protected"),
+                        t.positive,
+                    ))
+                    .child(
+                        schnellui::widgets::Flex::new()
+                            .grow(crate::theme::GROW)
+                            .shrink(crate::theme::SHRINK)
+                            .basis(space::none())
+                            .min_width(space::none())
+                            .child(muted_wrapped(t, ui.t("storage.protected_about"))),
+                    ),
             )
         } else {
             crate::views::trust::alert_warning(
@@ -148,34 +164,39 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &StorageKey) -> 
             )
         });
     if has {
-        body = body.child(muted_wrapped(t, ui.t("storage.protected_about")));
-    }
-    if has {
-        body = body.child(
-            Row::new().child(crate::views::common::named_caption(
+        body = body.child(Row::new().child(crate::views::common::captioned(
+            ui.t("storage.current"),
+            ui.secret_field(
+                "storage/current",
+                "storage",
                 ui.t("storage.current"),
-                PasswordInput::new(String::new())
-                    // Change and Remove both ask for it: the empty field says so, so it does
-                    // not read as the first field of Change alone. In the field, not on a line
-                    // under it: the card fits the window's height whole.
-                    .hint(ui.t("storage.current_hint"))
-                    .text_size(text::body())
-                    .height(size::field())
-                    .width(crate::theme::settings_field())
-                    .on_input(move |v| {
-                        // A changed field takes back the first click of Remove, and the line that
-                        // asked to confirm it.
-                        if current_ui.inner.storage_confirm_remove.replace(false) {
-                            current_ui.inner.sig.storage_local.set(None);
-                        }
-                        current_ui.inner.forms.borrow_mut().storage_current = v.to_owned();
-                        if has_current.get() == v.is_empty() {
-                            has_current.set(!v.is_empty());
-                        }
-                        mark_storage_ready(&current_ui, has);
-                    }),
-            )),
-        );
+                move |shown| {
+                    let current_ui = current_ui.clone();
+                    let hint = current_ui.t("storage.current_hint");
+                    let value = current_ui.inner.forms.borrow().storage_current.clone();
+                    crate::views::common::secret_input!(shown, value, |input| input
+                        // Change and Remove both ask for it: the empty field says so, so it
+                        // does not read as the first field of Change alone. In the field, not
+                        // on a line under it: the card fits the window's height whole.
+                        .hint(hint.clone())
+                        .text_size(text::body())
+                        .height(size::field())
+                        .width(crate::theme::settings_field())
+                        .on_input(move |v| {
+                            // A changed field takes back the first click of Remove, and the
+                            // line that asked to confirm it.
+                            if current_ui.inner.storage_confirm_remove.replace(false) {
+                                current_ui.inner.sig.storage_local.set(None);
+                            }
+                            current_ui.inner.forms.borrow_mut().storage_current = v.to_owned();
+                            if has_current.get() == v.is_empty() {
+                                has_current.set(!v.is_empty());
+                            }
+                            mark_storage_ready(&current_ui, has);
+                        }))
+                },
+            ),
+        )));
         // The current passphrase stands over both parts that use it, Change and Remove, each
         // under its own heading: under one heading with the new fields it read as Change's
         // alone, and Remove's "enter it above" pointed into another form.
@@ -190,32 +211,48 @@ pub(super) fn card(ui: &Ui, t: &schnellui::widgets::Theme, key: &StorageKey) -> 
         );
     }
     body = body
-        .child(
-            Row::new().child(crate::views::common::named_caption(
+        .child(Row::new().child(crate::views::common::captioned(
+            ui.t("storage.new"),
+            ui.secret_field(
+                "storage/new",
+                "storage",
                 ui.t("storage.new"),
-                PasswordInput::new(String::new())
-                    .text_size(text::body())
-                    .height(size::field())
-                    .width(crate::theme::settings_field())
-                    .on_input(move |v| {
-                        new_ui.inner.forms.borrow_mut().storage_new = v.to_owned();
-                        mark_storage_ready(&new_ui, has);
-                    }),
-            )),
-        )
-        .child(
-            Row::new().child(crate::views::common::named_caption(
+                move |shown| {
+                    let new_ui = new_ui.clone();
+                    let value = new_ui.inner.forms.borrow().storage_new.clone();
+                    crate::views::common::secret_input!(shown, value, |input| input
+                        .text_size(text::body())
+                        .height(size::field())
+                        .width(crate::theme::settings_field())
+                        .on_input(move |v| {
+                            new_ui.inner.forms.borrow_mut().storage_new = v.to_owned();
+                            mark_storage_ready(&new_ui, has);
+                        }))
+                },
+            ),
+        )))
+        .child(Row::new().child(crate::views::common::captioned(
+            ui.t("storage.confirm"),
+            ui.secret_field(
+                "storage/confirm",
+                "storage",
                 ui.t("storage.confirm"),
-                PasswordInput::new(String::new())
-                    .text_size(text::body())
-                    .height(size::field())
-                    .width(crate::theme::settings_field())
-                    .on_input(move |v| {
-                        confirm_ui.inner.forms.borrow_mut().storage_confirm = v.to_owned();
-                        mark_storage_ready(&confirm_ui, has);
-                    }),
-            )),
-        );
+                move |shown| {
+                    let confirm_ui = confirm_ui.clone();
+                    let value = confirm_ui.inner.forms.borrow().storage_confirm.clone();
+                    crate::views::common::secret_input!(shown, value, |input| input
+                        .text_size(text::body())
+                        .height(size::field())
+                        .width(crate::theme::settings_field())
+                        .on_input(move |v| {
+                            confirm_ui.inner.forms.borrow_mut().storage_confirm = v.to_owned();
+                            mark_storage_ready(&confirm_ui, has);
+                        }))
+                },
+            ),
+        )));
+    // The show box stands under the fields it shows.
+    body = body.child(reveal);
     if let Some(why) = &key.error {
         body = body.child(error_line(t, &ui.why(why)));
     }

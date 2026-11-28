@@ -124,7 +124,8 @@ pub enum Scenario {
     RoomEditHistory,
     /// The edit history dialog while its versions load from the server.
     RoomEditHistoryLoading,
-    /// The edit history dialog when the server did not give the versions.
+    /// The edit history dialog when the server did not give the versions: Try again beside
+    /// Close.
     RoomEditHistoryFailed,
     /// The Forward dialog of Bob's message: the message, the filter and every joined room.
     RoomForward,
@@ -146,8 +147,12 @@ pub enum Scenario {
     RoomPinnedFailed,
     /// The pinned bar after the jump to a pin failed: Try again beside Dismiss.
     RoomPinnedJumpFailed,
-    /// The pinned bar with one pin: no count to open, and Unpin at the end of the line.
+    /// The pinned bar with one pin: the toggle at the end of the line, as with more pins, and
+    /// Unpin only in the opened list.
     RoomPinnedOne,
+    /// The opened pinned bar a moment after the newest pin was taken off: the two left and
+    /// the line that says so, with Undo.
+    RoomPinnedUnpinned,
     /// A sticker, size-capped and named by its body, and two shared locations with their
     /// coordinates and an Open in OpenStreetMap link.
     RoomStickerLocation,
@@ -242,8 +247,8 @@ pub enum Scenario {
     NewRoom,
     /// The New room dialog with Public chosen, an address typed and the server after it.
     NewRoomPublic,
-    /// The New room dialog with the advanced options open: a founder added, encryption and
-    /// federation off.
+    /// The New room dialog with the advanced options open: a founder added, encryption on as
+    /// a private room has it by default, and federation off.
     NewRoomAdvanced,
     /// The New room dialog opened from Add with Space chosen and a name typed.
     NewSpace,
@@ -625,8 +630,10 @@ pub enum Scenario {
     SpaceSettings,
     /// The same settings with another name typed: Save name shows beside the field.
     SpaceSettingsEdited,
-    /// The same settings once the new name went through: Saved stands where Saving stood.
+    /// The same settings once the new name went through: the foot says all changes are saved.
     SpaceSettingsSaved,
+    /// The settings of a space on the Access page: who can join, Public chosen.
+    SpaceSettingsAccess,
     /// The Invite dialog with nothing typed.
     RoomInvite,
     /// The Invite dialog with the people the user directory found.
@@ -642,8 +649,18 @@ pub enum Scenario {
     RoomSettingsMember,
     /// The warning over the room settings before encryption is turned on.
     RoomSettingsEncryption,
-    /// The room settings dialog after the topic could not be saved, while the name saves.
+    /// The room settings dialog of a moderator who may not change the history or encryption,
+    /// after the server refused the topic as not allowed.
     RoomSettingsSaveError,
+    /// The room settings dialog as a room admin on the Access page: who can join, the space
+    /// whose members can, and who can read the history.
+    RoomSettingsAccess,
+    /// The room settings dialog as a room admin on the Addresses page: two addresses, the
+    /// field for a new one and the room directory.
+    RoomSettingsAddresses,
+    /// The room settings dialog as a room admin on the Messages page: encryption and the
+    /// user's own notifications.
+    RoomSettingsMessages,
     /// The member list with presence: Bob online, Carol away five minutes, Dave offline two
     /// days; Erin was never reported and has no dot.
     PresenceMembers,
@@ -755,6 +772,7 @@ impl Scenario {
             Scenario::RoomPinnedFailed => "room-pinned-failed",
             Scenario::RoomPinnedJumpFailed => "room-pinned-jump-failed",
             Scenario::RoomPinnedOne => "room-pinned-one",
+            Scenario::RoomPinnedUnpinned => "room-pinned-unpinned",
             Scenario::RoomReply => "room-reply",
             Scenario::RoomAttachments => "room-attachments",
             Scenario::RoomPictureEnlarged => "room-picture-enlarged",
@@ -958,6 +976,7 @@ impl Scenario {
             Scenario::SpaceSettings => "space-settings",
             Scenario::SpaceSettingsEdited => "space-settings-edited",
             Scenario::SpaceSettingsSaved => "space-settings-saved",
+            Scenario::SpaceSettingsAccess => "space-settings-access",
             Scenario::RoomInvite => "room-invite",
             Scenario::RoomInviteResults => "room-invite-results",
             Scenario::RoomInvitePreview => "room-invite-preview",
@@ -966,6 +985,9 @@ impl Scenario {
             Scenario::RoomSettingsMember => "room-settings-member",
             Scenario::RoomSettingsEncryption => "room-settings-encryption",
             Scenario::RoomSettingsSaveError => "room-settings-save-error",
+            Scenario::RoomSettingsAccess => "room-settings-access",
+            Scenario::RoomSettingsAddresses => "room-settings-addresses",
+            Scenario::RoomSettingsMessages => "room-settings-messages",
             Scenario::PresenceMembers => "presence-members",
             Scenario::PresenceUserPanel => "presence-user-panel",
             Scenario::PresenceDms => "presence-dms",
@@ -1671,14 +1693,28 @@ fn check_forward(tree: &a11y::A11yTreeDump) -> Result<(), String> {
     Ok(())
 }
 
-/// The help room with its settings dialog open: as an admin, or as a member without rights
-/// for `RoomSettingsMember`; with the encryption warning, or a failed topic save.
+/// The help room with its settings dialog open: as an admin, as a member without rights for
+/// `RoomSettingsMember`, or as a moderator whose topic the server refused; on the page the
+/// scenario names, or with the encryption warning.
 fn build_room_settings(scenario: Scenario) -> Result<Built, String> {
     use gacast_core::{HistoryVisibility, JoinRule, RoomSettings, SettingsField, SettingsPower};
     let mut built = open_help(after_history(fixtures::action_messages()))?;
-    let admin = scenario != Scenario::RoomSettingsMember;
-    let power = if admin {
-        SettingsPower {
+    let power = match scenario {
+        Scenario::RoomSettingsMember => SettingsPower::default(),
+        // A moderator under the server's default levels: the history and encryption need an
+        // admin. The topic is allowed as far as the dialog knows, and the server refuses it
+        // anyway, as when an admin raised its level a moment ago.
+        Scenario::RoomSettingsSaveError => SettingsPower {
+            name: true,
+            topic: true,
+            avatar: true,
+            join_rule: true,
+            history: false,
+            aliases: true,
+            encryption: false,
+            directory: true,
+        },
+        _ => SettingsPower {
             name: true,
             topic: true,
             avatar: true,
@@ -1687,9 +1723,7 @@ fn build_room_settings(scenario: Scenario) -> Result<Built, String> {
             aliases: true,
             encryption: true,
             directory: true,
-        }
-    } else {
-        SettingsPower::default()
+        },
     };
     let room = fixtures::room_id("help");
     built.ui.apply_event(Event::RoomSettingsChanged {
@@ -1721,6 +1755,18 @@ fn build_room_settings(scenario: Scenario) -> Result<Built, String> {
         Role::MenuItem,
         names::room_settings::OPEN,
     )?;
+    let page = match scenario {
+        Scenario::RoomSettingsAccess => Some(names::room_settings::ACCESS),
+        Scenario::RoomSettingsAddresses => Some(names::room_settings::ADDRESSES),
+        Scenario::RoomSettingsMessages | Scenario::RoomSettingsEncryption => {
+            Some(names::room_settings::MESSAGES)
+        }
+        _ => None,
+    };
+    if let Some(page) = page {
+        click(&built.ui, &mut built.app, Role::Tab, page)?;
+        settle(&built.ui, &mut built.app);
+    }
     match scenario {
         Scenario::RoomSettingsEncryption => {
             click(
@@ -1731,13 +1777,11 @@ fn build_room_settings(scenario: Scenario) -> Result<Built, String> {
             )?;
         }
         Scenario::RoomSettingsSaveError => {
-            // Both were typed and left, so both went out on their own.
+            // The topic was typed and left, so it went out on its own.
             built.ui.edit_room_settings(|d| {
-                d.name = Some("Rust help".into());
                 d.topic = Some("Rust questions".into());
             });
             built.ui.save_room_field(false, false);
-            built.ui.save_room_field(true, false);
             built.ui.apply_event(Event::RoomSettingSaved {
                 room,
                 field: SettingsField::Topic,
@@ -1750,16 +1794,13 @@ fn build_room_settings(scenario: Scenario) -> Result<Built, String> {
     Ok(built)
 }
 
-/// The room settings' foot offers Done alone: no Save or Discard, and no note about what is
-/// saved, since every setting saves on its own.
+/// The room settings' foot offers Done alone: no Save or Discard, since every setting saves on
+/// its own. What it says at its left is how the changes stand.
 fn only_done(tree: &a11y::A11yTreeDump) -> Result<(), String> {
     for word in ["Save", "Discard"] {
         if has_button(tree, word) {
             return Err(format!("the room settings offer {word}"));
         }
-    }
-    if has_text(tree, "saved as you make it") || has_text(tree, "not saved yet") {
-        return Err("the room settings' foot has a note about saving".into());
     }
     Ok(())
 }
@@ -1782,91 +1823,104 @@ fn check_room_settings(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<
         return need(tree, "button", rs::ENCRYPT_CONFIRM);
     }
     need(tree, "dialog", rs::TITLE)?;
-    let controls: [(&str, &str); 10] = [
-        ("text_input", rs::NAME),
-        ("text_input", rs::TOPIC),
-        ("button", rs::UPLOAD_AVATAR),
-        ("button", rs::REMOVE_AVATAR),
-        ("radio", rs::INVITE),
-        ("radio", rs::SPACE_MEMBERS),
-        ("radio", rs::WORLD),
-        ("switch", rs::PUBLISH),
-        ("button", rs::ADD_ALIAS),
-        ("button", rs::ENCRYPT),
-    ];
+    // While a change failed, the one button says that closing discards it.
+    if scenario == Scenario::RoomSettingsSaveError {
+        need(tree, "button", rs::DISCARD_CLOSE)?;
+        if has_button(tree, rs::DONE) {
+            return Err("Done shows beside the failure".into());
+        }
+    } else {
+        need(tree, "button", rs::DONE)?;
+        only_done(tree)?;
+    }
+    // Four pages, the one the scenario picked selected.
+    let shown = match scenario {
+        Scenario::RoomSettingsAccess => rs::ACCESS,
+        Scenario::RoomSettingsAddresses => rs::ADDRESSES,
+        Scenario::RoomSettingsMessages => rs::MESSAGES,
+        _ => rs::GENERAL,
+    };
+    for tab in [rs::GENERAL, rs::ACCESS, rs::ADDRESSES, rs::MESSAGES] {
+        need_tab(tree, tab, tab == shown)?;
+    }
     let remove = rs::remove("#rust-help:synapse.test");
     let main = rs::make_main("#rust-help:synapse.test");
-    need_text(tree, "#help:synapse.test")?;
     match scenario {
         Scenario::RoomSettingsMember => {
             need_text(tree, rs::NO_RIGHTS)?;
-            // The choices are words to read, and the picture has no buttons to press. Who can
-            // join names the space, so the space needs no line of its own.
-            need_text(tree, "Members of Rust Lang")?;
-            need_text(tree, rs::SHARED)?;
-            // The space is a word to read too.
-            if has(tree, "combo_box", rs::SPACE) {
-                return Err("the space is a dropdown the member cannot use".to_owned());
-            }
-            // Where the room is listed is words to read, not a switch that does not move.
-            need_text(tree, "Not listed in Explore.")
-                .or_else(|_| need_text(tree, "Listed in Explore for anyone on the server."))?;
-            for (role, name) in controls {
-                // The name, the topic and the choices are words to read, not controls that
-                // never wake; the picture's buttons are not there.
-                if role == "text_input"
-                    || role == "radio"
-                    || name == rs::UPLOAD_AVATAR
-                    || name == rs::REMOVE_AVATAR
-                    || name == rs::ADD_ALIAS
-                    || name == rs::PUBLISH
-                {
-                    if has(tree, role, name) {
-                        return Err(format!("{name} is a field the member cannot use"));
-                    }
-                    continue;
+            // The name and the topic are words to read, not fields that never wake; the
+            // picture has no buttons to press.
+            for (role, name) in [
+                ("text_input", rs::NAME),
+                ("text_input", rs::TOPIC),
+                ("button", rs::UPLOAD_AVATAR),
+                ("button", rs::REMOVE_AVATAR),
+            ] {
+                if has(tree, role, name) {
+                    return Err(format!("{name} is a control the member cannot use"));
                 }
-                need_disabled_as(tree, role, name)?;
             }
-            // The addresses are words to read: no Remove, no Main address.
-            if has(tree, "button", &remove) || has(tree, "button", &main) {
-                return Err("the member gets address buttons they cannot use".to_owned());
+            need_text(tree, "Questions about Rust")
+        }
+        Scenario::RoomSettingsSaveError => {
+            // The partial rights show before anything is typed, over the tabs.
+            need_text(tree, rs::SOME_RIGHTS)?;
+            if has_text(tree, rs::NO_RIGHTS) {
+                return Err("a moderator is told they may change nothing".into());
+            }
+            // The refusal names its cause under the topic, which stays a field as typed, with
+            // no lock; the typed words can be taken back. The foot says, once for the dialog,
+            // that the change failed, and its button that closing discards it; no Saving
+            // stands beside another field at the same time.
+            need_text(tree, "Your role in this room does not allow this change.")?;
+            assert_enabled(tree, "text_input", Some(rs::TOPIC))?;
+            need(tree, "button", rs::UNDO)?;
+            need_text(tree, rs::NOT_SAVED)?;
+            if has_text(tree, rs::SAVING) {
+                return Err("Saving shows beside the failure".into());
+            }
+            assert_enabled(tree, "button", Some(rs::UPLOAD_AVATAR))
+        }
+        Scenario::RoomSettingsAccess => {
+            need_radio(tree, rs::SPACE_MEMBERS, true)?;
+            need_radio(tree, rs::SHARED, true)?;
+            need(tree, "combo_box", rs::SPACE)?;
+            for name in [rs::INVITE, rs::SPACE_MEMBERS, rs::WORLD] {
+                assert_enabled(tree, "radio", Some(name))?;
+            }
+            Ok(())
+        }
+        Scenario::RoomSettingsAddresses => {
+            need_text(tree, "#help:synapse.test")?;
+            assert_enabled(tree, "button", Some(&main))?;
+            assert_enabled(tree, "button", Some(&remove))?;
+            assert_enabled(tree, "button", Some(rs::ADD_ALIAS))?;
+            assert_enabled(tree, "switch", Some(rs::PUBLISH))
+        }
+        Scenario::RoomSettingsMessages => {
+            assert_enabled(tree, "button", Some(rs::ENCRYPT))?;
+            need(tree, "radio", names::rooms::NOTIFY_DEFAULT)?;
+            if has_text(tree, rs::ENCRYPT_TITLE) {
+                return Err("the encryption warning shows before a click".into());
             }
             Ok(())
         }
         _ => {
-            need_radio(tree, rs::SPACE_MEMBERS, true)?;
-            need_radio(tree, rs::SHARED, true)?;
-            need(tree, "combo_box", rs::SPACE)?;
-            for (role, name) in controls {
-                // The name field waits while its change is on its way.
-                if scenario == Scenario::RoomSettingsSaveError && name == rs::NAME {
-                    continue;
-                }
+            // An admin opens on the first page with every control there awake, and the foot
+            // says that changes save on their own.
+            for (role, name) in [
+                ("text_input", rs::NAME),
+                ("text_input", rs::TOPIC),
+                ("button", rs::UPLOAD_AVATAR),
+                ("button", rs::REMOVE_AVATAR),
+            ] {
                 assert_enabled(tree, role, Some(name))?;
             }
-            assert_enabled(tree, "button", Some(&main))?;
-            if has_text(tree, rs::NO_RIGHTS) {
-                return Err("an admin is told they have no rights".into());
+            need_text(tree, rs::SAVES_ITSELF)?;
+            if has_text(tree, rs::NO_RIGHTS) || has_text(tree, rs::SOME_RIGHTS) {
+                return Err("an admin is told they lack rights".into());
             }
-            match scenario {
-                Scenario::RoomSettingsSaveError => {
-                    // The refusal names its cause, and the typed topic can be taken back. The
-                    // name still saves under its own field. The foot has nothing to save.
-                    need_text(tree, "Your role in this room does not allow this change.")?;
-                    need(tree, "button", rs::UNDO)?;
-                    need_text(tree, rs::SAVING)?;
-                    need(tree, "button", rs::DONE)?;
-                    only_done(tree)
-                }
-                _ => {
-                    need(tree, "switch", rs::PUBLISH)?;
-                    if has_text(tree, rs::ENCRYPT_TITLE) {
-                        return Err("the encryption warning shows before a click".into());
-                    }
-                    Ok(())
-                }
-            }
+            Ok(())
         }
     }
 }
@@ -1958,7 +2012,8 @@ fn check_edit_history_loading(tree: &a11y::A11yTreeDump) -> Result<(), String> {
 
 fn check_edit_history_failed(tree: &a11y::A11yTreeDump) -> Result<(), String> {
     need_text(tree, names::edit_history::TITLE)?;
-    need_text(tree, names::edit_history::FAILED)
+    need_text(tree, names::edit_history::FAILED)?;
+    need(tree, "button", names::edit_history::RETRY)
 }
 
 fn check_reactions(tree: &a11y::A11yTreeDump) -> Result<(), String> {
@@ -2125,7 +2180,7 @@ pub fn build_with(
             | Scenario::SettingsUpdatesUnsupported => {
                 scroll_to_bottom(&mut built);
             }
-            Scenario::NewRoomPublic | Scenario::NewRoomAdvanced => scroll_form_to_end(&mut built),
+            Scenario::NewRoomAdvanced => scroll_form_to_end(&mut built),
             _ => {}
         }
     }
@@ -2360,8 +2415,9 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
         }
         Scenario::RoomEditHistory => build_edit_history(Some(Ok(fixtures::edit_versions()))),
         Scenario::RoomEditHistoryLoading => build_edit_history(None),
+        // A failure the server may not repeat, so the dialog offers Try again.
         Scenario::RoomEditHistoryFailed => {
-            build_edit_history(Some(Err(gacast_core::Message::new("err.unknown_message"))))
+            build_edit_history(Some(Err(gacast_core::Message::new("err.rate_limited"))))
         }
         Scenario::RoomForward => build_forward(None, None),
         Scenario::RoomForwardFiltered => build_forward(Some("book"), None),
@@ -2457,6 +2513,22 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
             settle(&built.ui, &mut built.app);
             Ok(built)
         }
+        Scenario::RoomPinnedUnpinned => {
+            let mut built = build_pinned(true)?;
+            click(
+                &built.ui,
+                &mut built.app,
+                Role::Button,
+                &names::pins::unpin("Bob: Thanks. I will tag it tonight."),
+            )?;
+            // The server's answer: the pin is off.
+            built.ui.apply_event(Event::PinsChanged {
+                room: fixtures::room_id("help"),
+                pins: fixtures::pins().into_iter().skip(1).collect(),
+            });
+            settle(&built.ui, &mut built.app);
+            Ok(built)
+        }
         Scenario::RoomReply => open_help(after_history(fixtures::reply_messages())),
         Scenario::RoomAttachments => build_attachments(),
         Scenario::RoomPictureEnlarged => build_picture_enlarged(),
@@ -2535,9 +2607,9 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
             type_into(&ui, &mut app, names::new_room::NAME, "release-notes")?;
             click(&ui, &mut app, Role::Radio, names::new_room::PUBLIC)?;
             type_into(&ui, &mut app, names::new_room::ADDRESS, "release-notes")?;
-            let mut built = Built { ui, app, sink };
-            scroll_form_to_end(&mut built);
-            Ok(built)
+            // The form opens at its top, as the user sees it: scrolled to its end it showed
+            // the name field cut under the title. The address stands whole above the fold.
+            Ok(Built { ui, app, sink })
         }
         Scenario::NewRoomAdvanced => {
             let (ui, mut app, sink) = fresh(fixtures::signed_in_with_spaces());
@@ -2547,7 +2619,7 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
             click(&ui, &mut app, Role::Button, names::new_room::ADVANCED)?;
             type_into(&ui, &mut app, names::new_room::FOUNDER, "@bob:synapse.test")?;
             click(&ui, &mut app, Role::Button, names::new_room::ADD_FOUNDER)?;
-            click(&ui, &mut app, Role::Switch, names::new_room::ENCRYPTION)?;
+            // Encryption stays as the form starts it, so the picture shows the default.
             click(&ui, &mut app, Role::Switch, names::new_room::FEDERATION)?;
             let mut built = Built { ui, app, sink };
             scroll_form_to_end(&mut built);
@@ -2664,6 +2736,13 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
             built
                 .ui
                 .apply_event(Event::RecoveryKey(fixtures::RECOVERY_KEY.to_owned().into()));
+            // The SDK reports recovery as on once the key exists, so the page behind the dialog
+            // says so too.
+            built
+                .ui
+                .apply_event(Event::TrustChanged(gacast_core::TrustPart::Recovery(
+                    gacast_core::Recovery::Enabled,
+                )));
             built.ui.apply_event(Event::OpFinished {
                 op: PendingOp::SetupRecovery,
                 error: None,
@@ -2758,7 +2837,10 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
         Scenario::RoomSettingsAdmin
         | Scenario::RoomSettingsMember
         | Scenario::RoomSettingsEncryption
-        | Scenario::RoomSettingsSaveError => build_room_settings(scenario),
+        | Scenario::RoomSettingsSaveError
+        | Scenario::RoomSettingsAccess
+        | Scenario::RoomSettingsAddresses
+        | Scenario::RoomSettingsMessages => build_room_settings(scenario),
         Scenario::SettingsKeysExport
         | Scenario::SettingsKeysExportMismatch
         | Scenario::SettingsKeysExportRunning
@@ -3328,14 +3410,15 @@ fn setup_scenario(scenario: Scenario) -> Result<Built, String> {
             let (ui, app, sink) = fresh(Core::new());
             (gacast_core::SetupStep::Appearance, Built { ui, app, sink })
         }
-        // A server that takes new accounts, as most test servers do, so the step shows the
-        // Create account way of the sign-in card too.
+        // A server with providers and a password that takes new accounts: the step offers the
+        // same ways in as the sign-in card does, Create account too.
         Scenario::SetupSignIn => (
             gacast_core::SetupStep::SignIn,
-            discovered(vec![
-                LoginMethod::Password,
-                LoginMethod::Register(open_signup()),
-            ])?,
+            discovered({
+                let mut methods = sso_methods();
+                methods.push(LoginMethod::Register(open_signup()));
+                methods
+            })?,
         ),
         _ => {
             let (ui, app, sink) = fresh(fixtures::signed_in_empty());
@@ -3675,6 +3758,10 @@ fn thread_scenario(scenario: Scenario) -> Result<Built, String> {
         } else {
             type_into(&built.ui, &mut built.app, THREAD_INPUT, THREAD_DRAFT)?;
         }
+        // The keyboard is in the field the reply was typed into, as the room's composer has
+        // it in a room.
+        let input = find(&built.app, Role::MultilineTextInput, THREAD_INPUT)?;
+        built.app.focus_without_ring(Some(input));
     }
     settle(&built.ui, &mut built.app);
     Ok(built)
@@ -3710,6 +3797,9 @@ fn search_scenario(scenario: Scenario) -> Result<Built, String> {
     let hits = match scenario {
         Scenario::RoomSearchLoading => None,
         Scenario::RoomSearchEmpty | Scenario::RoomSearchError => Some(Vec::new()),
+        // The adapter searches an encrypted room's loaded messages itself: all of them that
+        // hold the word, and nothing the device never loaded.
+        Scenario::RoomSearchEncrypted => Some(fixtures::local_search_hits()),
         _ => Some(fixtures::search_hits()),
     };
     if let Some(hits) = hits {
@@ -3782,24 +3872,32 @@ fn check_search(
     }
     let note = "This room is encrypted. Search only finds messages loaded on this device.";
     match scenario {
-        Scenario::RoomSearchResults | Scenario::RoomSearchEncrypted => {
+        Scenario::RoomSearchEncrypted => {
+            // Every loaded message with the word, Alice's of this morning too, and not
+            // Dave's older one, which this device never loaded.
+            let hits = fixtures::local_search_hits();
+            need_text(tree, &format!("{} messages found", hits.len()))?;
+            need_hit(tree, "Carol")?;
+            need_hit(tree, "Alice")?;
+            need_text(tree, "Sliding sync works")?;
+            if need_hit(tree, "Dave").is_ok() {
+                return Err("a local search found a message the device never loaded".to_owned());
+            }
+            if has_button(tree, names::search::MORE) {
+                return Err("a local search offers another page".to_owned());
+            }
+            need_text(tree, note)
+        }
+        Scenario::RoomSearchResults => {
             need_text(tree, "2 messages found")?;
             need_hit(tree, "Carol")?;
             need_hit(tree, "Dave")?;
             need_text(tree, "Sync stalls on Conduit")?;
-            let more = has_button(tree, names::search::MORE);
-            if scenario == Scenario::RoomSearchResults {
-                if !more {
-                    return Err("no More messages for the server's next page".to_owned());
-                }
-                if has_text(tree, note) {
-                    return Err("an unencrypted room shows the encrypted note".to_owned());
-                }
-            } else {
-                if more {
-                    return Err("a local search offers another page".to_owned());
-                }
-                need_text(tree, note)?;
+            if !has_button(tree, names::search::MORE) {
+                return Err("no More messages for the server's next page".to_owned());
+            }
+            if has_text(tree, note) {
+                return Err("an unencrypted room shows the encrypted note".to_owned());
             }
             Ok(())
         }
@@ -3811,6 +3909,9 @@ fn check_search(
             }
             if has_text(tree, "No messages contain \"sync\".") {
                 return Err("a failed search claims it found nothing".to_owned());
+            }
+            if has_button(tree, "Retry") {
+                return Err("a refused search offers Retry, which gets the same refusal".to_owned());
             }
             Ok(())
         }
@@ -3834,6 +3935,10 @@ fn check_search(
                 need_text(tree, missing)?;
                 if has_text(tree, loading) {
                     return Err("the jump still loads after it failed".to_owned());
+                }
+                // The whole history was read: a second try finds nothing either.
+                if has_button(tree, "Retry") {
+                    return Err("a message missing from the history offers Retry".to_owned());
                 }
             }
             Ok(())
@@ -4457,6 +4562,7 @@ fn check_update_notice(
                     &[("version", version), ("id", &id)],
                 ),
             )?;
+            need(tree, "button", &ui.t("home.restart_now"))?;
             // Installing ended the Available notice.
             if has_text(tree, &ui.f("notice.update.title", &[("version", version)])) {
                 return Err("the Available notice stays after the install".to_owned());
@@ -4494,6 +4600,12 @@ fn ignore_scenario(scenario: Scenario) -> Result<Built, String> {
                 &built.ui,
                 &mut built.app,
                 Role::Button,
+                &names::people::more("Bob"),
+            )?;
+            click(
+                &built.ui,
+                &mut built.app,
+                Role::MenuItem,
                 &names::ignore::ignore("Bob"),
             )?;
             Ok(built)
@@ -4543,6 +4655,9 @@ fn check_ignore(
             if has_button(tree, &names::ignore::ignore("Bob")) {
                 return Err("an ignored person is offered Ignore".to_owned());
             }
+            // The menu at the end of the Message line stays, with Unignore in it, so the
+            // panel's buttons keep their place in both states.
+            need(tree, "button", &names::people::more("Bob"))?;
             Ok(())
         }
         Scenario::IgnoreConfirm => {
@@ -4831,7 +4946,12 @@ fn moderation_scenario(scenario: Scenario) -> Result<Built, String> {
             });
         }
         Scenario::MemberUnbanSending => {
-            pick_moderation(&mut built, "Mallory", Some(names::members::UNBAN))?;
+            click(
+                &built.ui,
+                &mut built.app,
+                Role::Button,
+                &names::members::unban("Mallory"),
+            )?;
             built.ui.confirm_moderation();
         }
         Scenario::ReportMessage => {
@@ -4924,8 +5044,14 @@ fn check_moderation(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(),
                 Scenario::MemberListRoles if menus != 0 => {
                     Err(format!("a plain member sees {menus} moderation menus"))
                 }
-                Scenario::MemberListModeration if menus != 5 => {
-                    Err(format!("an admin sees {menus} moderation menus, not 5"))
+                // Mallory, banned, has Unban beside her row and no menu.
+                Scenario::MemberListModeration if menus != 4 => {
+                    Err(format!("an admin sees {menus} moderation menus, not 4"))
+                }
+                Scenario::MemberListModeration
+                    if !has_button(tree, &names::members::unban("Mallory")) =>
+                {
+                    Err("no Unban beside the banned Mallory".to_owned())
                 }
                 _ if has_button(tree, &names::members::moderate("Alice")) => {
                     Err("a menu against the user herself".to_owned())
@@ -5555,7 +5681,15 @@ fn check_keys(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(), Strin
         }
         return need_text(tree, &names::keys::imported(12, 14));
     }
-    need(tree, "button", names::keys::CHOOSE)?;
+    need(
+        tree,
+        "button",
+        if export {
+            names::keys::CHOOSE_SAVE
+        } else {
+            names::keys::CHOOSE
+        },
+    )?;
     // While the keys go, the way out is Close: the export goes on without the dialog.
     if scenario == Scenario::SettingsKeysExportRunning {
         need(tree, "button", names::keys::CLOSE_RUNNING)?;
@@ -5652,7 +5786,8 @@ fn check_people(
             need_text(tree, "Verify them to trust their devices.")?;
             need(tree, "button", &names::people::verify("Bob"))?;
             need(tree, "button", &names::people::message("Bob"))?;
-            need(tree, "button", &names::ignore::ignore("Bob"))?;
+            // Ignore waits in the menu at the end of the Message line.
+            need(tree, "button", &names::people::more("Bob"))?;
             need_text(tree, "Bob's laptop, Signed by its owner")?;
             need_text(tree, "BOBPHONE, Not signed by its owner")?;
             if has_button(tree, names::home::WITHDRAW) || has_button(tree, names::home::OK) {
@@ -5836,7 +5971,8 @@ fn build_read_state(scenario: Scenario) -> Result<Built, String> {
                 name: Some(name.to_owned()),
             };
             let n = items.len();
-            items[n - 1].read_by = vec![reader("bob", "Bob")];
+            // Two readers on the last message, so its badges show as one overlapping stack.
+            items[n - 1].read_by = vec![reader("bob", "Bob"), reader("erin", "Erin")];
             // Carol wrote that one: her own receipt on it says nothing and does not show.
             items[n - 2].read_by = vec![reader("dave", "Dave"), reader("carol", "Carol")];
             open_help(items)
@@ -6207,7 +6343,7 @@ fn build_link_preview(image: bool) -> Result<Built, String> {
 fn check_read_state(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(), String> {
     match scenario {
         Scenario::RoomReadReceipts => {
-            need_named(tree, &names::message::read_by("Bob"))?;
+            need_named(tree, &names::message::read_by("Bob, Erin"))?;
             need_named(tree, &names::message::read_by("Dave"))?;
             Ok(())
         }
@@ -6286,17 +6422,16 @@ fn status_rect(app: &App, value: &str) -> Result<Rect, String> {
         .ok_or_else(|| format!("the status {value:?} has no layout"))
 }
 
-/// Whether the buttons `first` and `second` sit in one row: side by side,
-/// centered on the same line.
-fn in_one_row(app: &App, first: &str, second: &str) -> Result<(), String> {
+/// Whether the button `lower` stands right under `upper`, as wide and at the same left edge:
+/// the stacked buttons of a sign-in step.
+fn stacked_under(app: &App, upper: &str, lower: &str) -> Result<(), String> {
     let (a, b) = (
-        rect_of(app, Role::Button, Some(first))?,
-        rect_of(app, Role::Button, Some(second))?,
+        rect_of(app, Role::Button, Some(upper))?,
+        rect_of(app, Role::Button, Some(lower))?,
     );
-    let centers = ((a.y + a.height / 2.0) - (b.y + b.height / 2.0)).abs();
-    if centers > a.height.min(b.height) / 2.0 || overlaps(a, b) {
+    if (a.x - b.x).abs() > 1.0 || (a.width - b.width).abs() > 1.0 || b.y < a.y + a.height {
         return Err(format!(
-            "{first} and {second} are not in one row: {a:?} and {b:?}"
+            "{lower} is not stacked under {upper}: {a:?} and {b:?}"
         ));
     }
     Ok(())
@@ -6358,6 +6493,26 @@ fn need_radio(tree: &a11y::A11yTreeDump, name: &str, checked: bool) -> Result<()
         .ok_or_else(|| format!("missing radio named {name:?}"))?;
     if node.state.iter().any(|s| s == "checked") != checked {
         return Err(format!("radio {name:?} should be checked: {checked}"));
+    }
+    Ok(())
+}
+
+/// Whether the node of `role` named `name` carries `state` ("focused", "checked").
+fn has_state(tree: &a11y::A11yTreeDump, role: &str, name: &str, state: &str) -> bool {
+    flat(tree).iter().any(|n| {
+        n.role == role && n.name.as_deref() == Some(name) && n.state.iter().any(|s| s == state)
+    })
+}
+
+/// A tab named `name`, selected or not.
+fn need_tab(tree: &a11y::A11yTreeDump, name: &str, selected: bool) -> Result<(), String> {
+    let nodes = flat(tree);
+    let node = nodes
+        .iter()
+        .find(|n| n.role == "tab" && n.name.as_deref() == Some(name))
+        .ok_or_else(|| format!("missing tab named {name:?}"))?;
+    if node.state.iter().any(|s| s == "selected") != selected {
+        return Err(format!("tab {name:?} should be selected: {selected}"));
     }
     Ok(())
 }
@@ -7273,7 +7428,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "text_input", names::login::CHECK_CODE)?;
             assert_enabled(&tree, "button", Some(names::login::CONTINUE))?;
             need(&tree, "button", names::login::CANCEL)?;
-            in_one_row(&built.app, names::login::CANCEL, names::login::CONTINUE)?;
+            stacked_under(&built.app, names::login::CONTINUE, names::login::CANCEL)?;
             need_text(&tree, "47")?;
             if find_by_role_name(&tree, "image", Some(names::login::QR_CODE)).is_some() {
                 return Err("the code is gone once it was scanned".to_owned());
@@ -7298,7 +7453,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "text_input", names::login::CHECK_CODE)?;
             assert_enabled(&tree, "button", Some(names::login::CONTINUE))?;
             need(&tree, "button", names::link::CANCEL)?;
-            in_one_row(&built.app, names::link::CANCEL, names::login::CONTINUE)?;
+            stacked_under(&built.app, names::login::CONTINUE, names::link::CANCEL)?;
             need_text(&tree, "47")?;
             Ok(())
         }
@@ -7549,7 +7704,9 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need_text(&tree, "Pinned to sidebar")?;
             // The head says what is open and how much it holds.
             need_text(&tree, "Your homeserver · 4 spaces · 2 rooms")?;
-            need_text(&tree, "412 members")?;
+            // The list beside the page has the spaces; the page says so instead of listing
+            // them again.
+            need_text(&tree, "Your spaces and rooms are listed on the left.")?;
             need(&tree, "button", "Browse public rooms")?;
             no_dialog(&tree)
         }
@@ -7887,11 +8044,23 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         Scenario::RoomPinnedOne => {
             let line = "Bob: Thanks. I will tag it tonight.";
             need(&tree, "button", &names::pins::jump(line))?;
-            // One pin has its count and Unpin on the line: no toggle opens a list of one.
+            // One pin has its count and the same toggle as more pins: Unpin waits in the list.
             need_text(&tree, &names::pins::count(1))?;
-            need(&tree, "button", &names::pins::unpin(line))?;
-            if has_button(&tree, names::pins::SHOW_ALL) {
-                return Err("one pin has no list to open".into());
+            need(&tree, "button", names::pins::SHOW_ALL)?;
+            if has_button(&tree, &names::pins::unpin(line)) {
+                return Err("the shut bar has no Unpin".into());
+            }
+            Ok(())
+        }
+        Scenario::RoomPinnedUnpinned => {
+            need_text(&tree, &names::pins::count(2))?;
+            need_text(&tree, names::pins::UNPINNED)?;
+            need(&tree, "button", names::pins::UNDO)?;
+            if has_button(
+                &tree,
+                &names::pins::unpin("Bob: Thanks. I will tag it tonight."),
+            ) {
+                return Err("the pin taken off is gone from the list".into());
             }
             Ok(())
         }
@@ -7906,7 +8075,9 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
                 .filter(|n| n.role == "image" && n.name.as_deref() == Some("Picture sync-flow.png"))
                 .count();
             if pictures != 1 {
-                return Err(format!("expected the picture once, found it {pictures} times"));
+                return Err(format!(
+                    "expected the picture once, found it {pictures} times"
+                ));
             }
             Ok(())
         }
@@ -8142,11 +8313,15 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "dialog", names::new_room::TITLE)?;
             need_text(&tree, "@bob:synapse.test")?;
             need(&tree, "button", names::new_room::ADD_FOUNDER)?;
-            for name in [names::new_room::ENCRYPTION, names::new_room::FEDERATION] {
+            // A private room is encrypted unless the user turns it off.
+            for (name, on) in [
+                (names::new_room::ENCRYPTION, true),
+                (names::new_room::FEDERATION, false),
+            ] {
                 let node = find_by_role_name(&tree, "switch", Some(name))
                     .ok_or_else(|| format!("missing switch named {name:?}"))?;
-                if node.state.iter().any(|s| s == "checked") {
-                    return Err(format!("switch {name:?} is on"));
+                if node.state.iter().any(|s| s == "checked") != on {
+                    return Err(format!("switch {name:?} should be on: {on}"));
                 }
             }
             Ok(())
@@ -8417,11 +8592,11 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::SettingsAccount => {
             need_tabs(&tree, SettingsTab::Account)?;
-            need_text(&tree, "Protected by Secret Service")?;
+            need_text(&tree, "Protected by your system keyring")?;
             need_text(&tree, "@alice:synapse.test")?;
             // Label and value, like Display name and Homeserver.
             need_text(&tree, names::profile::SYNC)?;
-            need_text(&tree, "Fast (sliding sync)")?;
+            need_text(&tree, "Uses sliding sync.")?;
             if has_text(&tree, "Sync: ") {
                 return Err("Sync is a label and a value, not one line".to_owned());
             }
@@ -8696,23 +8871,26 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             if has_button(&tree, &names::call_volume::menu("Alice")) {
                 return Err("our own tile has a volume button".to_owned());
             }
-            // The call's card has the controls, once: the bar in the list column keeps the
-            // call's name and time.
-            fn count(node: &a11y::A11yNodeDump, name: &str) -> usize {
-                usize::from(node.role == "button" && node.name.as_deref() == Some(name))
-                    + node.children.iter().map(|c| count(c, name)).sum::<usize>()
-            }
-            let leaves = tree
-                .root
-                .as_ref()
-                .map_or(0, |root| count(root, calls::LEAVE));
-            if leaves != 1 {
-                return Err(format!("{leaves} Leave buttons, one wanted"));
+            // The call's card has the controls, once; the bar in the list column keeps the
+            // call's name and time, the microphone and Leave. Counted (in the card, in the bar).
+            fn count(node: &a11y::A11yNodeDump, name: &str, in_bar: bool) -> (usize, usize) {
+                let in_bar =
+                    in_bar || (node.role == "group" && node.name.as_deref() == Some(calls::BAR));
+                let here = usize::from(node.role == "button" && node.name.as_deref() == Some(name));
+                node.children.iter().map(|c| count(c, name, in_bar)).fold(
+                    if in_bar { (0, here) } else { (here, 0) },
+                    |(a, b), (c, d)| (a + c, b + d),
+                )
             }
             for name in [calls::LEAVE, calls::UNMUTE] {
-                let r = rect_of(&built.app, Role::Button, Some(name))?;
-                if r.x < size::sidebar() + size::room_list() {
-                    return Err(format!("{name} {r:?} is not in the call card"));
+                let found = tree
+                    .root
+                    .as_ref()
+                    .map_or((0, 0), |root| count(root, name, false));
+                if found != (1, 1) {
+                    return Err(format!(
+                        "{name}: {found:?} in the card and the bar, one in each wanted"
+                    ));
                 }
             }
             // The room's row counts the same three people the call panel lists.
@@ -8730,10 +8908,15 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             for name in ["Alice", "Bob", "Carol"] {
                 need_text(&tree, name)?;
             }
+            // The marks under the tiles, not the word "Muted" under the muted microphone's
+            // control.
             let count = |word: &str| {
                 flat(&tree)
                     .iter()
-                    .filter(|n| n.name.as_deref() == Some(word))
+                    .filter(|n| {
+                        n.name.as_deref() == Some(word)
+                            && !(word == calls::MUTED && n.role == "label")
+                    })
                     .count()
             };
             for (word, want) in [
@@ -8750,7 +8933,11 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             }
             // One device does not encrypt, so its tile warns and the call's card has no
             // Encrypted mark. The room header says Encrypted for the room.
-            if count(calls::ENCRYPTED) != 1 {
+            let said = flat(&tree)
+                .iter()
+                .filter(|n| n.name.as_deref() == Some(calls::ENCRYPTED))
+                .count();
+            if said != 1 {
                 return Err("only the room header should say Encrypted".to_owned());
             }
             need(&tree, "button", &built.ui.t("call.fold"))?;
@@ -9185,13 +9372,23 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "menu", &name)?;
             need(&tree, "slider", &names::call_volume::slider("Bob"))?;
             need(&tree, "menu_item", names::call_volume::MUTE)?;
-            // The menu opens under its button, inside the window.
+            // The menu opens under its button or beside it, a gap off it, inside the window:
+            // over it, it covered the tile whose volume it sets.
             let button = rect_of(&built.app, Role::Button, Some(&name))?;
             let menu = rect_of(&built.app, Role::Menu, Some(&name))?;
-            if menu.y < button.y || menu.x + menu.width > WIDTH as f32 {
+            let under = menu.y >= button.y + button.height + 1.0;
+            let beside =
+                menu.x >= button.x + button.width + 1.0 || menu.x + menu.width <= button.x - 1.0;
+            if !(under || beside) || menu.x + menu.width > WIDTH as f32 {
                 return Err(format!(
-                    "the menu {menu:?} is not under its button {button:?}"
+                    "the menu {menu:?} is not under or beside its button {button:?}"
                 ));
+            }
+            let tile = rect_of(&built.app, Role::Button, Some(&video::focus("Bob")))?;
+            let picture_foot = tile.y + tile.height - size::glyph_nav();
+            if menu.y < picture_foot && menu.x < tile.x + tile.width && menu.x + menu.width > tile.x
+            {
+                return Err(format!("the menu {menu:?} covers Bob's tile {tile:?}"));
             }
             Ok(())
         }
@@ -9207,7 +9404,8 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
                 ));
             }
             let bob = rect_of(&built.app, Role::Button, Some(&video::focus("Bob")))?;
-            if (bob.height - tile.height).abs() > 1.0 {
+            // Bob speaks: his button stands inside the green ring, a ring's width in.
+            if (bob.height + size::RING_WIDTH - tile.height).abs() > 1.0 {
                 return Err(format!(
                     "Carol's tile {tile:?} is not as tall as Bob's {bob:?}"
                 ));
@@ -9219,15 +9417,25 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             let screen = rect_of(&built.app, Role::Image, Some(&video::screen_tile("Bob")))?;
             let bob = rect_of(&built.app, Role::Image, Some(&video::camera_tile("Bob")))?;
             let carol = rect_of(&built.app, Role::Image, Some(&video::camera_tile("Carol")))?;
-            // The people stand under the screen or beside it, never on it, and the screen is
-            // the larger: it was once a thumbnail beside people of its size.
+            // The people stand under the screen or beside it, never on it, in one strip of
+            // smaller tiles: a grid of four equal tiles hid which one was the screen, and the
+            // card it needed left the chat about 100 pixels.
             if bob.y < screen.y + screen.height && bob.x < screen.x + screen.width {
                 return Err(format!("Bob {bob:?} is on the screen {screen:?}"));
             }
-            if screen.width < 2.0 * bob.width {
+            if screen.width < 1.5 * bob.width {
                 return Err(format!(
                     "the screen {screen:?} is not larger than Bob {bob:?}"
                 ));
+            }
+            // On one line: the middles level. A speaker's picture is a ring's width smaller.
+            if ((bob.y + bob.height / 2.0) - (carol.y + carol.height / 2.0)).abs() > 1.0 {
+                return Err(format!(
+                    "Bob {bob:?} and Carol {carol:?} are not in one strip"
+                ));
+            }
+            if bob.width < 0.45 * size::thumb_w() {
+                return Err(format!("Bob {bob:?} is too narrow to read"));
             }
             // The card keeps to about half of the window, and the chat has 200 px or more.
             let composer = rect_of(
@@ -9246,6 +9454,19 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             if composer.y + composer.height - people_end < 200.0 {
                 return Err(format!(
                     "the chat from {people_end} to {composer:?} has under 200 px"
+                ));
+            }
+            // The card ends a padding under the word under Leave, and the messages between it
+            // and the line of who is typing over the composer keep 160 pixels at least.
+            let word = rect_of(
+                &built.app,
+                Role::Label,
+                Some(&built.ui.t("call.label.leave")),
+            )?;
+            let card_end = word.y + word.height + crate::theme::space::l();
+            if composer.y - size::typing_line() - card_end < 160.0 - 1.0 {
+                return Err(format!(
+                    "the chat from the card's end {card_end} to {composer:?} is too low"
                 ));
             }
             Ok(())
@@ -9483,7 +9704,10 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "button", names::account::CLICKED)
         }
         Scenario::SettingsAccountEmailFailed => {
-            need_text(&tree, "That link has expired. Send a new one.")?;
+            need_text(
+                &tree,
+                "That link has expired, so no address is linked yet. Send a new one.",
+            )?;
             need(&tree, "button", names::account::SEND_LINK)
         }
         Scenario::SettingsGeneral => check_general(&tree, built),
@@ -9567,6 +9791,7 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         | Scenario::SpaceMenu
         | Scenario::SpaceLeave
         | Scenario::SpaceSettings
+        | Scenario::SpaceSettingsAccess
         | Scenario::SpaceSettingsEdited
         | Scenario::SpaceSettingsSaved
         | Scenario::RoomInvite
@@ -9576,7 +9801,10 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         Scenario::RoomSettingsAdmin
         | Scenario::RoomSettingsMember
         | Scenario::RoomSettingsEncryption
-        | Scenario::RoomSettingsSaveError => check_room_settings(scenario, &tree),
+        | Scenario::RoomSettingsSaveError
+        | Scenario::RoomSettingsAccess
+        | Scenario::RoomSettingsAddresses
+        | Scenario::RoomSettingsMessages => check_room_settings(scenario, &tree),
         Scenario::SettingsKeysExport
         | Scenario::SettingsKeysExportMismatch
         | Scenario::SettingsKeysExportRunning
@@ -9731,9 +9959,9 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::KnockRequests => {
             need_text(&tree, names::knock::REQUESTS)?;
-            need(&tree, "button", &names::knock::approve("Dave"))?;
-            need(&tree, "button", &names::knock::deny("Dave"))?;
-            need(&tree, "button", &names::knock::approve("Erin"))?;
+            need(&tree, "button", &names::knock::approve("Frank"))?;
+            need(&tree, "button", &names::knock::deny("Frank"))?;
+            need(&tree, "button", &names::knock::approve("Grace"))?;
             need_text(&tree, "Message: I run the Thursday meetup")?;
             // The reason field opens in a request's row once Deny is pressed there.
             no_node(&tree, "text_input", names::knock::DENY_REASON)
@@ -9887,10 +10115,13 @@ fn check_presence(
         let tip = built
             .app
             .tooltip_label(find(&built.app, Role::Button, name)?);
-        if tip.as_deref() == Some(words) {
+        // A member's tooltip names the whole id after the presence.
+        if tip.as_deref().is_some_and(|tip| tip.starts_with(words)) {
             Ok(())
         } else {
-            Err(format!("{name}'s tooltip is {tip:?}, not {words:?}"))
+            Err(format!(
+                "{name}'s tooltip is {tip:?}, not starting with {words:?}"
+            ))
         }
     };
     let no_words = |name: &str| -> Result<(), String> {
@@ -9903,8 +10134,15 @@ fn check_presence(
         let tip = built
             .app
             .tooltip_label(find(&built.app, Role::Button, name)?);
-        if tip.is_some() {
-            return Err(format!("{name} has a tooltip without a server: {tip:?}"));
+        // The tooltip may name the user id, but no presence.
+        if let Some(tip) = &tip
+            && ["Online", "Away", "Appear offline"]
+                .iter()
+                .any(|word| tip.contains(word))
+        {
+            return Err(format!(
+                "{name} has a presence tooltip without a server: {tip:?}"
+            ));
         }
         Ok(())
     };
@@ -9953,6 +10191,8 @@ fn build_power_levels(scenario: Scenario) -> Result<Built, String> {
     if scenario == Scenario::PowerLevelsModerator {
         levels.ban = 75;
         levels.settings = 100;
+        // A level that is no role's, which the moderator may change: Custom and its field.
+        levels.redact = 25;
     }
     levels.users.insert(alice.clone(), own);
     if scenario == Scenario::PowerLevelsCreator {
@@ -10022,7 +10262,7 @@ fn check_power_levels(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(
         p::SETTINGS,
         p::NOTIFY_ROOM,
     ];
-    // A moderator's level does not reach these two: they are numbers with a lock.
+    // A moderator's level does not reach these two: they are roles with a lock.
     let locked: &[&str] = if scenario == Scenario::PowerLevelsModerator {
         &[p::BAN, p::SETTINGS]
     } else {
@@ -10036,7 +10276,7 @@ fn check_power_levels(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(
     if asking {
         if let Some(f) = fields
             .into_iter()
-            .find(|f| find_by_role_name(tree, "text_input", Some(f)).is_some())
+            .find(|f| find_by_role_name(tree, "combo_box", Some(f)).is_some())
         {
             return Err(format!("{f:?} shows under the question about a level"));
         }
@@ -10044,8 +10284,9 @@ fn check_power_levels(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(
         scenario,
         Scenario::PowerLevelsReadOnly | Scenario::PowerLevelsAdmin
     ) {
+        // Each requirement is a choice of roles, not a bare number to type.
         for f in fields.into_iter().filter(|f| !locked.contains(f)) {
-            need(tree, "text_input", f)?;
+            need(tree, "combo_box", f)?;
         }
     }
     match scenario {
@@ -10071,7 +10312,7 @@ fn check_power_levels(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(
             need(tree, "button", p::SHOW_RULES)?;
             if let Some(f) = fields
                 .into_iter()
-                .find(|f| find_by_role_name(tree, "text_input", Some(f)).is_some())
+                .find(|f| find_by_role_name(tree, "combo_box", Some(f)).is_some())
             {
                 return Err(format!(
                     "{f:?} shows before the room's permissions were asked for"
@@ -10090,25 +10331,31 @@ fn check_power_levels(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(
                 return Err("a peer's role shows as text, not as choices".to_owned());
             }
             for f in locked {
-                if find_by_role_name(tree, "text_input", Some(f)).is_some() {
-                    return Err(format!("{f:?} is a field a moderator may not use"));
+                if find_by_role_name(tree, "combo_box", Some(f)).is_some() {
+                    return Err(format!("{f:?} is a choice a moderator may not use"));
                 }
             }
             // Why they are locked is said once, under the list.
             need_text(tree, p::LOCKED_NOTE)?;
             for f in [p::MESSAGES, p::INVITE, p::KICK, p::REDACT, p::NOTIFY_ROOM] {
-                assert_enabled(tree, "text_input", Some(f))?;
+                assert_enabled(tree, "combo_box", Some(f))?;
             }
+            // A level that is no role's is Custom, with its number in a field under it.
+            assert_enabled(tree, "text_input", Some(&p::custom_field(p::REDACT)))?;
+            need_text(tree, p::LEVEL_MODERATORS)?;
             need_disabled(tree, p::SAVE)
         }
         Scenario::PowerLevelsReadOnly => {
             need_text(tree, p::READ_ONLY)?;
-            // The numbers are words to read, not fields that never wake.
+            // The levels are role names to read, not choices that never open.
             for f in fields {
-                if find_by_role_name(tree, "text_input", Some(f)).is_some() {
-                    return Err(format!("{f:?} is a field nobody here may use"));
+                if find_by_role_name(tree, "combo_box", Some(f)).is_some()
+                    || find_by_role_name(tree, "text_input", Some(f)).is_some()
+                {
+                    return Err(format!("{f:?} is a control nobody here may use"));
                 }
             }
+            need_text(tree, p::LEVEL_MODERATORS)?;
             if find_by_role_name(tree, "button", Some(p::SAVE)).is_some() {
                 return Err("Save shows where nothing can change".to_owned());
             }
@@ -10126,6 +10373,10 @@ fn check_power_levels(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(
             need_text(tree, warning)?;
             need(tree, "button", p::CONFIRM)?;
             need(tree, "button", p::BACK)?;
+            // The keyboard starts on the way back, not on the red button.
+            if !has_state(tree, "button", p::BACK, "focused") {
+                return Err("Go back does not have the keyboard".to_owned());
+            }
             Ok(())
         }
     }
@@ -10148,9 +10399,10 @@ fn knock_requests_scenario() -> Result<Built, String> {
         .ui
         .apply_event(Event::KnockRequestsChanged(gacast_core::KnockRequests {
             room: fixtures::room_id("help"),
+            // People who are not in the room: a member cannot knock.
             requests: vec![
-                request("Dave", Some("I run the Thursday meetup")),
-                request("Erin", None),
+                request("Frank", Some("I run the Thursday meetup")),
+                request("Grace", None),
             ],
             can_invite: true,
             can_kick: true,
@@ -10520,6 +10772,13 @@ fn build_leave_invite(scenario: Scenario) -> Option<Result<Built, String>> {
             Role::Button,
             names::invite::BUTTON,
         )?;
+        if stage == 1 {
+            // The room's members are known: Bob is in it already, and his row says so.
+            built.ui.apply_event(Event::MembersChanged {
+                room: fixtures::room_id("help"),
+                members: fixtures::members(),
+            });
+        }
         if stage >= 1 {
             type_into(&built.ui, &mut built.app, names::invite::FIELD, "bob")?;
             built.ui.apply_event(Event::UsersFound {
@@ -10550,6 +10809,18 @@ fn build_leave_invite(scenario: Scenario) -> Option<Result<Built, String>> {
         Scenario::SpaceMenu => space(None),
         Scenario::SpaceLeave => space(Some(names::leave::SPACE_MENU)),
         Scenario::SpaceSettings => space(Some(names::room_settings::SPACE_OPEN)),
+        Scenario::SpaceSettingsAccess => {
+            space(Some(names::room_settings::SPACE_OPEN)).and_then(|mut built| {
+                click(
+                    &built.ui,
+                    &mut built.app,
+                    Role::Tab,
+                    names::room_settings::ACCESS,
+                )?;
+                settle(&built.ui, &mut built.app);
+                Ok(built)
+            })
+        }
         Scenario::SpaceSettingsEdited | Scenario::SpaceSettingsSaved => {
             // A new name typed and sent with Enter: the field keeps the keyboard and says
             // Saving under it. Saved: the server took it.
@@ -10625,15 +10896,15 @@ fn check_leave_invite(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Option<R
             .and_then(|()| need_text(tree, names::leave::ABOUT_SPACE))
             .and_then(|()| need_text(tree, names::leave::LAST_ADMIN_SPACE))
             .and_then(|()| need_text(tree, names::leave::PRIVATE_SPACE)),
-        // Enter in the name sends it at once: the field says Saving, and the foot keeps Done
-        // alone.
+        // Enter in the name sends it at once: the field says Saving, so does the foot, which
+        // keeps Done alone.
         Scenario::SpaceSettingsEdited => need(tree, "dialog", names::room_settings::SPACE_OPEN)
             .and_then(|()| need_text(tree, names::room_settings::SAVING))
             .and_then(|()| need(tree, "button", names::room_settings::DONE))
             .and_then(|()| only_done(tree)),
-        // The name went through: Saved stands on its caption's line, and Saving is gone.
+        // The name went through: the foot says all is saved, and Saving is gone.
         Scenario::SpaceSettingsSaved => need(tree, "dialog", names::room_settings::SPACE_OPEN)
-            .and_then(|()| need_text(tree, names::room_settings::SAVED))
+            .and_then(|()| need_text(tree, names::room_settings::ALL_SAVED))
             .and_then(|()| {
                 if has_text(tree, names::room_settings::SAVING) {
                     Err("Saving still shows".to_owned())
@@ -10641,20 +10912,35 @@ fn check_leave_invite(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Option<R
                     Ok(())
                 }
             }),
-        // Public is chosen: the space whose members may join asks nothing then, so its
-        // dropdown and the line under it wait for Space members.
+        // A space has three pages, and opens on the first: its name, topic and picture.
+        // Before any change the foot says that changes save on their own.
         Scenario::SpaceSettings => need(tree, "dialog", names::room_settings::SPACE_OPEN)
             .and_then(|()| need(tree, "button", names::room_settings::DONE))
             .and_then(|()| only_done(tree))
+            .and_then(|()| need_text(tree, names::room_settings::SAVES_ITSELF))
+            .and_then(|()| need(tree, "text_input", names::room_settings::SPACE_NAME))
+            .and_then(|()| need_tab(tree, names::room_settings::GENERAL, true))
+            .and_then(|()| need_tab(tree, names::room_settings::ACCESS, false))
+            .and_then(|()| need_tab(tree, names::room_settings::ADDRESSES, false))
             .and_then(|()| {
-                if has_text(tree, "Used while Space members is chosen.") {
+                if has(tree, "tab", names::room_settings::MESSAGES) {
+                    Err("a space has a Messages page".to_owned())
+                } else {
+                    Ok(())
+                }
+            }),
+        // Public is chosen: the space whose members may join asks nothing then, so its
+        // dropdown waits for Space members. A space has no history to read back.
+        Scenario::SpaceSettingsAccess => need(tree, "dialog", names::room_settings::SPACE_OPEN)
+            .and_then(|()| need_tab(tree, names::room_settings::ACCESS, true))
+            .and_then(|()| need_radio(tree, names::room_settings::PUBLIC, true))
+            .and_then(|()| {
+                if has(tree, "combo_box", names::room_settings::SPACE) {
                     Err("the space dropdown shows while Public is chosen".to_owned())
                 } else {
                     Ok(())
                 }
             })
-            .and_then(|()| need(tree, "text_input", names::room_settings::SPACE_NAME))
-            .and_then(|()| need(tree, "radio", names::room_settings::PUBLIC))
             .and_then(|()| {
                 let room_only = [
                     names::room_settings::HISTORY,
@@ -10674,9 +10960,13 @@ fn check_leave_invite(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Option<R
             Ok(())
         }),
         Scenario::RoomInviteResults => invite().and_then(|()| {
-            need(tree, "button", "Bob")?;
-            // Someone without a display name shows by their id.
-            need(tree, "button", "@bobby:synapse.test")
+            // Bob is in the room already: his row says so and is not a way to invite him.
+            need_text(tree, "Bob")?;
+            need_text(tree, "In room")?;
+            need(tree, "button", "Invite bobby")?;
+            // Someone without a display name shows by the first part of their id, with the
+            // whole id under it as every row has.
+            need(tree, "button", "bobby")
         }),
         Scenario::RoomInvitePreview => invite().and_then(|()| {
             need(tree, "group", names::invite::PREVIEW)?;

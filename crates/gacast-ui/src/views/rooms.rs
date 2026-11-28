@@ -33,7 +33,7 @@ pub(crate) fn show_list_button(ui: &Ui, t: &Theme) -> AnyView {
     // The header is built again when this changes (`HeaderKey::list_news`).
     let news = ui.with_state(|s| match &s.selection {
         gacast_core::Selection::Room(open) => crate::ui::list_news(s, open),
-        _ => false,
+        _ => 0,
     });
     let ui = ui.clone();
     let button = super::common::header_icon_button(
@@ -42,21 +42,40 @@ pub(crate) fn show_list_button(ui: &Ui, t: &Theme) -> AnyView {
         MdIcon::outlined("menu", outlined::ICON_MENU),
         move || ui.dispatch(go.clone()),
     );
-    if !news {
+    if news == 0 {
         return button;
     }
-    // With the list folded away, a dot at the button's top right corner says another room has
-    // something new, as the rail's dot does for a server. It is ringed in the header's ground,
-    // so it stands off the glyph. Only drawn: the rows say what is new once the list shows.
-    let dot = crate::theme::rail_news_dot();
-    let ringed = crate::theme::rail_news_ringed();
-    let picture = |color, edge: f32| {
-        let (rgba, width, height) = crate::pictures::disc(color, edge);
-        super::common::with_role(
-            schnellui::widgets::Image::from_rgba(width, height, rgba).size(edge, edge),
-            schnellui::a11y::Role::Group,
-        )
-    };
+    // With the list folded away, a count at the button's top right corner says how many other
+    // rooms have something new, as a room row's pill does. It sets the button apart from Back
+    // beside it, which has no count. Ringed in the header's ground, so it stands off the glyph.
+    // The count keeps the status role, so a screen reader hears it.
+    let (fill, ink) = crate::theme::strong_fill(t.accent);
+    let pill = Panel::new()
+        .padding(size::BADGE_RING)
+        .no_outline()
+        .radius(size::icon_radius())
+        .surface(t.page)
+        .child(
+            Panel::new()
+                .padding(space::none())
+                .no_outline()
+                .radius(size::icon_radius())
+                .surface(fill)
+                .child(
+                    Column::new()
+                        .min_width(size::rail_badge())
+                        .min_height(size::rail_badge())
+                        .align(Align::Center)
+                        .justify(Justify::Center)
+                        .child(
+                            Text::new(badge(news))
+                                .size(text::caption())
+                                .bold()
+                                .role(schnellui::a11y::Role::Status)
+                                .reactive_attr(Attribute::Color, move || ink),
+                        ),
+                ),
+        );
     boxed(
         Stack::new()
             .size(size::ACTION, size::ACTION)
@@ -66,18 +85,7 @@ pub(crate) fn show_list_button(ui: &Ui, t: &Theme) -> AnyView {
                     .size(size::ACTION, size::ACTION)
                     .justify(Justify::End)
                     .align(Align::Start)
-                    .child(
-                        Stack::new()
-                            .size(ringed, ringed)
-                            .child(picture(t.page, ringed))
-                            .child(
-                                Column::new()
-                                    .size(ringed, ringed)
-                                    .align(Align::Center)
-                                    .justify(Justify::Center)
-                                    .child(picture(t.accent, dot)),
-                            ),
-                    ),
+                    .child(pill),
             ),
     )
 }
@@ -363,11 +371,12 @@ pub(super) fn shown_while(
 /// typing never builds the field again under the caret.
 fn filter_bar(ui: &Ui, t: &Theme) -> AnyView {
     let regions = &ui.inner.regions;
-    let field = regions
-        .filter_field
-        .begin(ui.inner.room_filter_serial.get());
+    let field = regions.filter_field.begin(ui.room_filter_key());
     let filled = !ui.room_filter().is_empty();
     let clear = regions.filter_clear.begin(filled);
+    // With no row and no filter there is nothing to filter: the field is not built and its
+    // place has no height, so the list's empty state stands under the title bar.
+    let (shown, filtered) = (ui.inner.sig.rooms_shown, ui.inner.sig.rooms_filtered);
     boxed(
         Stack::new()
             .size(crate::theme::room_row(), size::field())
@@ -381,12 +390,22 @@ fn filter_bar(ui: &Ui, t: &Theme) -> AnyView {
                     .align(Align::Center)
                     .child(AnyViewRef::new(clear, filter_clear(ui, t, filled)))
                     .child(Column::new().size(size::BADGE_RING, size::BADGE_RING)),
-            ),
+            )
+            .reactive_attr(Attribute::MaxHeight, move || {
+                if shown.get() == 0 && !filtered.get() {
+                    space::none()
+                } else {
+                    size::field()
+                }
+            }),
     )
 }
 
 /// The filter field. Every key narrows the rows at once.
 pub(super) fn filter_field(ui: &Ui) -> AnyView {
+    if ui.room_filter_hidden() {
+        return boxed(Row::new());
+    }
     let (input_ui, submit_ui) = (ui.clone(), ui.clone());
     // In a row of its own: the region's reference and the kept one on one node left only
     // one of them, and the keyboard had no field to go back to after a clear.
@@ -662,6 +681,8 @@ fn space_rows(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
         .width(crate::theme::room_row())
         .align(Align::Stretch)
         .child(caption(ui.t("spaces.heading")));
+    // Where any space has a count or a pin, every space row keeps the room for both.
+    let marks = spaces.iter().any(|home| home.unread > 0 || home.pinned);
     for home in spaces {
         let name = if home.name.trim().is_empty() {
             ui.t("rooms.unnamed_space")
@@ -704,33 +725,47 @@ fn space_rows(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
             let (rgba, width, height) = crate::ui::avatars::round_face(thumb, size::row_mark());
             row = row.leading_mark_picture(width, height, rgba);
         }
-        if home.unread > 0 {
-            let (color, ink) = crate::theme::strong_fill(t.accent);
-            row = row
-                .trailing(badge(home.unread))
-                .trailing_pill_ink(color, ink);
-        }
+        // The count and the pin stand in two fixed columns at the rows' end: the count in
+        // the column of the rooms' counts below, the pin before it. As the row's own pill,
+        // the count of a pinned space stood left of the pin, and a count sat in another
+        // column in every row that had no pin.
+        let value = match (home.unread > 0, home.pinned) {
+            (true, true) => Some(ui.f(
+                "overview.facts",
+                &[
+                    ("first", &ui.t("spaces.pinned_value")),
+                    (
+                        "rest",
+                        &ui.f("spaces.unread_value", &[("count", &home.unread)]),
+                    ),
+                ],
+            )),
+            (true, false) => Some(ui.f("spaces.unread_value", &[("count", &home.unread)])),
+            (false, true) => Some(ui.t("spaces.pinned_value")),
+            (false, false) => None,
+        };
         if home.pinned {
-            // A pin at the row's end says it has an entry in the sidebar too. The row says
-            // it in words to a screen reader and under the pointer.
-            let pinned = ui.t("spaces.pinned_value");
-            row = row
-                .value(pinned.clone())
-                .tooltip(pinned)
-                .end_room(size::glyph_small() + space::s());
+            // The pin says the space has an entry in the sidebar too. The row says it in
+            // words to a screen reader and under the pointer.
+            row = row.tooltip(ui.t("spaces.pinned_value"));
         }
-        let pinned = home.pinned;
+        if let Some(value) = value {
+            row = row.value(value);
+        }
+        if marks {
+            row = row.end_room(crate::theme::space_marks());
+        }
         let row = row_gap(space::xs()).child(ThemeProvider::new(
             crate::theme::menu_on_raised(crate::theme::list_rows(ground), t),
             row,
         ));
-        rows = if pinned {
+        rows = if marks {
             // A stack has no size of its own: the row's, with the gap under it.
             rows.child(
                 Stack::new()
                     .size(crate::theme::room_row(), size::row() + space::xs())
                     .child(row)
-                    .child(super::overview::pin_mark(t)),
+                    .child(space_marks(t, home.unread, home.pinned)),
             )
         } else {
             rows.child(row)
@@ -1033,12 +1068,11 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
             Some(gacast_core::RoomTag::LowPriority) if room.is_call => LOW_PRIORITY_MARK,
             _ => "",
         };
-        // A muted room has a bell with a stroke through it at its end, over the room the
-        // row keeps there, so a quiet row is not mistaken for a read one. The word "Muted"
-        // beside the time read as part of the date.
-        if muted {
-            row = row.end_room(size::glyph_small() + space::s());
-        }
+        // A muted room has a bell with a stroke through it on its second line, where the
+        // count stands, so a quiet row is not mistaken for a read one. The word "Muted"
+        // beside the time read as part of the date. The bell keeps its room in that line
+        // only: room kept at the end of the whole row moved the time off the column of the
+        // other rows' times and cut every line short.
         let with_muted = |value: String| {
             if muted {
                 ui.f("rooms.notify.muted_row", &[("value", &value)])
@@ -1109,10 +1143,26 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
         } else if let Some(words) = &presence_words {
             row = row.value(words.clone());
         }
-        if unread > 0 && !stands_out(unread, room.marked_unread, muted) {
-            // A muted room still counts, but in a quiet tint that does not ask for attention.
-            let (color, ink) = crate::theme::mark_tint(&ground, ground.text_muted, ground.surface);
-            row = row.trailing(badge(unread)).trailing_pill_ink(color, ink);
+        if muted && room.marked_unread && unread == 0 && preview.is_some() {
+            row = row.meta_dot(marked_dot(&ground));
+        }
+        if muted {
+            // A muted room still counts, but in a quiet tint that does not ask for attention,
+            // with the bell in the same pill after the count. Without a count the pill is
+            // clear and only keeps the bell's room.
+            let (color, ink) = if unread > 0 {
+                crate::theme::mark_tint(&ground, ground.text_muted, ground.surface)
+            } else {
+                (crate::theme::CLEAR, crate::theme::CLEAR)
+            };
+            let count = if unread > 0 {
+                badge(unread)
+            } else {
+                String::new()
+            };
+            row = row
+                .trailing(format!("{count}{BELL_ROOM}"))
+                .trailing_pill_ink(color, ink);
         } else if unread > 0 {
             let (color, ink) = crate::theme::strong_fill(if room.highlight > 0 {
                 t.attention
@@ -1121,20 +1171,24 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
             });
             row = row.trailing(badge(unread)).trailing_pill_ink(color, ink);
         } else if room.marked_unread {
-            // No count to show: a small round dot in the accent where the count would be says
-            // the user set the room aside (see `MARKED_DOT`). A dot alone does not
-            // say what it means, so the row's tooltip does, after the presence words of a
-            // direct message when it has them.
-            let (dot, _) = crate::theme::strong_fill(t.accent);
+            // No count to show: a dot in the accent just before the time says the user set
+            // the room aside, and the time stays. A pill in the count's place under the time
+            // read as if it stood for the time. A row with no time has the pill. The row's
+            // tooltip says it in full, after the presence words of a direct message when it
+            // has them.
             let marked = ui.t("rooms.marked_unread");
             let tip = match &presence_words {
                 Some(words) => format!("{words}{MARK_GAP}{marked}"),
                 None => marked,
             };
-            row = row
-                .trailing(MARKED_DOT)
-                .trailing_pill_ink(crate::theme::CLEAR, dot)
-                .tooltip(tip);
+            row = if preview.is_some() || !mark.is_empty() {
+                row.meta_dot(marked_dot(&ground))
+            } else {
+                let (fill, ink) = marked_pill(&ground);
+                row.trailing(ui.t("rooms.unread_mark"))
+                    .trailing_pill_ink(fill, ink)
+            }
+            .tooltip(tip);
         }
         // The list has no gap of its own, so each row brings the space under it.
         // The open room has the accent bar at its left edge, as the rail's and the settings
@@ -1142,6 +1196,9 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
         if selected {
             row = row.accent_bar(t.accent);
         }
+        // The keyboard's ring stands a gap outside the row: on the row's edge it ran into the
+        // open room's fill and its bar, and focus and selection read as one frame.
+        row = row.focus_outset(true);
         // Where the selection is hardly a step off the list, as in high contrast, the open
         // room's fill is lifted toward the accent.
         let edge = crate::theme::selected_row_edge(t).filter(|_| selected);
@@ -1198,11 +1255,8 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
                     Column::new()
                         .width(space::none())
                         .align(Align::End)
-                        .justify(Justify::Center)
-                        .child(super::overview::end_mark(
-                            MdIcon::outlined("notifications_off", outlined::ICON_NOTIFICATIONS_OFF),
-                            ink,
-                        )),
+                        .justify(Justify::End)
+                        .child(bell_mark(ink)),
                 ),
             )
         } else {
@@ -1236,16 +1290,111 @@ fn stands_out(unread: u32, marked_unread: bool, muted: bool) -> bool {
     (unread > 0 || marked_unread) && !muted
 }
 
-/// What a room the user marked as unread and has no count shows where the count would be: a
-/// small round dot in the accent, on no pill. A pill of a count with nothing in it was as
-/// large as the badge of a count and read as a badge whose number was missing.
-pub(super) const MARKED_DOT: &str = "\u{25cf}";
+/// The fill and ink of what a room the user marked as unread and has no count shows where
+/// the count would be: the word "Unread" in a tint of the accent, quieter than a count's
+/// strong pill. A small dot there was a speck of a few pixels next to a count's badge and
+/// said nothing of what it meant; an empty pill read as a badge whose number was missing.
+pub(super) fn marked_pill(ground: &Theme) -> (schnellui::scene::Color, schnellui::scene::Color) {
+    crate::theme::mark_tint(ground, ground.accent, ground.surface)
+}
+
+/// The dot before the time of a room the user marked as unread: the accent, as the count
+/// that would stand there is.
+pub(super) fn marked_dot(ground: &Theme) -> schnellui::scene::Color {
+    ground.accent
+}
 
 /// Between a row's marks and its time.
 const MARK_GAP: &str = " \u{b7} ";
 
 /// The mark of a favourite's row.
 const FAVOURITE_MARK: &str = "★";
+/// The room a muted row's pill keeps after its count for the bell drawn over it: two em
+/// spaces, a little wider than the bell.
+const BELL_ROOM: &str = "\u{2003}\u{2003}";
+/// The struck bell of a muted row, drawn over the room `BELL_ROOM` keeps at the end of the
+/// row's pill on its second line. Only drawn: the row's value says "Muted".
+fn bell_mark(ink: schnellui::scene::Color) -> AnyView {
+    boxed(
+        Pad::insets(EdgeInsets {
+            right: crate::theme::bell_inset(),
+            bottom: crate::theme::bell_drop(),
+            ..EdgeInsets::default()
+        })
+        .child(
+            MdIcon::outlined("notifications_off", outlined::ICON_NOTIFICATIONS_OFF)
+                .size(size::glyph_small())
+                .color(ink),
+        ),
+    )
+}
+
+/// The pin and the count at the end of a space's row, each in its fixed column, over the
+/// room the row keeps with `theme::space_marks`, as high as the row without its gap. Only
+/// drawn: the row's value says both.
+fn space_marks(t: &Theme, unread: u32, pinned: bool) -> AnyView {
+    let pin: AnyView = if pinned {
+        boxed(
+            MdIcon::outlined_filled("push_pin", outlined::filled::ICON_PUSH_PIN)
+                .size(size::glyph_small())
+                .color(t.text),
+        )
+    } else {
+        super::common::nothing()
+    };
+    let count: AnyView = if unread > 0 {
+        let (fill, ink) = crate::theme::strong_fill(t.accent);
+        boxed(
+            Panel::new()
+                .padding(space::none())
+                .radius(size::ROUND)
+                .surface(fill)
+                .child(
+                    Pad::insets(EdgeInsets {
+                        left: crate::theme::pill_pad(),
+                        right: crate::theme::pill_pad(),
+                        top: crate::theme::pill_pad_v(),
+                        bottom: crate::theme::pill_pad_v(),
+                    })
+                    .child(
+                        Text::new(badge(unread))
+                            .size(text::caption())
+                            .bold()
+                            .reactive_attr(Attribute::Color, move || ink),
+                    ),
+                ),
+        )
+    } else {
+        super::common::nothing()
+    };
+    boxed(
+        Pad::insets(EdgeInsets {
+            right: space::s(),
+            bottom: space::xs(),
+            ..EdgeInsets::default()
+        })
+        .child(
+            Row::new()
+                .height(size::row())
+                .align(Align::Center)
+                .justify(Justify::End)
+                .gap(space::s())
+                .child(
+                    Row::new()
+                        .width(size::glyph_small())
+                        .justify(Justify::Center)
+                        .child(pin),
+                )
+                .child(
+                    Row::new()
+                        .width(crate::theme::count_column())
+                        .justify(Justify::End)
+                        .child(count),
+                ),
+        ),
+    )
+}
+
 /// The mark of a low priority room's row.
 const LOW_PRIORITY_MARK: &str = "↓";
 

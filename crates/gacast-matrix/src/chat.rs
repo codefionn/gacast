@@ -356,11 +356,32 @@ fn attach_error(id: &'static str, name: &str, e: impl std::fmt::Display) -> Erro
     )
 }
 
-/// Reads the file at `path` and queues it for `room`. The send queue uploads it (encrypted in
-/// an encrypted room), and the timeline shows it as sending from the start.
-pub(crate) async fn send_file(inner: &Inner, room: RoomId, path: PathBuf) {
+/// The timeline an attachment for `room` goes out through: the open thread `root`'s, which
+/// adds the `m.thread` relation with the in-reply-to fallback to its latest event, or the
+/// room's.
+async fn attachment_timeline(
+    inner: &Inner,
+    room: &RoomId,
+    root: Option<&gacast_core::EventId>,
+) -> Result<std::sync::Arc<matrix_sdk_ui::Timeline>> {
+    let (tl, _) = match root {
+        Some(root) => crate::service::open_thread(inner, room, root).await?,
+        None => open_timeline(inner, room).await?,
+    };
+    Ok(tl)
+}
+
+/// Reads the file at `path` and queues it for `room`, or for its open thread `thread`. The
+/// send queue uploads it (encrypted in an encrypted room), and the timeline shows it as
+/// sending from the start.
+pub(crate) async fn send_file(
+    inner: &Inner,
+    room: RoomId,
+    path: PathBuf,
+    thread: Option<gacast_core::EventId>,
+) {
     let r = async {
-        let (tl, _) = open_timeline(inner, &room).await?;
+        let tl = attachment_timeline(inner, &room, thread.as_ref()).await?;
         // FFmpeg may read a video here, so it runs on a blocking thread with the rest.
         let Outgoing {
             bytes,
@@ -402,9 +423,10 @@ pub(crate) async fn send_voice(
     ogg: Vec<u8>,
     duration_ms: u64,
     waveform: Vec<u16>,
+    thread: Option<gacast_core::EventId>,
 ) {
     let r = async {
-        let (tl, _) = open_timeline(inner, &room).await?;
+        let tl = attachment_timeline(inner, &room, thread.as_ref()).await?;
         let info = AttachmentInfo::Voice(voice_info(ogg.len(), duration_ms, &waveform));
         let config = AttachmentConfig {
             info: Some(info),

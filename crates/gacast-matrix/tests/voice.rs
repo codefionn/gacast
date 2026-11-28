@@ -101,6 +101,7 @@ async fn a_voice_message_arrives_encrypted_with_its_marker_length_and_waveform(s
         ogg: gacast_media::encode_ogg_opus(&pcm).unwrap(),
         duration_ms: 3000,
         waveform: waveform.clone(),
+        thread: None,
     });
     wait_op(&alice, PendingOp::SendVoice).await;
     bob.wait_for("bob got the voice message", |l| {

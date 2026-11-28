@@ -22,6 +22,8 @@ pub mod names {
     pub const NOT_LOADED: &str = "Message not loaded yet";
     pub const LOAD: &str = "Load";
     pub const RETRY: &str = "Try again";
+    pub const UNPINNED: &str = "Unpinned for everyone in the room.";
+    pub const UNDO: &str = "Undo";
 
     /// The title of the bar with `count` pins.
     pub fn count(count: usize) -> String {
@@ -47,7 +49,7 @@ pub mod names {
 const TOGGLE: &str = "pins/toggle";
 
 pub(super) fn bar(ui: &Ui, t: &Theme, key: &PinsKey) -> AnyView {
-    if key.pins.is_empty() && key.error.is_none() && !key.loading {
+    if key.pins.is_empty() && key.error.is_none() && !key.loading && !key.undo {
         return boxed(Column::new());
     }
     let muted = t.text_muted;
@@ -123,35 +125,25 @@ pub(super) fn bar(ui: &Ui, t: &Theme, key: &PinsKey) -> AnyView {
             // at its end, and Unpin waits in the opened list.
             // The count lies in the pin's row, so the row's hover and focus span the bar up
             // to the toggle.
-            // A lone pin has nothing more to open: a chevron that opened a list of one only
-            // led to its Unpin, so Unpin takes the toggle's place.
-            let alone = key.pins.len() == 1;
-            let room = inner
-                - size::ACTION
-                - if alone && !key.can_pin {
-                    space::none()
-                } else {
-                    size::ACTION
-                };
+            // The toggle stands at the end with one pin too: Unpin there took the chevron's
+            // place, so the same corner opened the list in one room and took a pin off for
+            // everyone in another.
+            let room = inner - size::ACTION - size::ACTION;
             let busy = key.jumping.as_ref() == Some(&newest.target);
             wait_shown |= busy;
-            let mut line = Row::new().align(Align::Center).child(mark).child(pin_row(
-                ui,
-                t,
-                newest,
-                // The pin's row makes the room for its Unpin itself.
-                if alone && key.can_pin {
-                    room + size::ACTION
-                } else {
-                    room
-                },
-                Some(boxed(count)),
-                alone && key.can_pin,
-                busy,
-            ));
-            if !alone {
-                line = line.child(toggle(ui, t, false));
-            }
+            let line = Row::new()
+                .align(Align::Center)
+                .child(mark)
+                .child(pin_row(
+                    ui,
+                    t,
+                    newest,
+                    room,
+                    Some(boxed(count)),
+                    false,
+                    busy,
+                ))
+                .child(toggle(ui, t, false));
             column = column.child(line);
         }
     }
@@ -171,6 +163,14 @@ pub(super) fn bar(ui: &Ui, t: &Theme, key: &PinsKey) -> AnyView {
     // A rule over a failure of the whole strip, so it does not read as one more pin row.
     if let Some(line) = failure {
         column = column.child(Divider::new()).child(below(inset, line));
+    }
+    // The pin taken off a moment ago, with Undo: the unpin changed the room for everyone, and
+    // a slip of the pointer on the row's end took a pin nobody meant to take.
+    if key.undo {
+        if !key.pins.is_empty() {
+            column = column.child(Divider::new());
+        }
+        column = column.child(below(inset, undo_line(ui, t)));
     }
     // The strip stands on the card's ground, so its lines do not read as the first messages
     // of the timeline under it.
@@ -205,45 +205,34 @@ fn below(left: f32, child: AnyView) -> AnyView {
     )
 }
 
-/// What failed, in red, over why in muted words, then a jump's Try again and Dismiss, which
-/// hides the line. Dismiss is a word, not an X: an X there stood right under the pin's
-/// Unpin, and the two crossed glyphs looked alike. Both are small outlined buttons with a
-/// gap between them.
+/// What failed, in red, with a jump's Try again and Dismiss, which hides the line, at the right
+/// of that line, and why under it. Why starts where the headline's words do, past the error
+/// mark and its gap, so the two lines read as one message: under the mark it stood out of line.
+/// Dismiss is a word, not an X: an X there stood right under the pin's Unpin, and the two
+/// crossed glyphs looked alike. Both are small outlined buttons with a gap between them.
 fn failure_line(ui: &Ui, t: &Theme, key: &PinsKey, why: &gacast_core::Message) -> AnyView {
     let (dismiss_ui, dismissed) = (ui.clone(), why.clone());
-    let muted = t.text_muted;
-    // What failed over why, so the reason has the line's width: beside a long German error
-    // it wrapped to three lines and the bar pushed a message out of the list.
-    let mut line = Row::new().gap(space::s()).align(Align::Center).child(
+    let ink = t.text;
+    let mut head = Row::new().gap(space::s()).align(Align::Center).child(
         Flex::new()
             .grow(GROW)
             .shrink(SHRINK)
             .basis(space::none())
             .min_width(space::none())
-            .child(
-                Column::new()
-                    .align(Align::Stretch)
-                    .child(error_line(
-                        t,
-                        &ui.t(if key.jump_failed {
-                            "pins.jump_failed"
-                        } else {
-                            "pins.change_failed"
-                        }),
-                    ))
-                    .child(
-                        Text::new(super::common::full_stop(&ui.why(why)))
-                            .size(text::caption())
-                            .wrap(WrapMode::Word)
-                            .reactive_attr(Attribute::Color, move || muted),
-                    ),
-            ),
+            .child(error_line(
+                t,
+                &ui.t(if key.jump_failed {
+                    "pins.jump_failed"
+                } else {
+                    "pins.change_failed"
+                }),
+            )),
     );
     // A jump can be tried again from here. A failed pin or unpin is tried again where it
     // was asked for.
     if let Some(event) = key.retry.clone() {
         let retry_ui = ui.clone();
-        line = line.child(
+        head = head.child(
             button(ui.t("pins.retry"))
                 .appearance(ButtonAppearance::Outline)
                 .height(size::SMALL)
@@ -252,15 +241,67 @@ fn failure_line(ui: &Ui, t: &Theme, key: &PinsKey, why: &gacast_core::Message) -
     }
     // The same small outlined button as Try again: a bare word beside an outlined button
     // looked unfinished, and alone it did not read as a button at all.
-    boxed(
-        line.child(
+    let head = head
+        .child(
             button(ui.t("message.dismiss"))
                 .appearance(ButtonAppearance::Outline)
                 .height(size::SMALL)
                 .on_click(move || dismiss_ui.dismiss_pin_error(dismissed.clone())),
         )
         // Clear of the strip's right edge, where Unpin and the toggle stand.
-        .child(Column::new().width(space::s())),
+        .child(Column::new().width(space::s()));
+    // Why has the line's whole width under the headline: beside a long German error it
+    // wrapped to three lines and the bar pushed a message out of the list.
+    boxed(
+        Column::new()
+            .gap(space::xs())
+            .align(Align::Stretch)
+            .child(head)
+            .child(
+                Pad::insets(EdgeInsets {
+                    left: size::glyph_small() + space::xs(),
+                    right: space::s(),
+                    ..EdgeInsets::default()
+                })
+                .child(
+                    Text::new(super::common::full_stop(&ui.why(why)))
+                        .size(text::body())
+                        .wrap(WrapMode::Word)
+                        .reactive_attr(Attribute::Color, move || ink),
+                ),
+            ),
+    )
+}
+
+/// Says the pin is off for everyone, with Undo at the right of the line, the small outlined
+/// button of the failure line.
+fn undo_line(ui: &Ui, t: &Theme) -> AnyView {
+    let (undo_ui, ink) = (ui.clone(), t.text);
+    boxed(
+        Row::new()
+            .gap(space::s())
+            .align(Align::Center)
+            .child(
+                Flex::new()
+                    .grow(GROW)
+                    .shrink(SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(
+                        Text::new(ui.t("pins.unpinned"))
+                            .size(text::body())
+                            .wrap(WrapMode::Word)
+                            .reactive_attr(Attribute::Color, move || ink),
+                    ),
+            )
+            .child(
+                button(ui.t("pins.undo"))
+                    .appearance(ButtonAppearance::Outline)
+                    .height(size::SMALL)
+                    .on_click(move || undo_ui.undo_unpin()),
+            )
+            // Clear of the strip's right edge, as the failure line's buttons are.
+            .child(Column::new().width(space::s())),
     )
 }
 
@@ -296,11 +337,23 @@ fn pin_row(
     busy: bool,
 ) -> AnyView {
     let muted = t.text_muted;
-    // The shut strip's line has the count in it.
-    let shut = count.is_some();
     // The row's button is as wide as the row less its Unpin. A button does not stretch, so
     // the width comes from the column's.
     let width = (if unpin { width - size::ACTION } else { width }).max(size::ACTION);
+    // In a narrow column the count beside the pin leaves the words little room: the time
+    // waits for the opened list.
+    let timed = count.is_none() || width > size::chat_side();
+    // A pin that is not loaded has Load, a button of its own beside the row's: as words in
+    // the link ink inside the row it did not look like something to press. It does what a
+    // click on the row does.
+    let load = !busy && pin.sender.is_none() && !(pin.time.is_some() && timed);
+    let load_label = ui.t("pins.load");
+    let load_width = crate::theme::swapping_button(load_label.chars().count());
+    let width = if load {
+        (width - load_width - space::s()).max(size::ACTION)
+    } else {
+        width
+    };
     let mut words = Row::new().gap(space::s()).align(Align::Center);
     words = match &pin.sender {
         Some(sender) => {
@@ -314,15 +367,15 @@ fn pin_row(
                         .reactive_attr(Attribute::Color, move || ink),
                 )
         }
-        // A message that has not come yet has nobody's badge: the clock of the history says
-        // where it is.
+        // A message that has not come yet has nobody's badge: the download arrow says it
+        // has to be fetched, which a clock did not (it read as history, not as a wait).
         None => words.child(
             Column::new()
                 .size(size::mention_mark(), size::mention_mark())
                 .align(Align::Center)
                 .justify(Justify::Center)
                 .child(
-                    MdIcon::outlined("history", outlined::ICON_HISTORY)
+                    MdIcon::outlined("download", outlined::ICON_DOWNLOAD)
                         .size(size::glyph_small())
                         .color(muted),
                 ),
@@ -341,9 +394,6 @@ fn pin_row(
                 boxed(said.reactive_attr(Attribute::Color, move || muted))
             }),
     );
-    // In a narrow column the count beside the pin leaves the words little room: the time
-    // waits for the opened list.
-    let timed = count.is_none() || width > size::chat_side();
     if busy {
         // The jump to this pin waits on older messages: the spinner stands where Load was.
         words = words.child(
@@ -356,15 +406,6 @@ fn pin_row(
             Text::new(time.clone())
                 .size(text::caption())
                 .reactive_attr(Attribute::Color, move || muted),
-        );
-    } else if pin.sender.is_none() {
-        // What a click does, in the link ink.
-        let accent = t.accent;
-        words = words.child(
-            Text::new(ui.t("pins.load"))
-                .size(text::caption())
-                .bold()
-                .reactive_attr(Attribute::Color, move || accent),
         );
     }
     if let Some(count) = count {
@@ -410,12 +451,28 @@ fn pin_row(
                 .on_click(move || jump_ui.jump_to(&target)),
         ));
     let mut row = Row::new().align(Align::Center).child(jump);
-    // Unpin shows while the pointer or the keyboard is on its row: on every row at once, in
-    // reach of a stray click beside Load and Try again, it read as the row's main action. The
-    // lone pin of the shut strip always shows it, at the strip's end where a toggle stands
-    // when there are more: hidden, it left a blank slot after the count.
-    let always = shut;
-    let lit = schnellui::signal::create_signal(always);
+    if load {
+        let (load_ui, target) = (ui.clone(), pin.target.clone());
+        row = row.child(
+            Flex::new().shrink(KEEP).child(
+                Pad::insets(EdgeInsets {
+                    left: space::s(),
+                    ..EdgeInsets::default()
+                })
+                .child(
+                    button(load_label)
+                        .appearance(ButtonAppearance::Outline)
+                        .height(size::SMALL)
+                        .width(load_width)
+                        .on_click(move || load_ui.jump_to(&target)),
+                ),
+            ),
+        );
+    }
+    // Unpin stands at the end of every row that may lose its pin, in the muted ink, so it
+    // does not outweigh the pins. Its glyph has the size of every icon button's, as small it
+    // read as faint, and the whole square is the target. Shown only while the pointer or the keyboard was on
+    // its row, it stood on one row and not on the others, which read as a glitch.
     if unpin {
         let (unpin_ui, event) = (ui.clone(), pin.event.clone());
         // The name says which pin, for a screen reader. The tooltip stands beside the row,
@@ -424,8 +481,6 @@ fn pin_row(
             Flex::new().shrink(KEEP).child(
                 Stack::new()
                     .size(size::ACTION, size::ACTION)
-                    // Small and in the muted ink: one Unpin on every row of the opened list,
-                    // in the full ink and size, outweighed the pins themselves.
                     .child(
                         Row::new()
                             .size(size::ACTION, size::ACTION)
@@ -433,12 +488,8 @@ fn pin_row(
                             .justify(Justify::Center)
                             .child(
                                 MdIcon::outlined("keep_off", outlined::ICON_KEEP_OFF)
-                                    .size(size::glyph_nav())
-                                    .color(t.text_muted)
-                                    .reactive_attr(Attribute::Color, {
-                                        let ink = t.text_muted;
-                                        move || if lit.get() { ink } else { crate::theme::CLEAR }
-                                    }),
+                                    .size(size::glyph())
+                                    .color(t.text_muted),
                             ),
                     )
                     .child(
@@ -451,22 +502,6 @@ fn pin_row(
                             .on_click(move || unpin_ui.unpin(&event)),
                     ),
             ),
-        );
-        let (hovered, focused) = (
-            schnellui::signal::create_signal(false),
-            schnellui::signal::create_signal(false),
-        );
-        return boxed(
-            schnellui::widgets::FocusWithin::new(
-                schnellui::widgets::HoverWithin::new(row).on_change(move |inside| {
-                    hovered.set(inside);
-                    lit.set(always || inside || focused.peek(|f| *f));
-                }),
-            )
-            .on_change(move |inside| {
-                focused.set(inside);
-                lit.set(always || inside || hovered.peek(|h| *h));
-            }),
         );
     }
     boxed(row)

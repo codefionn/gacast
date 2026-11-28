@@ -35,6 +35,10 @@ pub struct Stage {
     /// one more tile of the grid, at the people's size. A large tile as wide as the card over
     /// a row of people ran past the card's share and pushed the composer out of the window.
     pub together: bool,
+    /// The people are name chips beside or under the large tile, not tiles: as tiles they
+    /// were narrower than `CHIP_AT`, and a strip of pictures 64 px wide showed nobody's
+    /// face while it kept the large tile small. `tile` is then a chip's size.
+    pub chips: bool,
 }
 
 /// Whether a window this wide puts the chat beside the call.
@@ -147,7 +151,7 @@ pub fn stage_box(window: (f32, f32)) -> (u32, u32) {
         - 2.0 * space::l()
         - size::header()
         - space::m()
-        - size::call_button();
+        - controls_high();
     let step = |v: f32, by: f32| ((v.max(0.0) / by).floor() * by) as u32;
     (step(width, STEP_WIDE), step(height, STEP))
 }
@@ -160,15 +164,53 @@ const THEATER_CHAT: f32 = 300.0;
 pub const THEATER_SHARE: f32 = 0.6;
 
 /// Height around the tiles of a call in theater mode: the room's bar, the pane's and the
-/// card's padding, the card's title and its row of controls, and the gaps between them.
-fn theater_around() -> f32 {
+/// card's padding, the card's title and its row of controls, with the word under each control
+/// while `labels`, and the gaps between them.
+fn theater_around(labels: bool) -> f32 {
     2.0 * space::l()
         + size::header()
         + space::s()
         + 2.0 * space::l()
         + size::header()
         + 2.0 * space::m()
-        + size::call_button()
+        + controls_tall(labels)
+}
+
+/// Height of the call's controls, with the word under each while `labels`.
+fn controls_tall(labels: bool) -> f32 {
+    if labels {
+        controls_high()
+    } else {
+        size::call_button()
+    }
+}
+
+/// Whether the chat keeps its least height under a theater call in a window of `window`, with
+/// the words under the controls while `labels`.
+fn theater_chat_room(window: (f32, f32), labels: bool) -> bool {
+    window.1 <= 0.0
+        || window.1 - theater_around(labels) - THEATER_CHAT - space::s()
+            >= size::screen_h() + RING + CAPTION
+}
+
+/// Whether the controls of a theater call in a window of `window` have their words under
+/// them: always without the chat under the call, and with it while the chat keeps its least
+/// height. Where they do not fit, the tooltips name the controls. Without the words a window
+/// of 1280 by 800 kept the chat under the call; with them it lost it.
+#[must_use]
+pub fn theater_labels(window: (f32, f32), chat: bool) -> bool {
+    !chat || theater_chat_room(window, true)
+}
+
+/// Least height of a window whose picture that fills it has the words under the controls of
+/// its bar. Lower, the words took a picture's height that a low window has least of.
+const FULL_WORDS_HIGH: f32 = 600.0;
+
+/// Whether the bar over a picture that fills a window of `window` has the words under its
+/// controls. See `FULL_WORDS_HIGH`.
+#[must_use]
+pub fn full_labels(window: (f32, f32)) -> bool {
+    window.1 <= 0.0 || window.1 >= FULL_WORDS_HIGH
 }
 
 /// Whether a window of `window` gives theater mode a use: under `theme::list_folds()` the
@@ -186,9 +228,7 @@ pub fn theater_fits(window: (f32, f32)) -> bool {
 /// theater mode is the call alone: with the chat under it the composer ran out of the window.
 #[must_use]
 pub fn theater_chat_fits(window: (f32, f32)) -> bool {
-    window.1 <= 0.0
-        || window.1 - theater_around() - THEATER_CHAT - space::s()
-            >= size::screen_h() + RING + CAPTION
+    theater_chat_room(window, false)
 }
 
 /// The box the tiles get in theater mode: the call has the window right of the rail, less
@@ -197,7 +237,7 @@ pub fn theater_chat_fits(window: (f32, f32)) -> bool {
 pub fn theater_box(window: (f32, f32), dock: f32, chat: bool) -> (u32, u32) {
     let width =
         window.0 - size::sidebar() - dock - 2.0 * space::l() - size::GUTTER - 2.0 * space::l();
-    let mut height = window.1 - theater_around();
+    let mut height = window.1 - theater_around(theater_labels(window, chat));
     if chat {
         height = (height * THEATER_SHARE).min(height - THEATER_CHAT - space::s());
     }
@@ -205,11 +245,26 @@ pub fn theater_box(window: (f32, f32), dock: f32, chat: bool) -> (u32, u32) {
     (step(width, STEP_WIDE), step(height, STEP))
 }
 
-/// Height of the bar over a picture that fills the window: the call's controls and the air
-/// over and under them.
+/// Height of the call's controls under its tiles: the round buttons and the word under each.
 #[must_use]
-pub fn full_bar() -> f32 {
-    size::call_button() + 2.0 * space::s()
+pub fn controls_high() -> f32 {
+    size::call_button() + space::xs() + size::typing_line()
+}
+
+/// Height of the bar over a picture that fills the window: the call's controls, with the
+/// word under each while `labels`, the air over and under them, and the line of people.
+#[must_use]
+pub fn full_bar(labels: bool) -> f32 {
+    space::l() + controls_tall(labels) + space::s() + full_people_line() + space::s()
+}
+
+/// Height of the line of people under the bar over a picture that fills the window: a
+/// caption's line or a mark beside it, whichever is higher.
+#[must_use]
+pub fn full_people_line() -> f32 {
+    crate::theme::chip_avatar()
+        .max(size::glyph_nav())
+        .max(size::typing_line())
 }
 
 /// The size of one picture that fills the window, less `dock` for a panel docked beside it
@@ -217,7 +272,7 @@ pub fn full_bar() -> f32 {
 #[must_use]
 pub fn full_box(window: (f32, f32), dock: f32) -> (u32, u32) {
     let width = window.0 - dock;
-    let height = window.1 - full_bar();
+    let height = window.1 - full_bar(full_labels(window));
     let step = |v: f32, by: f32| ((v.max(0.0) / by).floor() * by) as u32;
     (step(width, STEP_WIDE), step(height, STEP_WIDE))
 }
@@ -246,11 +301,6 @@ fn stacked_chrome(window_width: f32) -> f32 {
     2.0 * space::l() + title + mark + space::m()
 }
 
-/// Share of the height between the room's bar and the composer the stacked call card takes at
-/// most. The chat under it keeps the rest: with the card as high as its tiles wanted, a small
-/// window showed one message or none.
-pub const STACKED_SHARE: f32 = 0.6;
-
 /// How much wider a shared screen, or the tile the user clicked, is than the people beside or
 /// under it at least, so the large tile always reads as the large one.
 const LARGE_OVER: f32 = 2.0;
@@ -269,6 +319,40 @@ const ENOUGH: f32 = 1.25;
 /// under them.
 fn least_tile() -> f32 {
     size::thumb_w() / 2.0
+}
+
+/// The people beside or under a large tile are never narrower than this: a face still reads
+/// in it, and the name and a mark beside it fit under it. Narrower, at 73 pixels, faces were
+/// blots and the names under a row of three ran together. A box too small for people this
+/// wide beside its large tile has the large tile as one more tile of the grid.
+fn people_least() -> f32 {
+    (size::thumb_w() * PEOPLE_LEAST).floor()
+}
+
+/// Share of a thumbnail's width the people next to a large tile keep at least.
+const PEOPLE_LEAST: f32 = 0.95;
+
+/// Whether `tiles` people `per_row` to a row make full rows: one row, or rows of the same
+/// length. A last row shorter than the others left a tile alone between the columns over it,
+/// or a hole beside it, and the grid read as broken.
+fn full_rows(tiles: usize, per_row: usize) -> bool {
+    tiles <= per_row || tiles.is_multiple_of(per_row)
+}
+
+/// Whether the grid of `s` for `tiles` tiles runs past the height of `stage`: its tiles are
+/// at their least and still need more rows than the box has room for. `s` is a grid of
+/// equal tiles, which has [`together_box`].
+#[must_use]
+pub fn overflows(stage: (u32, u32), s: &Stage, tiles: usize) -> bool {
+    let rows = tiles.max(1).div_ceil(s.per_row.max(1)) as f32;
+    rows * (s.tile.1 + RING + CAPTION) + (rows - 1.0) * space::m()
+        > together_box(stage).1 as f32 + 1.0
+}
+
+/// The box a grid of equal tiles gets in the stacked card's box `stage`: the same box. A
+/// quarter higher, four tiles of a 760 by 700 window left the chat about 100 pixels.
+fn together_box(stage: (u32, u32)) -> (u32, u32) {
+    stage
 }
 
 /// Height of one row of the least tiles with their names.
@@ -292,13 +376,43 @@ pub fn stacked_box(window: (f32, f32), pane: f32) -> (u32, u32) {
     (width as u32, high.max(0.0) as u32)
 }
 
-/// The height the stacked card's share leaves its tiles in a window of `window`.
+/// The height between the room's bar and the composer in a window of `window`, which the
+/// stacked card and the chat under it share.
+fn stacked_between(window: (f32, f32)) -> f32 {
+    window.1 - stacked_above() - CHAT_BAR - crate::theme::gap_under_call_card()
+}
+
+/// The height from the card's top to the rule over the composer in a window of `window`: the
+/// card and the messages under it, with the gap under the card and the line of who is typing,
+/// which read as part of the messages.
+fn stacked_pane(window: (f32, f32)) -> f32 {
+    stacked_between(window) + crate::theme::gap_under_call_card() + size::typing_line()
+}
+
+/// The height the messages under a stacked card keep at least in a window of `window`, from
+/// the card's foot to the rule over the composer: a share of [`stacked_pane`], and never less
+/// than `CHAT_KEPT`. With the card's controls taken from the chat, a window of 760 by 700
+/// kept about 100 pixels of messages.
+fn stacked_chat(window: (f32, f32)) -> f32 {
+    (stacked_pane(window) * CHAT_SHARE).max(CHAT_KEPT)
+}
+
+/// Share of the height between the room's bar and the composer the chat under a stacked card
+/// keeps at least. The card has the rest: while it is open the video comes first, and the
+/// chat is a click away by folding it or by theater mode.
+pub const CHAT_SHARE: f32 = 0.3;
+
+/// Least height of the chat under a stacked card, about three messages.
+const CHAT_KEPT: f32 = 160.0;
+
+/// The height the stacked card leaves its tiles in a window of `window`: all the chat does
+/// not keep, less the card's title and its row of controls with the gap over it.
 fn stacked_share(window: (f32, f32)) -> f32 {
-    // The row of controls comes out of the chat's part, not the tiles': taken from the tiles
-    // it shrank a shared screen at 1100 by 700 to twice a person's tile, and the people to one
-    // row of thumbnails.
-    let between = window.1 - stacked_above() - CHAT_BAR - space::s();
-    between * STACKED_SHARE - stacked_chrome(window.0)
+    stacked_pane(window)
+        - stacked_chat(window)
+        - stacked_chrome(window.0)
+        - space::m()
+        - controls_high()
 }
 
 /// Whether a window of `window` is too low for the stacked card's tiles beside the chat: its
@@ -308,11 +422,10 @@ fn stacked_share(window: (f32, f32)) -> f32 {
 pub fn stacked_short(window: (f32, f32)) -> bool {
     // The controls' row counts here: it comes out of the chat's part, and in a low window
     // the chat kept a message and a half beside an open card.
-    // A row of thumbnails that only just fits is no use either: at 900 by 600 the people were
-    // tiles of 75 by 40 with their names cut, and the chat under the card kept a message and
-    // a half. The card needs the row and a step of air, or it starts folded.
-    stacked_share(window) - space::m() - size::call_button()
-        < size::thumb_h() + RING + CAPTION + space::l()
+    // The card needs a row of thumbnails with their names, or it starts folded: at 900 by
+    // 600 the people were tiles of 75 by 40 with their names cut, and the chat under the
+    // card kept a message and a half. The share has the controls' row taken out already.
+    stacked_share(window) < size::thumb_h() + RING + CAPTION + space::l()
 }
 
 /// The sizes of a call stacked over the chat, in the box `stage` of [`stacked_box`], with
@@ -341,11 +454,9 @@ pub fn stacked(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
         let largest = (1..=tiles).map(fit).fold(0.0_f32, f32::max);
         // Fewer rows where their tiles are hardly smaller: the card is lower and the chat
         // keeps more. Two rows of tiles a pixel larger than one row left a tile alone under
-        // the others.
-        let per_row = (1..=tiles)
-            .rev()
-            .find(|&per_row| fit(per_row) >= largest * FEWER_ROWS)
-            .unwrap_or(1);
+        // the others. Of as many rows, the larger tiles: four tiles three to a row left the
+        // fourth alone under tiles smaller than two to a row gave.
+        let per_row = fewest_rows(tiles, tiles, &fit, largest);
         let mut best = (fit(per_row), per_row);
         // A box too low for the least tiles keeps them as many to a row as its width takes:
         // the card grows past its share in rows, never past the pane's edge.
@@ -360,8 +471,10 @@ pub fn stacked(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
             per_row: best.1,
             beside: false,
             together: false,
+            chips: false,
         };
     }
+    let least = people_least();
     // The large tile's width for people of width `w`, `per_row` to a row, beside it or under
     // it; `None` where they do not fit the box.
     let large_for = |w: f32, per_row: usize, beside: bool| -> Option<f32> {
@@ -388,6 +501,10 @@ pub fn stacked(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
     for beside in [true, false] {
         let most = tiles.min(MAX_PER_ROW);
         for per_row in 1..=if beside { most } else { tiles } {
+            // Full rows only, beside the large tile and under it.
+            if !full_rows(tiles, per_row) {
+                continue;
+            }
             let mut w = width.min(TILE_MAX).floor();
             while w >= least {
                 if large_for(w, per_row, beside).is_some_and(|large| large >= w * LARGE_OVER) {
@@ -441,13 +558,26 @@ pub fn stacked(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
             }
         }
     }
+    // A box too low for people that wide keeps the large tile and has the people as name
+    // chips beside it or under it: a strip of tiles 64 px wide showed no face, and kept the
+    // screen at 128 px.
+    // One row of people beside the large tile that stands far lower than it left a band of
+    // the card empty over the row: as chips the people take a slim column, and the large
+    // tile keeps all of the height.
+    let low_row = best.is_some_and(|(.., beside)| beside) && !best_rank.0;
+    if (best.is_none() || low_row)
+        && let Some(chips) = chips(width, height, tiles)
+            .filter(|c| best.is_none_or(|(_, large, ..)| c.screen.0 >= large))
+    {
+        return chips;
+    }
     // A box too small for that has the large tile as one of the grid, at the people's size:
     // a large tile as wide as the card over a row of people ran far past the card's share
     // and pushed the composer out of the window.
     let Some((w, screen, per_row, beside)) = best else {
         return Stage {
             together: true,
-            ..stacked(stage, tiles + 1, false)
+            ..stacked(together_box(stage), tiles + 1, false)
         };
     };
     Stage {
@@ -456,7 +586,50 @@ pub fn stacked(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
         per_row,
         beside,
         together: false,
+        chips: false,
     }
+}
+
+/// People's tiles narrower than this beside or under a large tile are name chips instead.
+const CHIP_AT: f32 = 110.0;
+
+/// The sizes with the `tiles` people as name chips in a box `width` by `height`, beside
+/// the large tile in one column or under it in rows, whichever leaves the large tile wider.
+/// The large tile is as large as the rest of the box allows. `None` where it would be no
+/// larger than two of the least tiles.
+fn chips(width: f32, height: f32, tiles: usize) -> Option<Stage> {
+    let (chip_h, gap) = (crate::theme::chip_h(), space::s());
+    let (most, least) = (crate::theme::chip_most(), crate::theme::chip_least());
+    let n = tiles.max(1);
+    // Beside: one column of chips as wide as a chip gets, the large tile as high as the box.
+    let column = n as f32 * chip_h + (n as f32 - 1.0) * gap;
+    let beside = (column <= height - RING - CAPTION).then(|| {
+        (width - RING - space::l() - most)
+            .min((height - RING - CAPTION) * ASPECT)
+            .floor()
+    });
+    // Under: rows of chips that share the width, as many to a row as keep their least width.
+    let per_row = (((width + gap) / (least + gap)).floor().max(1.0) as usize).min(n);
+    let rows = n.div_ceil(per_row) as f32;
+    let strip = rows * chip_h + (rows - 1.0) * gap;
+    let under = (width - RING)
+        .min((height - strip - space::m() - RING - CAPTION) * ASPECT)
+        .floor();
+    let shared = ((width - (per_row as f32 - 1.0) * gap) / per_row as f32)
+        .min(most)
+        .floor();
+    let (large, beside, per_row, chip_w) = match beside {
+        Some(large) if large >= under => (large, true, 1, most),
+        _ => (under, false, per_row, shared),
+    };
+    (large >= least_tile() * LARGE_OVER).then(|| Stage {
+        screen: (large, (large / ASPECT).floor()),
+        tile: (chip_w, chip_h),
+        per_row,
+        beside,
+        together: false,
+        chips: true,
+    })
 }
 
 /// How much larger the people's tiles in rows under a shared screen must be than in one row:
@@ -509,6 +682,9 @@ pub fn theater(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
                 .floor();
             (w, per_row, rows, screen_most.min(room - per * w).floor())
         })
+        // Full rows only: two people over a third alone in the middle under them stood
+        // between the columns, and under the first column the third left a hole.
+        .filter(|&(_, per_row, _, _)| full_rows(tiles, per_row))
         .collect();
     let largest = ways.iter().map(|w| w.0).fold(0.0_f32, f32::max);
     let full = |&(_, per_row, rows, _): &(f32, usize, usize, f32)| {
@@ -522,7 +698,10 @@ pub fn theater(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
     };
     let (tile_w, per_row, _, screen_w) = ways
         .iter()
-        .filter(|w| w.0 * ROWS_GAIN >= largest)
+        // Rows as high as the large tile count though their tiles are smaller, while they
+        // stay wider than `CHIP_AT`: one row of people half the screen's height beside it
+        // left a band of the card empty over them and under them.
+        .filter(|w| w.0 * ROWS_GAIN >= largest || (fills(w) && w.0 >= CHIP_AT))
         .min_by(|a, b| {
             fills(b)
                 .cmp(&fills(a))
@@ -539,6 +718,7 @@ pub fn theater(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
         per_row,
         beside: true,
         together: false,
+        chips: false,
     }
 }
 
@@ -611,6 +791,9 @@ pub fn layout(stage: (u32, u32), tiles: usize, shared: bool) -> Stage {
         let under = height - screen_h - RING - CAPTION - space::m();
         let mut rows_of = None;
         for per_row in 1..tiles.min(MAX_PER_ROW) {
+            if !full_rows(tiles, per_row) {
+                continue;
+            }
             let rows = tiles.div_ceil(per_row) as f32;
             let by_width =
                 (screen_w + RING - (per_row as f32 - 1.0) * space::s()) / per_row as f32 - RING;
@@ -631,6 +814,7 @@ pub fn layout(stage: (u32, u32), tiles: usize, shared: bool) -> Stage {
                 per_row,
                 beside: false,
                 together: false,
+                chips: false,
             };
         }
         // A row the height keeps narrower than the screen: the screen gives up width until
@@ -644,6 +828,7 @@ pub fn layout(stage: (u32, u32), tiles: usize, shared: bool) -> Stage {
                 per_row: tiles,
                 beside: false,
                 together: false,
+                chips: false,
             };
         }
         return Stage {
@@ -652,6 +837,7 @@ pub fn layout(stage: (u32, u32), tiles: usize, shared: bool) -> Stage {
             per_row: fit.max(size::THUMBS_PER_ROW),
             beside: false,
             together: false,
+            chips: false,
         };
     }
     let fit = |per_row: usize| {
@@ -665,10 +851,7 @@ pub fn layout(stage: (u32, u32), tiles: usize, shared: bool) -> Stage {
     // Fewer rows where their tiles are hardly smaller, as over the chat: three people one
     // under the other, a few pixels larger than two to a row, filled the column's left half
     // and left its right half empty.
-    let per_row = (1..=most)
-        .rev()
-        .find(|&per_row| fit(per_row) >= largest * FEWER_ROWS)
-        .unwrap_or(1);
+    let per_row = fewest_rows(tiles, most, &fit, largest);
     let best = (fit(per_row), per_row);
     let (tile_w, per_row) = if best.0 > size::tile_w() {
         best
@@ -681,7 +864,22 @@ pub fn layout(stage: (u32, u32), tiles: usize, shared: bool) -> Stage {
         per_row,
         beside: false,
         together: false,
+        chips: false,
     }
+}
+
+/// Of the ways to set `tiles` tiles up to `most` to a row whose tiles `fit` makes within
+/// `FEWER_ROWS` of `largest`, the one with the fewest rows, and of those the largest tiles.
+fn fewest_rows(tiles: usize, most: usize, fit: &dyn Fn(usize) -> f32, largest: f32) -> usize {
+    (1..=most)
+        .filter(|&per_row| fit(per_row) >= largest * FEWER_ROWS)
+        .min_by(|&a, &b| {
+            tiles
+                .div_ceil(a)
+                .cmp(&tiles.div_ceil(b))
+                .then(fit(b).total_cmp(&fit(a)))
+        })
+        .unwrap_or(1)
 }
 
 #[cfg(test)]
@@ -729,6 +927,12 @@ mod tests {
                     let (wide, high) = people(&s, tiles + usize::from(together));
                     if !large || together {
                         assert!(wide <= width + 1.0, "{what}");
+                        // A grid of equal tiles has its own, higher box.
+                        let height = if together {
+                            together_box(stage).1 as f32
+                        } else {
+                            height
+                        };
                         if s.tile.0 > least_tile() {
                             assert!(high <= height + 1.0, "{what}");
                         }
@@ -780,9 +984,12 @@ mod tests {
     fn a_clicked_tile_takes_the_room_people_hardly_need() {
         // Three people in one row a few pixels wider than in two rows left the clicked tile
         // hardly larger than them.
+        // Since every row is full, the three stand in one row beside it, and the box's
+        // height, not the people, sets how wide it is.
         let window = (1100.0, 700.0);
         let s = stacked(stacked_box(window, pane(window)), 3, true);
-        assert!(s.screen.0 >= 2.4 * s.tile.0, "{s:?}");
+        assert!(s.screen.0 >= LARGE_OVER * s.tile.0, "{s:?}");
+        assert_eq!(s.per_row, 3, "{s:?}");
     }
 
     #[test]
@@ -791,7 +998,8 @@ mod tests {
             let stage = stacked_box(window, pane(window));
             for tiles in 1..=6 {
                 let s = stacked(stage, tiles, true);
-                if s.tile.0 > least_tile() {
+                // Together, the screen is one tile of the grid, as large as the people.
+                if !s.together && s.tile.0 > least_tile() {
                     assert!(
                         s.screen.0 >= LARGE_OVER * s.tile.0,
                         "{window:?} {tiles}: {s:?} in {stage:?}"
@@ -799,21 +1007,24 @@ mod tests {
                 }
             }
         }
-        // In a window of 900 by 600 the screen is far wider than a thumbnail: it was one.
-        let window = (900.0, 600.0);
+        // In a window of 1100 by 700 the screen is about 300 pixels wide: with the card held
+        // to three fifths of the height it was 177, too small to read a shared screen.
+        let window = (1100.0, 700.0);
         let s = stacked(stacked_box(window, pane(window)), 4, true);
-        assert!(s.screen.0 >= 1.75 * size::thumb_w(), "{s:?}");
+        assert!(s.screen.0 >= 2.5 * size::thumb_w(), "{s:?}");
     }
 
     #[test]
     fn a_stacked_card_leaves_the_chat_its_share() {
         for window in WINDOWS {
             let stage = stacked_box(window, pane(window));
-            let between = window.1 - stacked_above() - CHAT_BAR - space::s();
-            let card = stage.1 as f32 + stacked_chrome(window.0);
+            let pane = stacked_pane(window);
+            let card = stage.1 as f32 + stacked_chrome(window.0) + space::m() + controls_high();
             if !stacked_short(window) {
+                // The messages keep 30% and 160 pixels at least.
+                let chat = pane - card;
                 assert!(
-                    card <= between * STACKED_SHARE + 1.0,
+                    chat + 1.0 >= (pane * CHAT_SHARE).max(CHAT_KEPT),
                     "{window:?}: {stage:?}"
                 );
             }
@@ -874,7 +1085,9 @@ mod tests {
         let alone = theater_box(window, 0.0, false);
         assert!(theater.0 > wide.0, "{theater:?} {wide:?}");
         assert!(alone.1 > theater.1, "{alone:?} {theater:?}");
-        assert!(900.0 - theater_around() - theater.1 as f32 >= THEATER_CHAT);
+        assert!(
+            900.0 - theater_around(theater_labels(window, true)) - theater.1 as f32 >= THEATER_CHAT
+        );
         assert!(theater_box(window, size::dock(), true).0 < theater.0);
     }
 

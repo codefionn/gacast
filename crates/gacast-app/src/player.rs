@@ -131,6 +131,9 @@ pub(crate) struct Player {
     state: Arc<Mutex<State>>,
     /// The speakers' level, shared with the clip that plays.
     level: Level,
+    /// The level of a video's sound: 0 while videos are muted, else 100. Shared with the
+    /// video that plays, so a mute takes at once.
+    video_level: Level,
     /// Where the pictures of videos go.
     frames: VideoFrames,
 }
@@ -150,6 +153,7 @@ impl Player {
             queue,
             state: Arc::new(Mutex::new(State::default())),
             level: Level::default(),
+            video_level: Level::default(),
             frames,
         }
     }
@@ -314,6 +318,12 @@ impl Player {
         self.level.set(percent);
     }
 
+    /// Mutes or unmutes the sound of videos, at once for the one that plays. Other clips keep
+    /// their sound.
+    pub(crate) fn set_video_muted(&self, muted: bool) {
+        self.video_level.set(if muted { 0 } else { 100 });
+    }
+
     /// Moves the clip that plays, or is paused, over to the speakers `output`, or the default
     /// ones for `None`. Without one nothing happens: the next clip opens the chosen speakers.
     pub(crate) fn set_output(&self, output: Option<&str>) {
@@ -357,6 +367,7 @@ impl Player {
         let (backend, queue, state) =
             (self.backend.clone(), self.queue.clone(), self.state.clone());
         let level = self.level.clone();
+        let video_level = self.video_level.clone();
         let output = output.map(str::to_owned);
         tokio::task::spawn_blocking(move || {
             let sink = backend.sink(output.as_deref());
@@ -393,6 +404,12 @@ impl Player {
             let switch = DeviceSwitch::new();
             let sink = Box::new(SwitchedSink::new(sink, switch.clone()));
             let sink = Box::new(LeveledSink::new(sink, level));
+            // A video's sound follows the mute; a voice message or clip does not.
+            let sink: Box<dyn AudioSink> = if film.is_some() {
+                Box::new(LeveledSink::new(sink, video_level))
+            } else {
+                sink
+            };
             let playback = Playback::start(clip.samples.clone(), from_ms, sink, move |e| {
                 let event = match e {
                     PlayerEvent::Progress(position_ms) => Event::AudioProgress {

@@ -188,9 +188,14 @@ fn keyboard_walks_the_card_and_enter_submits() {
     type_into(&ui, &mut sim, storage::CURRENT, "old passphrase");
     type_into(&ui, &mut sim, storage::NEW, "fresh passphrase");
     type_into(&ui, &mut sim, storage::CONFIRM, "fresh passphrase");
-    // Tab order after the confirm field: Change, then Remove.
+    // Tab order after the confirm field: the show box under it, Change, then Remove.
     sim.focus(Role::PasswordInput, Some(storage::CONFIRM))
         .expect("focus");
+    sim.key(UiKey::Tab { shift: false });
+    assert_eq!(
+        sim.focused().expect("focus moved").name.as_deref(),
+        Some("Show passphrase")
+    );
     sim.key(UiKey::Tab { shift: false });
     assert_eq!(
         sim.focused().expect("focus moved").name.as_deref(),

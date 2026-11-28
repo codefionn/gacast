@@ -725,7 +725,7 @@ fn received_mentions_show_as_chips_and_the_users_is_lit() {
     let words: Vec<String> = nodes
         .iter()
         .filter_map(|n| n.value.clone())
-        .map(|v| v.replace('\u{00A0}', ""))
+        .map(|v| v.replace(['\u{00A0}', '\u{202F}'], ""))
         .collect();
     for pill in ["Carol and Alice, the notes are in #general", "@room"] {
         assert!(words.iter().any(|w| w.contains(pill)), "missing {pill:?}");

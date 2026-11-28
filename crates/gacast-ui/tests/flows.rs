@@ -287,6 +287,9 @@ fn the_create_dialog_names_no_account_says_what_skip_means_and_skip_answers() {
         "Without a passphrase, anyone who can read this computer's files can read your messages."
     ));
     assert!(!mentions(&sim, "@alice"));
+    // The first click says what goes, the second answers.
+    click(&ui, &mut sim, Role::Button, "Use no passphrase");
+    assert!(answer.borrow().is_none(), "one click does not skip yet");
     click(&ui, &mut sim, Role::Button, "Use no passphrase");
     assert_eq!(answer.borrow().as_deref(), Some("skip"));
     assert!(
@@ -303,12 +306,20 @@ fn skip_is_reached_by_keyboard_from_the_confirm_field() {
     settle(&ui, &mut sim);
     sim.focus(Role::PasswordInput, Some("Confirm passphrase"))
         .expect("focus");
-    // Skip stands at the left of the footer, so it is the first stop after the confirm field.
+    // The show box follows the confirm field, and Skip is the next stop: Set waits for text.
+    sim.key(UiKey::Tab { shift: false });
+    assert_eq!(
+        sim.focused().expect("focus moved").name.as_deref(),
+        Some("Show passphrase")
+    );
     sim.key(UiKey::Tab { shift: false });
     assert_eq!(
         sim.focused().expect("focus moved").name.as_deref(),
         Some("Use no passphrase")
     );
+    sim.key(UiKey::Enter);
+    settle(&ui, &mut sim);
+    assert!(answer.borrow().is_none(), "one press does not skip yet");
     sim.key(UiKey::Enter);
     settle(&ui, &mut sim);
     assert_eq!(answer.borrow().as_deref(), Some("skip"));

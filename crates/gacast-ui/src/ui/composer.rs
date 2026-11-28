@@ -451,7 +451,28 @@ impl Ui {
         self.dispatch(Command::AttachFile {
             room,
             title: self.t("composer.attach_title"),
+            thread: None,
         });
+    }
+
+    /// Asks for a file through the system's dialog and sends it into the open thread. A thread
+    /// still loading, or one in a replaced room, takes no file.
+    pub fn attach_thread_file(&self) {
+        let Some((room, root)) = self.sendable_thread() else {
+            return;
+        };
+        self.dispatch(Command::AttachFile {
+            room,
+            title: self.t("composer.attach_title"),
+            thread: Some(root),
+        });
+    }
+
+    /// The open thread and its room while the thread takes replies.
+    fn sendable_thread(&self) -> Option<(gacast_core::RoomId, gacast_core::EventId)> {
+        let (room, root) = self.open_thread_target()?;
+        let replaced = self.with_state(|s| gacast_core::successor_of(s, &room).is_some());
+        (!replaced).then_some((room, root))
     }
 
     /// The recording of the open room, with its time cut to whole seconds so the composer is
@@ -459,7 +480,22 @@ impl Ui {
     pub(crate) fn open_recording(&self) -> Option<gacast_core::VoiceRecording> {
         let room = self.open_room()?;
         self.with_state(|s| s.recording.clone())
-            .filter(|r| r.room == room)
+            .filter(|r| r.room == room && r.thread.is_none())
+            .map(|mut r| {
+                r.elapsed_ms = r.elapsed_ms / 1000 * 1000;
+                r
+            })
+    }
+
+    /// The recording of the thread composer of the open thread `root`, its time cut to whole
+    /// seconds as the room composer's.
+    pub(crate) fn thread_recording(
+        &self,
+        root: &gacast_core::EventId,
+    ) -> Option<gacast_core::VoiceRecording> {
+        let room = self.open_room()?;
+        self.with_state(|s| s.recording.clone())
+            .filter(|r| r.room == room && r.thread.as_ref() == Some(root))
             .map(|mut r| {
                 r.elapsed_ms = r.elapsed_ms / 1000 * 1000;
                 r
@@ -472,7 +508,30 @@ impl Ui {
         let Some(room) = self.sendable_room() else {
             return;
         };
-        self.dispatch(Command::StartRecording { room });
+        self.dispatch(Command::StartRecording { room, thread: None });
+    }
+
+    /// Starts recording a voice message for the open thread.
+    pub fn start_thread_recording(&self) {
+        let Some((room, root)) = self.sendable_thread() else {
+            return;
+        };
+        self.dispatch(Command::StartRecording {
+            room,
+            thread: Some(root),
+        });
+    }
+
+    /// What the thread composer's square at the field's end is built from: whether the room
+    /// was replaced, whether the draft is empty, and whether the thread's last recording
+    /// found no microphone.
+    pub(crate) fn thread_send_key(&self, replaced: bool) -> (bool, bool, bool) {
+        let empty = self.inner.sig.thread_empty.peek(|empty| *empty);
+        let mic_off = self
+            .open_thread_target()
+            .and_then(|(_, root)| self.thread_recording(&root))
+            .is_some_and(|r| matches!(r.phase, gacast_core::RecordPhase::Failed(_)));
+        (replaced, empty, mic_off)
     }
 
     /// Throws the recording away, or dismisses a microphone that did not open.

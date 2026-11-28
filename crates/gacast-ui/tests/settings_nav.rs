@@ -480,6 +480,15 @@ fn the_echo_setup_is_a_page_under_audio_and_calls() {
     let headset = names::echo::remove_other("USB Headset", "USB Headset");
     assert!(button_names(&sim).contains(&built_in));
     assert!(button_names(&sim).contains(&headset));
+    // The first click arms the bin, the second removes.
+    click(&ui, &mut sim, Role::Button, &headset);
+    assert!(
+        !sink
+            .commands()
+            .iter()
+            .any(|c| matches!(c, gacast_core::Command::RemoveEchoProfile { .. })),
+        "one click does not remove yet"
+    );
     click(&ui, &mut sim, Role::Button, &headset);
     assert!(
         sink.commands()

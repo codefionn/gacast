@@ -415,6 +415,30 @@ impl Engine {
             .clone()
     }
 
+    /// The secret store that reads the keys of stored accounts. The probe writes, reads back
+    /// and deletes an entry, three keyring round trips a start does without: a keyring that is
+    /// gone fails the read just as well. Once the probe ran, its answer.
+    fn secret_store_for_restore(&self) -> Option<Arc<dyn SecretStore>> {
+        if let Some(probed) = self.secrets.get() {
+            return probed.clone();
+        }
+        match &self.choice {
+            SecretStoreChoice::Fixed(store) => {
+                Some(Arc::new(Guarded(store.clone())) as Arc<dyn SecretStore>)
+            }
+            SecretStoreChoice::None => None,
+            SecretStoreChoice::Probe => {
+                Some(Arc::new(Guarded(Arc::new(KeyringSecretStore::unprobed())))
+                    as Arc<dyn SecretStore>)
+            }
+        }
+    }
+
+    /// Takes the bootstrap database the start already opened, before anything asks for it.
+    pub(crate) fn adopt_bootstrap(&self, boot: Bootstrap) {
+        let _ = self.bootstrap.set(Ok(Arc::new(Mutex::new(boot))));
+    }
+
     /// Runs `f` on a blocking thread with the bootstrap database.
     async fn with_bootstrap<R: Send + 'static>(
         &self,
@@ -498,10 +522,14 @@ impl Engine {
         }
         // Core shows an auth error by returning to the login screen. Do that
         // only when no account is coming back.
-        if restored == 0
-            && let Some(msg) = failures.into_iter().next()
-        {
-            self.emit_failure(msg);
+        if restored == 0 {
+            match failures.into_iter().next() {
+                Some(msg) => self.emit_failure(msg),
+                // No account is coming back after all: the sign-in shows.
+                None => {
+                    let _ = self.queue.send(Item::Event(Event::Restoring(false)));
+                }
+            }
         }
         self.report_storage().await;
     }
@@ -515,18 +543,26 @@ impl Engine {
         let (key, session, protection) = match rec.protection {
             StoredProtection::SecretStore => {
                 let backend = rec.backend.clone().unwrap_or_default();
-                let store = self.secret_store().await.ok_or_else(|| {
+                let store = self.secret_store_for_restore().ok_or_else(|| {
                     Message::new("app.store_unavailable")
                         .with("user", &user)
                         .with("backend", &backend)
                 })?;
-                let (key_entry, session_entry) = (key_name(&user), session_name(&user));
-                let (key, blob) = blocking(move || {
-                    let key = store.get(&key_entry).map_err(ext)?;
-                    let blob = store.get(&session_entry).map_err(ext)?;
-                    Ok::<_, Message>((key, blob))
-                })
-                .await??;
+                // The key and the session are two keyring round trips: they run side by side.
+                let read = |name: String| {
+                    let store = store.clone();
+                    blocking(move || store.get(&name))
+                };
+                let (key, blob) = tokio::join!(read(key_name(&user)), read(session_name(&user)));
+                // The store was not probed: a keyring that is gone shows here, on the read.
+                let unavailable = |e: gacast_platform::SecretError| {
+                    tracing::warn!("reading the keys of {user} failed: {e}");
+                    Message::new("app.store_unavailable")
+                        .with("user", &user)
+                        .with("backend", &backend)
+                };
+                let key = key?.map_err(unavailable)?;
+                let blob = blob?.map_err(unavailable)?;
                 let key = key.ok_or_else(|| {
                     Message::new("app.key_missing")
                         .with("user", &user)

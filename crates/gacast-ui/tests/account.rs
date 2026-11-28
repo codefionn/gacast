@@ -180,7 +180,7 @@ fn an_sso_account_has_no_old_password_and_confirms_in_the_browser() {
         [profile::NEW_PASSWORD, profile::CONFIRM_PASSWORD,]
     );
     // No email field: adding an address confirms with a password the account does not have.
-    assert!(mentions(&sim, "identity provider"));
+    assert!(mentions(&sim, "sign-in provider"));
     let opened = Rc::new(RefCell::new(Vec::<String>::new()));
     let log = opened.clone();
     ui.set_url_opener(move |url| log.borrow_mut().push(url.to_owned()));

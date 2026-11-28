@@ -45,9 +45,11 @@ pub(super) fn audio(ui: &Ui, t: &Theme, item: &TimelineItem, audio: &AudioAttach
                 String::new()
             }
         };
+        // Details on the first line of the note's words: centred, it stood between its two
+        // wrapped lines and read as on neither.
         let line = Row::new()
             .gap(space::s())
-            .align(Align::Center)
+            .align(Align::Start)
             .child(note(
                 MdIcon::outlined("error", outlined::ICON_ERROR),
                 ui.t("message.audio_failed_save"),
@@ -57,6 +59,8 @@ pub(super) fn audio(ui: &Ui, t: &Theme, item: &TimelineItem, audio: &AudioAttach
                 super::common::inline_button(ui.t("timeline.details"))
                     .appearance(schnellui::widgets::ButtonAppearance::Link)
                     .text_size(text::caption())
+                    // One caption line tall, so its word stands on the note's first line.
+                    .height(crate::theme::note_link())
                     .on_click(move || shown.set(!shown.peek(|s| *s))),
             );
         return boxed(

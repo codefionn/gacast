@@ -577,3 +577,55 @@ fn an_ended_session_shows_the_sign_in_with_the_message() {
         }
     );
 }
+
+#[test]
+fn a_restore_waits_in_place_of_the_sign_in_until_it_answers() {
+    let signed_out = AuthState::SignedOut {
+        pending: false,
+        error: None,
+    };
+    // Signed in: the wait ends in the shell.
+    let mut c = Core::new();
+    c.apply(Event::Restoring(true));
+    assert_eq!(c.state.auth, AuthState::Restoring);
+    c.apply(Event::SignedIn(Account {
+        id: AccountId::new("@a:h.test").unwrap(),
+        homeserver: "https://h.test".into(),
+        display_name: None,
+        protection: Protection::SecretStore {
+            backend: "memory".into(),
+        },
+        sign_in: crate::model::SignIn::Password,
+    }));
+    assert_eq!(c.state.auth, AuthState::Ready);
+    // A late "none came back" leaves the account alone.
+    c.apply(Event::Restoring(false));
+    assert_eq!(c.state.auth, AuthState::Ready);
+
+    // Nothing came back: the sign-in, with no error.
+    let mut c = Core::new();
+    c.apply(Event::Restoring(true));
+    c.apply(Event::Restoring(false));
+    assert_eq!(c.state.auth, signed_out);
+
+    // A failure: the sign-in with the reason.
+    let mut c = Core::new();
+    c.apply(Event::Restoring(true));
+    c.apply(Event::AuthFailed("app.key_missing".into()));
+    assert_eq!(
+        c.state.auth,
+        AuthState::SignedOut {
+            pending: false,
+            error: Some("app.key_missing".into()),
+        }
+    );
+}
+
+#[test]
+fn a_restore_does_not_take_over_a_sign_in_under_way() {
+    let mut c = Core::new();
+    discover(&mut c, "h.test", vec![LoginMethod::Password]);
+    let before = c.state.auth.clone();
+    c.apply(Event::Restoring(true));
+    assert_eq!(c.state.auth, before);
+}

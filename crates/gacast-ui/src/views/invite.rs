@@ -119,7 +119,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &InviteKey) -> AnyView {
             )
         };
     } else {
-        let input_ui = ui.clone();
+        let (input_ui, enter_ui) = (ui.clone(), ui.clone());
         let rows_key = ui.invite_rows_key();
         let rows = ui.inner.regions.invite_rows.begin(rows_key.clone());
         // What to type is said in the list until a search fills it: a paragraph over the
@@ -132,7 +132,14 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &InviteKey) -> AnyView {
                     .text_size(text::body())
                     .height(size::field())
                     .width(dialog_body())
-                    .on_input(move |typed| input_ui.set_invite_text(typed)),
+                    .on_input(move |typed| input_ui.set_invite_text(typed))
+                    // Enter takes the first person found, the row marked as the default.
+                    .on_submit(move || {
+                        let rows = enter_ui.invite_rows_key();
+                        if let Some(first) = rows.first_invitable() {
+                            enter_ui.pick_invitee(&first.user);
+                        }
+                    }),
             )
             .child(super::common::scroll_frame(
                 Scroll::new()
@@ -235,13 +242,21 @@ pub(super) fn invite_rows(ui: &Ui, t: &Theme, key: &InviteRowsKey) -> AnyView {
     match &key.search {
         // Before a search the list says what will fill it, not a blank box.
         UserSearch::Empty => {
-            // In the middle of the list, as the other pickers say what is not there yet.
+            // In the middle of the list, as the other pickers say what is not there yet, under
+            // a large muted mark of a person search, so the empty list reads as the place the
+            // people will come and not as a blank box.
             let said = ui.t("invite.empty");
             list = list.child(
                 Column::new()
                     .width(crate::theme::dialog_body())
+                    .gap(space::s())
                     .align(Align::Center)
                     .child(Column::new().height(space::l()))
+                    .child(
+                        MdIcon::outlined("person_search", outlined::ICON_PERSON_SEARCH)
+                            .size(crate::theme::welcome_mark())
+                            .color(t.text_muted),
+                    )
                     .child(super::common::muted_dynamic_wrapped(
                         t,
                         schnellui::widgets::TextAlign::Center,
@@ -261,15 +276,30 @@ pub(super) fn invite_rows(ui: &Ui, t: &Theme, key: &InviteRowsKey) -> AnyView {
             list = list.child(muted_wrapped(t, ui.t("invite.no_match")));
         }
         UserSearch::Found(found) => {
+            let default = key.first_invitable().map(|p| p.user.clone());
             for p in found {
                 let (pick_ui, user) = (ui.clone(), p.user.clone());
-                let name = p.shown_name().to_owned();
+                // Someone without a display name has the local part of their id as the title
+                // and the whole id under it, as every other row has: the id alone as the title
+                // made that one row unlike the rest.
+                let id_only = p.shown_name() == p.user.as_str();
+                let name = if id_only {
+                    p.user
+                        .as_str()
+                        .trim_start_matches('@')
+                        .split(':')
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned()
+                } else {
+                    p.shown_name().to_owned()
+                };
                 let initial = gacast_core::space_initials(&name);
-                // Someone without a display name shows their id once, as the title.
-                let id_only = name == p.user.as_str();
-                // Clear of the list's scrollbar.
-                let row = ListRow::new(name)
-                    .width(dialog_body() - size::GUTTER)
+                let member = key.in_room.contains(&p.user);
+                let picked = default.as_ref() == Some(&p.user);
+                // As wide as the field above it, so the default's fill lines up with it.
+                let mut row = ListRow::new(name.clone())
+                    .width(dialog_body())
                     .height(crate::theme::row_title())
                     .padding(space::s())
                     .leading_mark(
@@ -281,33 +311,43 @@ pub(super) fn invite_rows(ui: &Ui, t: &Theme, key: &InviteRowsKey) -> AnyView {
                     .leading_mark_text(text::body())
                     .title_size(text::body())
                     .meta_size(text::caption())
-                    // A chevron at its end keeps room for itself.
-                    .end_room(size::glyph_small() + space::s())
-                    .on_click(move || pick_ui.pick_invitee(&user));
-                let row = if id_only {
-                    row
+                    .subtitle(p.user.as_str().to_owned());
+                let end: AnyView = if member {
+                    // Someone already in the room cannot be invited: the row says so at its
+                    // end and does nothing on a click.
+                    row = row.value(ui.t("invite.in_room"));
+                    super::common::muted(t, ui.t("invite.in_room"))
                 } else {
-                    row.subtitle(p.user.as_str().to_owned())
+                    let invite_ui = pick_ui.clone();
+                    let invitee = user.clone();
+                    row = row
+                        // The first person who can be invited is the default: Enter in the
+                        // field takes them, so their row has the selection's fill.
+                        .selected(picked)
+                        .selected_radius(size::ROW_RADIUS)
+                        .on_click(move || pick_ui.pick_invitee(&user));
+                    if picked {
+                        // A small outlined Invite on the default row says what Enter and a
+                        // click do.
+                        boxed(
+                            button(ui.f("invite.pick_named", &[("name", &name)]))
+                                .display(ui.t("invite.pick"))
+                                .appearance(ButtonAppearance::Outline)
+                                .text_size(text::caption())
+                                .height(crate::theme::inline_action_height())
+                                .on_click(move || invite_ui.pick_invitee(&invitee)),
+                        )
+                    } else {
+                        super::common::nothing()
+                    }
                 };
-                // The whole row is the button, and the pointer tints it as it tints a row of
-                // the room list, so it does not read as a line of text. A chevron at its end
-                // says a click goes on to the person: a "Select" chip there was the shape of
-                // the badges and read as a tag.
-                let chevron = Row::new()
-                    .align(Align::Center)
-                    .child(
-                        // A full glyph in the text color: small and grey, its thin strokes
-                        // came out near 2:1.
-                        MdIcon::outlined("chevron_right", outlined::ICON_CHEVRON_RIGHT)
-                            .size(size::glyph())
-                            .color(t.text),
-                    )
-                    .child(Column::new().width(space::s()));
+                // The word or button at its end keeps room for itself.
+                let row = row.end_room(crate::theme::row_action_word());
                 list = list.child(
                     Row::new()
                         .align(Align::Stretch)
                         .child(schnellui::widgets::ThemeProvider::new(
-                            crate::theme::rows(*t),
+                            crate::theme::list_rows(*t),
                             row,
                         ))
                         .child(
@@ -315,7 +355,12 @@ pub(super) fn invite_rows(ui: &Ui, t: &Theme, key: &InviteRowsKey) -> AnyView {
                                 .width(space::none())
                                 .align(Align::End)
                                 .justify(schnellui::widgets::Justify::Center)
-                                .child(chevron),
+                                .child(
+                                    Row::new()
+                                        .align(Align::Center)
+                                        .child(end)
+                                        .child(Column::new().width(space::s())),
+                                ),
                         ),
                 );
             }

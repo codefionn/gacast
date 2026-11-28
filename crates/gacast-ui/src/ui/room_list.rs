@@ -80,10 +80,24 @@ impl Ui {
             .collect()
     }
 
+    /// The list has no row and no filter narrows it: there is nothing to filter, so the field
+    /// is not shown. An empty list under a field read as a search that found nothing.
+    #[must_use]
+    pub(crate) fn room_filter_hidden(&self) -> bool {
+        self.inner.sig.rooms_shown.get() == 0 && self.inner.room_filter.borrow().trim().is_empty()
+    }
+
+    /// The key of the filter field's region: the serial of its last clear, and whether it is
+    /// hidden, so it is built again when the list empties or gets its first row.
+    #[must_use]
+    pub(crate) fn room_filter_key(&self) -> u64 {
+        self.inner.room_filter_serial.get() * 2 + u64::from(self.room_filter_hidden())
+    }
+
     /// The filter field and its clear button, when one of them has to be built again.
     pub(super) fn filter_updates(&self, out: &mut Vec<SubtreeReplacement>) {
         let regions = &self.inner.regions;
-        let serial = self.inner.room_filter_serial.get();
+        let serial = self.room_filter_key();
         if let Some(reference) = regions.filter_field.update(&serial) {
             // The emptied field keeps the keyboard, so the user can type the next filter.
             out.push(

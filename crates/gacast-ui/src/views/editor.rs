@@ -33,17 +33,18 @@ pub(super) fn page(ui: &Ui, t: &Theme) -> AnyView {
     let top = Column::new().gap(space::m()).align(Align::Stretch);
     if narrow {
         // The column hands its width down, so the preview is laid out inside it. It stands
-        // in the middle of the page under the controls: at the left it left a blank strip
-        // down the page's right side.
+        // in the middle of the page over the controls: under them it was out of sight while
+        // the colors were edited, and at the left it left a blank strip down the right side.
         return boxed(
-            top.child(controls).child(
+            top.child(
                 Row::new().justify(Justify::Center).child(
                     Column::new()
                         .width(crate::theme::preview_column())
                         .align(Align::Stretch)
                         .child(preview),
                 ),
-            ),
+            )
+            .child(controls),
         );
     }
     boxed(

@@ -9,7 +9,10 @@ fn rid(s: &str) -> RoomId {
 }
 
 fn start() -> Command {
-    Command::StartRecording { room: rid("!r:x") }
+    Command::StartRecording {
+        room: rid("!r:x"),
+        thread: None,
+    }
 }
 
 #[test]
@@ -41,6 +44,7 @@ fn a_recording_starts_reports_its_length_and_sends() {
         ogg: vec![1, 2],
         duration_ms: 1200,
         waveform: vec![0, 1024],
+        thread: None,
     };
     assert_eq!(c.dispatch(voice.clone()), Some(voice));
     c.apply(Event::OpFinished {
@@ -142,4 +146,24 @@ fn a_send_error_stays_in_its_room() {
         error: Some(Message::new("err.send")),
     });
     assert!(!c.state().errors.contains_key(&PendingOp::SendVoice));
+}
+
+#[test]
+fn a_recording_in_a_thread_remembers_its_root() {
+    let mut c = open_room();
+    let root = Some(crate::EventId::new("$root").unwrap());
+    let start = Command::StartRecording {
+        room: rid("!r:x"),
+        thread: root.clone(),
+    };
+    assert_eq!(c.dispatch(start.clone()), Some(start));
+    assert_eq!(c.state().recording.as_ref().unwrap().thread, root);
+    let voice = Command::SendVoice {
+        room: rid("!r:x"),
+        ogg: vec![1],
+        duration_ms: 1000,
+        waveform: vec![0],
+        thread: root,
+    };
+    assert_eq!(c.dispatch(voice.clone()), Some(voice));
 }

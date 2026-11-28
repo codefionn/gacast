@@ -5,7 +5,7 @@ use gacast_core::Message;
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
     Align, AnyView, Attribute, Button, ButtonAppearance, Column, Flex, Form, Justify,
-    LoadingSpinner, Pad, Panel, PasswordInput, Row, Stack, Text, TextInput, Theme, View, WrapMode,
+    LoadingSpinner, Pad, Panel, Row, Stack, Text, TextInput, Theme, View, WrapMode,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -84,7 +84,15 @@ impl Place {
     pub(super) fn wrap(self, t: &Theme, body: impl View) -> AnyView {
         match self {
             Place::Window => screen(t, body),
-            Place::Step => boxed(Column::new().align(Align::Start).child(body)),
+            // In the same card as the wizard's other steps, so the layout does not shift
+            // between steps; the form stands at its left edge.
+            Place::Step => boxed(
+                Panel::new()
+                    .padding(space::l())
+                    .radius(size::CARD_RADIUS)
+                    .surface(t.surface)
+                    .child(Column::new().align(Align::Start).child(body)),
+            ),
         }
     }
 
@@ -195,7 +203,7 @@ fn hinted_input(
 /// A step keeps its height while it checks and when it fails (`progress_line`), so its
 /// buttons do not move then.
 pub(super) fn screen(t: &Theme, body: impl View) -> AnyView {
-    screen_in(t, (space::none(), space::none()), body)
+    screen_in(t, (size::auth_slot(), size::auth_typical()), body)
 }
 
 /// A card with `body`, centred across the window and hung from the top of a place `slot.0`
@@ -353,6 +361,21 @@ pub(super) fn address_line(t: &Theme, address: &str, copy: AnyView) -> AnyView {
     )
 }
 
+/// `address` with the middle cut out when it is long, so the start (the host) and the end
+/// (the path's last part) both show. The whole address is the text's value and what the copy
+/// button copies.
+fn middle_cut(address: &str) -> String {
+    let chars: Vec<char> = address.chars().collect();
+    if chars.len() <= crate::theme::LINK_SHOWN {
+        return address.to_owned();
+    }
+    let start: String = chars[..crate::theme::LINK_HEAD].iter().collect();
+    let end: String = chars[chars.len() - crate::theme::LINK_TAIL..]
+        .iter()
+        .collect();
+    format!("{start}\u{2026}{end}")
+}
+
 /// An [`address_line`] on one line: an address too long for it ends in an ellipsis. For a
 /// screen where the address is only there to be copied, as the browser sign-in's.
 pub(super) fn address_line_one(t: &Theme, address: &str, copy: AnyView) -> AnyView {
@@ -371,12 +394,13 @@ pub(super) fn address_line_one(t: &Theme, address: &str, copy: AnyView) -> AnyVi
                     .grow(GROW)
                     .basis(space::none())
                     .min_width(space::none())
-                    .child(
-                        Text::new(address.to_owned())
+                    .child(super::common::with_value(
+                        Text::new(middle_cut(address))
                             .size(text::body())
                             .ellipsis()
                             .reactive_attr(Attribute::Color, move || link),
-                    ),
+                        address.to_owned(),
+                    )),
             )
             .child(copy),
     )
@@ -608,6 +632,10 @@ pub(super) fn methods(
 ) -> AnyView {
     let pending = ui.inner.sig.login_pending;
     let mut form = form_column();
+    if place == Place::Step {
+        // The wizard's frame has less height to spare than the card in the window.
+        form = form.gap(space::s());
+    }
     if place == Place::Window {
         // The wizard's step has the mark and a title already. The title is the first step's,
         // so the card does not read as another screen once the server is known.
@@ -813,7 +841,7 @@ fn password_fields(
 ) -> Form {
     let sig = ui.inner.sig;
     let forms = ui.inner.forms.borrow();
-    let (user_ui, pass_ui) = (ui.clone(), ui.clone());
+    let user_ui = ui.clone();
     let sign_ui = ui.clone();
     let sign_srv = server.to_owned();
     let pending = sig.login_pending;
@@ -835,7 +863,6 @@ fn password_fields(
             ui.kept_ref(FOCUS_USERNAME),
             with_label(
                 TextInput::new(forms.username.clone())
-                    .invalid(!message.is_empty())
                     .width(form_body())
                     .text_size(text::body())
                     .height(size::field())
@@ -848,24 +875,37 @@ fn password_fields(
             ),
         ),
     ));
-    // A sign-in that failed: the server does not say which of the two it refused, so both have
-    // the toolkit's outline of a rejected value. The password has the keyboard, and the reason
-    // stands right under it.
-    let password = AnyViewRef::new(
-        ui.kept_ref(FOCUS_PASSWORD),
-        with_label(
-            PasswordInput::new(forms.password.clone())
-                .invalid(!message.is_empty())
-                .text_size(text::body())
-                .width(form_body())
-                .height(size::field())
-                .on_input(move |v| {
-                    pass_ui.inner.forms.borrow_mut().password = v.to_owned();
-                    mark_login_ready(&pass_ui);
-                })
-                .reactive_attr(Attribute::Disabled, move || pending.get()),
-            ui.t("login.password"),
-        ),
+    // A sign-in that failed: the password has the keyboard and the toolkit's outline of a
+    // rejected value, and the reason stands right under it. The username stays neutral: the
+    // server does not say which of the two it refused, and the message covers both.
+    let reveal = crate::views::common::show_toggle(ui, "login", ui.t("secret.show_password"));
+    let invalid = !message.is_empty();
+    let field_ui = ui.clone();
+    let width = form_body();
+    let password = ui.secret_field(
+        "login/password",
+        "login",
+        ui.t("login.password"),
+        move |shown| {
+            let (pass_ui, field_ui) = (field_ui.clone(), field_ui.clone());
+            let value = field_ui.inner.forms.borrow().password.clone();
+            crate::views::common::boxed(AnyViewRef::new(
+                field_ui.kept_ref(FOCUS_PASSWORD),
+                with_label(
+                    crate::views::common::secret_input!(shown, value, |input| input
+                        .invalid(invalid)
+                        .text_size(text::body())
+                        .width(width)
+                        .height(size::field())
+                        .on_input(move |v| {
+                            pass_ui.inner.forms.borrow_mut().password = v.to_owned();
+                            mark_login_ready(&pass_ui);
+                        })
+                        .reactive_attr(Attribute::Disabled, move || pending.get())),
+                    field_ui.t("login.password"),
+                ),
+            ))
+        },
     );
     form = if message.is_empty() {
         form.child(captioned(ui.t("login.password"), password))
@@ -873,6 +913,7 @@ fn password_fields(
         form.child(captioned(ui.t("login.password"), password))
             .child(error_line(t, message))
     };
+    form = form.child(reveal);
     // A refused password: what to do when it is forgotten. gacast has no reset flow of its
     // own, and a homeserver's admins can set a new one.
     let refused = ui.t("err.bad_credentials");
@@ -1079,7 +1120,7 @@ fn centered(view: AnyView) -> AnyView {
 
 /// The check code field of a QR sign-in or a device link, and the hint under
 /// it. The field is for the two digits the other device shows. Enter in the
-/// field does what [`check_code_continue`] does, which the caller puts in its
+/// field does what [`check_code_stack`] does, which the caller puts in its
 /// action row next to Cancel. `link` says the code belongs to a device link,
 /// not a sign-in.
 pub(super) fn check_code_form(ui: &Ui, message: &str, t: &Theme, link: bool) -> Form {
@@ -1093,7 +1134,7 @@ pub(super) fn check_code_form(ui: &Ui, message: &str, t: &Theme, link: bool) -> 
             // on the other screen, so it reads at a glance.
             with_label(
                 TextInput::new(value)
-                    .width(crate::theme::check_code_field())
+                    .width(form_body())
                     .text_size(crate::theme::check_code_text())
                     .height(size::field())
                     .on_input(move |v| {
@@ -1109,13 +1150,17 @@ pub(super) fn check_code_form(ui: &Ui, message: &str, t: &Theme, link: bool) -> 
     form
 }
 
-/// Continue on a check code screen. `link` says the code belongs to a device
-/// link, not a sign-in.
-pub(super) fn check_code_continue(ui: &Ui, link: bool) -> AnyView {
-    let go_ui = ui.clone();
-    boxed(
+/// The buttons of a check code step: Continue filled over Cancel, both as wide as the fields,
+/// as every other sign-in step has its buttons, on the sign-in card and in Settings alike.
+pub(super) fn check_code_stack(ui: &Ui, link: bool, cancel: Command) -> AnyView {
+    let (go_ui, cancel_ui) = (ui.clone(), ui.clone());
+    stacked(
         crate::views::common::button(ui.t("login.continue"))
             .on_click(move || go_ui.submit_check_code(link)),
+        Some(
+            crate::views::common::button(ui.t("login.cancel"))
+                .on_click(move || cancel_ui.dispatch(cancel.clone())),
+        ),
     )
 }
 
@@ -1183,6 +1228,12 @@ pub(super) fn qr(
             form = form.child(error_line(t, &ui.why(why)));
         }
     }
+    if matches!(phase, QrPhase::EnterCheckCode) {
+        return place.wrap(
+            t,
+            form.child(check_code_stack(ui, false, Command::CancelLogin)),
+        );
+    }
     let mut actions = Row::new()
         .width(form_body())
         .gap(space::s())
@@ -1202,9 +1253,6 @@ pub(super) fn qr(
                 .appearance(ButtonAppearance::Outline)
                 .on_click(move || cancel_ui.dispatch(Command::CancelLogin)),
         );
-        if matches!(phase, QrPhase::EnterCheckCode) {
-            actions = actions.child(check_code_continue(ui, false));
-        }
         if matches!(phase, QrPhase::ShowingCode { .. }) && scan.is_some() {
             let scan_ui = ui.clone();
             actions = actions.child(
@@ -1291,7 +1339,7 @@ pub(super) fn register(
     match step {
         SignupStep::Form => signup_form(ui, t, server, signup, message, pending, place),
         SignupStep::CheckEmail { address } => {
-            let cancel_ui = ui.clone();
+            let (cancel_ui, other_ui) = (ui.clone(), ui.clone());
             let form = marked_column(t, place)
                 .child(heading(ui.t("signup.email_title")))
                 .child(muted_wrapped(
@@ -1304,7 +1352,15 @@ pub(super) fn register(
                         .appearance(ButtonAppearance::Outline)
                         .on_click(move || cancel_ui.dispatch(Command::CancelLogin)),
                     None,
-                ));
+                ))
+                // A typo in the address is mended on the form, which keeps what was typed.
+                .child(link_row(boxed(
+                    crate::views::common::link_action(crate::views::common::button(
+                        ui.t("signup.other_address"),
+                    ))
+                    .side_pad(space::none())
+                    .on_click(move || other_ui.dispatch(Command::CancelLogin)),
+                )));
             place.wrap(t, form)
         }
         SignupStep::Browser { url } => browser_page(
@@ -1398,29 +1454,44 @@ fn signup_form(
                 .reactive_attr(Attribute::Color, move || id_ink),
             ),
     );
-    let secret = |label: String, value: &str, set: fn(&mut crate::ui::Forms, &str)| {
-        let set_ui = ui.clone();
+    let reveal = crate::views::common::show_toggle(ui, "signup", ui.t("secret.show_password"));
+    let secret = |id: &'static str,
+                  label: String,
+                  get: fn(&crate::ui::Forms) -> String,
+                  set: fn(&mut crate::ui::Forms, &str)| {
+        let field_ui = ui.clone();
+        let name = label.clone();
+        let width = form_body();
         captioned(
-            label.clone(),
-            with_label(
-                PasswordInput::new(value.to_owned())
-                    .text_size(text::body())
-                    .width(form_body())
-                    .height(size::field())
-                    .on_input(move |v| set(&mut set_ui.inner.forms.borrow_mut(), v)),
-                label,
-            ),
+            label,
+            ui.secret_field(id, "signup", name.clone(), move |shown| {
+                let set_ui = field_ui.clone();
+                let value = get(&field_ui.inner.forms.borrow());
+                crate::views::common::boxed(with_label(
+                    crate::views::common::secret_input!(shown, value, |input| input
+                        .text_size(text::body())
+                        .width(width)
+                        .height(size::field())
+                        .on_input(move |v| set(&mut set_ui.inner.forms.borrow_mut(), v))),
+                    name.clone(),
+                ))
+            }),
         )
     };
     form = form
-        .child(secret(ui.t("login.password"), &forms.password, |f, v| {
-            f.password = v.to_owned();
-        }))
         .child(secret(
+            "signup/password",
+            ui.t("login.password"),
+            |f| f.password.clone(),
+            |f, v| f.password = v.to_owned(),
+        ))
+        .child(secret(
+            "signup/confirm",
             ui.t("signup.confirm"),
-            &forms.signup_confirm,
+            |f| f.signup_confirm.clone(),
             |f, v| f.signup_confirm = v.to_owned(),
-        ));
+        ))
+        .child(reveal);
     // A field some flows need and others do not says so in its caption.
     let caption = |id: &'static str, need: Need| match need {
         Need::Optional => ui.f("signup.optional", &[("field", &ui.t(id))]),

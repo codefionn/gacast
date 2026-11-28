@@ -23,7 +23,7 @@ pub mod names {
     pub const WHO: &str = "Who you are";
     pub const SESSION: &str = "This session";
     pub const SIGN_OUT: &str = "Sign out";
-    pub const STORAGE: &str = "Storage protection";
+    pub const STORAGE: &str = "Storage";
     pub const SYNC: &str = "Sync";
     /// The switch of the Privacy card.
     pub const SEND_READ_RECEIPTS: &str = "Send read receipts";
@@ -87,6 +87,10 @@ pub fn protection_text(protection: &Protection) -> String {
 /// The storage protection line in the language of the window.
 fn protection_line(ui: &Ui, protection: &Protection) -> String {
     match protection {
+        // The Linux store is the Secret Service, which people know as the system keyring.
+        Protection::SecretStore { backend } if backend == "Secret Service" => {
+            ui.t("account.protected_keyring")
+        }
         Protection::SecretStore { backend } => {
             ui.f("account.protected_by", &[("backend", backend)])
         }
@@ -641,7 +645,8 @@ pub(super) fn export_card(ui: &Ui, t: &Theme, key: &ExportKey) -> AnyView {
                     Column::new()
                         .gap(space::xs())
                         .align(Align::Stretch)
-                        .child(status_line(t, &ui.t("data.done")))
+                        // A success line with its green check, over the path it names.
+                        .child(super::common::success_line(t, ui.t("data.done")))
                         .child(
                             Text::new(path.clone())
                                 .size(text::body())
@@ -776,6 +781,7 @@ pub(super) fn identity_card(ui: &Ui, t: &Theme, key: &IdentityKey) -> AnyView {
         .filter(|_| !key.avatar_pending)
         .map(|error| error_line(t, &ui.why(error)));
     let name_busy = key.name_pending;
+    let name_invalid = key.name_error.is_some();
     // A refusal that saving again cannot change (the server has profile changes off) turns
     // Save name off: a second click could only fail the same way.
     let refused = key
@@ -816,7 +822,9 @@ pub(super) fn identity_card(ui: &Ui, t: &Theme, key: &IdentityKey) -> AnyView {
                                 changed.set(differs);
                             }
                         })
-                        .reactive_attr(Attribute::Disabled, move || refused),
+                        // The field stays editable, in its normal fill, and wears the red edge
+                        // of a refused value: only Save name is off.
+                        .invalid(name_invalid),
                     ui.t("identity.name"),
                 ),
             )),

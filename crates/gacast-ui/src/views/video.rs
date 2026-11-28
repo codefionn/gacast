@@ -116,17 +116,28 @@ fn label(
     // volume buttons of a narrow card were gone. It goes only when the name would keep less
     // than its least width beside it and the other marks: a short name under a thumbnail
     // lost the mark that says who speaks, with room to spare.
+    // The name has the line's whole width before it is cut: a name the speaking mark would
+    // cut loses the mark instead, and the green ring still says who speaks.
     let mark = size::glyph_nav() + space::s();
     let others = p.map_or(0, |p| usize::from(p.muted) + usize::from(!p.encrypted))
         + usize::from(heard.is_some_and(|v| !v.is_default()));
-    let crowded = room.reserve > space::none()
-        && width - room.reserve - (others + 1) as f32 * mark < crate::theme::tile_name_least();
+    let left = width - room.reserve - (others + 1) as f32 * mark;
+    let crowded = left < crate::theme::tile_name_least()
+        || crate::theme::caption_wide(name.chars().count()) > left;
     if let Some(p) = p {
         if p.speaking && !crowded {
             row = row.child(icon_marker(
                 MdIcon::outlined("graphic_eq", outlined::ICON_GRAPHIC_EQ),
                 &ui.t("call.speaking"),
                 t.positive,
+            ));
+        } else if p.speaking {
+            // Without its mark the ring alone shows it, so a screen reader still hears it.
+            row = row.child(with_label(
+                MdIcon::outlined("graphic_eq", outlined::ICON_GRAPHIC_EQ)
+                    .size(space::none())
+                    .color(t.positive),
+                ui.t("call.speaking"),
             ));
         }
         if p.muted {
@@ -240,9 +251,9 @@ fn muted_badge(t: &Theme, name: &str) -> AnyView {
 /// ring cannot lie on the picture: the picture gets smaller inside it. An accent ring read as
 /// keyboard focus.
 ///
-/// The ring is twice the ring width, the slot's own pad and the picture's outer pixels: a
-/// ring of one width was a hairline on a blue or a dark picture, and the speaker was hard to
-/// find in a grid of four.
+/// The ring is one ring width, the slot's own pad, with a gap as wide inside it, and the
+/// picture's outer pixels make the gap: a ring twice as thick, flush on the picture, looked
+/// like the keyboard's focus ring in green.
 fn ring_around(
     t: &Theme,
     speaking: bool,
@@ -262,25 +273,22 @@ fn ring_around(
                     .radius(size::TILE_RADIUS + edge)
                     .surface(t.positive),
             )
-            // A gap of the card's colour between the ring and the picture, as the focus ring
-            // has: on a picture of the same darkness the green alone did not show.
+            // A gap of the card's colour between the ring and the picture: on a picture of
+            // the same darkness the green alone did not show. The ring and the gap are one
+            // ring width each, a thin line that stands apart from the picture.
             .child(
                 Pad::all(edge).child(
-                    Pad::all(edge).child(
-                        Panel::new()
-                            .width(ring_inner(width))
-                            .height(ring_inner(height))
-                            .no_outline()
-                            .radius(size::TILE_RADIUS)
-                            .surface(t.surface),
-                    ),
+                    Panel::new()
+                        .width(width)
+                        .height(height)
+                        .no_outline()
+                        .radius(size::TILE_RADIUS)
+                        .surface(t.surface),
                 ),
             )
             .child(
-                Pad::all(edge).child(Pad::all(edge).child(Pad::all(edge).child(inner(
-                    ring_inner(ring_inner(width)),
-                    ring_inner(ring_inner(height)),
-                )))),
+                Pad::all(edge)
+                    .child(Pad::all(edge).child(inner(ring_inner(width), ring_inner(height)))),
             )
     } else {
         stack.child(Pad::all(edge).child(inner(width, height)))
@@ -299,8 +307,8 @@ fn under_tile(caption: impl schnellui::widgets::View) -> AnyView {
     )
 }
 
-/// The scanner's picture in a viewfinder: a thin ring of `ring` round it and, over the ring,
-/// a bracket at each corner in the text's ink, so "the whole code is visible" has a frame to
+/// The scanner's picture in a viewfinder: a thin ring of `ring` round it and, a gap away, a
+/// bracket at each corner in the text's ink, so "the whole code is visible" has a frame to
 /// fill. Pictures draw over every box, so the marks lie outside the picture, not on it.
 fn viewfinder(
     t: &Theme,
@@ -310,6 +318,7 @@ fn viewfinder(
     inner: impl schnellui::widgets::View,
 ) -> AnyView {
     let edge = crate::theme::SCAN_CORNER_WIDTH;
+    let gap = crate::theme::scan_corner_gap();
     let (outer_w, outer_h) = (
         crate::theme::scan_framed(width),
         crate::theme::scan_framed(height),
@@ -349,7 +358,7 @@ fn viewfinder(
         Stack::new()
             .size(outer_w, outer_h)
             .child(
-                Pad::all(edge - size::RING_WIDTH).child(
+                Pad::all(edge + gap - size::RING_WIDTH).child(
                     // Square like the scanner's picture inside it.
                     Panel::new()
                         .width(ringed(width))
@@ -363,7 +372,7 @@ fn viewfinder(
             .child(corner(Align::End, Justify::Start))
             .child(corner(Align::Start, Justify::End))
             .child(corner(Align::End, Justify::End))
-            .child(Pad::all(edge).child(inner)),
+            .child(Pad::all(edge + gap).child(inner)),
     )
 }
 
@@ -385,10 +394,12 @@ fn avatar_tile(
     let ground = Panel::new()
         .radius(size::TILE_RADIUS)
         .surface(t.surface_muted);
+    // The edge is the muted text thinned over the ground, as the round call controls have it,
+    // at 3 to 1: the separator's hairline was 1.2 to 1 and the tile a pale blur on the card.
     let ground = if p.speaking {
         ground.no_outline()
     } else {
-        ground.outline(t.separator)
+        ground.outline(crate::theme::tint_edge(t.text_muted, t.surface_muted))
     };
     // The ring follows the tile: small on a thumbnail next to a shared screen, large on the
     // tiles of a wide window.
@@ -549,7 +560,18 @@ fn pick(call: &PanelCall) -> (Vec<TileId>, Vec<TileId>, usize) {
 /// a large tile does not fit beside or over the people, so all of them are small. The card
 /// starts folded then, as in a window too low for a row of thumbnails.
 pub(super) fn crowded(call: &PanelCall) -> bool {
-    call.layout == RoomLayout::Stacked && arrange(call).sizes.together
+    if call.layout != RoomLayout::Stacked {
+        return false;
+    }
+    // A large tile that is one more tile of the grid folds the card only when that grid is
+    // too high for the card's share: a grid of two rows of readable tiles shows the call,
+    // where a folded card in a narrow window showed nobody's face.
+    let Arrangement {
+        large,
+        small,
+        sizes,
+    } = arrange(call);
+    sizes.together && crate::stage::overflows(call.stacked, &sizes, large.len() + small.len())
 }
 
 /// The video grid of the open call: screen shares first and large, then one tile per device,
@@ -574,6 +596,9 @@ pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
         large = Vec::new();
     }
     let shared = !large.is_empty();
+    if shared && sizes.chips {
+        return Some(chips_block(ui, t, call, &large, &small, sizes));
+    }
     let theater = matches!(call.layout, RoomLayout::Theater { .. });
     let (tile, per_row) = (sizes.tile, sizes.per_row);
     // Stacked over the chat, and in theater mode, the people stand beside a large tile, not
@@ -644,10 +669,15 @@ pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
         people = people.child(row);
     }
     let block: AnyView = if beside {
+        // In theater mode the people stand level with the large tile's middle: at its top a
+        // short column of them left a band of 100 px and more empty under it, beside the
+        // stage. Stacked over the chat they end level with its foot, so their names stand on
+        // the line of the large tile's name: at its top they left a band under them and two
+        // lines of names.
         boxed(
             Row::new()
                 .gap(space::l())
-                .align(Align::Start)
+                .align(if theater { Align::Center } else { Align::End })
                 .justify(Justify::Start)
                 .child(column)
                 .child(people),
@@ -665,6 +695,259 @@ pub(super) fn grid(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
             .align(Align::Start)
             .child(block),
     ))
+}
+
+/// The large tile with the people as name chips beside it in one column, or under it in rows,
+/// as `sizes` says: a card too small for their tiles. Tiles 64 px wide showed no face and
+/// kept the screen small. A chip says who it is, whether they speak and whether they are
+/// muted, and a click makes them the large tile, as a tile's click does.
+fn chips_block(
+    ui: &Ui,
+    t: &Theme,
+    call: &PanelCall,
+    large: &[TileId],
+    small: &[TileId],
+    sizes: crate::stage::Stage,
+) -> AnyView {
+    let mut column = Column::new().gap(space::m()).align(Align::Start);
+    for id in large {
+        if let Some(view) = tile_view(ui, t, call, id, sizes.screen) {
+            column = column.child(view);
+        }
+    }
+    if call.sharing {
+        column = column.child(muted(t, ui.t("video.sharing_now")));
+    }
+    let mut people = Column::new().gap(space::s()).align(Align::Start);
+    let mut chips = small
+        .iter()
+        .filter_map(|id| chip_view(ui, t, call, id, sizes.tile.0))
+        .peekable();
+    while chips.peek().is_some() {
+        let mut row = Row::new().gap(space::s()).align(Align::Center);
+        for chip in chips.by_ref().take(sizes.per_row.max(1)) {
+            row = row.child(chip);
+        }
+        people = people.child(row);
+    }
+    // Beside the large tile the column of chips stands level with its middle; under it the
+    // rows start on its left edge, as every block of the card does.
+    let block: AnyView = if sizes.beside {
+        boxed(
+            Row::new()
+                .gap(space::l())
+                .align(Align::Center)
+                .child(column)
+                .child(people),
+        )
+    } else {
+        boxed(column.child(people))
+    };
+    boxed(
+        Row::new()
+            .justify(Justify::Center)
+            .align(Align::Start)
+            .child(block),
+    )
+}
+
+/// The name chip of `id`, `width` wide: a small avatar, or the screen's glyph, the name,
+/// the waveform while they speak and the struck microphone while they are muted. A click
+/// makes it the large tile; a right click opens its volume menu, as on a tile. `None` when
+/// it is gone from the call.
+fn chip_view(ui: &Ui, t: &Theme, call: &PanelCall, id: &TileId, width: f32) -> Option<AnyView> {
+    let mine =
+        |p: &CallParticipant| is_own_device(call.me.as_deref(), call.me_device.as_deref(), p);
+    let find = |user: &str, device: &str| {
+        call.participants
+            .iter()
+            .find(|p| p.user.as_str() == user && p.device == device)
+    };
+    let (shown, person, glyph) = match id {
+        TileId::Own => {
+            let p = call.participants.iter().find(|p| mine(p));
+            (
+                p.map_or_else(|| ui.t("video.own_camera"), |p| own_name(ui, &who(p))),
+                p,
+                MdIcon::outlined("videocam", outlined::ICON_VIDEOCAM),
+            )
+        }
+        TileId::Person { user, device } => {
+            let p = find(user, device)?;
+            (
+                who(p),
+                Some(p),
+                MdIcon::outlined("videocam", outlined::ICON_VIDEOCAM),
+            )
+        }
+        TileId::Screen { user, device } => {
+            let p = find(user, device)?;
+            (
+                ui.f("video.screen_tile", &[("who", &who(p))]),
+                None,
+                MdIcon::outlined("screen_share", outlined::ICON_SCREEN_SHARE),
+            )
+        }
+    };
+    let edge = crate::theme::chip_avatar();
+    let high = crate::theme::chip_h();
+    let lead: AnyView = match person {
+        Some(p) => avatar_disc(
+            t,
+            &space_initials(&who(p)),
+            p.user.as_str(),
+            p.speaking,
+            edge,
+        ),
+        None => boxed(glyph.size(size::glyph_small()).color(t.text_muted)),
+    };
+    let mut row = Row::new()
+        .width(width)
+        .height(high)
+        .gap(space::xs())
+        .align(Align::Center)
+        .child(Column::new().width(space::none()))
+        .child(lead)
+        .child(
+            Flex::new()
+                .grow(crate::theme::GROW)
+                .shrink(SHRINK)
+                .basis(space::none())
+                .child(
+                    schnellui::widgets::Text::new(shown)
+                        .size(text::caption())
+                        .ellipsis(),
+                ),
+        );
+    if let Some(p) = person {
+        if p.speaking {
+            row = row.child(icon_marker(
+                MdIcon::outlined("graphic_eq", outlined::ICON_GRAPHIC_EQ),
+                &ui.t("call.speaking"),
+                t.positive,
+            ));
+        }
+        if p.muted {
+            row = row.child(muted_badge(t, &ui.t("call.muted")));
+        }
+    }
+    row = row.child(Column::new().width(space::none()));
+    let face = Panel::new()
+        .padding(space::none())
+        .width(width)
+        .height(high)
+        .radius(size::ROUND)
+        .surface(t.surface_muted)
+        .outline(crate::theme::tint_edge(t.text_muted, t.surface_muted));
+    let name = tile_name(ui, call, id);
+    let words = ui.f("video.focus", &[("name", &name)]);
+    let (click_ui, clicked) = (ui.clone(), id.clone());
+    let button = crate::views::common::button(words.clone())
+        .icon_only()
+        .tooltip(words)
+        .appearance(ButtonAppearance::Ghost)
+        .width(width)
+        .height(high)
+        .on_click(move || click_ui.focus_tile(clicked.clone()));
+    let chip =
+        Stack::new()
+            .size(width, high)
+            .child(face)
+            .child(row)
+            .child(crate::ui::AnyViewRef::new(
+                ui.kept_ref(&id.kept_key()),
+                boxed(schnellui::widgets::ThemeProvider::new(
+                    tile_theme(t),
+                    button,
+                )),
+            ));
+    Some(match super::call_volume::menu(ui, call, id) {
+        Some((title, menu)) => boxed(crate::ui::AnyViewRef::new(
+            ui.kept_ref(&format!("{}/volume", id.kept_key())),
+            schnellui::widgets::DragSource::new(title)
+                .child(chip)
+                .context_menu(menu),
+        )),
+        None => boxed(chip),
+    })
+}
+
+/// A shape of the hovered tile's marks as an icon: the wash, a square stretched to the
+/// picture, or the disc behind the enlarge glyph.
+#[derive(Clone, Copy)]
+struct TileMark(bool);
+
+impl schnellui::icons::IconSource for TileMark {
+    fn id(&self) -> schnellui::icons::IconId {
+        schnellui::icons::IconId::new("gacast", "tile_mark", if self.0 { "wash" } else { "dot" })
+    }
+
+    fn svg(&self) -> &'static str {
+        if self.0 {
+            crate::theme::TILE_WASH_SVG
+        } else {
+            crate::theme::TILE_DOT_SVG
+        }
+    }
+}
+
+/// The marks of a tile under the pointer, over its picture `width` by `high`: a thin dark
+/// wash over the picture and, in its top right corner, the enlarge glyph on a dark disc (the
+/// shrink glyph on the large tile the user clicked). They have a color only while `hot`.
+/// The outline alone round a hovered tile was hardly seen.
+fn hover_marks(
+    hot: schnellui::signal::Signal<bool>,
+    focused: bool,
+    width: f32,
+    high: f32,
+) -> AnyView {
+    use schnellui::scene::Color;
+    let wash = crate::theme::tile_hover_wash();
+    let (dot, ink) = crate::theme::tile_corner_mark();
+    let shown = move |color: Color| move || if hot.get() { color } else { Color::TRANSPARENT };
+    let edge = crate::theme::tile_corner_dot();
+    let glyph = if focused {
+        MdIcon::outlined("close_fullscreen", outlined::ICON_CLOSE_FULLSCREEN)
+    } else {
+        MdIcon::outlined("open_in_full", outlined::ICON_OPEN_IN_FULL)
+    };
+    let corner = Stack::new()
+        .size(edge, edge)
+        .child(
+            schnellui::icons::Icon::new(TileMark(false))
+                .size(edge)
+                .color(Color::TRANSPARENT)
+                .reactive_attr(Attribute::Color, shown(dot)),
+        )
+        .child(
+            Row::new()
+                .size(edge, edge)
+                .justify(Justify::Center)
+                .align(Align::Center)
+                .child(
+                    glyph
+                        .size(size::glyph_small())
+                        .color(Color::TRANSPARENT)
+                        .reactive_attr(Attribute::Color, shown(ink)),
+                ),
+        );
+    boxed(
+        Stack::new()
+            .size(width, high)
+            .child(
+                schnellui::icons::Icon::new(TileMark(true))
+                    .size_xy(width, high)
+                    .color(Color::TRANSPARENT)
+                    .reactive_attr(Attribute::Color, shown(wash)),
+            )
+            .child(
+                Column::new()
+                    .size(width, high)
+                    .align(Align::End)
+                    .justify(Justify::Start)
+                    .child(Pad::all(space::s()).child(corner)),
+            ),
+    )
 }
 
 /// What a tile of the call shows: its picture with the picture's name, or `None` while it
@@ -897,37 +1180,55 @@ fn tile_view(
         words.clone()
     };
     // The tooltip says what a click does, with the whole name: under a narrow tile a long
-    // name ends in an ellipsis.
-    // Right under the picture, over the tile's own name line, which it says again in full:
-    // above the tile it covered the card's title line, and measured from the name line it
-    // stood over the call's controls under the tiles.
-    // The button covers the picture and its ring, not the name under it: the frame under the
-    // pointer stands two pixels off the picture and runs clear of the caption, which it
-    // crossed.
+    // name ends in an ellipsis. The button takes the name line too, so the pointer on a
+    // cut name shows it whole.
+    // A speaking tile's button stands inside the green ring, so its outline under the pointer
+    // lies in the gap and the ring keeps its green.
+    let speaking = tile_speaking(call, id);
+    let inset = if speaking {
+        size::RING_WIDTH
+    } else {
+        space::none()
+    };
     let button = crate::views::common::button(words.clone())
         .icon_only()
         .tooltip(tip)
-        .tooltip_side(schnellui::widgets::TooltipSide::Below)
+        // Inside the tile, over the picture's foot: under the tile it covered the tile
+        // below and the neighbours' names. The name line stays clear of it.
+        .tooltip_side(schnellui::widgets::TooltipSide::Inside)
+        .tooltip_gap(space::xs() + label_line())
         .appearance(ButtonAppearance::Ghost)
-        .width(width)
-        .height(ringed(size.1))
+        .width(width - inset - inset)
+        .height(height - inset)
         .on_click(move || click_ui.focus_tile(clicked.clone()));
     // The button has the tile's corners, so the wash under the pointer and the keyboard's
     // ring follow them. A stack stretches what lies in it: the column lets the button keep
     // the picture's height, so the tooltip is measured from the picture's foot.
-    let mut tile = Stack::new().size(width, height).child(face).child(
-        Column::new()
-            .size(width, height)
-            .align(Align::Start)
-            .justify(Justify::Start)
-            .child(crate::ui::AnyViewRef::new(
-                ui.kept_ref(&id.kept_key()),
-                boxed(schnellui::widgets::ThemeProvider::new(
-                    tile_theme(t),
-                    button,
-                )),
-            )),
-    );
+    let hot = schnellui::signal::create_signal(false);
+    let mut tile = Stack::new()
+        .size(width, height)
+        .child(face)
+        .child(hover_marks(hot, focused, width, ringed(size.1)))
+        .child(
+            Column::new()
+                .size(width, height)
+                .align(Align::Start)
+                .justify(Justify::Start)
+                .child(
+                    Pad::insets(schnellui::layout::EdgeInsets {
+                        left: inset,
+                        top: inset,
+                        ..schnellui::layout::EdgeInsets::default()
+                    })
+                    .child(crate::ui::AnyViewRef::new(
+                        ui.kept_ref(&id.kept_key()),
+                        boxed(schnellui::widgets::ThemeProvider::new(
+                            tile_theme(t),
+                            button,
+                        )),
+                    )),
+                ),
+        );
     if let Some((title, menu)) = volume {
         // Over the tile's own button, at the end of the name's line: a container is
         // transparent to the pointer, so the rest of the tile still takes its click.
@@ -945,6 +1246,8 @@ fn tile_view(
                 ),
         );
     }
+    // Under the pointer the tile darkens and shows the enlarge glyph in its corner.
+    let tile = schnellui::widgets::HoverWithin::new(tile).on_change(move |inside| hot.set(inside));
     // Someone else's tile has a volume menu: a right click anywhere on it opens it, and the
     // menu key or Shift+F10 on its button, which sits inside. Its kept reference lets the
     // open menu follow the tile when a slider's move rebuilds the call.
@@ -959,22 +1262,37 @@ fn tile_view(
     })
 }
 
-/// The theme of the button over a tile: under the pointer and while pressed it draws a frame
-/// round the tile and dims it a little. The accent's wash lay on the picture and turned a
-/// shared screen blue; the frame alone was a hairline beside the thick green ring of a
-/// speaker next to it, and read as a fault of the drawing. The frame is in the accent: a grey
-/// one beside a dark picture was hardly seen.
+/// Whether the person or our own device behind tile `id` speaks, so its tile wears the ring.
+fn tile_speaking(call: &PanelCall, id: &TileId) -> bool {
+    match id {
+        TileId::Own => call
+            .participants
+            .iter()
+            .any(|p| is_own_device(call.me.as_deref(), call.me_device.as_deref(), p) && p.speaking),
+        TileId::Person { user, device } => call
+            .participants
+            .iter()
+            .any(|p| p.user.as_str() == user && p.device == *device && p.speaking),
+        TileId::Screen { .. } => false,
+    }
+}
+
+/// The theme of the button over a tile: under the pointer and while pressed one thin outline
+/// in the text's ink round the tile, and nothing else. A white wash lay on the ring alone,
+/// since a picture draws over every box, and turned a speaker's green pale. The keyboard's
+/// ring is the toolkit's own.
 fn tile_theme(t: &Theme) -> Theme {
-    let frame = schnellui::widgets::InteractionStyle {
-        background: Some(crate::theme::tile_hover_dim()),
-        ..schnellui::widgets::InteractionStyle::border(t.accent)
+    let lift = schnellui::widgets::InteractionStyle {
+        background: None,
+        foreground: None,
+        border: Some(t.text),
     };
     let mut theme = *t;
-    theme.interactions.hover = frame;
-    theme.interactions.active = frame;
+    theme.interactions.hover = lift;
+    theme.interactions.active = lift;
     if let Some(button) = theme.component_interactions.button.as_mut() {
-        button.hover = frame;
-        button.active = frame;
+        button.hover = lift;
+        button.active = lift;
     }
     theme
 }

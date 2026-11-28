@@ -3,15 +3,17 @@
 //! the dialog closes once the copy is in that room's send queue.
 
 use gacast_core::ForwardState;
+use schnellui::layout::EdgeInsets;
+use schnellui::scene::Color;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, ButtonAppearance, Column, ListRow, Panel, Row, Scroll, Spacer, Text,
-    TextInput, Theme, View as _, WrapMode,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Flex, ListRow, LoadingSpinner, Pad, Panel,
+    Row, Scroll, Spacer, Text, TextInput, Theme, View as _, WrapMode,
 };
 
 use schnellui_icons_md::{MdIcon, outlined};
 
 use super::common::{body_wrapped, boxed, button};
-use crate::theme::{dialog_body, size, space, text};
+use crate::theme::{GROW, SHRINK, dialog_body, size, space, text};
 use crate::ui::{AnyViewRef, ForwardKey, ForwardRowsKey, Ui};
 
 /// Names the tests look for.
@@ -64,7 +66,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
             Panel::new()
                 .padding(space::s())
                 .radius(size::ROW_RADIUS)
-                .no_outline()
+                .outline(crate::theme::chip_edge(t, t.surface_muted))
                 .surface(t.surface_muted)
                 .child(
                     quote.child(
@@ -117,43 +119,13 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
                         ),
                 ),
         ));
-    // The words beside the buttons always say what Forward will do: nothing yet, which room
-    // the copy goes to, or that it is on its way. A disabled Forward with nothing beside it
-    // did not say why. They share the buttons' row: a band of their own over the buttons
-    // stood empty, or held one short line, in most states. A failure, a headline and its
-    // reason, takes the width over the buttons instead: beside them it wrapped to a column
-    // of short lines.
-    let mut failure = None;
-    let status: AnyView = match &key.state {
-        ForwardState::Picking => {
-            let (status_ui, muted) = (ui.clone(), t.text_muted);
-            let matches = ui.inner.sig.forward_matches;
-            boxed(
-                Row::new()
-                    .min_height(size::status_line())
-                    .align(Align::Center)
-                    .child(
-                        Text::dynamic(move || match pick.get() {
-                            // Nothing to pick in an empty list: the list says why.
-                            None if !matches.get() => String::new(),
-                            None => status_ui.t("forward.pick_first"),
-                            Some(room) => {
-                                let name = status_ui.with_state(|s| {
-                                    s.rooms.iter().find(|r| r.id == room).map_or_else(
-                                        || room.as_str().to_owned(),
-                                        |r| r.name.clone(),
-                                    )
-                                });
-                                status_ui.f("forward.goes_to", &[("room", &name)])
-                            }
-                        })
-                        .size(text::caption())
-                        .wrap(WrapMode::Word)
-                        .role(schnellui::a11y::Role::Status)
-                        .reactive_attr(Attribute::Color, move || muted),
-                    ),
-            )
-        }
+    // The band over the buttons says what Forward will do: nothing yet, which room the copy
+    // goes to, and a warning when that room is not encrypted while this one is. Then that the
+    // copy is on its way, or why it failed. It is as tall in every state, so the dialog keeps
+    // its height and the buttons stay where the pointer left them: a failure that came in as
+    // a block of its own over the buttons made the dialog grow.
+    let band: AnyView = match &key.state {
+        ForwardState::Picking => picking(ui, t),
         ForwardState::Sending(room) => {
             let name = ui.with_state(|s| {
                 s.rooms
@@ -161,46 +133,41 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
                     .find(|r| r.id == *room)
                     .map_or_else(|| room.as_str().to_owned(), |r| r.name.clone())
             });
+            let words = ui.f("forward.sending", &[("room", &name)]);
             // Close stands where Cancel stood: the line under the spinner says that closing
             // the dialog does not stop the copy, so Close is not read as Cancel.
-            let muted = t.text_muted;
-            boxed(
-                Column::new()
-                    .align(Align::Stretch)
-                    .child(super::common::loading_line(
-                        t,
-                        ui.f("forward.sending", &[("room", &name)]),
-                    ))
-                    // Under the words, past the spinner and its gap, as a failure's reason
-                    // stands under its headline.
-                    .child(
-                        schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
-                            left: crate::theme::forward_note_indent(),
-                            ..schnellui::layout::EdgeInsets::default()
-                        })
-                        .child(
-                            Text::new(ui.t("forward.sending_note"))
-                                .size(text::caption())
-                                .wrap(WrapMode::Word)
-                                .reactive_attr(Attribute::Color, move || muted),
-                        ),
-                    ),
+            notice(
+                Some(boxed(
+                    LoadingSpinner::new()
+                        .size(size::glyph_small())
+                        .name(words.clone()),
+                )),
+                line(words, t.text_muted, true),
+                Some(line(ui.t("forward.sending_note"), t.text_muted, false)),
             )
         }
         // What failed and why as one block; the reason is a sentence of its own, as after
         // every failed action.
-        ForwardState::Failed(why) => {
-            failure = Some(super::common::error_with_cause(
-                t,
-                &ui.t("forward.failed"),
-                &super::message::sentence(&ui.m(why)),
-            ));
-            boxed(Spacer::new())
-        }
+        ForwardState::Failed(why) => notice(
+            Some(boxed(
+                MdIcon::outlined("error", outlined::ICON_ERROR)
+                    .size(size::glyph_small())
+                    .color(t.attention),
+            )),
+            line(
+                super::common::full_stop(&ui.t("forward.failed")),
+                t.attention,
+                true,
+            ),
+            Some(line(super::message::sentence(&ui.m(why)), t.text, false)),
+        ),
     };
-    if let Some(failure) = failure {
-        body = body.child(failure);
-    }
+    body = body.child(
+        Column::new()
+            .min_height(crate::theme::forward_status_band())
+            .align(Align::Stretch)
+            .child(band),
+    );
     // Forward and Try again take one width, the longer label's, so after a failure Cancel
     // stays where the pointer left it.
     let send_width = crate::theme::swapping_button(
@@ -211,17 +178,11 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
             .unwrap_or_default(),
     );
     let body = body.child(
-        schnellui::widgets::Row::new()
+        Row::new()
             .gap(space::s())
             .width(dialog_body())
             .align(Align::Center)
-            .child(
-                schnellui::widgets::Flex::new()
-                    .grow(crate::theme::GROW)
-                    .shrink(crate::theme::SHRINK)
-                    .min_width(space::none())
-                    .child(status),
-            )
+            .child(Spacer::new())
             .child(
                 // While the copy goes, closing the dialog no longer stops it: the button says
                 // Close, not Cancel.
@@ -235,7 +196,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
             )
             .child(if sending {
                 // While the copy goes Forward has done its work: a greyed Forward beside Close
-                // left it open whether it still runs. The line over the buttons says it does.
+                // left it open whether it still runs. The band over the buttons says it does.
                 super::common::nothing()
             } else {
                 // After a failure the same button sends again, and says so.
@@ -254,6 +215,168 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &ForwardKey) -> AnyView {
     super::common::dialog_frame(ui, t, ui.t("forward.title"), body, move || {
         dismiss_ui.close_forward()
     })
+}
+
+/// One block of the status band: `mark`, a headline and the line under it. The line under it
+/// starts where the headline's words do, past the mark and its gap, so the two read as one
+/// message. Without a mark the words start at the band's edge.
+fn notice(mark: Option<AnyView>, head: AnyView, under: Option<AnyView>) -> AnyView {
+    let mut words = Column::new()
+        .gap(space::xs())
+        .align(Align::Stretch)
+        .child(head);
+    if let Some(under) = under {
+        words = words.child(under);
+    }
+    let mut row = Row::new().align(Align::Start);
+    if let Some(mark) = mark {
+        row = row.child(
+            Pad::insets(EdgeInsets {
+                top: size::error_mark_drop(),
+                right: space::s(),
+                ..EdgeInsets::default()
+            })
+            .child(mark),
+        );
+    }
+    boxed(
+        row.child(
+            Flex::new()
+                .grow(GROW)
+                .shrink(SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(words),
+        ),
+    )
+}
+
+/// Body text of the status band in `ink` that wraps. The headline is the status a screen
+/// reader announces.
+fn line(words: String, ink: Color, status: bool) -> AnyView {
+    let text = Text::new(words).size(text::body()).wrap(WrapMode::Word);
+    let text = if status {
+        text.role(schnellui::a11y::Role::Status)
+    } else {
+        text
+    };
+    boxed(text.reactive_attr(Attribute::Color, move || ink))
+}
+
+/// The band while the user picks: "Pick a room first", or the room the copy goes to. A room
+/// that is not encrypted, picked to get a message from an encrypted room, turns the line into
+/// a warning with the triangle and a second line that says the copy leaves encryption. The
+/// "Not encrypted" pill on the row alone was easy to miss. The band follows the pick without
+/// a rebuild, as the pick does not rebuild the dialog.
+fn picking(ui: &Ui, t: &Theme) -> AnyView {
+    let pick = ui.inner.sig.forward_pick;
+    let matches = ui.inner.sig.forward_matches;
+    // Whether the message comes from an encrypted room: only then does a copy into a room
+    // without encryption give away what was encrypted.
+    let source = ui.inner.timeline_room.borrow().clone();
+    let from_encrypted = source
+        .is_some_and(|room| ui.with_state(|s| s.rooms.iter().any(|r| r.id == room && r.encrypted)));
+    // The picked room's name, and whether the copy would leave encryption there.
+    let picked = {
+        let ui = ui.clone();
+        move || {
+            pick.get().map(|room| {
+                ui.with_state(|s| {
+                    s.rooms.iter().find(|r| r.id == room).map_or_else(
+                        || (room.as_str().to_owned(), false),
+                        |r| (r.name.clone(), from_encrypted && !r.encrypted),
+                    )
+                })
+            })
+        }
+    };
+    let leaks = {
+        let picked = picked.clone();
+        move || picked().is_some_and(|(_, leaks)| leaks)
+    };
+    let (head_ui, under_ui) = (ui.clone(), ui.clone());
+    let (muted, caution, ink) = (t.text_muted, crate::theme::caution(t), t.text);
+    let head = {
+        let picked = picked.clone();
+        move || match picked() {
+            // Nothing to pick in an empty list: the list says why.
+            None if !matches.get() => String::new(),
+            None => head_ui.t("forward.pick_first"),
+            Some((name, true)) => {
+                super::common::full_stop(&head_ui.f("forward.clear_to", &[("room", &name)]))
+            }
+            Some((name, false)) => head_ui.f("forward.goes_to", &[("room", &name)]),
+        }
+    };
+    let under = move || match picked() {
+        Some((_, true)) => under_ui.t("forward.clear_about"),
+        _ => String::new(),
+    };
+    let (mark_leaks, room_leaks, ink_leaks) = (leaks.clone(), leaks.clone(), leaks);
+    boxed(
+        Row::new()
+            .align(Align::Start)
+            .child(
+                // The warning's triangle, with its gap inside its box, takes no room while
+                // there is nothing to warn of, so "Pick a room first" starts at the edge. The
+                // box is a column: a pad cannot narrow past its own padding.
+                Column::new()
+                    .width(size::glyph_small() + space::s())
+                    .align(Align::Start)
+                    .child(
+                        Pad::insets(EdgeInsets {
+                            top: size::error_mark_drop(),
+                            ..EdgeInsets::default()
+                        })
+                        .child(
+                            MdIcon::outlined("warning", outlined::ICON_WARNING)
+                                .size(size::glyph_small())
+                                .color(caution)
+                                .reactive_attr(Attribute::Color, move || {
+                                    if mark_leaks() {
+                                        caution
+                                    } else {
+                                        crate::theme::CLEAR
+                                    }
+                                }),
+                        ),
+                    )
+                    .reactive_attr(Attribute::MaxWidth, move || {
+                        if room_leaks() {
+                            size::glyph_small() + space::s()
+                        } else {
+                            space::none()
+                        }
+                    }),
+            )
+            .child(
+                Flex::new()
+                    .grow(GROW)
+                    .shrink(SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(
+                        Column::new()
+                            .gap(space::xs())
+                            .align(Align::Stretch)
+                            .child(
+                                Text::dynamic(head)
+                                    .size(text::body())
+                                    .wrap(WrapMode::Word)
+                                    .role(schnellui::a11y::Role::Status)
+                                    .reactive_attr(Attribute::Color, move || {
+                                        if ink_leaks() { caution } else { muted }
+                                    }),
+                            )
+                            .child(
+                                Text::dynamic(under)
+                                    .size(text::body())
+                                    .wrap(WrapMode::Word)
+                                    .reactive_attr(Attribute::Color, move || ink),
+                            ),
+                    ),
+            ),
+    )
 }
 
 /// The joined rooms the filter leaves, one row each. A room that is not encrypted says so, so
@@ -390,7 +513,9 @@ pub(super) fn forward_rows(ui: &Ui, t: &Theme, key: &ForwardRowsKey) -> AnyView 
         // list reads as done with: in full ink it looked as open to a pick as before.
         // The picked row's fill goes grey too: in the selection's blue it still looked open
         // to a change of mind while the rest of the list was done with.
-        let mut look = crate::theme::rows(*t);
+        // The rows wash under the pointer as the room list's do, so the row a click would
+        // pick shows before the click.
+        let mut look = crate::theme::list_rows(*t);
         if busy {
             look.text = look.text_muted;
             look.selection = look.surface_muted;

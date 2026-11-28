@@ -192,6 +192,7 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
                 bottom: true,
                 left: true,
                 level: Some(crate::theme::POPOVER_LEVEL),
+                top_in_view: false,
                 child: boxed(mentions),
             },
         ));
@@ -211,6 +212,7 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
                     // Over the actions of the row under the pointer, which lie at
                     // the timeline's floating level.
                     level: Some(crate::theme::POPOVER_LEVEL),
+                    top_in_view: false,
                     // Its right edge stands a little inside the composer's, off the
                     // timeline's scrollbar, which runs in a strip right of both.
                     child: picker(&ui, t, grid, crate::theme::picker_inset()),
@@ -235,7 +237,7 @@ fn notice(t: &Theme, child: impl schnellui::widgets::View) -> AnyView {
                 bottom: space::xs(),
             })
             .radius(size::ROW_RADIUS)
-            .no_outline()
+            .outline(crate::theme::chip_edge(t, crate::theme::composer_notice(t)))
             .surface(crate::theme::composer_notice(t))
             .child(child),
     )
@@ -393,17 +395,21 @@ pub(crate) fn mention_list(ui: &Ui, field: MentionField) -> AnyView {
 }
 
 /// Who is typing, in a strip of its own between the last message and the rule above the
-/// composer. The strip is there while nobody types too, empty, so the timeline does not jump
-/// when somebody starts or stops, and the words never lie on the last message or the rule.
-/// They start where the words of the messages start.
+/// composer, so the words never lie on the last message or the rule. They start where the
+/// words of the messages start. While nobody types the strip takes no room: kept empty it held
+/// forty pixels of nothing under the last message, which read as the list cut short. The
+/// list follows its end, so the last message stays in view when the strip comes and goes.
 pub(crate) fn typing_line(ui: &Ui) -> AnyView {
     let words = ui.typing_key();
     boxed(themed(move |t| {
+        if words.is_empty() {
+            return boxed(Column::new());
+        }
         let mut row = Row::new()
             .height(size::typing_line())
             .gap(space::xs())
             .align(Align::Center);
-        if !words.is_empty() {
+        {
             let (ink, dots) = (t.text_muted, t.accent);
             row = row
                 // Three dots, as every chat marks somebody writing.
@@ -444,7 +450,8 @@ pub(crate) fn send_button(ui: &Ui) -> AnyView {
         // An empty draft has nothing to send: the microphone records a voice message instead.
         // A room that takes no messages takes no recording either, and an edit is words only.
         if !ready && !editing && !blocked {
-            return microphone(&ui, t, mic_off);
+            let record_ui = ui.clone();
+            return microphone(&ui, t, mic_off, move || record_ui.start_recording());
         }
         let (name, glyph) = if editing {
             (
@@ -499,15 +506,15 @@ pub(crate) fn send_button(ui: &Ui) -> AnyView {
 
 /// The microphone in Send's place. `off` after a recording found no microphone: the button is
 /// off and says why under the pointer, until the notice above the field is dismissed.
-fn microphone(ui: &Ui, t: &Theme, off: bool) -> AnyView {
+/// `start` begins the recording: in the room's composer or in the thread's.
+pub(super) fn microphone(ui: &Ui, t: &Theme, off: bool, start: impl FnMut() + 'static) -> AnyView {
     if !off {
-        let record_ui = ui.clone();
         return crate::views::common::icon_button_clear(
             t,
             ui.t("composer.record"),
             MdIcon::outlined("mic", outlined::ICON_MIC),
             space::m(),
-            move || record_ui.start_recording(),
+            start,
         );
     }
     boxed(
@@ -628,10 +635,19 @@ fn mode_bar(
                 bottom: space::none(),
             })
             .radius(size::ROW_RADIUS)
-            // A hairline round the bar: its grey alone was close to the page's, and the bar
-            // did not read as a strip of its own over the field.
+            // A hairline round the bar, on the accent tint the answered or edited message has in
+            // the timeline: in the field's grey it read as part of the field under it. Laid
+            // over the page here, not see-through: the panel draws its fill over its outline.
             .outline(t.separator)
-            .surface(t.surface_muted)
+            .surface(crate::theme::laid_over(
+                crate::theme::target_tint(t),
+                t.page,
+            ))
+            // An accent rule down its left edge, as the answered or edited message has in the
+            // timeline: the two are marked alike, and the bar no longer read as a grey strip
+            // of the field's own under it.
+            .rail(t.accent)
+            .rail_width(size::QUOTE_RULE)
             .child(row),
     )
 }
@@ -656,7 +672,7 @@ fn closed_bar(t: &Theme, words: &str) -> AnyView {
         Panel::new()
             .padding(space::m())
             .radius(size::CARD_RADIUS)
-            .no_outline()
+            .outline(crate::theme::chip_edge(t, t.surface_muted))
             .surface(t.surface_muted)
             .child(
                 Row::new()
@@ -745,7 +761,7 @@ pub(super) fn tools(ui: &Ui, t: &Theme, (tight, editing, narrow): (bool, bool, b
 
 /// One of the composer's tools. `off` while a message is edited: the glyph in the muted ink
 /// on a button that takes no click, and the tooltip says why.
-fn tool(
+pub(super) fn tool(
     ui: &Ui,
     t: &Theme,
     name: String,
@@ -827,8 +843,11 @@ fn field_row(ui: &Ui, t: &Theme, draft: String, send: AnyViewRef) -> AnyView {
     let (input_ui, emoji_ui) = (ui.clone(), ui.clone());
     let sig = ui.inner.sig;
     let (block_area, empty) = (sig.composer_block, sig.composer_empty);
+    // A hair space before the placeholder's words keeps the caret off their first letter; the
+    // field's name stays the bare words.
+    let input_name = ui.t("timeline.input");
     let area = TextArea::new(draft)
-        .placeholder(ui.t("timeline.input"))
+        .placeholder(format!("{}{input_name}", crate::theme::PLACEHOLDER_AIR))
         .rows(size::COMPOSER_ROWS)
         .size(text::body())
         .wrap(WrapMode::Anywhere)
@@ -881,7 +900,7 @@ fn field_row(ui: &Ui, t: &Theme, draft: String, send: AnyViewRef) -> AnyView {
                                     // its own ring, and two marks at once read as two foci.
                                     FocusWithin::new(AnyViewRef::new(
                                         ui.kept_ref(COMPOSER_INPUT),
-                                        area,
+                                        super::common::with_label(area, input_name.clone()),
                                     ))
                                     .on_change(
                                         move |inside| {
@@ -925,6 +944,16 @@ fn field_row(ui: &Ui, t: &Theme, draft: String, send: AnyViewRef) -> AnyView {
                 // As far from the frame's right end as Attach is from its left end.
                 .child(Column::new().width(space::xs())),
         );
+    // With the keyboard on a button of the field (Attach, Emoji, Send) the outer line alone
+    // takes the focus color: the composer still reads as the place the keyboard is in, and
+    // the button's own ring says which of its parts. With the frame at rest the field's
+    // buttons looked like they had left it.
+    let within = schnellui::signal::create_signal(false);
+    let field = FocusWithin::new(field).on_change(move |inside| {
+        if within.get() != inside {
+            within.set(inside);
+        }
+    });
     let inner = Panel::new()
         .padding(size::HAIRLINE)
         .radius(size::CARD_RADIUS - size::HAIRLINE)
@@ -943,10 +972,13 @@ fn field_row(ui: &Ui, t: &Theme, draft: String, send: AnyViewRef) -> AnyView {
         .no_outline()
         .surface(rest)
         .child(inner)
-        .reactive_attr(
-            Attribute::Color,
-            move || if focus.get() { lit } else { rest },
-        );
+        .reactive_attr(Attribute::Color, move || {
+            if focus.get() || within.get() {
+                lit
+            } else {
+                rest
+            }
+        });
     boxed(frame)
 }
 

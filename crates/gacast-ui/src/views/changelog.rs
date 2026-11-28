@@ -6,7 +6,7 @@ use schnellui::widgets::{Align, AnyView, Column, Flex, Row, Text, Theme, WrapMod
 
 use super::common::{boxed, muted, muted_wrapped, part_rule, settings_card};
 use crate::changelog::{self, Kind, Release, Section};
-use crate::theme::{GROW, SHRINK, space, text};
+use crate::theme::{GROW, SHRINK, size, space, text};
 use crate::ui::Ui;
 
 /// Names the tests read.
@@ -54,9 +54,9 @@ fn bullet_row(t: &Theme, item: &str) -> AnyView {
                     .shrink(SHRINK)
                     .basis(space::none())
                     .min_width(space::none())
-                    // The items run to the card's edge, as every card's words do: the card
-                    // already keeps a width that reads, and a shorter measure inside it left
-                    // a ragged empty strip down its right side.
+                    // At most the wide content column: in a wide card the items ran to over a
+                    // hundred letters a line, too long to follow back to the next one.
+                    .max_width(size::content())
                     .child(
                         Text::new(item.to_owned())
                             .size(text::body())

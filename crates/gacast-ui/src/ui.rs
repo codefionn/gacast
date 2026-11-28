@@ -63,11 +63,11 @@ mod message_ops;
 mod polls;
 mod power_levels;
 pub(crate) use message_ops::short_path;
-pub(crate) use power_levels::PowerKey;
+pub(crate) use power_levels::{POWER_BACK, PowerKey};
 mod room_list;
 mod room_settings;
 pub(crate) use room_list::{EXPLORE_SEARCH_FOCUS, ROOM_FILTER_FOCUS};
-pub(crate) use room_settings::{RoomSettingsDrafts, RoomSettingsKey};
+pub(crate) use room_settings::{RoomSettingsDrafts, RoomSettingsKey, RoomSettingsPage};
 mod search;
 mod settings_nav;
 mod threads;
@@ -261,6 +261,10 @@ pub(crate) struct Forms {
     pub power_rules_open: bool,
     pub power_requirements: Vec<(gacast_core::PowerField, String)>,
     pub power_filled: bool,
+    /// The requirements whose role choice is Custom, so their number field shows.
+    pub power_custom_fields: Vec<gacast_core::PowerField>,
+    /// The requirement whose role choice is open.
+    pub power_open: Option<gacast_core::PowerField>,
     /// The local part of a public address, typed after the `#`.
     pub room_alias: String,
     /// The user id typed to add a founder.
@@ -538,6 +542,8 @@ pub(crate) struct OverviewKey {
     pub pin: Option<(RoomId, bool)>,
     /// How wide a row is: the page column, or what a narrow pane leaves.
     pub width: u32,
+    /// The room list stands beside the page: the page does not list the rooms again.
+    pub list_beside: bool,
     /// What the head says about the open server or space.
     pub head: OverviewHead,
     pub back: bool,
@@ -680,7 +686,9 @@ pub(crate) enum MainKey {
     Home(HomeKey),
     /// Keyed by the id and by how the pane lays out the room's call: a header change must not
     /// rebuild the pane, or the composer would lose focus. The header is its own region.
-    Room(RoomId, RoomLayout),
+    /// The flag is whether the user is in this room's call, so its card stands over the
+    /// timeline: the timeline's top edge fades less under the card (see `views::timeline`).
+    Room(RoomId, RoomLayout, bool),
     Explore {
         back: bool,
         forward: bool,
@@ -996,6 +1004,10 @@ pub(crate) struct PanelCall {
     /// Height of the card beside the chat, so it ends where the composer ends; 0 in the other
     /// layouts.
     pub beside_high: u32,
+    /// Whether the call's controls have their words under them: everywhere but in a theater
+    /// call over a chat that needs the height, and over a picture that fills a low window
+    /// (`stage::theater_labels`, `stage::full_labels`).
+    pub labels: bool,
     /// Width of the chat's column beside the call (`stage::beside_split`); 0 in the other
     /// layouts.
     pub beside_chat: u32,
@@ -1215,7 +1227,10 @@ fn header_actions(key: &HeaderKey) -> f32 {
         widths.push(size::ACTION);
     }
     if room && !key.folded {
-        widths.extend([size::ACTION, size::ACTION]);
+        widths.push(size::ACTION);
+        if !key.no_threads {
+            widths.push(size::ACTION);
+        }
     }
     if let Some(count) = key.members.filter(|_| !key.crowded) {
         let digits = if count == 0 {
@@ -1262,6 +1277,9 @@ pub(crate) struct HeaderKey {
     pub can_invite: bool,
     /// The pane is narrow: Search and Threads are entries of the room's menu.
     pub folded: bool,
+    /// The pane is a little narrow: Threads is an entry of the room's menu, and Search
+    /// stays in the bar. `folded` takes both.
+    pub no_threads: bool,
     /// The pane is narrower still: Members, Invite and a direct message's person button are
     /// entries of the room's menu too.
     pub crowded: bool,
@@ -1273,8 +1291,9 @@ pub(crate) struct HeaderKey {
     pub no_forward: bool,
     /// The room list folded away in this window: the header has a button that shows it.
     pub list_folded: bool,
-    /// Another room of that folded list has something new: the button carries a dot.
-    pub list_news: bool,
+    /// How many other rooms of that folded list have something new: the button carries their
+    /// count.
+    pub list_news: u32,
     /// The open room, its tag and its notification mode: the entries of the room's menu.
     pub room: Option<gacast_core::RoomId>,
     pub tag: Option<gacast_core::RoomTag>,
@@ -1495,6 +1514,8 @@ pub(crate) struct EnlargedKey {
     pub clip: Option<(gacast_core::ClipPhase, Option<u64>)>,
     /// The video did not play.
     pub failed: bool,
+    /// The sound of videos is off: the bar's mute button shows it.
+    pub muted: bool,
 }
 
 /// The create-poll dialog: where it is, how many answer rows it has and the chosen kind. The
@@ -1574,6 +1595,8 @@ pub(crate) struct PinsKey {
     pub error: Option<Message>,
     /// The error is the jump's, not a pin's or an unpin's.
     pub jump_failed: bool,
+    /// The user took a pin off a moment ago: the bar says so and offers Undo.
+    pub undo: bool,
 }
 
 /// The message the Delete question is about, and the start of what it says.
@@ -1637,6 +1660,9 @@ pub(crate) struct ThreadDock {
     pub emoji: bool,
     /// The room's name, while the panel has taken the room's place and its header with it.
     pub room_name: Option<String>,
+    /// The voice message the thread's composer records, its time in whole seconds: the bar
+    /// shows it in the field's place.
+    pub recording: Option<gacast_core::VoiceRecording>,
 }
 
 /// The thread list in the dock.
@@ -1694,6 +1720,9 @@ pub(crate) struct UserDock {
     pub minute: u64,
     /// Their picture, once loaded.
     pub avatar: Option<gacast_core::Thumbnail>,
+    /// The account's level in the open room may change this person's role: above theirs
+    /// (or, for the own panel, above the default). True until the room's levels are known.
+    pub may_change_role: bool,
 }
 
 /// One row of the member list.
@@ -1861,6 +1890,8 @@ type UrlOpener = Box<dyn Fn(&str)>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RootKey {
     Shell,
+    /// The stored accounts are opening: a quiet wait in place of the sign-in.
+    Starting,
     /// The lock screen. It replaces everything, whoever is signed in.
     Lock {
         method: Option<Message>,
@@ -1999,6 +2030,114 @@ impl<K: PartialEq + Clone> Region<K> {
     }
 }
 
+/// A password field that can show its text. The field is built by `build(shown)`, and a click
+/// on the show box of its group builds it again in the other form, so the text typed stays.
+pub(crate) struct SecretField {
+    region: Region<bool>,
+    group: String,
+    label: String,
+    build: Box<dyn Fn(bool) -> AnyView>,
+}
+
+/// The password fields on screen and which groups of them show their text.
+#[derive(Default)]
+pub(crate) struct SecretFields {
+    fields: RefCell<HashMap<String, Rc<SecretField>>>,
+    shown: RefCell<HashMap<String, bool>>,
+    groups: RefCell<HashMap<String, String>>,
+}
+
+impl Ui {
+    /// Whether the password fields of `group` show their text.
+    pub(crate) fn secret_shown(&self, group: &str) -> bool {
+        self.inner
+            .secret
+            .shown
+            .borrow()
+            .get(group)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Shows or hides the text of the password fields of `group`.
+    pub(crate) fn set_secret_shown(&self, group: &str, on: bool) {
+        self.inner
+            .secret
+            .shown
+            .borrow_mut()
+            .insert(group.to_owned(), on);
+    }
+
+    /// A form starts a group again: the fields it registers next replace the old ones.
+    pub(crate) fn clear_secret_group(&self, group: &str) {
+        let groups = self.inner.secret.groups.borrow();
+        self.inner
+            .secret
+            .fields
+            .borrow_mut()
+            .retain(|id, _| groups.get(id).map(String::as_str) != Some(group));
+    }
+
+    /// The password field `id` of `group`, built by `build(shown)`.
+    pub(crate) fn secret_field(
+        &self,
+        id: impl Into<String>,
+        group: impl Into<String>,
+        label: String,
+        build: impl Fn(bool) -> AnyView + 'static,
+    ) -> AnyView {
+        let (id, group) = (id.into(), group.into());
+        let shown = self.secret_shown(&group);
+        let field = Rc::new(SecretField {
+            region: Region::new(),
+            group: group.clone(),
+            label,
+            build: Box::new(build),
+        });
+        let reference = field.region.begin(shown);
+        let view = crate::views::common::with_label((field.build)(shown), field.label.clone());
+        self.inner
+            .secret
+            .fields
+            .borrow_mut()
+            .insert(id.clone(), field);
+        self.inner.secret.groups.borrow_mut().insert(id, group);
+        Box::new(AnyViewRef::new(
+            reference,
+            schnellui::widgets::Column::new()
+                .align(schnellui::widgets::Align::Stretch)
+                .child(view),
+        ))
+    }
+
+    /// The password fields whose show box was clicked, built again.
+    fn secret_updates(&self, out: &mut Vec<SubtreeReplacement>) {
+        let fields: Vec<Rc<SecretField>> = self
+            .inner
+            .secret
+            .fields
+            .borrow()
+            .values()
+            .cloned()
+            .collect();
+        for field in fields {
+            let shown = self.secret_shown(&field.group);
+            if let Some(reference) = field.region.update(&shown) {
+                out.push(SubtreeReplacement::new(
+                    reference,
+                    schnellui::widgets::Column::new()
+                        .align(schnellui::widgets::Align::Stretch)
+                        .child(crate::views::common::with_label(
+                            (field.build)(shown),
+                            field.label.clone(),
+                        )),
+                    "gacast password field",
+                ));
+            }
+        }
+    }
+}
+
 pub(crate) struct Regions {
     pub root: Region<RootKey>,
     pub head: Region<HeadKey>,
@@ -2067,7 +2206,7 @@ pub(crate) struct Regions {
     /// The thread composer's Send, keyed by whether it is off: built again when the draft goes
     /// from empty to not, as the room composer's is. A Send whose off state followed a signal
     /// drew its tooltip as a stray "Send" over the field.
-    pub thread_send: Region<bool>,
+    pub thread_send: Region<(bool, bool, bool)>,
     /// The search fields of Explore, keyed by a counter and by whether a search is on.
     pub explore_search: Region<(u64, bool, u32)>,
     /// The spinner line of Explore while it loads, searches or joins: its words, or `None`.
@@ -2273,6 +2412,9 @@ pub(crate) struct Inner {
     pub pins_expanded: Cell<bool>,
     /// The pin failure the user dismissed: the bar hides it until the failure is gone.
     pub pins_dismissed: RefCell<Option<Message>>,
+    /// The pin the user took off last, in its room, for the bar's Undo: when it left the
+    /// list, by the clock, once it has.
+    pub pins_unpinned: RefCell<Option<(gacast_core::RoomId, gacast_core::EventId, Option<u64>)>>,
     /// Pictures the rows built since the last frame want loaded.
     pub media_wanted: RefCell<Vec<MediaId>>,
     /// Link previews the rows built since the last frame want loaded, by URL.
@@ -2437,6 +2579,8 @@ pub(crate) struct Inner {
     pub clipboard: RefCell<Box<dyn crate::clipboard::Clipboard>>,
     /// Opens a sign-in address in the system browser. Set by the app.
     pub opener: RefCell<UrlOpener>,
+    /// Restart now was clicked: the app stops and starts this program again.
+    pub restart_requested: Cell<bool>,
     /// Milliseconds since the Unix epoch.
     pub clock: RefCell<Box<dyn Fn() -> u64>>,
     pub passphrase: RefCell<Option<PassphraseState>>,
@@ -2447,6 +2591,7 @@ pub(crate) struct Inner {
     pub timeline_room: RefCell<Option<RoomId>>,
     pub explore: KeyedList<RoomId, PublicRoom>,
     pub regions: Regions,
+    pub secret: SecretFields,
     /// How many devices each room's call had when the room rows were last refreshed.
     pub call_counts: RefCell<std::collections::BTreeMap<RoomId, usize>>,
     /// The minute the direct messages' presence words were last told in.
@@ -2629,6 +2774,7 @@ impl Ui {
             room_settings_drafts: RefCell::new(RoomSettingsDrafts::default()),
             pins_expanded: Cell::new(false),
             pins_dismissed: RefCell::new(None),
+            pins_unpinned: RefCell::new(None),
             media_wanted: RefCell::new(Vec::new()),
             avatars_wanted: RefCell::new(Vec::new()),
             previews_wanted: RefCell::new(Vec::new()),
@@ -2703,6 +2849,7 @@ impl Ui {
             verify_target: RefCell::new(None),
             clipboard: RefCell::new(Box::new(crate::clipboard::SystemClipboard::default())),
             opener: RefCell::new(Box::new(|_| {})),
+            restart_requested: Cell::new(false),
             clock: RefCell::new(Box::new(system_millis)),
             passphrase: RefCell::new(None),
             passphrase_serial: Cell::new(0),
@@ -2717,6 +2864,7 @@ impl Ui {
             }),
             timeline_room: RefCell::new(None),
             explore: KeyedList::new(size::row_estimate(), |_, r: &PublicRoom| r.id.clone()),
+            secret: SecretFields::default(),
             regions: Regions {
                 root: Region::new(),
                 head: Region::new(),
@@ -3731,10 +3879,13 @@ impl Ui {
                         self.inner.rooms.refresh(&room);
                     }
                 }
-                // The row shows the muted mark and its menu marks the room's mode.
+                // The row shows the muted mark and its menu marks the room's mode. Every row
+                // keeps the mark's room while any room is muted, so all rows follow.
                 // The menu of a space checks the mode its rooms share.
                 Change::RoomNotificationMode(room) => {
-                    self.inner.rooms.refresh(room);
+                    for row in self.inner.rooms.keys() {
+                        self.inner.rooms.refresh(&row);
+                    }
                     let parents = self.with_state(|s| {
                         s.rooms
                             .iter()
@@ -4514,6 +4665,7 @@ impl Ui {
                 out.push(SubtreeReplacement::new(reference, view, "gacast lock call"));
             }
         }
+        self.secret_updates(&mut out);
         // A dialog laid out once has its place noted, before the overlay may be built again in
         // this batch: the build then keeps that place.
         let pin = *inner.regions.dialog_pin.key.borrow();
@@ -4536,6 +4688,10 @@ impl Ui {
                 // The room settings' name or topic keeps the keyboard when the dialog is built
                 // again while it is typed in, as when Enter saves it.
                 replacement = replacement.with_focus_after(field);
+            } else if overlay_key.power.is_some()
+                && let Some(back) = self.power_focus()
+            {
+                replacement = replacement.with_focus_after(back);
             } else if overlay_key.wants_focus() {
                 // A trust dialog takes keyboard focus the moment it appears.
                 replacement = replacement.with_focus_after(reference);
@@ -4951,11 +5107,11 @@ impl Ui {
                         "gacast thread rows",
                     ));
                 }
-                let off = thread.replaced || inner.sig.thread_empty.peek(|empty| *empty);
-                if let Some(reference) = inner.regions.thread_send.update(&off) {
+                let key = self.thread_send_key(thread.replaced);
+                if let Some(reference) = inner.regions.thread_send.update(&key) {
                     out.push(SubtreeReplacement::new(
                         reference,
-                        views::thread_send(self, off),
+                        views::thread_send(self, key),
                         "gacast thread send",
                     ));
                 }
@@ -4977,7 +5133,7 @@ impl Ui {
             // the button that opened the panel: it moves to that button's new self, and Escape
             // in the panel finds it there.
             if dock.is_open()
-                && let MainKey::Room(_, layout) = self.main_slot().key
+                && let MainKey::Room(_, layout, _) = self.main_slot().key
                 && layout != RoomLayout::Full
             {
                 let header = self.header_key();
@@ -5049,7 +5205,7 @@ impl Ui {
         let has_nav_buttons = |key: &MainKey| {
             !matches!(
                 key,
-                MainKey::Room(_, RoomLayout::Full)
+                MainKey::Room(_, RoomLayout::Full, _)
                     | MainKey::Welcome {
                         back: false,
                         forward: false,
@@ -5069,7 +5225,7 @@ impl Ui {
             {
                 // A new layout of the call: the keyboard stays on the control that made it.
                 replacement = replacement.with_focus_after(self.kept_ref(&kept));
-            } else if matches!(main, MainKey::Room(_, layout) if layout.chat())
+            } else if matches!(main, MainKey::Room(_, layout, _) if layout.chat())
                 && !self.emoji_open()
             {
                 // A room that opens is opened to write in: the keyboard goes to its composer.
@@ -5080,7 +5236,7 @@ impl Ui {
             self.explore_updates(out);
         } else if matches!(main, MainKey::Profile(Some(_), ..)) {
             self.settings_updates(out, nav_focus);
-        } else if let MainKey::Room(_, layout) = main {
+        } else if let MainKey::Room(_, layout, _) = main {
             // One tile filling the window has no room bar and no chat: only the call.
             let header = self.header_key();
             if layout != RoomLayout::Full
@@ -5219,6 +5375,7 @@ impl Ui {
         self.with_state(|s| {
             let auth = |message: String| match &s.auth {
                 AuthState::Ready => RootKey::Shell,
+                AuthState::Restoring => RootKey::Starting,
                 AuthState::SignedOut { .. } | AuthState::Discovering { .. } => {
                     RootKey::Server { message, pending }
                 }
@@ -5423,6 +5580,16 @@ impl Ui {
     }
 
     /// Sets the function that opens a sign-in address in the system browser.
+    /// Asks the app to restart: it stops and starts this program again.
+    pub fn restart_app(&self) {
+        self.inner.restart_requested.set(true);
+    }
+
+    /// Whether Restart now was clicked since the last call. The app reads it each frame.
+    pub fn take_restart_request(&self) -> bool {
+        self.inner.restart_requested.replace(false)
+    }
+
     pub fn set_url_opener(&self, opener: impl Fn(&str) + 'static) {
         *self.inner.opener.borrow_mut() = Box::new(opener);
     }
@@ -5860,7 +6027,11 @@ impl Ui {
                     tabs_in_list,
                 )
             }
-            Selection::Room(id) => MainKey::Room(id.clone(), layout),
+            Selection::Room(id) => MainKey::Room(
+                id.clone(),
+                layout,
+                s.active_call.as_ref().is_some_and(|c| c.room == *id),
+            ),
             Selection::Dms => MainKey::Welcome {
                 dms: true,
                 empty: visible_rooms(s).is_empty(),
@@ -5973,6 +6144,8 @@ impl Ui {
                 .unwrap_or_default()
         });
         let (back, forward) = (self.can_back(), self.can_forward());
+        // No window yet (a test of the bare tree): the list counts as beside the page.
+        let list_beside = self.inner.window.get().0 <= 0.0 || self.list_taken_docked(false) > 0.0;
         Some(OverviewKey {
             id,
             title,
@@ -5982,6 +6155,7 @@ impl Ui {
             filter,
             pin,
             width,
+            list_beside,
             head,
             back,
             forward,
@@ -6029,11 +6203,12 @@ impl Ui {
                     join: None,
                     can_invite: false,
                     folded: false,
+                    no_threads: false,
                     crowded: false,
                     no_nav: false,
                     no_forward: false,
                     list_folded: false,
-                    list_news: false,
+                    list_news: 0,
                     room: None,
                     tag: None,
                     mode: None,
@@ -6061,11 +6236,12 @@ impl Ui {
                     .as_ref()
                     .is_some_and(|(r, rights)| r == id && rights.can_invite),
                 folded,
+                no_threads: false,
                 crowded: false,
                 no_nav: false,
                 no_forward: false,
                 list_folded,
-                list_news: list_folded && list_news(s, id),
+                list_news: if list_folded { list_news(s, id) } else { 0 },
                 room: Some(id.clone()),
                 tag: gacast_core::tag_of(s, id),
                 mode: gacast_core::room_mode(s, id),
@@ -6082,12 +6258,17 @@ impl Ui {
                     ..key.clone()
                 }))
             };
-            key.folded |= bare.is_some_and(|pane| pane < planned(&key));
-            // Where that is not enough, Members and Invite fold next. Last, Back and Forward
-            // give way, so the name never shrinks to "...". Both on the bare pane as well: a
-            // panel that opens must not take away the button that opened it.
+            // The person's button, Members and Invite fold first, then Threads, then Search:
+            // at 760 a call's room folded Search with room to spare, and finding a message
+            // took a trip through the menu. Last, Back and Forward give way, so the name never
+            // shrinks to "...". All on the bare pane as well: a panel that opens must not take
+            // away the button that opened it.
             if let Some(bare) = bare {
                 key.crowded = bare < planned(&key);
+                key.no_threads = bare < planned(&key);
+            }
+            key.folded |= bare.is_some_and(|pane| pane < planned(&key));
+            if let Some(bare) = bare {
                 key.no_nav = bare < planned(&key);
             }
             // A panel open beside the room leaves the pane narrower than that plan: at 1100
@@ -6119,6 +6300,12 @@ impl Ui {
                 if !person_open {
                     key.crowded |= pane < planned(&key) - nav;
                 }
+            }
+            // With the room list folded the header starts with the button that shows it. A
+            // Forward with nowhere to go made three buttons before the name; it comes back
+            // as soon as there is a page to go forward to.
+            if key.list_folded && !key.forward {
+                key.no_forward = true;
             }
             key
         })
@@ -6315,6 +6502,13 @@ impl Ui {
                             crate::stage::beside_card(window)
                         } else {
                             0
+                        },
+                        labels: match layout {
+                            RoomLayout::Theater { chat } => {
+                                crate::stage::theater_labels(window, chat)
+                            }
+                            RoomLayout::Full => crate::stage::full_labels(window),
+                            RoomLayout::Stacked | RoomLayout::Beside => true,
                         },
                         beside_chat: 0,
                         focus,
@@ -7071,6 +7265,11 @@ impl Ui {
                     ignored: s.ignored_users.contains(user),
                     place: self.dock_place(),
                     room: self.dock_span(),
+                    may_change_role: s
+                        .moderation
+                        .as_ref()
+                        .filter(|m| self.open_room().as_ref() == Some(&m.room))
+                        .is_none_or(|m| m.own > m.users_default && (own || m.own > m.level(user))),
                     presence: gacast_core::presence_of(s, user).copied(),
                     minute: if gacast_core::presence_of(s, user).is_some() {
                         self.presence_minute()
@@ -7109,6 +7308,14 @@ impl Ui {
                     replaced: gacast_core::successor_of(s, room).is_some(),
                     emoji: self.inner.emoji_open.get() && self.inner.emoji_thread.get(),
                     room_name: alone_name(),
+                    recording: s
+                        .recording
+                        .clone()
+                        .filter(|r| r.room == *room && r.thread.as_ref() == Some(root))
+                        .map(|mut r| {
+                            r.elapsed_ms = r.elapsed_ms / 1000 * 1000;
+                            r
+                        }),
                 })),
                 None => DockKey::Closed,
             },
@@ -7245,7 +7452,7 @@ impl Ui {
                 s.pending.contains(&PendingOp::Register),
                 self.said(error.as_ref()),
             ),
-            AuthState::Ready => (false, String::new()),
+            AuthState::Ready | AuthState::Restoring => (false, String::new()),
         };
         set_if(sig.login_pending, pending);
         set_if(sig.login_error, error);
@@ -7699,14 +7906,18 @@ pub(crate) fn in_no_space(s: &AppState, room: &RoomSummary) -> bool {
 
 /// Whether a room of the list other than `open` asks for attention: an invite, or something
 /// new in a room that is not muted. The button that shows a folded list then carries a dot.
-pub(crate) fn list_news(s: &AppState, open: &RoomId) -> bool {
-    visible_rooms(s).iter().any(|r| {
-        r.id != *open
-            && (r.is_invited()
-                || ((r.unread > 0 || r.marked_unread)
-                    && gacast_core::room_mode(s, &r.id)
-                        != Some(gacast_core::NotificationMode::Mute)))
-    })
+pub(crate) fn list_news(s: &AppState, open: &RoomId) -> u32 {
+    let news = visible_rooms(s)
+        .iter()
+        .filter(|r| {
+            r.id != *open
+                && (r.is_invited()
+                    || ((r.unread > 0 || r.marked_unread)
+                        && gacast_core::room_mode(s, &r.id)
+                            != Some(gacast_core::NotificationMode::Mute)))
+        })
+        .count();
+    u32::try_from(news).unwrap_or(u32::MAX)
 }
 
 pub(crate) fn visible_rooms(s: &AppState) -> Vec<RoomSummary> {

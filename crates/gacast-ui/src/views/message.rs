@@ -89,8 +89,11 @@ fn small_icon_button(
     ink: Color,
     on_click: impl FnMut() + 'static,
 ) -> AnyView {
-    glyph_button(
-        crate::theme::message_action(),
+    glyph_button_rect(
+        (
+            crate::theme::message_action(),
+            crate::theme::message_bar_h(),
+        ),
         crate::theme::message_action_glyph(),
         name,
         glyph,
@@ -122,9 +125,23 @@ pub(super) fn glyph_button(
     ink: Color,
     on_click: impl FnMut() + 'static,
 ) -> AnyView {
+    glyph_button_rect((edge, edge), glyph_size, name, glyph, ink, on_click)
+}
+
+/// Like `glyph_button`, `width` by `height`: the buttons of the floating actions are a
+/// little lower than wide, so the bar fits inside a row of one line.
+fn glyph_button_rect(
+    (width, height): (f32, f32),
+    glyph_size: f32,
+    name: String,
+    glyph: MdIcon,
+    ink: Color,
+    on_click: impl FnMut() + 'static,
+) -> AnyView {
+    let edge = width;
     boxed(
         Stack::new()
-            .size(edge, edge)
+            .size(width, height)
             .child(
                 Row::new()
                     .fill()
@@ -138,7 +155,7 @@ pub(super) fn glyph_button(
                     .tooltip(name)
                     .appearance(ButtonAppearance::Ghost)
                     .width(edge)
-                    .height(edge)
+                    .height(height)
                     .on_click(on_click),
             ),
     )
@@ -153,9 +170,12 @@ fn emoji_button(
     picked: bool,
     on_click: impl FnMut() + 'static,
 ) -> AnyView {
+    // As low as the actions it takes the place of, so the quick reactions stand inside the
+    // row's corner as they do.
+    let high = crate::theme::message_bar_h();
     let ground = Panel::new()
         .width(size::EMOJI_PICK)
-        .height(size::EMOJI_PICK)
+        .height(high)
         .radius(size::ROW_RADIUS);
     let ground = if picked {
         ground.outline(t.accent).surface(t.selection)
@@ -165,7 +185,7 @@ fn emoji_button(
     };
     boxed(
         Stack::new()
-            .size(size::EMOJI_PICK, size::EMOJI_PICK)
+            .size(size::EMOJI_PICK, high)
             .child(
                 ground.child(
                     Row::new()
@@ -181,7 +201,7 @@ fn emoji_button(
                     .tooltip(name)
                     .appearance(ButtonAppearance::Ghost)
                     .width(size::EMOJI_PICK)
-                    .height(size::EMOJI_PICK)
+                    .height(high)
                     .on_click(on_click),
             ),
     )
@@ -270,14 +290,17 @@ fn more_button(ui: &Ui, t: &Theme, item: &TimelineItem, shown: bool) -> AnyView 
     if shown && ui.message_actions_open(&item.id) {
         // Open, it has the fill and the accent of a header button whose panel is open, so it
         // is plain which button the menu belongs to.
-        let edge = crate::theme::message_action();
+        let (edge, high) = (
+            crate::theme::message_action(),
+            crate::theme::message_bar_h(),
+        );
         return boxed(
             Stack::new()
-                .size(edge, edge)
+                .size(edge, high)
                 .child(
                     Panel::new()
                         .width(edge)
-                        .height(edge)
+                        .height(high)
                         .no_outline()
                         .radius(size::ROW_RADIUS)
                         .surface(t.selection),
@@ -300,11 +323,14 @@ fn more_button(ui: &Ui, t: &Theme, item: &TimelineItem, shown: bool) -> AnyView 
     let focused = schnellui::signal::create_signal(false);
     let ink_on = t.text;
     let name = ui.t("message.actions");
-    let edge = crate::theme::message_action();
+    let (edge, high) = (
+        crate::theme::message_action(),
+        crate::theme::message_bar_h(),
+    );
     boxed(
         schnellui::widgets::FocusWithin::new(
             Stack::new()
-                .size(edge, edge)
+                .size(edge, high)
                 .child(
                     Row::new()
                         .fill()
@@ -329,7 +355,7 @@ fn more_button(ui: &Ui, t: &Theme, item: &TimelineItem, shown: bool) -> AnyView 
                         .tooltip(name)
                         .appearance(ButtonAppearance::Ghost)
                         .width(edge)
-                        .height(edge)
+                        .height(high)
                         .on_click(move || toggle_ui.toggle_message_actions(&toggle_id)),
                 ),
         )
@@ -359,6 +385,12 @@ pub(super) struct Layer {
     /// tooltip controls, for a layer that lies on a neighbour. `None` keeps it in the flow's
     /// order.
     pub level: Option<u8>,
+    /// Draws the layer lower, at the top of what the list shows, when the list's edge cuts
+    /// off its top, as far as its parent's bottom. The actions over a row partly under the
+    /// room's header came out as a sliver of their foot. The list does not scroll for them:
+    /// content moving under the pointer is a surprise. Give the layer a `height`: one as
+    /// tall as its parent has no room to slide.
+    pub top_in_view: bool,
     pub child: AnyView,
 }
 
@@ -393,6 +425,9 @@ impl View for Layer {
         ctx.layout.set_container(layer, style);
         if let Some(level) = self.level {
             ctx.scene.set_overlay_level(layer, level);
+        }
+        if self.top_in_view {
+            ctx.scene.set_top_in_view(layer);
         }
         self.child.build(ctx, Some(layer));
         layer
@@ -716,8 +751,9 @@ fn quick_reactions(ui: &Ui, t: &Theme, item: &TimelineItem) -> AnyView {
     }
     // The last one opens the emoji picker, for a reaction that is not among these.
     let (more_ui, more_id) = (ui.clone(), item.id.clone());
-    row = row.child(square_icon_button(
-        size::EMOJI_PICK,
+    row = row.child(glyph_button_rect(
+        (size::EMOJI_PICK, crate::theme::message_bar_h()),
+        size::glyph_nav(),
         ui.t("reaction.more"),
         MdIcon::outlined("add", outlined::ICON_ADD),
         t.text,
@@ -821,7 +857,7 @@ pub(super) fn quote(ui: &Ui, t: &Theme, reply: &ReplyTo) -> AnyView {
     let card = Panel::new()
         .padding(space::none())
         .radius(size::ROW_RADIUS)
-        .no_outline()
+        .outline(crate::theme::chip_edge(t, t.surface_muted))
         .surface(t.surface_muted)
         .child(
             Row::new()
@@ -1011,22 +1047,54 @@ pub(super) fn receipts(ui: &Ui, t: &Theme, item: &TimelineItem) -> Option<AnyVie
     if readers.is_empty() {
         return None;
     }
-    let users: Vec<_> = readers.iter().map(|r| r.user.clone()).collect();
-    let names = ui.reactor_names(&users);
-    let mut row = Row::new().gap(space::xs()).align(Align::Center);
-    for reader in readers.iter().take(size::RECEIPTS_SHOWN) {
+    // The name each receipt came with, as its face has it: a reader the room's member list
+    // does not hold yet was named by its Matrix ID.
+    let names = readers
+        .iter()
+        .map(|r| {
+            r.name
+                .clone()
+                .unwrap_or_else(|| ui.reactor_names(std::slice::from_ref(&r.user)))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    // The faces overlap in a short stack, each in a ring of the page, as chats show who
+    // read: side by side with gaps they read as a row of separate marks.
+    let shown: Vec<_> = readers.iter().take(size::RECEIPTS_SHOWN).collect();
+    let disc = crate::theme::receipt_disc();
+    let mut stack = Stack::new().size(crate::theme::receipt_stack(shown.len()), disc);
+    for (at, reader) in shown.iter().enumerate() {
         let name = reader
             .name
             .clone()
             .unwrap_or_else(|| ui.reactor_names(std::slice::from_ref(&reader.user)));
-        row = row.child(super::common::face(
-            t,
-            ui.person_pixels(&reader.user).as_ref(),
-            reader.user.as_str(),
-            &name,
-            size::RECEIPT_AVATAR,
-        ));
+        stack = stack.child(
+            Pad::insets(schnellui::layout::EdgeInsets {
+                left: crate::theme::receipt_step() * at as f32,
+                ..schnellui::layout::EdgeInsets::default()
+            })
+            .child(
+                Panel::new()
+                    .width(disc)
+                    .height(disc)
+                    .padding(size::RING_WIDTH)
+                    .radius(size::ROUND)
+                    .no_outline()
+                    .surface(t.page)
+                    .child(super::common::face(
+                        t,
+                        ui.person_pixels(&reader.user).as_ref(),
+                        reader.user.as_str(),
+                        &name,
+                        size::RECEIPT_AVATAR,
+                    )),
+            ),
+        );
     }
+    let mut row = Row::new()
+        .gap(space::xs())
+        .align(Align::Center)
+        .child(stack);
     if let Some(more) = readers
         .len()
         .checked_sub(size::RECEIPTS_SHOWN)
@@ -1058,12 +1126,26 @@ pub(super) fn receipts(ui: &Ui, t: &Theme, item: &TimelineItem) -> Option<AnyVie
 /// history of the message `id`.
 pub(super) fn edited(ui: &Ui, id: &TimelineId) -> AnyView {
     let (open_ui, id) = (ui.clone(), id.clone());
-    boxed(
-        super::common::link_action(inline_button(ui.t("message.edited")))
-            .text_size(text::caption())
-            .tooltip(ui.t("edit_history.title"))
-            .on_click(move || open_ui.open_edit_history(&id)),
-    )
+    let (words, tip) = (ui.t("message.edited"), ui.t("edit_history.title"));
+    // In the time's grey and plain weight, as a quiet note beside it: as a bold blue link it
+    // was louder than the time and the name. It still opens the history, and its tooltip
+    // says so.
+    boxed(super::common::themed(move |t| {
+        boxed(schnellui::widgets::ThemeProvider::new(
+            Theme {
+                text: t.text_muted,
+                ..*t
+            },
+            inline_button(words)
+                .appearance(ButtonAppearance::Ghost)
+                // A hairline, not none: none keeps the button's own side room, which put
+                // the word twice the name's gap away from the time.
+                .side_pad(size::HAIRLINE)
+                .text_size(text::caption())
+                .tooltip(tip)
+                .on_click(move || open_ui.open_edit_history(&id)),
+        ))
+    }))
 }
 
 /// An edit, delete or reaction of the user that is on its way, or that failed with the
@@ -1127,6 +1209,20 @@ pub(super) fn op_line(ui: &Ui, t: &Theme, item: &TimelineItem) -> Option<AnyView
     ))
 }
 
+/// `rich` with the ground of its code blocks: the muted surface, and in high contrast the grey
+/// of an inline code chip, since the muted surface there is a near-black block on the black page.
+fn code_ground(t: &Theme, rich: schnellui::widgets::RichText) -> AnyView {
+    if crate::theme::is_high_contrast(t) {
+        let ground = Theme {
+            surface_muted: crate::theme::code_chip(t),
+            ..*t
+        };
+        boxed(schnellui::widgets::ThemeProvider::new(ground, rich))
+    } else {
+        boxed(rich)
+    }
+}
+
 /// A failure under a message on a thin red tint, as wide as its words: bare red words under
 /// a message read as part of what was said.
 pub(super) fn failure_chip(t: &Theme, line: impl View) -> AnyView {
@@ -1141,7 +1237,7 @@ pub(super) fn failure_chip(t: &Theme, line: impl View) -> AnyView {
                         bottom: space::xs(),
                     })
                     .radius(size::ROW_RADIUS)
-                    .no_outline()
+                    .outline(crate::theme::chip_edge(t, crate::theme::composer_notice(t)))
                     .surface(crate::theme::composer_notice(t))
                     .child(line),
             ),
@@ -1545,10 +1641,11 @@ pub(super) fn image(ui: &Ui, t: &Theme, item: &TimelineItem, file: &Attachment) 
             }
         },
     };
+    // In the frame a video has, so a picture and a film in the same room look alike.
     let mut column = Column::new()
         .gap(space::xs())
         .align(Align::Start)
-        .child(picture);
+        .child(media_frame(t, picture));
     if file.media.is_some() {
         let muted = t.text_muted;
         let detail = match file.size {
@@ -1558,10 +1655,10 @@ pub(super) fn image(ui: &Ui, t: &Theme, item: &TimelineItem, file: &Attachment) 
             ),
             None => file.name.clone(),
         };
-        // The save button stands at the picture's right edge, where a file card has it.
+        // The save button stands at the frame's right edge, where a file card has it.
         column = column.child(
             Row::new()
-                .width(shown_w)
+                .width(shown_w + space::xs() + space::xs())
                 .gap(space::xs())
                 .align(Align::Center)
                 .child(
@@ -1590,6 +1687,17 @@ pub(super) fn image(ui: &Ui, t: &Theme, item: &TimelineItem, file: &Attachment) 
     boxed(column)
 }
 
+/// The card a picture or a video stands in, in a message: a thin line and the muted ground
+/// around it. The name, Enlarge and Save follow under it.
+pub(super) fn media_frame(t: &Theme, child: impl View + 'static) -> Panel {
+    Panel::new()
+        .padding(space::xs())
+        .radius(size::ROW_RADIUS)
+        .outline(t.separator)
+        .surface(t.surface_muted)
+        .child(child)
+}
+
 /// The question before a message is deleted: what goes, and Cancel beside the red Delete.
 pub(super) fn delete_dialog(ui: &Ui, t: &Theme, ask: &DeleteAsk) -> AnyView {
     let (cancel_ui, delete_ui, dismiss_ui) = (ui.clone(), ui.clone(), ui.clone());
@@ -1603,7 +1711,7 @@ pub(super) fn delete_dialog(ui: &Ui, t: &Theme, ask: &DeleteAsk) -> AnyView {
             Panel::new()
                 .padding(space::s())
                 .radius(size::ROW_RADIUS)
-                .no_outline()
+                .outline(crate::theme::chip_edge(t, t.surface_muted))
                 .surface(t.surface_muted)
                 .child(
                     Text::new(ask.excerpt.clone())
@@ -1667,7 +1775,7 @@ pub(super) fn rich(
     let spans = |spans: &[RichSpan]| -> Vec<Span> {
         let mut out = Vec::with_capacity(spans.len());
         let mut shown_hidden: Option<u16> = None;
-        for span in spans {
+        for (n, span) in spans.iter().enumerate() {
             if let Some(index) = hidden(span) {
                 if shown_hidden != Some(index) {
                     shown_hidden = Some(index);
@@ -1739,7 +1847,26 @@ pub(super) fn rich(
                 s = s.href(format!("{SPOILER_HIDE}{index}"));
                 s.style.underline = span.style.underline;
             }
+            // A pill keeps a little air from a comma or a full stop right against it.
+            let (before, after) = if pill.is_some() {
+                (
+                    n.checked_sub(1)
+                        .and_then(|p| spans.get(p))
+                        .is_some_and(|p| ends_tight(&p.text)),
+                    spans
+                        .get(n + 1)
+                        .is_some_and(|next| starts_tight(&next.text)),
+                )
+            } else {
+                (false, false)
+            };
+            if before {
+                out.push(Span::new(crate::theme::PILL_AIR, SpanStyle::PLAIN));
+            }
             out.push(s);
+            if after {
+                out.push(Span::new(crate::theme::PILL_AIR, SpanStyle::PLAIN));
+            }
         }
         out
     };
@@ -1754,7 +1881,8 @@ pub(super) fn rich(
     };
     let view = |doc: RichDoc| -> AnyView {
         let (link_ui, id) = (ui.clone(), item.id.clone());
-        boxed(
+        code_ground(
+            t,
             RichText::new(doc)
                 .size(text::body())
                 .on_link(move |target| {
@@ -1912,6 +2040,11 @@ pub(super) fn mention_text(ui: &Ui, t: &Theme, content: &str, item: &TimelineIte
             if !before.is_empty() {
                 spans.extend(linked_spans(before));
             }
+            // A pill keeps a little air from a comma or a full stop right against it.
+            if ends_tight(before) {
+                spans.push(Span::new(crate::theme::PILL_AIR, SpanStyle::PLAIN));
+            }
+            let after = content.get(pill.end..line_end).is_some_and(starts_tight);
             let (fill, ink) = chip_colors(t, mention_is_mine(&pill.target, me.as_ref(), item));
             spans.push(Span::new(
                 pill_words(pill_label(label, &pill.target, me.as_ref())),
@@ -1922,6 +2055,9 @@ pub(super) fn mention_text(ui: &Ui, t: &Theme, content: &str, item: &TimelineIte
                     ..SpanStyle::PLAIN
                 },
             ));
+            if after {
+                spans.push(Span::new(crate::theme::PILL_AIR, SpanStyle::PLAIN));
+            }
             at = pill.end;
         }
         let rest = content.get(at..line_end).unwrap_or_default();
@@ -1997,6 +2133,16 @@ pub(super) fn linked_text(ui: &Ui, content: &str) -> AnyView {
 
 /// A pill's name with a no-break space at each end, so its fill stands a few pixels clear of
 /// the letters: with the narrow one the fill all but touched the words beside it.
+/// Whether `text` ends in a letter or a mark, with no space before a pill after it.
+fn ends_tight(text: &str) -> bool {
+    text.chars().next_back().is_some_and(|c| !c.is_whitespace())
+}
+
+/// Whether `text` starts with a letter or a mark, with no space after a pill before it.
+fn starts_tight(text: &str) -> bool {
+    text.chars().next().is_some_and(|c| !c.is_whitespace())
+}
+
 fn pill_words(name: &str) -> String {
     format!("\u{00A0}{}\u{00A0}", name.trim())
 }

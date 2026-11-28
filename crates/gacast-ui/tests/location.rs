@@ -118,7 +118,7 @@ fn out_of_range_or_bad_input_sends_nothing_and_says_why() {
     type_into(&ui, &mut sim, names::GEO_URI, "Brandenburger Tor");
     click(&ui, &mut sim, Role::Button, names::SEND);
     settle(&ui, &mut sim);
-    assert!(mentions(&sim, "Not a geo: URI"));
+    assert!(mentions(&sim, "Not coordinates or a map link"));
     assert!(sent_locations(&sink).is_empty());
 }
 

@@ -58,19 +58,15 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
             // A room's last admin gets the way to the member list right in the warning, so
             // handing the room over is one click and not a hunt. A space has no member list
             // of its own to open.
-            // An outlined button and not a link: it is the way out of the warning, and a
-            // link's small words were easy to pass over for the red Leave.
+            // A filled button and not a link: it is the way out of the warning, the step the
+            // dialog would rather the user took, so it is as strong as Leave.
             let hand_over = (rights.last_admin && !d.space).then(|| {
                 let (open_ui, room) = (ui.clone(), d.room.clone());
-                boxed(
-                    button(ui.t("leave.open_members"))
-                        .appearance(ButtonAppearance::Outline)
-                        .on_click(move || {
-                            open_ui.close_leave_room();
-                            open_ui.dispatch(gacast_core::Command::SelectRoom(room.clone()));
-                            open_ui.dispatch(gacast_core::Command::OpenMembers);
-                        }),
-                )
+                boxed(button(ui.t("leave.open_members")).on_click(move || {
+                    open_ui.close_leave_room();
+                    open_ui.dispatch(gacast_core::Command::SelectRoom(room.clone()));
+                    open_ui.dispatch(gacast_core::Command::OpenMembers);
+                }))
             });
             // Only being the last admin is a warning, in amber. That coming back needs an
             // invite is a plain note on the muted ground, for a room and a space alike, also
@@ -105,22 +101,13 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, d: &LeaveDialog) -> AnyView {
     // Leave waits for the check: a warning that the user is the last admin, or that coming
     // back needs an invite, has to be read before the click.
     let leaving = d.leaving || d.rights.is_none();
-    let last_admin = d.rights.is_some_and(|r| r.last_admin);
     let leave = button(ui.t("leave.confirm"))
         .disabled(leaving)
         .on_click(move || leave_ui.confirm_leave_room());
-    // The last admin's Leave is outlined in red, not filled: leaving strands the room, and
-    // the filled button was the strongest thing in a dialog that asks to hand it over first.
-    let leave = if last_admin {
-        boxed(super::common::danger(
-            t,
-            leave.appearance(ButtonAppearance::Outline),
-        ))
-    } else {
-        // The last step of a question about taking something away: the one filled red
-        // button, so it does not weigh the same as Cancel beside it.
-        confirm_red(t, leave)
-    };
+    // The last step of a question about taking something away: the filled red button, so it
+    // does not weigh the same as Cancel beside it. The last admin's Leave too: outlined it
+    // looked switched off, and the filled way to hand the room over stands in the warning.
+    let leave = confirm_red(t, leave);
     let body = body.child(
         Row::new()
             .width(dialog_body())

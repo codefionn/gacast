@@ -39,8 +39,19 @@ const SEED: u64 = 0x5EED5EED5EED5EED;
 const ITERS: usize = 2_000;
 
 const VERSIONS: &[&str] = &[
-    "0.1.0", "v0.2.0", "1.0.0-rc.1", "1.0.0", "1.0.0+build", "10.20.30", "0.0.0",
-    "1..2", "a.b.c", "", "v", "1.0.0-", "99999999999999999999.0.0",
+    "0.1.0",
+    "v0.2.0",
+    "1.0.0-rc.1",
+    "1.0.0",
+    "1.0.0+build",
+    "10.20.30",
+    "0.0.0",
+    "1..2",
+    "a.b.c",
+    "",
+    "v",
+    "1.0.0-",
+    "99999999999999999999.0.0",
 ];
 
 const NAMES: &[&str] = &[
@@ -77,10 +88,8 @@ fn gen_manifest(rng: &mut Rng) -> Vec<u8> {
             "{{\"name\":\"{name}\",\"path\":\"{path}\",\"size\":{size},\"sha3_256\":\"{hash}\"}}"
         ));
     }
-    format!(
-        "{{\"version\":\"{version}\",\"platform\":\"{platform}\",\"files\":[{files}]}}"
-    )
-    .into_bytes()
+    format!("{{\"version\":\"{version}\",\"platform\":\"{platform}\",\"files\":[{files}]}}")
+        .into_bytes()
 }
 
 #[test]
@@ -112,9 +121,11 @@ fn fuzz_verify() {
         if let Ok(m) = verify(&key.public(), &manifest, &sig) {
             // A verified manifest passed validate(): re-check the documented rules.
             assert!(!m.version.is_empty());
-            assert!(m.version
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+' | b'_')));
+            assert!(
+                m.version
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+' | b'_'))
+            );
             assert!(!m.files.is_empty());
             for f in &m.files {
                 assert!(!f.name.is_empty() && f.name != "." && f.name != "..");
@@ -122,7 +133,11 @@ fn fuzz_verify() {
                 assert!(!f.path.is_empty() && f.path != "." && f.path != "..");
                 assert!(!f.path.contains(['/', '\\', ':', '?', '#', '%', '\0']));
                 assert_eq!(f.sha3_256.len(), 64);
-                assert!(f.sha3_256.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+                assert!(
+                    f.sha3_256
+                        .bytes()
+                        .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                );
                 assert!(f.size <= 2 * 1024 * 1024 * 1024);
             }
         }

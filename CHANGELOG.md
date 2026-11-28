@@ -66,6 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Starting gacast with a signed-in account no longer shows the sign-in screen first. The window says it is opening your account, and the account opens faster: the keyring is no longer probed at every start, the account key and session are read side by side, and a fingerprint reader check no longer delays the start when the app lock is off.
 - Filtering the room list no longer makes a space's overview claim it has no rooms or report the wrong room count.
 - The hint under the Share location paste field wraps instead of running past the dialog, and the parsed coordinates show in the latitude and longitude fields.
 - Allow MatrixRTC calls to connect through an `HTTPS_PROXY` by enabling native TLS roots alongside webpki roots.

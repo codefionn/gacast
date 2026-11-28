@@ -484,9 +484,12 @@ fn the_header_actions_wrap_inside_a_small_pane() {
         .expect("timeline");
     let pane = sim.app().scene().layout(list).expect("layout").rect;
     let edge = pane.x + pane.width;
-    // So narrow a pane folds Search and Threads into the room's menu. The room list gave
-    // the room its place, so Members still fits beside the name.
-    assert!(sim.find(Role::Button, Some(names::search::BUTTON)).is_err());
+    // So narrow a pane folds Members into the room's menu first, then Threads; Search
+    // stays in the bar while it fits, as it is the one used most.
+    assert!(
+        sim.find(Role::Button, Some(&names::people::members(5)))
+            .is_err()
+    );
     let button = rect("Room options");
     assert!(
         button.x + button.width <= edge + 0.5,

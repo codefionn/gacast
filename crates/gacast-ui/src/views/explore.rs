@@ -91,21 +91,10 @@ pub(super) fn search_bar(ui: &Ui, t: &Theme) -> AnyView {
                                 clear_ui.clear_explore_search();
                             })
                         } else {
-                            // Until a search is on, the field's end shows what it is for, as
-                            // the emoji picker's search does.
-                            boxed(
-                                Row::new()
-                                    .size(size::ACTION, size::field())
-                                    .justify(Justify::Center)
-                                    .align(Align::Center)
-                                    .child(
-                                        // Small and muted, as in the emoji picker: at the
-                                        // icon size of a button it read as one.
-                                        MdIcon::outlined("search", outlined::ICON_SEARCH)
-                                            .size(size::glyph_small())
-                                            .color(t.text_muted),
-                                    ),
-                            )
+                            // No search glyph in the field: Search beside it is the one way
+                            // to search, and a magnifier at the field's end was a second one
+                            // that did nothing when clicked.
+                            boxed(Row::new().size(size::ACTION, size::field()))
                         })
                         .child(Column::new().width(size::BADGE_RING)),
                 ),
@@ -354,9 +343,11 @@ fn clear_button(t: &Theme, name: String, on_click: impl FnMut() + 'static) -> An
                     .justify(Justify::Center)
                     .align(Align::Center)
                     .child(
+                        // A full glyph in the text color: the small grey cross looked like a
+                        // target a few pixels wide, though the button is the field's height.
                         MdIcon::outlined("close", outlined::ICON_CLOSE)
-                            .size(size::glyph_small())
-                            .color(t.text_muted),
+                            .size(size::glyph())
+                            .color(t.text),
                     ),
             )
             .child(
@@ -494,26 +485,20 @@ fn public_row(ui: &Ui, id: &RoomId) -> AnyView {
                 .reactive_attr(Attribute::Color, move || color),
             ui.f("explore.kind", &[("kind", &kind), ("members", &members)]),
         ));
-        // A room with no name and no alias: its id is all that says which room it is, so it
-        // shows where a topic would, after the count that every row has second.
-        if shown != name {
-            details = details.child(
-                Text::new(name.clone())
-                    .size(text::caption())
-                    .wrap(WrapMode::Anywhere)
-                    .reactive_attr(Attribute::Color, move || color),
-            );
-        }
-        // A room without a topic has no topic line: words there read as a topic of their
-        // own, and an empty line left the name off the avatar's middle.
-        if let Some(topic) = room.topic.clone().filter(|s| !s.trim().is_empty()) {
-            details = details.child(
-                Text::new(topic)
-                    .size(text::body())
-                    .wrap(WrapMode::Word)
-                    .reactive_attr(Attribute::Color, move || color),
-            );
-        }
+        // A room without a topic says so where the topic would be, so every row has the same
+        // three lines. A room with no name and no alias showed its raw id there, which read
+        // as a topic of letters and numbers; the Join button keeps the id in its name.
+        let topic = room
+            .topic
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| ui.t("explore.no_topic"));
+        details = details.child(
+            Text::new(topic)
+                .size(text::body())
+                .wrap(WrapMode::Word)
+                .reactive_attr(Attribute::Color, move || color),
+        );
         let row = Column::new()
             .gap(space::m())
             .align(Align::Stretch)
@@ -540,8 +525,9 @@ fn public_row(ui: &Ui, id: &RoomId) -> AnyView {
                     )
                     .child(if let Some(open) = joined {
                         // A room or space the account is in already opens: Join would only
-                        // say so. Outlined, a step under Join, so the rows the user is not in
-                        // yet stand out.
+                        // say so. Outlined and as wide as Join, so every row's action has one
+                        // shape in one column; the green Joined pill tells the rows apart. A
+                        // bare word in the accent read as a link beside the buttons.
                         let open_ui = ui.clone();
                         boxed(
                             crate::views::common::button(
@@ -559,9 +545,15 @@ fn public_row(ui: &Ui, id: &RoomId) -> AnyView {
                             crate::views::common::button(
                                 ui.f("home.join_named", &[("room", &name)]),
                             )
-                            .display(ui.t("home.join"))
+                            // A space says what joining it means: the user joins the space,
+                            // not one of its rooms.
+                            .display(ui.t(if room.is_space {
+                                "explore.join_space"
+                            } else {
+                                "home.join"
+                            }))
                             .width(crate::theme::button_min())
-                            // Outlined, as Join is in a space's list of rooms: a filled Join
+                            // Outlined: a filled Join
                             // on every row competed with Search, the page's one filled
                             // button. The Joined pill tells an Open row from a Join row.
                             .appearance(schnellui::widgets::ButtonAppearance::Outline)
@@ -603,11 +595,20 @@ fn knock_button(ui: &Ui, room: &PublicRoom, name: &str) -> AnyView {
         let (decline_ui, decline_id) = (ui.clone(), room.id.clone());
         let answering =
             ui.with_state(|s| matches!(s.answering.get(&room.id), Some(a) if a.error.is_none()));
-        // Both answers, as the invite has them on Home: Decline outlined, then Accept filled,
-        // as Join is.
+        // Both answers, in the order the invite has them on Home and in the room list:
+        // Accept filled, as Join is, then Decline outlined.
         return boxed(
             schnellui::widgets::Row::new()
                 .gap(space::s())
+                .child(
+                    crate::views::common::button(ui.f("knock.accept_named", &[("room", &name)]))
+                        .display(ui.t("home.accept"))
+                        .width(crate::theme::button_min())
+                        .on_click(move || {
+                            accept_ui.dispatch(Command::AcceptInvite { room: id.clone() });
+                        })
+                        .reactive_attr(Attribute::Disabled, move || answering),
+                )
                 .child(
                     crate::views::common::button(ui.f("home.decline_invite", &[("room", &name)]))
                         .display(ui.t("home.decline"))
@@ -616,15 +617,6 @@ fn knock_button(ui: &Ui, room: &PublicRoom, name: &str) -> AnyView {
                             decline_ui.dispatch(Command::DeclineInvite {
                                 room: decline_id.clone(),
                             });
-                        })
-                        .reactive_attr(Attribute::Disabled, move || answering),
-                )
-                .child(
-                    crate::views::common::button(ui.f("knock.accept_named", &[("room", &name)]))
-                        .display(ui.t("home.accept"))
-                        .width(crate::theme::button_min())
-                        .on_click(move || {
-                            accept_ui.dispatch(Command::AcceptInvite { room: id.clone() });
                         })
                         .reactive_attr(Attribute::Disabled, move || answering),
                 ),

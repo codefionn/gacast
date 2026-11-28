@@ -5,9 +5,62 @@ use gacast_core::{Command, RoomId, RoomSettingsPanel, SettingChange, SettingsFie
 
 use super::Ui;
 
+/// A page of the room settings dialog. The dialog shows one page at a time under a row of
+/// tabs: all the settings at once were taller than a 700 px window, and the scroll area cut
+/// a row in half at its foot.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RoomSettingsPage {
+    /// The name, the topic and the picture.
+    #[default]
+    General,
+    /// Who can join and who can read the history.
+    Access,
+    /// The addresses and the room directory.
+    Addresses,
+    /// Encryption and the user's own notifications. A space has no messages, so no such page.
+    Messages,
+}
+
+impl RoomSettingsPage {
+    /// The pages of the dialog of a space (`space`) or a room, in the order of the tabs.
+    pub(crate) fn of(space: bool) -> &'static [RoomSettingsPage] {
+        use RoomSettingsPage::{Access, Addresses, General, Messages};
+        if space {
+            &[General, Access, Addresses]
+        } else {
+            &[General, Access, Addresses, Messages]
+        }
+    }
+
+    /// The catalog id of the page's tab.
+    pub(crate) fn label_id(self) -> &'static str {
+        match self {
+            RoomSettingsPage::General => "room_settings.page.general",
+            RoomSettingsPage::Access => "room_settings.page.access",
+            RoomSettingsPage::Addresses => "room_settings.page.addresses",
+            RoomSettingsPage::Messages => "room_settings.page.messages",
+        }
+    }
+
+    /// The kept reference key of the page's tab, so the tab keeps the keyboard when the dialog
+    /// is built again on the page it opened.
+    pub(crate) fn focus_key(self) -> &'static str {
+        match self {
+            RoomSettingsPage::General => "room-settings/tab/general",
+            RoomSettingsPage::Access => "room-settings/tab/access",
+            RoomSettingsPage::Addresses => "room-settings/tab/addresses",
+            RoomSettingsPage::Messages => "room-settings/tab/messages",
+        }
+    }
+}
+
 /// What the user typed into the dialog and has not saved. `None` shows the room's value.
 #[derive(Debug, Default)]
 pub(crate) struct RoomSettingsDrafts {
+    /// The page that shows. Opening the dialog starts on the first.
+    pub page: RoomSettingsPage,
+    /// A tab was picked: the dialog built again gives the keyboard back to it.
+    pub tab_focus: bool,
     pub name: Option<String>,
     pub topic: Option<String>,
     /// The local part of a new address.
@@ -53,6 +106,8 @@ pub(crate) struct RoomSettingsKey {
     pub avatar_ready: bool,
     /// The fields whose last change went through (see [`RoomSettingsDrafts::saved`]).
     pub saved: Vec<SettingsField>,
+    /// The page that shows.
+    pub page: RoomSettingsPage,
 }
 
 impl Ui {
@@ -80,7 +135,22 @@ impl Ui {
     /// still being typed is saved as if its field had lost the keyboard: every setting of the
     /// dialog saves on its own, so no way out drops an edit.
     pub fn close_room_settings(&self) {
-        self.save_room_drafts();
+        // A field whose change failed is not sent again on the way out: while one has, the
+        // button reads Discard and close, and the typed words go with the dialog.
+        let (name_failed, topic_failed) = self.with_state(|s| {
+            s.room_settings.as_ref().map_or((false, false), |p| {
+                (
+                    p.errors.contains_key(&gacast_core::SettingsField::Name),
+                    p.errors.contains_key(&gacast_core::SettingsField::Topic),
+                )
+            })
+        });
+        if !name_failed {
+            self.save_room_field(true, false);
+        }
+        if !topic_failed {
+            self.save_room_field(false, false);
+        }
         self.dispatch(Command::CloseRoomSettings);
     }
 
@@ -121,14 +191,35 @@ impl Ui {
     }
 
     /// The kept reference of the room settings field that had the keyboard, so the dialog
-    /// built again while it is typed in gives the keyboard back to it.
+    /// built again while it is typed in gives the keyboard back to it. After a tab was picked
+    /// it is that tab, once: the page under it is new, and the keyboard was on the tab.
     pub(crate) fn room_settings_focus(&self) -> Option<schnellui::scene::ComponentRef> {
-        let editing = self.inner.room_settings_drafts.borrow().editing?;
-        Some(self.kept_ref(if editing {
-            "room-settings/name"
-        } else {
-            "room-settings/topic"
-        }))
+        let (editing, tab) = {
+            let mut drafts = self.inner.room_settings_drafts.borrow_mut();
+            let tab = std::mem::take(&mut drafts.tab_focus).then_some(drafts.page);
+            (drafts.editing, tab)
+        };
+        if let Some(editing) = editing {
+            return Some(self.kept_ref(if editing {
+                "room-settings/name"
+            } else {
+                "room-settings/topic"
+            }));
+        }
+        tab.map(|page| self.kept_ref(page.focus_key()))
+    }
+
+    /// Shows `page` of the settings dialog. A name or topic typed on the page that goes away
+    /// saves first, as when the keyboard leaves its field.
+    pub(crate) fn show_room_settings_page(&self, page: RoomSettingsPage) {
+        self.save_room_drafts();
+        self.edit_room_settings(|d| {
+            // The shown tab picked again builds nothing, so it hands no keyboard back later.
+            d.tab_focus = d.page != page;
+            d.page = page;
+            d.editing = None;
+            d.spaces_open = false;
+        });
     }
 
     /// The keyboard went into the part of the dialog for `field`, or into one that is for no
@@ -317,6 +408,7 @@ impl Ui {
         };
         Some(RoomSettingsKey {
             saved,
+            page: self.inner.room_settings_drafts.borrow().page,
             space,
             spaces_open: self.inner.room_settings_drafts.borrow().spaces_open,
             undone: self.inner.room_settings_drafts.borrow().undone,

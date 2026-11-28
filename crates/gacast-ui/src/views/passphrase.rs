@@ -5,7 +5,7 @@
 use gacast_core::Message;
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
-    Align, AnyView, Attribute, Column, Form, Pad, PasswordInput, Row, Text, Theme, View as _,
+    Align, AnyView, Attribute, ButtonAppearance, Column, Form, Pad, Row, Text, Theme, View as _,
     WrapMode,
 };
 
@@ -74,6 +74,7 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
     }
     let ready = ui.inner.sig.passphrase_ready;
     mark_ready(ui, creating);
+    ui.inner.sig.key_strength.set(gacast_core::Strength::Empty);
     let error = ui.inner.sig.passphrase_error;
     let said_ui = ui.clone();
     let (one_ui, two_ui, submit_ui, cancel_ui, dismiss_ui, skip_ui, over_ui) = (
@@ -85,6 +86,7 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
         ui.clone(),
         ui.clone(),
     );
+    let reveal = crate::views::common::show_toggle(ui, "passphrase", ui.t("keys.show"));
     // A form, so Enter in either field submits as the button does.
     let mut body = Form::new()
         .label(title.clone())
@@ -96,36 +98,63 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
     }
     body = body
         .child(Text::new(intro).size(text::body()).wrap(WrapMode::Word))
-        .child(crate::views::common::named_caption(
+        .child(crate::views::common::captioned(
             ui.t("passphrase.passphrase"),
-            crate::ui::AnyViewRef::new(
-                ui.kept_ref(PASSPHRASE_FOCUS),
-                PasswordInput::new(String::new())
-                    .text_size(text::body())
-                    .width(width)
-                    .height(size::field())
-                    .on_input(move |v| {
-                        one_ui.inner.forms.borrow_mut().pass1 = v.to_owned();
-                        mark_ready(&one_ui, creating);
-                    })
-                    // A refused passphrase gives the field the error edge, as the sign-in's
-                    // fields have it, also while the keyboard is in it.
-                    .reactive_attr(Attribute::Invalid, move || error.get().is_some()),
+            ui.secret_field(
+                "passphrase/one",
+                "passphrase",
+                ui.t("passphrase.passphrase"),
+                move |shown| {
+                    let one_ui = one_ui.clone();
+                    let value = one_ui.inner.forms.borrow().pass1.clone();
+                    crate::views::common::boxed(crate::ui::AnyViewRef::new(
+                        one_ui.kept_ref(PASSPHRASE_FOCUS),
+                        crate::views::common::secret_input!(shown, value, |input| input
+                            .text_size(text::body())
+                            .width(width)
+                            .height(size::field())
+                            .on_input(move |v| {
+                                one_ui.inner.forms.borrow_mut().pass1 = v.to_owned();
+                                if creating {
+                                    one_ui.inner.sig.key_strength.set(
+                                        gacast_core::passphrase_strength(v, size::MIN_PASSPHRASE),
+                                    );
+                                }
+                                mark_ready(&one_ui, creating);
+                            })
+                            // A refused passphrase gives the field the error edge, as the sign-in's
+                            // fields have it, also while the keyboard is in it.
+                            .reactive_attr(Attribute::Invalid, move || error.get().is_some())),
+                    ))
+                },
             ),
         ));
     if creating {
-        body = body.child(crate::views::common::named_caption(
+        // What is asked of it (the least length) and how strong it is so far, as the export
+        // dialog says it.
+        body = body.child(super::key_export::strength_line(ui, t));
+        body = body.child(crate::views::common::captioned(
             ui.t("passphrase.confirm"),
-            PasswordInput::new(String::new())
-                .text_size(text::body())
-                .width(width)
-                .height(size::field())
-                .on_input(move |v| {
-                    two_ui.inner.forms.borrow_mut().pass2 = v.to_owned();
-                    mark_ready(&two_ui, creating);
-                }),
+            ui.secret_field(
+                "passphrase/two",
+                "passphrase",
+                ui.t("passphrase.confirm"),
+                move |shown| {
+                    let two_ui = two_ui.clone();
+                    let value = two_ui.inner.forms.borrow().pass2.clone();
+                    crate::views::common::secret_input!(shown, value, |input| input
+                        .text_size(text::body())
+                        .width(width)
+                        .height(size::field())
+                        .on_input(move |v| {
+                            two_ui.inner.forms.borrow_mut().pass2 = v.to_owned();
+                            mark_ready(&two_ui, creating);
+                        }))
+                },
+            ),
         ));
     }
+    body = body.child(reveal);
     if start_over {
         // Why Start over is offered: no account uses the passphrase any more. Nothing was
         // typed wrong, so it is a plain note in the muted text and not a red refusal: red over
@@ -137,21 +166,31 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
         ));
     }
     // The third choice stands at the left of the footer, away from Cancel and the button that
-    // submits. Its words say what it does: Cancel leaves the question open, this answers it.
-    // Both are text links: a third button outlined beside Cancel and the filled one stood at
-    // their level and was easy to hit for one of them.
+    // submits. It takes something away (the protection, or what the old passphrase kept), so
+    // it is an outlined button in the attention color and asks once more: the first click
+    // says what it costs under the form, the second answers. Typing again takes it back.
+    let asking = schnellui::signal::create_signal(false);
     let mut aside = None;
+    let mut cost = None;
     if creating {
-        // The line over the footer says what goes without a passphrase.
-        aside = Some(boxed(crate::views::common::link_action(
-            crate::views::common::button(ui.t("passphrase.skip"))
-                .side_pad(space::none())
-                .on_click(move || skip_ui.answer_passphrase(PassphraseAnswer::Skip)),
-        )));
+        cost = Some(ui.t("passphrase.skip_confirm"));
+        let skip = crate::views::common::button(ui.t("passphrase.skip")).on_click(move || {
+            let was = asking.get();
+            asking.set(true);
+            if was {
+                skip_ui.answer_passphrase(PassphraseAnswer::Skip);
+            }
+        });
+        // Full width under the card's other buttons, so the choice is as easy to read as
+        // the one above it.
+        let skip = if veiled { skip.width(width) } else { skip };
+        // Neutral and outlined: the cost line says what it gives up, and the second click
+        // answers. A red button read as the loud choice of the card.
+        aside = Some(boxed(skip.appearance(ButtonAppearance::Outline)));
     }
     if start_over {
         // Nothing is lost: no account uses the old passphrase, and the next dialog asks for
-        // the new one with a Cancel of its own. So not in the attention color either.
+        // the new one with a Cancel of its own. So no second click and no attention color.
         aside = Some(boxed(crate::views::common::link_action(
             crate::views::common::button(ui.t("passphrase.start_over"))
                 .side_pad(space::none())
@@ -176,12 +215,38 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
             ),
             move || error.get().is_none(),
         ));
-    if creating {
+    if creating && !veiled {
         // What no passphrase leaves open, read before the link that chooses it. Muted and not
         // an amber box: as a box it read as a warning about the passphrase being typed.
         tail = tail.child(super::common::muted_wrapped(
             t,
             ui.t("passphrase.skip_hint"),
+        ));
+    }
+    if let Some(cost) = cost {
+        tail = tail.child(super::create::collapsing(
+            boxed(
+                Pad::insets(EdgeInsets {
+                    top: space::s(),
+                    bottom: space::s(),
+                    ..EdgeInsets::default()
+                })
+                .child(error_dynamic(t, move || {
+                    if asking.get() {
+                        cost.clone()
+                    } else {
+                        String::new()
+                    }
+                })),
+            ),
+            move || !asking.get(),
+        ));
+    }
+    let help = !creating && !start_over && !legacy;
+    if help && !veiled {
+        tail = tail.child(super::common::muted_wrapped(
+            t,
+            ui.t("passphrase.unlock_help"),
         ));
     }
     if veiled {
@@ -204,8 +269,25 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
                     .on_click(move || cancel_ui.answer_passphrase(PassphraseAnswer::Cancel)),
             );
         }
+        if help {
+            stack = stack.child(super::common::muted_wrapped(
+                t,
+                ui.t("passphrase.unlock_help"),
+            ));
+        }
         if let Some(aside) = aside {
-            stack = stack.child(super::login::link_row(aside));
+            stack = stack.child(if start_over {
+                super::login::link_row(aside)
+            } else {
+                aside
+            });
+            // What choosing it leaves open stands right under the button that chooses it.
+            if creating {
+                stack = stack.child(super::common::muted_wrapped(
+                    t,
+                    ui.t("passphrase.skip_hint"),
+                ));
+            }
         }
         // In the block of the refusal, so no refusal leaves no second gap over the button. The
         // line about no passphrase keeps the form's gap to it.
@@ -228,7 +310,7 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
         return boxed(
             super::common::dialog_shell(ui, t, title)
                 .width(size::form())
-                .position(schnellui::widgets::DialogPosition::Center)
+                .position(gate_position(ui))
                 .backdrop(t.page)
                 .persistent()
                 .dismiss_on_escape(creating)
@@ -265,6 +347,16 @@ pub(super) fn passphrase_dialog(ui: &Ui, t: &Theme) -> AnyView {
             .child(titled(title, body))
             .on_dismiss(move || dismiss_ui.answer_passphrase(PassphraseAnswer::Cancel)),
     )
+}
+
+/// Where the gate card stands: its top edge where the sign-in card's is, so the cards of one
+/// flow do not jump. Centred while the window's size is not known.
+fn gate_position(ui: &Ui) -> schnellui::widgets::DialogPosition {
+    let (width, height) = ui.inner.window.get();
+    match crate::theme::gate_origin(width, height) {
+        Some((x, y)) => schnellui::widgets::DialogPosition::At(schnellui::scene::Point { x, y }),
+        None => schnellui::widgets::DialogPosition::Center,
+    }
 }
 
 /// Tells Unlock or Set whether the fields it needs have text.

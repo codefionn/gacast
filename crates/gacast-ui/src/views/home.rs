@@ -7,7 +7,7 @@ use schnellui::a11y::Role;
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
     Align, AnyView, Attribute, Button, ButtonAppearance, Column, Divider, Flex, Justify, Pad,
-    Panel, Row, Scroll, Stack, Text, Theme, View as _, WrapMode,
+    Panel, Row, Scroll, Stack, Text, Theme, View as _,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -261,8 +261,7 @@ fn accounts(ui: &Ui, t: &Theme, list: &[HomeAccount]) -> AnyView {
             boxed(button)
         };
         // Every account's actions stand in its own row at the right edge, in one line: Account
-        // settings, then Go to chats (or Switch), and Sign out last, a wider gap away and in
-        // the attention color, as every action that takes something away is. Spread over two
+        // settings, then Go to chats (or Switch), and Sign out last, in the attention color, as every action that takes something away is. Spread over two
         // lines and both edges of the card, which button belonged to which account was a
         // guess.
         let mut row = Row::new()
@@ -289,22 +288,18 @@ fn accounts(ui: &Ui, t: &Theme, list: &[HomeAccount]) -> AnyView {
             );
         }
         buttons = buttons.child(button);
-        row = row.child(buttons);
+        // Sign out stands in the same line at the same gap: it keeps its attention color, and
+        // a wider gap before it only made the row uneven.
         if account.active {
             let out_ui = ui.clone();
-            row = row.child(
-                Pad::insets(EdgeInsets {
-                    left: space::m(),
-                    ..EdgeInsets::default()
-                })
-                .child(crate::views::common::danger(
-                    t,
-                    crate::views::common::button(ui.t("home.sign_out"))
-                        .tooltip(ui.f("home.sign_out_of", &[("user", &account.id.as_str())]))
-                        .on_click(move || out_ui.dispatch(Command::SignOut)),
-                )),
-            );
+            buttons = buttons.child(crate::views::common::danger(
+                t,
+                crate::views::common::button(ui.t("home.sign_out"))
+                    .tooltip(ui.f("home.sign_out_of", &[("user", &account.id.as_str())]))
+                    .on_click(move || out_ui.dispatch(Command::SignOut)),
+            ));
         }
+        row = row.child(buttons);
         // A rule between two accounts, so each one's lines plainly belong together.
         if !first {
             column = column.child(Divider::new());
@@ -455,21 +450,28 @@ fn notice_card(ui: &Ui, t: &Theme, n: &HomeNotice) -> AnyView {
                             });
                         }),
                     )
-                    // The row's own gap, as every card's buttons have it: the red outline
-                    // already sets the action that takes something away apart.
-                    .child(crate::views::common::danger(
-                        t,
-                        action(
-                            ui.f("home.withdraw_named", &[("user", &user.as_str())]),
-                            ui.t("home.withdraw"),
-                            true,
-                        )
-                        .on_click(move || {
-                            ui_a.dispatch(Command::WithdrawVerification {
-                                user: user_a.clone(),
-                            });
-                        }),
-                    ));
+                    // A wider gap than the row's own sets the action that takes something
+                    // away apart from Verify again, as Sign out stands apart in Accounts: a
+                    // slip off one must not land on the other.
+                    .child(
+                        Pad::insets(EdgeInsets {
+                            left: space::m(),
+                            ..EdgeInsets::default()
+                        })
+                        .child(crate::views::common::danger(
+                            t,
+                            action(
+                                ui.f("home.withdraw_named", &[("user", &user.as_str())]),
+                                ui.t("home.withdraw"),
+                                true,
+                            )
+                            .on_click(move || {
+                                ui_a.dispatch(Command::WithdrawVerification {
+                                    user: user_a.clone(),
+                                });
+                            }),
+                        )),
+                    );
             } else {
                 lines.push(ui.t("notice.identity.body"));
                 actions = actions.child(
@@ -587,7 +589,13 @@ fn notice_card(ui: &Ui, t: &Theme, n: &HomeNotice) -> AnyView {
         NoticeKind::UpdateInstalled { version } => {
             title = ui.f("notice.update.installed", &[("version", version)]);
             lines.push(ui.t("notice.update.restart"));
-            let (dismiss_ui, id) = (ui.clone(), n.id);
+            let (dismiss_ui, restart_ui, id) = (ui.clone(), ui.clone(), n.id);
+            // Restart now is the one filled button: the update waits for it. Dismiss, outlined,
+            // leaves the restart for later.
+            actions = actions.child(
+                action(ui.t("home.restart_now"), ui.t("home.restart_now"), false)
+                    .on_click(move || restart_ui.restart_app()),
+            );
             actions = actions.child(
                 action(
                     ui.f(
@@ -675,13 +683,16 @@ fn notice_card(ui: &Ui, t: &Theme, n: &HomeNotice) -> AnyView {
     };
     // A warning's title has the attention color too, as the room's banner has it.
     let title_ink = if warning { t.attention } else { t.text };
+    // News that asks nothing of the user, a verification that ended or an update that went
+    // in, says so by its rule only: every card has one form and one title size.
+    let title_size = text::lead();
     let head = Row::new()
         .gap(space::s())
         .align(Align::Center)
         .child(glyph.size(size::glyph()).color(ink))
         .child(
             Text::new(title.clone())
-                .size(text::lead())
+                .size(title_size)
                 .bold()
                 .reactive_attr(Attribute::Color, move || title_ink),
         );
@@ -690,43 +701,46 @@ fn notice_card(ui: &Ui, t: &Theme, n: &HomeNotice) -> AnyView {
         .align(Align::Start)
         .child(head);
     for line in lines {
-        // On the warning's tint the muted grey is hard to read: the text color carries it.
-        column = column.child(if warning {
-            boxed(Text::new(line).size(text::body()).wrap(WrapMode::Word))
-        } else {
-            muted_wrapped(t, line)
-        });
+        column = column.child(muted_wrapped(t, line));
     }
     if let Some(error) = &n.error {
         column = column.child(error_line(t, &ui.why(error)));
     }
     column = column.child(actions);
-    // A verification request looks as it does in the direct messages: a tint of the accent
-    // with an edge in it. It is the same request in both places, and a plain card here read
-    // as a different kind of notice.
-    let request = matches!(n.kind, NoticeKind::VerificationRequest { .. });
-    let card: AnyView = if warning {
-        boxed(
-            Panel::new()
-                .padding(space::l())
-                .radius(size::CARD_RADIUS)
-                .surface(crate::theme::attention_surface(t))
-                .outline(t.attention)
-                .child(column),
-        )
-    } else if request {
-        let (fill, _) = crate::theme::mark_tint(t, t.accent, t.surface);
-        boxed(
-            Panel::new()
-                .padding(space::l())
-                .radius(size::CARD_RADIUS)
-                .surface(fill)
-                .outline(t.accent)
-                .child(column),
-        )
+    // Every notice is one kind of card: the plain card with a rule down its left side in
+    // the color of its icon, the severity. Four styles (a red tint, a blue tint, a plain card
+    // and a bare edge) read as four kinds of thing. A plain notice has the outline's grey.
+    let rule = if warning {
+        t.attention
+    } else if matches!(n.kind, NoticeKind::Invite { .. }) {
+        // An invitation waits for an answer, as a verification request does.
+        t.accent
+    } else if ink == t.text {
+        t.outline
     } else {
-        card_grow(t, column)
+        ink
     };
+    let card = card_grow(
+        t,
+        Row::new()
+            .gap(space::m())
+            .align(Align::Stretch)
+            .child(
+                Panel::new()
+                    .width(crate::theme::notice_rule())
+                    .radius(size::ROUND)
+                    .no_outline()
+                    .surface(rule),
+            )
+            .child(
+                Flex::new()
+                    .grow(crate::theme::GROW)
+                    .shrink(crate::theme::SHRINK)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(column),
+            ),
+    );
     boxed(with_label(with_role(card, Role::Group), title))
 }
 

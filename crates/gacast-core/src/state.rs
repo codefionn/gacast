@@ -45,6 +45,10 @@ pub enum AuthState {
         pending: bool,
         error: Option<Message>,
     },
+    /// The stored accounts are opening. It stands in for the sign-in screens until an account
+    /// is signed in, a restore fails or none comes back, so a start with an account never
+    /// shows the sign-in first.
+    Restoring,
     /// Asking the server how it signs people in.
     Discovering {
         server: String,
@@ -1208,12 +1212,16 @@ pub enum Command {
     AttachFile {
         room: RoomId,
         title: String,
+        /// The root of the open thread the file goes into; `None` for the room.
+        thread: Option<EventId>,
     },
     /// Sends the file at `path` to the open room: a picture as `m.image`, anything else as
-    /// `m.file`. Encrypted rooms get encrypted media.
+    /// `m.file`. Encrypted rooms get encrypted media. With `thread` it goes into that open
+    /// thread of the room, with the `m.thread` relation.
     SendFile {
         room: RoomId,
         path: std::path::PathBuf,
+        thread: Option<EventId>,
     },
     /// Fetches the pixels of a picture of the open room. The answer is
     /// [`Event::MediaLoaded`], and `media` shows `Loading` until then.
@@ -1249,6 +1257,9 @@ pub enum Command {
     /// Stops the clip that plays. Run by the app's player. Core also queues it when another
     /// room opens.
     StopAudio,
+    /// Mutes or unmutes the sound of videos, at once for the one that plays. Run by the app's
+    /// player. Voice messages and audio clips keep their sound.
+    SetVideoMuted(bool),
     /// From core to the app: play `media` of `room` from `from_ms`. A player without the
     /// decoded clip asks the adapter with [`Command::LoadAudio`]. The app answers with
     /// [`Event::AudioStarted`], [`Event::AudioProgress`] and [`Event::AudioEnded`].
@@ -1283,6 +1294,8 @@ pub enum Command {
     /// [`Event::RecordingProgress`], [`Event::RecordingFull`] or [`Event::RecordingFailed`].
     StartRecording {
         room: RoomId,
+        /// The root of the open thread the voice message goes into; `None` for the room.
+        thread: Option<EventId>,
     },
     /// Throws the recording away. Core also queues it when another room opens.
     CancelRecording,
@@ -1296,6 +1309,8 @@ pub enum Command {
         ogg: Vec<u8>,
         duration_ms: u64,
         waveform: Vec<u16>,
+        /// The root of the open thread it goes into, as `StartRecording` had it.
+        thread: Option<EventId>,
     },
     CreateDm {
         user: UserId,
@@ -1830,6 +1845,10 @@ pub enum Event {
         avatar: Option<crate::MediaRef>,
     },
     AuthFailed(Message),
+    /// `true`: the app is opening stored accounts, so the window waits for them instead of
+    /// asking to sign in. `false`: none is coming back, so the sign-in shows. A `SignedIn` or
+    /// an `AuthFailed` also ends the wait.
+    Restoring(bool),
     /// Discovery of `server` finished.
     ServerDiscovered {
         server: String,
@@ -3931,16 +3950,28 @@ impl Core {
                 _ => None,
             },
             Command::StopAudio => s.playback.stop().map(|_| cmd),
+            Command::SetVideoMuted(on) => {
+                if s.playback.video_muted == on {
+                    return None;
+                }
+                s.playback.video_muted = on;
+                Some(cmd)
+            }
             Command::StartAudio { .. }
             | Command::LoadAudio { .. }
             | Command::StartVideo { .. }
             | Command::LoadVideo { .. } => Some(cmd),
-            Command::StartRecording { ref room } => {
+            Command::StartRecording {
+                ref room,
+                ref thread,
+            } => {
                 let open = matches!(&s.timeline, Some((open, _)) if open == room);
                 if !open || s.recording.is_some() {
                     return None;
                 }
-                s.recording = Some(crate::recording::VoiceRecording::new(room.clone()));
+                s.recording = Some(
+                    crate::recording::VoiceRecording::new(room.clone()).in_thread(thread.clone()),
+                );
                 // The error of the voice message before is old news.
                 s.errors.remove(&PendingOp::SendVoice);
                 Some(cmd)
@@ -5318,6 +5349,28 @@ impl Core {
         let s = &mut self.state;
         let mut out = Vec::new();
         match event {
+            Event::Restoring(true) => {
+                // Only from the start: a sign-in the user began, or its error, stays.
+                if s.active_account.is_none()
+                    && s.auth
+                        == (AuthState::SignedOut {
+                            pending: false,
+                            error: None,
+                        })
+                {
+                    s.auth = AuthState::Restoring;
+                    out.push(Change::Auth);
+                }
+            }
+            Event::Restoring(false) => {
+                if s.auth == AuthState::Restoring {
+                    s.auth = AuthState::SignedOut {
+                        pending: false,
+                        error: None,
+                    };
+                    out.push(Change::Auth);
+                }
+            }
             Event::SignedIn(account) => {
                 s.pending.remove(&PendingOp::Login);
                 s.pending.remove(&PendingOp::Register);

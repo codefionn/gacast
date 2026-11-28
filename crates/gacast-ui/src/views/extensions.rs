@@ -219,13 +219,41 @@ fn extension_card(ui: &Ui, t: &Theme, key: &ExtensionsKey, info: &ExtensionInfo)
     // the end it stands in one column in every card: before the switch it moved right in a
     // card that has none.
     let remove_name = ui.f("ext.remove", &[("name", &name)]);
-    let remove = super::echo::remove_button(
-        t,
-        remove_name.clone(),
-        true,
-        crate::views::common::button(remove_name)
-            .on_click(move || remove_ui.dispatch(Command::RemoveExtension { id: id.clone() })),
-    );
+    // One Remove for every row, a labelled button in the attention color and not a bin: the
+    // first click asks under the row what goes, the second removes.
+    // Neutral and outlined until armed: then it turns red, as the line under it says why.
+    let asking = schnellui::signal::create_signal(false);
+    let group = format!("ext-remove/{}", info.id);
+    ui.set_secret_shown(&group, false);
+    let remove = {
+        let (label, word, group_in) = (remove_name.clone(), ui.t("ext.remove_word"), group.clone());
+        ui.secret_field(
+            group.clone(),
+            group.clone(),
+            remove_name.clone(),
+            move |armed| {
+                let (click_ui, id, group) = (remove_ui.clone(), id.clone(), group_in.clone());
+                let button = crate::views::common::button(label.clone())
+                    .display(word.clone())
+                    .on_click(move || {
+                        if click_ui.secret_shown(&group) {
+                            click_ui.dispatch(Command::RemoveExtension { id: id.clone() });
+                        } else {
+                            click_ui.set_secret_shown(&group, true);
+                            asking.set(true);
+                        }
+                    });
+                if armed {
+                    boxed(crate::views::common::themed(move |t| {
+                        boxed(crate::views::common::danger(t, button))
+                    }))
+                } else {
+                    boxed(button.appearance(schnellui::widgets::ButtonAppearance::Outline))
+                }
+            },
+        )
+    };
+    let remove_note = ui.f("ext.remove_confirm", &[("name", &name)]);
     let mut actions = Row::new().gap(space::s()).align(Align::Center);
     // An extension that cannot load has no switch.
     if !invalid {
@@ -258,6 +286,16 @@ fn extension_card(ui: &Ui, t: &Theme, key: &ExtensionsKey, info: &ExtensionInfo)
             .child(Flex::new().grow(GROW).child(title))
             .child(actions),
     );
+    details = details.child(super::create::collapsing(
+        super::common::error_dynamic(t, move || {
+            if asking.get() {
+                remove_note.clone()
+            } else {
+                String::new()
+            }
+        }),
+        move || !asking.get(),
+    ));
     if !info.description.is_empty() {
         details = details.child(muted_wrapped(t, info.description.clone()));
     }

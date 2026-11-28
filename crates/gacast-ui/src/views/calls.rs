@@ -16,8 +16,7 @@ use super::common::{
 };
 use super::video;
 use crate::theme::{
-    GROW, MIC_FILL_STEPS, SHRINK, mic_fill_color, mic_ring_svg, ring_inner, round, size, space,
-    text,
+    GROW, MIC_FILL_STEPS, SHRINK, mic_bar_svg, mic_fill_color, ring_inner, round, size, space, text,
 };
 use crate::ui::{
     AnyViewRef, AudioKey, BarCall, CallBarKey, CallBlock, CallPanelKey, DevicePick, JoinKey,
@@ -114,9 +113,6 @@ pub mod names {
 
     /// The detail of a saved GPU that no probe listed.
     pub const NOT_FOUND: &str = "(not found)";
-
-    /// The detail of the device in use.
-    pub const IN_USE: &str = "(in use)";
 
     /// The title of the picker for where the noise suppression runs.
     pub const DENOISE_DEVICE: &str = "Noise suppression device";
@@ -253,13 +249,16 @@ pub(super) fn join_button(ui: &Ui, t: &Theme, key: &JoinKey) -> AnyView {
                 ui.f("call.face_in_call", &[("name", name)]),
             ));
         }
-        if key.faces.is_empty() || key.people > key.faces.len() {
+        // The count follows the faces in words, "1 in call": a lone face beside Join call
+        // did not say that it stood for the people in the call. A call of more people than
+        // faces counts them all, so the faces need no "+2" of their own.
+        {
             let words = if key.faces.is_empty() {
                 ui.f("call.in_call", &[("count", &key.members)])
             } else {
                 ui.f(
-                    "call.more_faces",
-                    &[("count", &(key.people - key.faces.len()))],
+                    "call.in_call",
+                    &[("count", &key.people.max(key.faces.len()))],
                 )
             };
             who = who.child(
@@ -366,8 +365,8 @@ pub fn row_marker_inline(ui: &Ui, members: usize) -> String {
 enum Tone {
     /// At rest: a toggle that is on, or a control that starts something. A neutral disc.
     Live,
-    /// A toggle the user turned off: muted, deafened, the camera off. A thin red tint with
-    /// the slashed icon in red.
+    /// A toggle the user turned off: muted, deafened, the camera off. A light red disc with the
+    /// slashed icon in red, in every layout. Leave alone is solid red.
     Off,
     /// Sharing the screen. An accent tint.
     Sending,
@@ -378,7 +377,8 @@ enum Tone {
 /// A round control of the call bar: a painted disc, the icon on it, and an icon-only ghost
 /// button on top that takes the clicks. `name` says what a click does and is the accessible
 /// name; `tip` says it in full, naming what it acts on ("Mute microphone"), so the icon is
-/// never the only thing that tells it.
+/// never the only thing that tells it. `tip_at` is `None` while the control's word stands
+/// under it: the tooltip said the word again and covered the tiles and the timeline.
 #[allow(clippy::too_many_arguments)]
 fn control(
     t: &Theme,
@@ -387,30 +387,20 @@ fn control(
     glyph: MdIcon,
     tone: Tone,
     disabled: bool,
-    clear: f32,
+    tip_at: Option<(f32, TooltipSide)>,
     on_click: impl FnMut() + 'static,
 ) -> AnyView {
-    control_over(
-        t,
-        name,
-        tip,
-        glyph,
-        tone,
-        disabled,
-        (clear, TooltipSide::Above),
-        None,
-        on_click,
-    )
+    control_over(t, name, tip, glyph, tone, disabled, tip_at, None, on_click)
 }
 
-/// One step of the microphone control's level ring as an icon: a circle at the disc's edge
-/// as thick as that step.
+/// One step of the microphone control's level bar as an icon: a bar under the glyph as wide
+/// as that step.
 #[derive(Clone, Copy)]
 struct MicRing(u8);
 
 impl schnellui::icons::IconSource for MicRing {
     fn id(&self) -> schnellui::icons::IconId {
-        schnellui::icons::IconId::new("gacast", "mic_ring", mic_rings()[usize::from(self.0)].0)
+        schnellui::icons::IconId::new("gacast", "mic_bar", mic_rings()[usize::from(self.0)].0)
     }
 
     fn svg(&self) -> &'static str {
@@ -426,18 +416,19 @@ fn mic_rings() -> &'static [(&'static str, &'static str)] {
         (0..=MIC_FILL_STEPS)
             .map(|step| {
                 let name: &'static str = Box::leak(step.to_string().into_boxed_str());
-                let svg: &'static str = Box::leak(mic_ring_svg(step).into_boxed_str());
+                let svg: &'static str = Box::leak(mic_bar_svg(step).into_boxed_str());
                 (name, svg)
             })
             .collect()
     })
 }
 
-/// The level of the microphone control: a ring at the disc's edge that grows thicker as the
-/// microphone gets louder, grey for sound and green for speech. The glyph keeps its plain
-/// ink, so the control's state and the level never mix: a fill inside the glyph read as a
-/// change of state. Each step is its own icon laid on the disc, and only the one for the
-/// current level has a color, so the ring follows two signals and is never rebuilt.
+/// The level of the microphone control: a short bar under the glyph that grows wider as the
+/// microphone gets louder, grey for sound and green for speech, and while the user speaks the
+/// glyph turns green too. A green ring round the disc read as the keyboard's focus ring. Each
+/// step of the bar is its own icon laid on the disc, and only the one for the current level
+/// has a color, so the bar follows two signals and is never rebuilt. The green glyph lies on
+/// the plain one and has a color only while the user speaks.
 fn level_ring(ui: &Ui, t: &Theme) -> AnyView {
     let (level, speaking) = (ui.inner.sig.mic_level, ui.inner.sig.mic_speaking);
     let t = *t;
@@ -453,7 +444,25 @@ fn level_ring(ui: &Ui, t: &Theme) -> AnyView {
                 }),
         );
     }
-    boxed(steps)
+    let voice = t.positive;
+    let glyph = Row::new()
+        .width(edge)
+        .height(edge)
+        .justify(Justify::Center)
+        .align(Align::Center)
+        .child(
+            MdIcon::outlined("mic", outlined::ICON_MIC)
+                .size(size::glyph())
+                .color(schnellui::scene::Color::TRANSPARENT)
+                .reactive_attr(Attribute::Color, move || {
+                    if speaking.get() {
+                        voice
+                    } else {
+                        schnellui::scene::Color::TRANSPARENT
+                    }
+                }),
+        );
+    boxed(steps.child(glyph))
 }
 
 /// [`control`] with a layer over the icon, and its tooltip on `side` of it, `clear` further
@@ -466,16 +475,17 @@ fn control_over(
     glyph: MdIcon,
     tone: Tone,
     disabled: bool,
-    (clear, side): (f32, TooltipSide),
+    tip_at: Option<(f32, TooltipSide)>,
     layer: Option<AnyView>,
     on_click: impl FnMut() + 'static,
 ) -> AnyView {
     let (disc, ink) = match tone {
         _ if disabled => (t.surface_muted, crate::theme::pale_ink(t)),
         Tone::Live => (t.surface_muted, t.text),
-        // The attention red, thinned: what is off reads as off in every layout, and the solid
-        // red of Leave stays the one loud control.
-        Tone::Off => crate::theme::mark_tint(t, t.attention, t.surface),
+        // A toggle the user turned off is a light red tint with a red slashed glyph: it
+        // warns that the others do not hear or see the user. The solid dark disc read as
+        // "on", the dark layout's grey as disabled. Leave is solid red, so the two differ.
+        Tone::Off => crate::theme::off_fill(t),
         Tone::Sending => crate::theme::mark_tint(t, t.accent, t.surface),
         // A saturated red with a white glyph in every layout: in a dark one the attention
         // color is a light salmon, and with dark ink it looked softer than the neutral discs.
@@ -497,7 +507,7 @@ fn control_over(
         .surface(disc);
     // A tinted disc has an edge in its glyph's color, so the row does not alternate
     // between discs with an edge and discs without. Leave, the one solid disc, has none.
-    let tinted = !disabled && matches!(tone, Tone::Sending | Tone::Off);
+    let tinted = !disabled && matches!(tone, Tone::Sending);
     let face = if plain {
         face.outline(crate::theme::tint_edge(t.text_muted, disc))
     } else if tinted {
@@ -520,26 +530,31 @@ fn control_over(
             .child(layer.unwrap_or_else(|| boxed(Column::new())))
             .child(ThemeProvider::new(
                 // Leave darkens its own red under the pointer; the accent's wash of the other
-                // controls turned it magenta.
-                // The others take the text's ink on their edge, so the one under the pointer
-                // stands out of the row.
-                if matches!(tone, Tone::Leave) {
+                // controls turned the red magenta. The others, an off toggle's light red disc
+                // too, take the text's ink on their edge, so the one under the pointer stands
+                // out of the row.
+                if !disabled && matches!(tone, Tone::Leave) {
                     crate::theme::hang_up_button(round(*t))
                 } else {
                     crate::theme::call_control(*t)
                 },
-                crate::views::common::button(name)
-                    .icon_only()
-                    .tooltip(tip)
-                    .tooltip_side(side)
-                    // Above the control. In the dock `clear` lifts it over the state line,
-                    // which it covered.
-                    .tooltip_gap(clear)
-                    .appearance(ButtonAppearance::Ghost)
-                    .width(width)
-                    .height(size::call_button())
-                    .disabled(disabled)
-                    .on_click(on_click),
+                {
+                    let button = crate::views::common::button(name).icon_only();
+                    // In the dock `clear` lifts the tooltip over the state line, which it
+                    // covered.
+                    let button = match tip_at {
+                        Some((clear, side)) => {
+                            button.tooltip(tip).tooltip_side(side).tooltip_gap(clear)
+                        }
+                        None => button,
+                    };
+                    button
+                        .appearance(ButtonAppearance::Ghost)
+                        .width(width)
+                        .height(size::call_button())
+                        .disabled(disabled)
+                        .on_click(on_click)
+                },
             )),
     )
 }
@@ -596,16 +611,39 @@ pub(crate) fn call_bar(ui: &Ui, key: &CallBarKey) -> AnyView {
             .gap(space::s())
             .align(Align::Stretch)
             .child(Divider::new());
+        let dock = Placed {
+            tip_at: (space::none(), TooltipSide::Above),
+            labels: false,
+        };
         if key.in_card {
             // The card has the controls and their failures. The bar says which call runs,
-            // so it is not lost when the user opens another room.
+            // so it is not lost when the user opens another room, and keeps the two the
+            // user wants from anywhere: the microphone and Leave. Without them a user in
+            // Settings had to go back to the call's room to mute.
+            // Leave stands a wide gap off the microphone: a row's gap away, a slip that
+            // meant to mute ended the call.
+            state = state.child(mute_control(&ui, t, call, dock)).child(
+                schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                    left: crate::theme::dock_leave_gap() - space::s(),
+                    ..Default::default()
+                })
+                .child(leave_control(&ui, t, dock)),
+            );
             column = column.child(state);
         } else {
-            state = state.child(leave_control(&ui, t, space::none()));
+            state = state.child(leave_control(&ui, t, dock));
             // The toggles spread over the dock's width, so each has air on both sides.
-            let controls = toggles(&ui, t, call, crate::theme::dock_tip_clear())
-                .width(crate::theme::call_bar())
-                .justify(Justify::SpaceBetween);
+            let controls = toggles(
+                &ui,
+                t,
+                call,
+                Placed {
+                    tip_at: (crate::theme::dock_tip_clear(), TooltipSide::Above),
+                    labels: false,
+                },
+            )
+            .width(crate::theme::call_bar())
+            .justify(Justify::SpaceBetween);
             column = column.child(state).child(controls);
             for why in [&call.camera_error, &call.share_error]
                 .into_iter()
@@ -626,49 +664,108 @@ pub(crate) fn call_bar(ui: &Ui, key: &CallBarKey) -> AnyView {
     }))
 }
 
-/// The round controls of a call as one group: microphone, sound, camera, screen, and Leave at
-/// the end, past a rule and a gap wider than the toggles have between them, so the red pill
-/// is never the next button over. A call that fills the window has them, where the dock is
-/// gone.
-fn controls(ui: &Ui, t: &Theme, call: &BarCall) -> Row {
-    toggles(ui, t, call, space::none())
-        .child(Column::new().width(space::l()))
-        .child(
-            Panel::new()
-                .width(size::RULE)
-                .height(size::call_button() - space::s())
-                .padding(space::none())
-                .radius(space::none())
-                .no_outline()
-                .surface(t.separator),
-        )
-        .child(Column::new().width(space::l()))
-        .child(leave_control(ui, t, space::none()))
+/// Where a row of the call's controls stands: on which side their tooltips go and how far
+/// off (`tip_at`), and whether each has its word under it.
+#[derive(Clone, Copy)]
+struct Placed {
+    tip_at: (f32, TooltipSide),
+    labels: bool,
 }
 
-/// The red pill that leaves the call. `clear` lifts its tooltip as [`control`]'s.
-fn leave_control(ui: &Ui, t: &Theme, clear: f32) -> AnyView {
-    let leave_ui = ui.clone();
-    let name = ui.t("call.leave");
-    control(
-        t,
-        name.clone(),
-        name,
-        MdIcon::outlined("call_end", outlined::ICON_CALL_END),
-        Tone::Leave,
-        false,
-        clear,
-        move || leave_ui.dispatch(Command::LeaveCall),
+impl Placed {
+    /// Where the tooltips stand, or `None` while the word under each control says it.
+    fn tip(self) -> Option<(f32, TooltipSide)> {
+        (!self.labels).then_some(self.tip_at)
+    }
+}
+
+/// The round controls of a call as one group: microphone, sound, camera, screen, and Leave at
+/// the end, past a rule and a gap twice as wide as the toggles have between them, so the red
+/// pill is never the next button over. A call that fills the window has them, where the dock
+/// is gone. With `labels` each has a short word under it ("Mic", "Camera"): icons alone
+/// left the user to hover each one to learn what it was.
+///
+/// With words they have no tooltips: the tooltip said the word again and covered the tiles
+/// and the date line under the card. Without words their tooltips stand under them: above, in
+/// the card, they covered the marks under the tiles (who is muted, who speaks), and in a call
+/// that fills the window the bar is at the window's top.
+fn controls(ui: &Ui, t: &Theme, call: &BarCall, labels: bool) -> Row {
+    let placed = Placed {
+        tip_at: (space::none(), TooltipSide::Below),
+        labels,
+    };
+    // With words under the controls, the gap round the rule is wider still, so Leave's word
+    // does not read as one more of the toggles'.
+    let apart = if labels {
+        space::l() + space::s()
+    } else {
+        space::l()
+    };
+    toggles(ui, t, call, placed)
+        .child(Column::new().width(apart))
+        .child(
+            // On the discs' middle, also while words stand under them.
+            Column::new()
+                .height(size::call_button())
+                .justify(Justify::Center)
+                .child(
+                    Panel::new()
+                        .width(size::RULE)
+                        .height(size::call_button() - space::s())
+                        .padding(space::none())
+                        .radius(space::none())
+                        .no_outline()
+                        .surface(t.separator),
+                ),
+        )
+        .child(Column::new().width(apart))
+        .child(leave_control(ui, t, placed))
+}
+
+/// `control` with `word` under it in the caption's size while `placed.labels`.
+fn labelled(t: &Theme, placed: Placed, control: AnyView, word: String) -> AnyView {
+    if !placed.labels {
+        return control;
+    }
+    let ink = t.text_muted;
+    boxed(
+        Column::new()
+            .gap(space::xs())
+            .align(Align::Center)
+            .child(control)
+            .child(
+                Text::new(word)
+                    .size(text::caption())
+                    .reactive_attr(Attribute::Color, move || ink),
+            ),
     )
 }
 
-/// The call's toggles: microphone, sound, camera and screen. `clear` lifts their tooltips
-/// over what stands above the row.
-fn toggles(ui: &Ui, t: &Theme, call: &BarCall, clear: f32) -> Row {
-    let (mute_ui, deafen_ui) = (ui.clone(), ui.clone());
-    let (camera_ui, share_ui) = (ui.clone(), ui.clone());
-    let (muted, deafened) = (call.muted, call.deafened);
-    let (camera_on, sharing, share_pending) = (call.camera_on, call.sharing, call.share_pending);
+/// The red pill that leaves the call. `placed` places its tooltip as [`control`]'s.
+fn leave_control(ui: &Ui, t: &Theme, placed: Placed) -> AnyView {
+    let leave_ui = ui.clone();
+    let name = ui.t("call.leave");
+    labelled(
+        t,
+        placed,
+        control(
+            t,
+            name.clone(),
+            name,
+            MdIcon::outlined("call_end", outlined::ICON_CALL_END),
+            Tone::Leave,
+            false,
+            placed.tip(),
+            move || leave_ui.dispatch(Command::LeaveCall),
+        ),
+        ui.t("call.label.leave"),
+    )
+}
+
+/// The microphone's toggle with its level ring while it is on.
+fn mute_control(ui: &Ui, t: &Theme, call: &BarCall, placed: Placed) -> AnyView {
+    let mute_ui = ui.clone();
+    let muted = call.muted;
     // The tooltips name the action and what it acts on. "Mute (microphone on)" said the
     // state a second time, and its length ran over the controls beside it.
     let (mute, mute_tip) = if muted {
@@ -676,6 +773,41 @@ fn toggles(ui: &Ui, t: &Theme, call: &BarCall, clear: f32) -> Row {
     } else {
         ("call.mute", "call.tip.mute")
     };
+    labelled(
+        t,
+        placed,
+        control_over(
+            t,
+            ui.t(mute),
+            ui.t(mute_tip),
+            if muted {
+                MdIcon::outlined("mic_off", outlined::ICON_MIC_OFF)
+            } else {
+                MdIcon::outlined("mic", outlined::ICON_MIC)
+            },
+            if muted { Tone::Off } else { Tone::Live },
+            false,
+            placed.tip(),
+            // A muted microphone sends nothing, so it shows no level.
+            (!muted).then(|| level_ring(ui, t)),
+            move || mute_ui.dispatch(Command::SetMuted(!muted)),
+        ),
+        // The word says the state while the microphone is off, as the slashed glyph does.
+        ui.t(if muted {
+            "call.label.muted"
+        } else {
+            "call.label.mic"
+        }),
+    )
+}
+
+/// The call's toggles: microphone, sound, camera and screen. `placed` says on which side of
+/// the row their tooltips stand, how far off, to clear what stands there, and whether each
+/// has its word under it.
+fn toggles(ui: &Ui, t: &Theme, call: &BarCall, placed: Placed) -> Row {
+    let (deafen_ui, camera_ui, share_ui) = (ui.clone(), ui.clone(), ui.clone());
+    let deafened = call.deafened;
+    let (camera_on, sharing, share_pending) = (call.camera_on, call.sharing, call.share_pending);
     let (deafen, deafen_tip) = if deafened {
         ("call.undeafen", "call.tip.undeafen")
     } else {
@@ -692,73 +824,83 @@ fn toggles(ui: &Ui, t: &Theme, call: &BarCall, clear: f32) -> Row {
     } else {
         "video.share"
     });
-    // Every tooltip stands above its control, so none covers the control beside it.
+    let tip_at = placed.tip();
+    // Every tooltip stands above or under its control, so none covers the control beside it.
+    // The discs stand on one line; the words under them hang from it.
     Row::new()
         .gap(space::s())
-        .align(Align::Center)
-        .child(control_over(
+        .align(Align::Start)
+        .child(mute_control(ui, t, call, placed))
+        .child(labelled(
             t,
-            ui.t(mute),
-            ui.t(mute_tip),
-            if muted {
-                MdIcon::outlined("mic_off", outlined::ICON_MIC_OFF)
-            } else {
-                MdIcon::outlined("mic", outlined::ICON_MIC)
-            },
-            off(muted),
-            false,
-            (clear, TooltipSide::Above),
-            // A muted microphone sends nothing, so it shows no level.
-            (!muted).then(|| level_ring(ui, t)),
-            move || mute_ui.dispatch(Command::SetMuted(!muted)),
-        ))
-        .child(control(
-            t,
-            ui.t(deafen),
-            ui.t(deafen_tip),
-            if deafened {
-                MdIcon::outlined("headset_off", outlined::ICON_HEADSET_OFF)
-            } else {
-                MdIcon::outlined("headphones", outlined::ICON_HEADPHONES)
-            },
-            off(deafened),
-            false,
-            clear,
-            move || deafen_ui.dispatch(Command::SetDeafened(!deafened)),
-        ))
-        .child(control(
-            t,
-            ui.t(camera),
-            ui.t(camera),
-            if camera_on {
-                MdIcon::outlined("videocam", outlined::ICON_VIDEOCAM)
-            } else {
-                MdIcon::outlined("videocam_off", outlined::ICON_VIDEOCAM_OFF)
-            },
-            off(!camera_on),
-            false,
-            clear,
-            move || camera_ui.dispatch(Command::SetCamera(!camera_on)),
-        ))
-        .child(control(
-            t,
-            share.clone(),
-            share,
-            if sharing {
-                MdIcon::outlined("stop_screen_share", outlined::ICON_STOP_SCREEN_SHARE)
-            } else {
-                MdIcon::outlined("screen_share", outlined::ICON_SCREEN_SHARE)
-            },
-            if sharing { Tone::Sending } else { Tone::Live },
-            share_pending && !sharing,
-            clear,
-            move || {
-                share_ui.dispatch(if sharing {
-                    Command::StopScreenShare
+            placed,
+            control(
+                t,
+                ui.t(deafen),
+                ui.t(deafen_tip),
+                if deafened {
+                    MdIcon::outlined("headset_off", outlined::ICON_HEADSET_OFF)
                 } else {
-                    Command::StartScreenShare(None)
-                });
-            },
+                    MdIcon::outlined("headphones", outlined::ICON_HEADPHONES)
+                },
+                off(deafened),
+                false,
+                tip_at,
+                move || deafen_ui.dispatch(Command::SetDeafened(!deafened)),
+            ),
+            ui.t(if deafened {
+                "call.label.sound_off"
+            } else {
+                "call.label.sound"
+            }),
+        ))
+        .child(labelled(
+            t,
+            placed,
+            control(
+                t,
+                ui.t(camera),
+                ui.t(camera),
+                if camera_on {
+                    MdIcon::outlined("videocam", outlined::ICON_VIDEOCAM)
+                } else {
+                    MdIcon::outlined("videocam_off", outlined::ICON_VIDEOCAM_OFF)
+                },
+                off(!camera_on),
+                false,
+                tip_at,
+                move || camera_ui.dispatch(Command::SetCamera(!camera_on)),
+            ),
+            ui.t(if camera_on {
+                "call.label.camera"
+            } else {
+                "call.label.camera_off"
+            }),
+        ))
+        .child(labelled(
+            t,
+            placed,
+            control(
+                t,
+                share.clone(),
+                share,
+                if sharing {
+                    MdIcon::outlined("stop_screen_share", outlined::ICON_STOP_SCREEN_SHARE)
+                } else {
+                    MdIcon::outlined("screen_share", outlined::ICON_SCREEN_SHARE)
+                },
+                if sharing { Tone::Sending } else { Tone::Live },
+                share_pending && !sharing,
+                tip_at,
+                move || {
+                    share_ui.dispatch(if sharing {
+                        Command::StopScreenShare
+                    } else {
+                        Command::StartScreenShare(None)
+                    });
+                },
+            ),
+            ui.t("call.label.share"),
         ))
 }
 
@@ -784,17 +926,30 @@ fn call_time(ui: &Ui, t: &Theme) -> AnyView {
     call_time_in(ui, text::caption(), t.text_muted)
 }
 
-/// [`call_time`] at the text size `size` in `ink`.
-fn call_time_in(ui: &Ui, size: f32, ink: Color) -> AnyView {
+/// [`call_time`] at the text size `text_size` in `ink`, after a stopwatch in the same ink: the
+/// bare "12:34" after "3 people" read as a time of day, not as how long the call has run.
+fn call_time_in(ui: &Ui, text_size: f32, ink: Color) -> AnyView {
     let clock = ui.inner.sig.call_clock;
+    let words = ui.t("call.duration");
     boxed(
-        Text::dynamic(move || {
-            clock.get().map_or_else(String::new, |seconds| {
-                crate::format::clip_time(u64::from(seconds) * crate::theme::MS_PER_SECOND)
-            })
-        })
-        .size(size)
-        .reactive_attr(Attribute::Color, move || ink),
+        Row::new()
+            .gap(space::xs())
+            .align(Align::Center)
+            .child(with_label(
+                MdIcon::outlined("timer", outlined::ICON_TIMER)
+                    .size(size::glyph_small())
+                    .color(ink),
+                words,
+            ))
+            .child(
+                Text::dynamic(move || {
+                    clock.get().map_or_else(String::new, |seconds| {
+                        crate::format::clip_time(u64::from(seconds) * crate::theme::MS_PER_SECOND)
+                    })
+                })
+                .size(text_size)
+                .reactive_attr(Attribute::Color, move || ink),
+            ),
     )
 }
 
@@ -1003,7 +1158,7 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
                 }
                 row = row
                     .child(Flex::new().grow(GROW).child(Column::new()))
-                    .child(controls(&ui, t, bar));
+                    .child(controls(&ui, t, bar, false));
                 head = head.child(row);
                 for why in [&bar.camera_error, &bar.share_error].into_iter().flatten() {
                     head = head.child(error_small(t, ui.m(why)));
@@ -1052,15 +1207,25 @@ pub(crate) fn call_panel(ui: &Ui, key: &CallPanelKey) -> AnyView {
             // The call's controls stand under the tiles, as `stage::stage_box` leaves them
             // room.
             if call.layout == RoomLayout::Beside {
+                // The tiles and the controls are one block, the controls right under the
+                // names, and the block stands in the middle of the card's height. Spread apart,
+                // a big window whose width keeps the tiles short of the height left a blank
+                // band between the names and the controls. No filler: a filler added a gap the
+                // box did not count, and the card ran to the window's edge.
                 let mut middle = Column::new()
                     .fill()
                     .gap(space::m())
                     .align(Align::Stretch)
-                    .justify(Justify::Start);
+                    .justify(Justify::Center);
                 if let Some(grid) = grid {
                     middle = middle.child(grid);
                 }
-                middle = with_controls(&ui, t, call, middle);
+                middle = middle.child(with_controls(
+                    &ui,
+                    t,
+                    call,
+                    Column::new().gap(space::m()).align(Align::Stretch),
+                ));
                 column = column
                     .fill()
                     .child(Flex::new().grow(GROW).basis(space::none()).child(middle));
@@ -1139,9 +1304,11 @@ fn view_buttons(ui: &Ui, t: &Theme, call: &PanelCall, folded: bool) -> Vec<AnyVi
         buttons.push(kept(
             ui,
             crate::ui::CALL_CHAT_FOCUS,
-            // One glyph either way, with the selection's fill while the chat shows, as the
-            // room header's panel buttons show an open panel: a glyph that swapped with the
-            // state read as two different buttons.
+            // One glyph either way, and no fill: the chat under the call shows whether it
+            // is open. With the selection's fill while the chat showed, it stood beside the
+            // lit theater button as a second lit button, and the two read as a choice of
+            // layouts with no way to tell which one was on. The tooltip names what a click
+            // does. A glyph that swapped with the state read as two different buttons.
             crate::views::common::icon_button_clear_on(
                 t,
                 ui.t(if chat {
@@ -1151,7 +1318,7 @@ fn view_buttons(ui: &Ui, t: &Theme, call: &PanelCall, folded: bool) -> Vec<AnyVi
                 }),
                 MdIcon::outlined("bottom_panel_open", outlined::ICON_BOTTOM_PANEL_OPEN),
                 space::none(),
-                chat,
+                false,
                 move || chat_ui.show_theater_chat(!chat),
             ),
         ));
@@ -1195,12 +1362,15 @@ fn with_controls(ui: &Ui, t: &Theme, call: &PanelCall, mut column: Column) -> Co
     let Some(bar) = &call.bar else {
         return column;
     };
-    // One group in the middle of the card, under the middle of the tiles.
-    column = column.child(
-        Row::new()
-            .justify(Justify::Center)
-            .child(controls(ui, t, bar)),
-    );
+    // One group in the middle of the card, under the middle of the tiles. The words under
+    // the controls go only where they do not fit (`PanelCall::labels`); the tooltips still
+    // name the controls there.
+    column = column.child(Row::new().justify(Justify::Center).child(controls(
+        ui,
+        t,
+        bar,
+        call.labels,
+    )));
     for why in [&bar.camera_error, &bar.share_error].into_iter().flatten() {
         column = column.child(error_small(t, ui.m(why)));
     }
@@ -1216,7 +1386,7 @@ fn with_controls(ui: &Ui, t: &Theme, call: &PanelCall, mut column: Column) -> Co
 /// picture, and a navy one stood apart from the black bars beside the picture.
 fn full_view(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
     let (name, picture) = video::full_picture(ui, call)?;
-    let back_ui = ui.clone();
+    let (back_ui, labels) = (ui.clone(), call.labels);
     let dark = crate::theme::spine(*t);
     let t = &dark;
     let mut bar = Row::new()
@@ -1231,7 +1401,7 @@ fn full_view(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
             crate::ui::CALL_FULL_LEAVE_FOCUS,
             boxed(ThemeProvider::new(
                 Theme {
-                    outline: crate::theme::tint_edge(t.text_muted, t.surface),
+                    outline: t.text_muted,
                     ..*t
                 },
                 crate::views::common::button(ui.t("call.leave_full"))
@@ -1241,6 +1411,9 @@ fn full_view(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
                     .on_click(move || back_ui.set_call_full(false)),
             )),
         ))
+        // The key that does the same, as a key cap beside the button: in the tooltip alone
+        // it was seen only by those who rested the pointer on the button.
+        .child(key_cap(t, ui.t("call.leave_full_key")))
         .child(
             Flex::new()
                 .shrink(SHRINK)
@@ -1250,19 +1423,24 @@ fn full_view(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
         // The time in the name's ink and a step over a caption: a grey caption on the black
         // bar was hard to read from where one watches a picture that fills the window.
         .child(call_time_in(ui, text::body(), t.text))
-        .child(Flex::new().grow(GROW).child(Column::new()));
+        .child(Flex::new().grow(GROW).child(Column::new()))
+        // Air between the time and the controls: right against the microphone the time
+        // read as the control's own.
+        .child(Column::new().width(space::m()));
     if let Some(call) = &call.bar {
         // Discs a step lighter than the rail's: the rail's near-black discs on the black
         // stage showed only a thin edge.
         let lit = crate::theme::stage_controls(*t);
-        bar = bar.child(controls(ui, &lit, call));
+        bar = bar.child(controls(ui, &lit, call, labels));
     }
-    // The bar keeps the air the pane's padding gave it; the picture has none.
+    // The bar keeps the air the pane's padding gave it; the picture has none. The controls
+    // stand a padding's width off the window's top and right edges: 8 px off the top, Leave
+    // looked cut by the edge.
     let inset = |view: AnyView| {
         Pad::insets(EdgeInsets {
-            left: space::m(),
-            right: space::m(),
-            top: space::s(),
+            left: space::l(),
+            right: space::l(),
+            top: space::l(),
             bottom: space::s(),
         })
         .child(view)
@@ -1271,6 +1449,19 @@ fn full_view(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
         .gap(space::none())
         .align(Align::Stretch)
         .child(inset(boxed(bar)));
+    // Who is in the call, who speaks and who is muted, on a line under the bar: the picture
+    // alone left nobody in the window who could tell who was talking.
+    if let Some(line) = people_line(ui, t, call) {
+        head = head.child(
+            Pad::insets(EdgeInsets {
+                left: space::l(),
+                right: space::l(),
+                top: space::none(),
+                bottom: space::s(),
+            })
+            .child(line),
+        );
+    }
     if let Some(call) = &call.bar {
         for why in [&call.camera_error, &call.share_error]
             .into_iter()
@@ -1317,6 +1508,90 @@ fn full_view(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
                 ),
             ),
     ))
+}
+
+/// The people of a call that fills the window in one line, those who speak first: each with
+/// a small avatar, green-ringed while they speak, the name, the waveform while they speak
+/// and the struck microphone while they are muted, as the line under a tile has them. Names
+/// alone in a caption's size were hard to read from where one watches the picture. At most `theme::FULL_PEOPLE`, then how many more there are.
+/// `None` while nobody is in the call.
+fn people_line(ui: &Ui, t: &Theme, call: &PanelCall) -> Option<AnyView> {
+    if call.participants.is_empty() {
+        return None;
+    }
+    let mut people: Vec<&CallParticipant> = call.participants.iter().collect();
+    people.sort_by_key(|p| !p.speaking);
+    let ink = t.text;
+    let mut row = Row::new()
+        .height(crate::stage::full_people_line())
+        .gap(space::l())
+        .align(Align::Center);
+    for p in people.iter().take(crate::theme::FULL_PEOPLE) {
+        let name = who(p);
+        let mut one = Row::new()
+            .gap(space::xs())
+            .align(Align::Center)
+            .child(avatar_disc(
+                t,
+                &gacast_core::space_initials(&name),
+                p.user.as_str(),
+                p.speaking,
+                crate::theme::chip_avatar(),
+            ));
+        if p.speaking {
+            one = one.child(with_label(
+                MdIcon::outlined("graphic_eq", outlined::ICON_GRAPHIC_EQ)
+                    .size(size::glyph_nav())
+                    .color(t.positive),
+                ui.t("call.speaking"),
+            ));
+        }
+        one = one.child(
+            Text::new(name)
+                .size(text::body())
+                .reactive_attr(Attribute::Color, move || ink),
+        );
+        if p.muted {
+            one = one.child(with_label(
+                MdIcon::outlined("mic_off", outlined::ICON_MIC_OFF)
+                    .size(size::glyph_nav())
+                    .color(t.attention),
+                ui.t("call.muted"),
+            ));
+        }
+        row = row.child(one);
+    }
+    let more = people.len().saturating_sub(crate::theme::FULL_PEOPLE);
+    if more > 0 {
+        row = row.child(muted(t, ui.f("call.more_faces", &[("count", &more)])));
+    }
+    Some(boxed(row))
+}
+
+/// `key` in a small frame, as a key on the keyboard: the caption's size in the muted ink,
+/// with the edge the controls beside it have.
+fn key_cap(t: &Theme, key: String) -> AnyView {
+    let ink = t.text_muted;
+    boxed(
+        Panel::new()
+            .padding(space::none())
+            .radius(size::ROW_RADIUS)
+            .outline(t.text_muted)
+            .surface(crate::theme::STAGE)
+            .child(
+                Pad::insets(EdgeInsets {
+                    left: space::s(),
+                    right: space::s(),
+                    top: space::xs(),
+                    bottom: space::xs(),
+                })
+                .child(
+                    Text::new(key)
+                        .size(text::caption())
+                        .reactive_attr(Attribute::Color, move || ink),
+                ),
+            ),
+    )
 }
 
 /// The faces of the first `theme::CALL_FACES` people of `call` in a row, each named for a
@@ -1463,11 +1738,15 @@ pub(super) fn audio_section(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
                 ))
                 .child(AnyViewRef::new(
                     ui.kept_ref(names::SAVE_SERVER),
-                    // Off until the address changes, as every form's primary: the tooltip
-                    // says so, where a grey Save beside the address in use said nothing of why.
+                    // Off until the address changes. Outlined: the toolkit repaints the
+                    // label of a filled button that a signal turns off but keeps its accent
+                    // fill, and the grey word on the blue fill read as an enabled Save. An
+                    // outlined button has the card's ground either way. No tooltip: on a
+                    // button that is off it stood over the card as a loose hint, and Save
+                    // beside an address nobody edited says why it waits.
                     crate::views::common::button(ui.t("call.save_server"))
                         .display(ui.t("call.save"))
-                        .tooltip(ui.t("call.save_tip"))
+                        .appearance(ButtonAppearance::Outline)
                         .on_click(move || {
                             let text = save_ui.inner.forms.borrow().call_server.trim().to_owned();
                             save_ui.dispatch(Command::SetCallServer(
@@ -1726,7 +2005,14 @@ fn voice_gate(ui: &Ui, t: &Theme, gate: VoiceGate, meter: bool) -> AnyView {
         });
     }
     if gate.mode == VoiceGateMode::Manual {
-        column = column.child(gate_slider(
+        // A level below full scale, with the minus sign, not the hyphen.
+        let db = |db: i16| {
+            ui.f(
+                "call.gate_db",
+                &[("db", &ui.number(f32::from(db)).replace('-', "\u{2212}"))],
+            )
+        };
+        let slider = gate_slider(
             ui,
             GateSlider {
                 key: names::GATE_THRESHOLD,
@@ -1751,6 +2037,12 @@ fn voice_gate(ui: &Ui, t: &Theme, gate: VoiceGate, meter: bool) -> AnyView {
                 threshold_db: v.round() as i16,
                 ..gate
             },
+        );
+        column = column.child(with_ends(
+            t,
+            slider,
+            db(VoiceGate::MIN_THRESHOLD_DB),
+            db(VoiceGate::MAX_THRESHOLD_DB),
         ));
     }
     if gate.mode != VoiceGateMode::Off {
@@ -1808,7 +2100,13 @@ fn mic_test(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
             } else {
                 "call.test_mic"
             }))
-            .appearance(ButtonAppearance::Outline)
+            // While the test runs its button is the one filled button of the card: the
+            // running test reads from the button, not only from the small mark beside it.
+            .appearance(if on {
+                ButtonAppearance::Solid
+            } else {
+                ButtonAppearance::Outline
+            })
             // With no microphone there is nothing to test. A test that runs can still
             // be stopped.
             .disabled(key.audio.inputs.is_empty() && !on)
@@ -1840,15 +2138,17 @@ fn mic_test(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
                 &t,
                 ui.t("call.meter_input"),
                 MeterBar {
+                    height: size::METER_HEIGHT,
                     level: input,
                     color: Box::new(move || crate::theme::meter_zone_ink(&t, input.get())),
-                    mark: None,
+                    mark: Some(clip_mark(&t)),
                 },
             ))
             .child(meter_row(
                 &t,
                 ui.t("call.meter_output"),
                 MeterBar {
+                    height: size::METER_HEIGHT,
                     level: output,
                     // Silence goes out while the gate is shut: a fill left over from the
                     // fade turns grey with it.
@@ -1859,9 +2159,12 @@ fn mic_test(ui: &Ui, t: &Theme, key: &AudioKey) -> AnyView {
                             quiet
                         }
                     }),
-                    mark: None,
+                    mark: Some(clip_mark(&t)),
                 },
-            ));
+            ))
+            // What the red mark on the bars means: without a word it was a tick nobody could
+            // read.
+            .child(mark_legend(&t, t.attention, ui.t("call.clip_mark")));
     }
     boxed(Flex::new().grow(GROW).child(column))
 }
@@ -1888,9 +2191,11 @@ fn replay_line(ui: &Ui, t: &Theme) -> AnyView {
 fn gate_meter(ui: &Ui, t: &Theme) -> AnyView {
     let sig = &ui.inner.sig;
     let (voice, open, mark) = (sig.meter_voice, sig.meter_open, sig.meter_mark);
-    // Green while the gate lets the voice through, as the bars of the microphone test: the
-    // accent made the meter look like the slider under it, which is the one to drag.
-    let (quiet, accent) = (t.text_muted, crate::theme::level_ink(t));
+    // Green, as the bars of the microphone test, full while the gate lets the voice through
+    // and pale while it is shut: the accent, and a dark grey fill, made the meter look like
+    // the sliders under it, which are the ones to drag.
+    let accent = crate::theme::level_ink(t);
+    let quiet = crate::theme::tint_edge(accent, t.surface);
     let (word_open, word_closed) = (ui.t("call.gate_open_word"), ui.t("call.gate_closed_word"));
     // Closed in the muted grey of the shut gate's fill, open in its green: the word and the
     // bar beside it change together.
@@ -1921,9 +2226,12 @@ fn gate_meter(ui: &Ui, t: &Theme) -> AnyView {
                         meter_bar(
                             t,
                             MeterBar {
+                                height: crate::theme::gate_meter_h(),
                                 level: voice,
                                 color: Box::new(move || if open.get() { accent } else { quiet }),
-                                mark: Some(mark),
+                                // The accent, as the threshold slider's knob: the mark is
+                                // where that slider sets the gate to open.
+                                mark: Some((mark, t.accent)),
                             },
                         ),
                         label,
@@ -1946,17 +2254,72 @@ fn gate_meter(ui: &Ui, t: &Theme) -> AnyView {
                 if open.get() { open_color } else { state_color }
             }),
         ));
-    boxed(bar)
+    // What the mark on the meter is, under the meter's start: a tick without a word read as
+    // a slider's knob.
+    let legend = Row::new()
+        .gap(space::s())
+        .child(Column::new().width(size::FACT_NAME))
+        .child(
+            Pad::insets(EdgeInsets {
+                left: size::SLIDER_TRACK_INSET,
+                ..EdgeInsets::default()
+            })
+            .child(mark_legend(t, t.accent, ui.t("call.gate_mark"))),
+        );
+    boxed(
+        Column::new()
+            .gap(space::xs())
+            .align(Align::Stretch)
+            .child(bar)
+            .child(legend),
+    )
+}
+
+/// A line that says what a meter's mark means: a tick in the mark's `ink` and the `words` in
+/// a muted caption.
+fn mark_legend(t: &Theme, ink: Color, words: String) -> AnyView {
+    let muted = t.text_muted;
+    boxed(
+        Row::new()
+            .gap(space::xs())
+            .align(Align::Center)
+            .child(
+                Panel::new()
+                    .width(size::METER_MARK)
+                    .height(crate::theme::mark_swatch_h())
+                    .padding(space::none())
+                    .no_outline()
+                    .radius(crate::theme::meter_mark_radius())
+                    .surface(ink),
+            )
+            .child(
+                Text::new(words)
+                    .size(text::caption())
+                    .reactive_attr(Attribute::Color, move || muted),
+            ),
+    )
+}
+
+/// The mark on a meter of the microphone test where the voice starts to clip, in the
+/// attention red: with the fill's colors alone nobody could tell how loud was too loud
+/// before the bar turned red.
+fn clip_mark(t: &Theme) -> (Signal<Option<u8>>, Color) {
+    (
+        schnellui::signal::create_signal(Some(crate::theme::METER_CLIPS)),
+        t.attention,
+    )
 }
 
 /// One bar of the microphone meter.
 struct MeterBar {
+    /// How high the bar is.
+    height: f32,
     /// How full it is, 0 to 100.
     level: Signal<u8>,
     /// The fill's color, read again whenever it changes.
     color: Box<dyn Fn() -> Color>,
-    /// Where a mark stands on the bar, 0 to 100, if anywhere.
-    mark: Option<Signal<Option<u8>>>,
+    /// Where a mark stands on the bar, 0 to 100, if anywhere, and its ink.
+    mark: Option<(Signal<Option<u8>>, Color)>,
 }
 
 /// A meter bar with its name over it. Only the fill and the mark move, so nothing is rebuilt
@@ -1979,8 +2342,12 @@ fn meter_row(t: &Theme, label: String, bar: MeterBar) -> AnyView {
 
 /// A track with a fill from the left as long as the level, and a thin mark on top.
 fn meter_bar(t: &Theme, bar: MeterBar) -> AnyView {
-    let height = size::METER_HEIGHT;
-    let MeterBar { level, color, mark } = bar;
+    let MeterBar {
+        height,
+        level,
+        color,
+        mark,
+    } = bar;
     let filled = move || f32::from(level.get());
     let rest = move || crate::theme::LEVEL_FULL - f32::from(level.get());
     let fill = Row::new()
@@ -2015,13 +2382,14 @@ fn meter_bar(t: &Theme, bar: MeterBar) -> AnyView {
                 .height(height)
                 .no_outline()
                 .radius(size::ROUND)
-                // The separator's grey, not the muted surface: on a white card the track
-                // of an empty meter has to show where the bar would run.
-                .surface(t.separator),
+                // The muted text thinned over the card, at 3 to 1: the separator's grey was
+                // 1.5 to 1 on a white card, and an empty meter hardly showed where the bar
+                // would run.
+                .surface(crate::theme::tint_edge(t.text_muted, t.surface)),
         )
         .child(fill);
     let mut stack = Stack::new()
-        .height(crate::theme::marked_meter(reach))
+        .height(crate::theme::marked_meter(height, reach))
         .child(
             Pad::insets(EdgeInsets {
                 top: reach,
@@ -2030,24 +2398,24 @@ fn meter_bar(t: &Theme, bar: MeterBar) -> AnyView {
             })
             .child(bars),
         );
-    if let Some(mark) = mark {
-        // The accent, as the threshold slider's knob: the mark is where that slider sets the
-        // gate to open.
-        let ink = t.accent;
+    if let Some((mark, ink)) = mark {
         let before = move || f32::from(mark.get().unwrap_or(0));
         let after = move || crate::theme::LEVEL_FULL - f32::from(mark.get().unwrap_or(0));
         stack = stack.child(
             Row::new()
                 .align(Align::Stretch)
+                // The grow starts where the mark stands: a mark that never moves, as the
+                // clip mark, otherwise stood at the start.
                 .child(
                     Flex::new()
                         .basis(space::none())
+                        .grow(before())
                         .child(Column::new().reactive_attr(Attribute::Grow, before)),
                 )
                 .child(
                     Panel::new()
                         .width(size::METER_MARK)
-                        .height(crate::theme::marked_meter(reach))
+                        .height(crate::theme::marked_meter(height, reach))
                         .no_outline()
                         .radius(crate::theme::meter_mark_radius())
                         .surface(ink)
@@ -2062,6 +2430,7 @@ fn meter_bar(t: &Theme, bar: MeterBar) -> AnyView {
                 .child(
                     Flex::new()
                         .basis(space::none())
+                        .grow(after())
                         .child(Column::new().reactive_attr(Attribute::Grow, after)),
                 ),
         );
@@ -2118,16 +2487,29 @@ fn level_slider(
         move |v| command(v.round() as u16),
     );
     let end = |level: u16| {
-        let ink = t.text_muted;
-        Text::new(ui.f(
+        ui.f(
             "call.level_percent",
             &[("percent", &ui.number(f32::from(level)))],
-        ))
-        .size(text::caption())
-        .reactive_attr(Attribute::Color, move || ink)
+        )
     };
-    // Under the track, from its start to its end: the names' column before it and the
-    // values' after it, as the slider's row has them.
+    with_ends(
+        t,
+        row,
+        end(AudioSettings::MIN_LEVEL),
+        end(AudioSettings::MAX_LEVEL),
+    )
+}
+
+/// The slider row `row` with the ends of its range, `least` and `most`, under its track:
+/// from its start to its end, the names' column before it and the values' after it, as the
+/// slider's row has them. Without them the range was a guess.
+fn with_ends(t: &Theme, row: AnyView, least: String, most: String) -> AnyView {
+    let end = |words: String| {
+        let ink = t.text_muted;
+        Text::new(words)
+            .size(text::caption())
+            .reactive_attr(Attribute::Color, move || ink)
+    };
     let scale = Row::new()
         .gap(space::s())
         .align(Align::Center)
@@ -2146,9 +2528,9 @@ fn level_slider(
                     .child(
                         Row::new()
                             .align(Align::Center)
-                            .child(end(AudioSettings::MIN_LEVEL))
+                            .child(end(least))
                             .child(Flex::new().grow(GROW).child(Column::new()))
-                            .child(end(AudioSettings::MAX_LEVEL)),
+                            .child(end(most)),
                     ),
                 ),
         )
@@ -2228,7 +2610,7 @@ fn gpu_kind(ui: &Ui, kind: gacast_core::GpuKind) -> String {
 }
 
 /// A detail after a device's name, in parentheses: every device row and dropdown writes its
-/// detail this way, "(dedicated GPU)", "(not found)", "(in use)".
+/// detail this way, "(dedicated GPU)", "(not found)".
 pub(super) fn device_detail(ui: &Ui, detail: &str) -> String {
     ui.f("call.detail", &[("detail", &detail)])
 }
@@ -2273,9 +2655,9 @@ fn denoise_devices(ui: &Ui, t: &Theme, audio: &gacast_core::AudioSettings) -> An
             DenoiseDevice::Gpu(g.clone()),
         ));
     }
-    // The chosen device that does not run says so in its own row, in place of its kind. No
-    // other row is marked, so the list has one row that stands out, the chosen one. The
-    // reason stands under the list.
+    // The chosen device that does not run says so in its own row, in place of its kind, and
+    // names the CPU it falls back to. The CPU's row says nothing more: "(in use)" there as well
+    // gave the list two marks for one fact. The reason stands under the list.
     let fell_back = audio.denoise_fallback.as_ref();
     let list = choices
         .into_iter()

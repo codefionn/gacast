@@ -60,6 +60,10 @@ pub mod names {
     pub fn message(name: &str) -> String {
         format!("{MESSAGE} {name}")
     }
+    /// The menu at the end of the person panel's Message line, which holds Ignore.
+    pub fn more(name: &str) -> String {
+        format!("More actions for {name}")
+    }
 }
 
 /// The icon and the words of `mark`, or nothing for a person who is not verified.
@@ -513,8 +517,10 @@ pub(super) fn user_panel(ui: &Ui, t: &Theme, d: &UserDock) -> AnyView {
         .label(ui.t("people.user_panel"))
         .scrollbar(true)
         .child(
+            // A little air between the buttons' right edge and the bar, so the bar never
+            // reads as part of them.
             Pad::insets(EdgeInsets {
-                right: size::GUTTER,
+                right: size::GUTTER + space::xs(),
                 ..EdgeInsets::default()
             })
             .child(body),
@@ -544,7 +550,7 @@ pub(super) fn user_panel(ui: &Ui, t: &Theme, d: &UserDock) -> AnyView {
 /// The width of the Person panel's column: the panel less the strip of its scrollbar. The
 /// buttons, the rule and the device cards all end at it, so the panel has one right edge.
 fn panel_column(d: &UserDock) -> f32 {
-    d.room as f32 - size::GUTTER
+    d.room as f32 - size::GUTTER - space::xs()
 }
 
 fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Column {
@@ -555,10 +561,6 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
     // Verify again), Message and Change role, then, a gap apart, Ignore. A slip lands on the
     // gap, not on an action that takes something away, and Unignore no longer jumps to the
     // top and pushes Verify down.
-    // An ignored person's panel says so first, as the state under the name does.
-    if d.ignored {
-        actions = actions.child(ignored_note(ui, t, d));
-    }
     match d.violation {
         Some(true) => {
             let (withdraw_ui, again_ui) = (ui.clone(), ui.clone());
@@ -584,22 +586,21 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
             if d.verify.busy.is_some() || d.verify.error.is_some() {
                 actions = actions.child(action_lines(ui, t, Column::new(), &d.verify));
             }
-            // A link across the panel under Verify again: it only takes back
-            // a verification that no longer holds, the quieter answer to the changed identity.
-            // As one more outlined button the panel stacked four rows of buttons and pushed
-            // the devices under the fold. Under the red Ignore the two read as one pair of
-            // equally dangerous actions, so Ignore stands alone under the gap.
+            // Withdraw verification takes the trust back, so it is outlined in the attention
+            // color under Verify again, the pair's quieter and riskier answer. As a link it
+            // read as a weak aside for something that cannot be undone with a click.
             let mut taken = Column::new().gap(space::s()).align(Align::Start).child(
-                crate::views::common::link_action(
+                crate::views::common::danger(
+                    t,
                     crate::views::common::button(ui.f("home.withdraw_named", &[("user", &user)]))
                         .display(ui.t("home.withdraw"))
-                        .width(wide),
-                )
-                .on_click(move || {
-                    withdraw_ui.dispatch(Command::WithdrawVerification {
-                        user: withdraw_user.clone(),
-                    });
-                }),
+                        .width(wide)
+                        .on_click(move || {
+                            withdraw_ui.dispatch(Command::WithdrawVerification {
+                                user: withdraw_user.clone(),
+                            });
+                        }),
+                ),
             );
             if let Some(error) = &d.withdraw_error {
                 taken = taken.child(error_line(t, &ui.why(error)));
@@ -628,16 +629,12 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
                 let (verify_ui, verify_user) = (ui.clone(), d.user.clone());
                 // Until their identity is known there is nothing to verify yet.
                 let busy = d.busy || d.identity.is_none();
-                // Filled, unless the person is ignored: Unignore in the note above is then the
-                // one filled action, the step this state is about.
+                // Filled in every state, so the panel's buttons keep one look whether or not
+                // the person is ignored.
                 let button = Column::new().gap(space::xs()).align(Align::Start).child(
                     crate::views::common::button(ui.f("people.verify", &[("name", &d.name)]))
                         .width(wide)
-                        .appearance(if d.ignored {
-                            ButtonAppearance::Outline
-                        } else {
-                            ButtonAppearance::Solid
-                        })
+                        .appearance(ButtonAppearance::Solid)
                         .on_click(move || {
                             verify_ui.dispatch(Command::RequestUserVerification {
                                 user: verify_user.clone(),
@@ -651,43 +648,60 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
     }
     let (message_ui, message_user) = (ui.clone(), d.user.clone());
     // Message and Change role share one line, half the column each: stacked, with the
-    // verify button and the gap before Ignore, the panel ran past a short window and its
-    // devices went under the fold. Outside a room Message has the line to itself.
-    let in_room = ui.open_room().is_some();
-    let half = crate::theme::pair_half(wide);
+    // verify button, the panel ran past a short window and its devices went under the fold.
+    // Outside a room Message has the line to itself. Ignore is rare and takes something
+    // away: it waits in the menu at the line's end instead of standing across the panel as
+    // a red button as large as Verify. For an ignored person the same menu has Unignore, so
+    // the line looks the same in both states.
+    // Change role shows only where the account's level may change this person's: a button
+    // that could only fail was a dead end.
+    let in_room = ui.open_room().is_some() && d.may_change_role;
+    let line = wide - size::ACTION - space::s();
+    let half = crate::theme::pair_half(line);
     let message = crate::views::common::button(ui.f("people.message", &[("name", &d.name)]))
         .display(ui.t("people.message_word"))
-        .width(if in_room { half } else { wide })
+        .width(if in_room { half } else { line })
         .appearance(ButtonAppearance::Outline)
         .on_click(move || message_ui.message_user(&message_user));
-    let actions = actions.child(
-        Row::new()
-            .gap(space::s())
-            .child(message)
-            .child(change_role(ui, d, half)),
-    );
-    // What takes something away stands apart under a gap. Unignore gives something back and
-    // stands in the note that says the person is ignored.
-    if d.ignored {
-        return actions;
-    }
-    let apart = Column::new()
+    let row = Row::new()
         .gap(space::s())
-        .align(Align::Stretch)
-        .child(ignore_button(ui, t, d));
-    actions.child(
-        Pad::insets(EdgeInsets {
-            top: space::s(),
-            ..EdgeInsets::default()
-        })
-        .child(apart),
-    )
+        .align(Align::Center)
+        .child(message)
+        .child(change_role(ui, d, half))
+        .child(more_menu(ui, t, d));
+    actions = actions.child(row);
+    // An ignored person's note comes under the buttons, which keep their place in every
+    // state: above them it pushed Verify down when the person was ignored.
+    if d.ignored {
+        actions = actions.child(ignored_note(ui, t, d));
+    }
+    actions
+}
+
+/// The menu at the end of the Message line: Ignore, in the attention color, or Unignore for
+/// an ignored person. Both ask first.
+fn more_menu(ui: &Ui, t: &Theme, d: &UserDock) -> AnyView {
+    let (ignore_ui, ignore_user, ignored) = (ui.clone(), d.user.clone(), d.ignored);
+    let name = ui.f("people.more", &[("name", &d.name)]);
+    let words = if ignored {
+        ui.f("ignore.unignore", &[("name", &d.name)])
+    } else {
+        ui.f("ignore.ignore", &[("name", &d.name)])
+    };
+    let menu = schnellui::widgets::ContextMenu::new()
+        .name(name.clone())
+        .item(
+            schnellui::widgets::ContextMenuItem::new(words)
+                .danger(!ignored)
+                .on_select(move || ignore_ui.open_ignore(&ignore_user, !ignored)),
+        );
+    super::members::menu_button_tip(t, name, ui.t("people.more_tip"), menu)
 }
 
 /// Change role, in a room, `width` wide: opens the roles dialog on this person. Nothing
 /// outside a room.
 fn change_role(ui: &Ui, d: &UserDock, width: f32) -> AnyView {
-    if ui.open_room().is_none() {
+    if ui.open_room().is_none() || !d.may_change_role {
         return crate::views::common::nothing();
     }
     let (power_ui, power_user) = (ui.clone(), d.user.clone());
@@ -710,7 +724,7 @@ fn ignored_note(ui: &Ui, t: &Theme, d: &UserDock) -> AnyView {
         .gap(space::s())
         .align(Align::Start)
         .child(super::common::body_wrapped(ui.t("ignore.ignored_note")))
-        .child(ignore_button(ui, t, d));
+        .child(unignore_button(ui, d));
     boxed(
         crate::views::common::inset_panel(t)
             .width(panel_column(d))
@@ -737,27 +751,17 @@ fn ignored_note(ui: &Ui, t: &Theme, d: &UserDock) -> AnyView {
     )
 }
 
-/// Ignore, in the attention color as every action that takes something away, across the
-/// panel, or Unignore, filled and as wide as its words, in the note of an ignored person.
-/// Both ask first.
-fn ignore_button(ui: &Ui, t: &Theme, d: &UserDock) -> AnyView {
-    let (key, word) = if d.ignored {
-        ("ignore.unignore", "ignore.unignore_word")
-    } else {
-        ("ignore.ignore", "ignore.ignore_word")
-    };
-    let (ignore_ui, ignore_user, ignore) = (ui.clone(), d.user.clone(), !d.ignored);
-    let button = crate::views::common::button(ui.f(key, &[("name", &d.name)]))
-        .display(ui.t(word))
-        .on_click(move || ignore_ui.open_ignore(&ignore_user, ignore));
-    if d.ignored {
-        boxed(button)
-    } else {
-        boxed(crate::views::common::danger(
-            t,
-            button.width(panel_column(d)),
-        ))
-    }
+/// Unignore, outlined and as wide as its words, in the note of an ignored person: Verify
+/// above stays the panel's one filled button. It asks first. Ignore is in the menu at the end
+/// of the Message line (`more_menu`).
+fn unignore_button(ui: &Ui, d: &UserDock) -> AnyView {
+    let (ignore_ui, ignore_user) = (ui.clone(), d.user.clone());
+    boxed(
+        crate::views::common::button(ui.f("ignore.unignore", &[("name", &d.name)]))
+            .display(ui.t("ignore.unignore_word"))
+            .appearance(ButtonAppearance::Outline)
+            .on_click(move || ignore_ui.open_ignore(&ignore_user, false)),
+    )
 }
 
 /// The docked member list of the open room: a filter, then the people it leaves.
@@ -767,15 +771,10 @@ pub(super) fn member_panel(ui: &Ui, t: &Theme, d: &MembersDock) -> AnyView {
         .label(ui.t("people.member_panel"))
         .scrollbar(true)
         .child(crate::ui::AnyViewRef::new(rows, member_rows(ui, t, d)));
+    // No Invite of its own: the room's header has it beside the members button, or in its
+    // menu when narrow. A second one here, a small outlined button over the filter, was the
+    // same action twice in one view.
     let mut body = Column::new().gap(space::s()).align(Align::Stretch);
-    if d.can_invite {
-        let invite_ui = ui.clone();
-        body = body.child(
-            super::common::button(ui.t("invite.button"))
-                .appearance(ButtonAppearance::Outline)
-                .on_click(move || invite_ui.open_invite()),
-        );
-    }
     // Requests to join come first, apart from the members: the filter below finds members,
     // and the members get a caption of their own once a section stands above them.
     if let Some(requests) = &d.requests {
@@ -827,6 +826,24 @@ pub(super) fn member_panel(ui: &Ui, t: &Theme, d: &MembersDock) -> AnyView {
     )
 }
 
+/// The group of the member list for the staff, by role, in the order they show.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    Admins,
+    Moderators,
+    Members,
+}
+
+/// Which group of the member list a role falls in: admins (and the creator), moderators,
+/// everyone else. A custom level goes by the role whose level it reaches.
+fn rank(role: Option<gacast_core::Role>) -> Rank {
+    match role.map(|r| r.level()) {
+        Some(level) if level >= gacast_core::Role::Admin.level() => Rank::Admins,
+        Some(level) if level >= gacast_core::Role::Moderator.level() => Rank::Moderators,
+        _ => Rank::Members,
+    }
+}
+
 /// The rows of the member list that the filter leaves: a person stays when their name or
 /// their id contains what was typed, whatever the case.
 pub(super) fn member_rows(ui: &Ui, t: &Theme, d: &MembersDock) -> AnyView {
@@ -853,21 +870,44 @@ pub(super) fn member_rows(ui: &Ui, t: &Theme, d: &MembersDock) -> AnyView {
             // the avatars start at one x.
             let dots = list.iter().chain(&d.banned).any(|m| m.presence.is_some());
             let banned: Vec<_> = d.banned.iter().filter(|m| matches(m)).collect();
-            // With a Banned section under them, the members in the room have a caption too,
-            // so the list reads as two groups and not as members with a few banned at the end.
-            let joined = list.iter().filter(|m| matches(m)).count();
-            if !banned.is_empty() && joined > 0 {
-                rows = rows.child(label_line(ui.f(
-                    "members.section",
-                    &[("name", &ui.t("members.joined")), ("count", &joined)],
-                )));
+            // The people in the room in groups by role, admins first, each under a caption
+            // with its count, when the room has any admin or moderator: a role in small grey
+            // words under a name was easy to miss. Without them one group, captioned only
+            // when a Banned section stands under it.
+            let shown: Vec<_> = list.iter().filter(|m| matches(m)).collect();
+            let staffed = shown.iter().any(|m| rank(m.role) < Rank::Members);
+            let mut groups: Vec<(&str, Vec<&crate::ui::MemberRow>)> = if staffed {
+                vec![
+                    ("members.group.admins", Vec::new()),
+                    ("members.group.moderators", Vec::new()),
+                    ("members.group.members", Vec::new()),
+                ]
+            } else {
+                vec![("members.joined", Vec::new())]
+            };
+            for member in &shown {
+                let at = if staffed {
+                    rank(member.role) as usize
+                } else {
+                    Rank::Admins as usize
+                };
+                groups[at].1.push(*member);
             }
-            for member in list {
-                if !matches(member) {
-                    continue;
+            let captioned = staffed || !banned.is_empty();
+            for (name, members) in groups.iter().filter(|(_, m)| !m.is_empty()) {
+                if captioned {
+                    // Air above every caption, the first too, as above "Banned": under the
+                    // filter field the first caption stood closer than the others did.
+                    rows = rows.child(Column::new().height(space::s()));
+                    rows = rows.child(label_line(ui.f(
+                        "members.section",
+                        &[("name", &ui.t(name)), ("count", &members.len())],
+                    )));
                 }
-                any = true;
-                rows = rows.child(member_row(ui, t, d, member, (menus, dots), false));
+                for member in members {
+                    any = true;
+                    rows = rows.child(member_row(ui, t, d, member, (menus, dots, staffed), false));
+                }
             }
             if !any && !list.is_empty() {
                 // Centred under the field, as every other filter says it finds nothing.
@@ -893,7 +933,7 @@ pub(super) fn member_rows(ui: &Ui, t: &Theme, d: &MembersDock) -> AnyView {
                         &[("name", &ui.t("members.banned")), ("count", &banned.len())],
                     )));
                 for member in banned {
-                    rows = rows.child(member_row(ui, t, d, member, (menus, dots), true));
+                    rows = rows.child(member_row(ui, t, d, member, (menus, dots, false), true));
                 }
             }
         }
@@ -903,32 +943,40 @@ pub(super) fn member_rows(ui: &Ui, t: &Theme, d: &MembersDock) -> AnyView {
 
 /// One row of the member list: the person, their role and identity mark, and the
 /// moderation button when `menus` (then a row with nothing to offer keeps its room). With
-/// `dots`, a row without presence keeps an unseen dot's room. A `banned` person's row steps
-/// back: their name in the muted ink and their initials on a grey disc, so they do not look
-/// like someone in the room.
+/// `dots`, a row without presence keeps an unseen dot's room. A `banned` person's row looks
+/// like the others, with their own avatar: the Banned caption over it says what they are, and
+/// a grey disc under 1.5:1 read as a blank.
 fn member_row(
     ui: &Ui,
     t: &Theme,
     d: &MembersDock,
     member: &crate::ui::MemberRow,
-    (menus, dots): (bool, bool),
+    (menus, dots, grouped): (bool, bool, bool),
     banned: bool,
 ) -> AnyView {
-    let width = if menus {
+    // A banned person's way back is a labelled Unban beside the row: behind a menu with that
+    // one entry it was a button that said nothing of what it did.
+    let unban = banned
+        && member
+            .actions
+            .contains(&gacast_core::ModerationAction::Unban);
+    let width = if unban {
+        d.room as f32
+            - crate::theme::inline_action()
+            - crate::theme::kebab_edge()
+            - space::xs()
+            - space::xs()
+    } else if menus {
         d.room as f32 - size::ACTION - space::xs()
     } else {
         d.room as f32
     };
     let (row_ui, user) = (ui.clone(), member.user.clone());
     let initial = space_initials(&member.name);
-    let (disc, ink) = if banned {
-        (t.surface_muted, t.text_muted)
-    } else {
-        (
-            crate::theme::avatar_tint(t, member.user.as_str()),
-            crate::theme::avatar_ink(t, member.user.as_str()),
-        )
-    };
+    let (disc, ink) = (
+        crate::theme::avatar_tint(t, member.user.as_str()),
+        crate::theme::avatar_ink(t, member.user.as_str()),
+    );
     let mut row = ListRow::new(member.name.clone())
         .width(width)
         .height(crate::theme::row_title())
@@ -942,22 +990,39 @@ fn member_row(
             row_ui.dispatch(Command::OpenUserPanel(user.clone()));
         });
     // The role leads the line under the name: a narrow row cuts the end of the line, and the
-    // id is the part that can go.
+    // id is the part that can go. Under a caption that names it, Admin and Moderator are not
+    // said again; the creator and a custom level still say what they are.
     let role = member.role.map(|r| super::members::role_words(ui, r));
-    let id_line = match &role {
-        Some(role) => format!("{role} · {}", member.user.as_str()),
-        None => member.user.as_str().to_owned(),
-    };
-    row = row.subtitle(id_line.clone());
+    let drawn_role = member
+        .role
+        .filter(|r| {
+            !grouped || matches!(r, gacast_core::Role::Creator | gacast_core::Role::Custom(_))
+        })
+        .map(|r| super::members::role_words(ui, r));
+    // Every state says so in words after the role, Online too: at the size of the dot on the
+    // avatar's rim the shapes are small, and a row with words for two states and none for the
+    // third read as if the third had none.
+    let state = member.presence.as_ref().map(|p| ui.m(&p.kind.message()));
+    let mut parts: Vec<String> = drawn_role.into_iter().chain(state).collect();
+    parts.push(member.user.as_str().to_owned());
+    let id_line = parts.join(" · ");
+    // One line, cut at its end where it does not fit, so every row is as tall as the next:
+    // a wrapped id made some rows a line taller than their neighbours.
+    row = row.subtitle(id_line);
     // The dot before the name; its words show on hover and go into the accessible value.
     let presence = member.presence.as_ref().map(|p| presence_words(ui, p));
+    // The hover names the whole id, which a narrow row cuts at its end, after the presence.
+    let id = member.user.as_str();
     if let (Some(p), Some(words)) = (&member.presence, &presence) {
         row = row
             .dot(crate::theme::presence_dot(t, p.kind))
             .dot_shape(crate::theme::presence_shape(p.kind))
-            .tooltip(words.clone());
-    } else if dots {
-        row = row.dot(crate::theme::no_presence_dot());
+            .tooltip(ui.f("members.tip", &[("state", words), ("id", &id)]));
+    } else {
+        row = row.tooltip(id.to_owned());
+        if dots {
+            row = row.dot(crate::theme::no_presence_dot());
+        }
     }
     let words = match member.mark {
         IdentityMark::None => None,
@@ -972,7 +1037,7 @@ fn member_row(
         }
         (Some((words, _)), None) => format!("{}, {words}", member.user.as_str()),
         (None, Some(role)) => format!("{}, {role}", member.user.as_str()),
-        (None, None) => id_line,
+        (None, None) => member.user.as_str().to_owned(),
     };
     let value = match presence {
         Some(p) => format!("{value}, {p}"),
@@ -998,8 +1063,32 @@ fn member_row(
             .trailing_pill_ink(fill, ink)
             .trailing_after_title();
     }
-    let ground = if banned { crate::theme::dimmed(t) } else { *t };
-    let row = boxed(ThemeProvider::new(crate::theme::rows(ground), row));
+    let row = boxed(ThemeProvider::new(crate::theme::rows(*t), row));
+    if unban {
+        let (unban_ui, user) = (ui.clone(), member.user.clone());
+        return boxed(
+            Row::new()
+                .gap(space::xs())
+                .align(Align::Center)
+                .child(row)
+                .child(
+                    // Compact, a small word in a low outline, so the row keeps the room for
+                    // the id: as wide as a dialog's button it cut the id after a few letters.
+                    super::common::button(ui.f("members.unban", &[("name", &member.name)]))
+                        .display(ui.t("members.unban_word"))
+                        .appearance(ButtonAppearance::Outline)
+                        .text_size(text::caption())
+                        .height(crate::theme::inline_action_height())
+                        .width(crate::theme::inline_action())
+                        .on_click(move || {
+                            unban_ui.open_moderation(&user, gacast_core::ModerationAction::Unban);
+                        }),
+                )
+                // Unban ends where the dots of the other rows' menu buttons end, not at the
+                // edge of their larger button, so the row ends read as one column.
+                .child(Column::new().width(crate::theme::kebab_edge())),
+        );
+    }
     if !menus {
         return row;
     }

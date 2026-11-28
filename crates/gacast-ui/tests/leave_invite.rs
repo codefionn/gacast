@@ -90,8 +90,9 @@ fn invite_shows_only_with_the_power_to_invite() {
     assert!(sim.find(Role::Button, Some(names::invite::BUTTON)).is_ok());
 }
 
+/// The member panel has no Invite of its own: the header's is the one.
 #[test]
-fn the_member_panel_offers_invite() {
+fn the_member_panel_does_not_repeat_invite() {
     let _guard = serial();
     let (ui, mut sim, _sink) = open_help();
     rights(&ui, &mut sim, true);
@@ -101,7 +102,7 @@ fn the_member_panel_offers_invite() {
         .into_iter()
         .filter(|n| n.role == "button" && n.name.as_deref() == Some(names::invite::BUTTON))
         .count();
-    assert_eq!(invites, 2, "the header's and the member panel's");
+    assert_eq!(invites, 1, "the header's alone");
 }
 
 #[test]

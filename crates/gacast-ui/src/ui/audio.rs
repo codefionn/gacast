@@ -79,6 +79,22 @@ impl Ui {
         self.with_state(|s| s.playback.clip_of(id).cloned())
     }
 
+    /// Whether the sound of videos is off.
+    #[must_use]
+    pub fn video_muted(&self) -> bool {
+        self.with_state(|s| s.playback.video_muted)
+    }
+
+    /// Turns the sound of videos off or on, at once for the one that plays. The rows of the
+    /// video that plays show the new state.
+    pub fn set_video_muted(&self, muted: bool) {
+        let item = self.with_state(|s| s.playback.clip.as_ref().map(|c| c.item.clone()));
+        self.dispatch(Command::SetVideoMuted(muted));
+        if let Some(item) = item {
+            self.refresh_message(&item);
+        }
+    }
+
     /// Why the clip `media` did not play, when it did not.
     #[must_use]
     pub fn audio_failed(&self, media: &MediaId) -> Option<Message> {

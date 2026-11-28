@@ -1139,8 +1139,8 @@ async fn handle_command(inner: Arc<Inner>, cmd: Command) {
         Command::DeleteMessage { room, item } => {
             crate::chat::delete(&inner, room, item).await;
         }
-        Command::SendFile { room, path } => {
-            spawn_boxed(async move { crate::chat::send_file(&inner, room, path).await });
+        Command::SendFile { room, path, thread } => {
+            spawn_boxed(async move { crate::chat::send_file(&inner, room, path, thread).await });
         }
         Command::LoadAvatar { mxc } => {
             spawn_boxed(async move { crate::avatar::load(&inner, mxc).await });
@@ -1159,9 +1159,10 @@ async fn handle_command(inner: Arc<Inner>, cmd: Command) {
             ogg,
             duration_ms,
             waveform,
+            thread,
         } => {
             spawn_boxed(async move {
-                crate::chat::send_voice(&inner, room, ogg, duration_ms, waveform).await;
+                crate::chat::send_voice(&inner, room, ogg, duration_ms, waveform, thread).await;
             });
         }
         Command::LoadPreview { room, url } => {
@@ -1694,6 +1695,7 @@ async fn handle_command(inner: Arc<Inner>, cmd: Command) {
         | Command::PauseAudio
         | Command::SeekAudio { .. }
         | Command::StopAudio
+        | Command::SetVideoMuted(_)
         | Command::StartAudio { .. }
         | Command::StartVideo { .. }
         // The app's recorder records voice messages; it sends them with `SendVoice`.

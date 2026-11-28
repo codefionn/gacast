@@ -170,7 +170,7 @@ fn answer_row(
     let counts = poll.shows_counts();
     let percent = poll.percent(answer);
     // The share's bar: the accent while the poll is open and on the winner, the muted ink on
-    // the answers that lost, on a track in the separator's grey.
+    // the answers that lost, on a lighter track (`share_track`) the fill stands out from.
     let lead = !poll.ended || winner;
     let share = if lead { t.accent } else { t.text_muted };
     // The user's vote has the accent edge of a picked option; an answer to click has the
@@ -182,10 +182,9 @@ fn answer_row(
     } else {
         t.separator
     };
-    // While the results are hidden there is no share's wash: the user's vote has the
-    // selection's tint and bold words, as a picked option does, so it is more than a small
-    // check at the line's start.
-    let picked = answer.own && !counts;
+    // The user's vote has a thin tint of the accent, with the results shown or hidden, so a
+    // vote looks the same in every poll: bold words and the check alone were easy to miss
+    // among three lines, and the selection's deeper fill hid the share's track under it.
     // With the results the line is a little taller, so the share's bar under the words
     // stands clear of them.
     let tall = if counts {
@@ -193,12 +192,21 @@ fn answer_row(
     } else {
         size::field()
     };
+    // The lines have a mark's column at their start while a vote can be cast or the user
+    // has one: the check on the user's answer and an empty ring on the others, as a radio
+    // list has. A blank column on the answers without the check looked like a stray indent.
+    // A closed poll the user did not vote in has no column, and its words start at the edge.
+    let marked = can_vote || poll.answers.iter().any(|a| a.own);
     let mut stack = Stack::new().width(width).min_height(tall).child(
         Panel::new()
             .padding(space::none())
             .radius(size::ROW_RADIUS)
             .outline(edge)
-            .surface(if picked { t.selection } else { t.surface }),
+            .surface(if answer.own {
+                crate::theme::mark_tint(t, t.accent, t.surface).0
+            } else {
+                t.surface
+            }),
     );
     if counts {
         // A bar under the words, from where they start to the line's end: a wash as tall as
@@ -220,7 +228,7 @@ fn answer_row(
             bar = bar.child(piece(filled, share));
         }
         if rest > space::none() {
-            bar = bar.child(piece(rest, t.separator));
+            bar = bar.child(piece(rest, crate::theme::share_track(t)));
         }
         stack = stack.child(
             Column::new()
@@ -229,7 +237,12 @@ fn answer_row(
                 .justify(schnellui::widgets::Justify::End)
                 .child(
                     schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
-                        left: crate::theme::poll_share_inset(),
+                        // Under the words, wherever they start.
+                        left: if marked {
+                            crate::theme::poll_share_inset()
+                        } else {
+                            space::s()
+                        },
                         right: space::s(),
                         bottom: space::xs(),
                         top: space::none(),
@@ -238,19 +251,24 @@ fn answer_row(
                 ),
         );
     }
-    let mut line = Row::new()
-        .gap(space::s())
-        .align(Align::Center)
-        .child(if answer.own {
-            boxed(
-                MdIcon::outlined("check_circle", outlined::ICON_CHECK_CIRCLE)
-                    .size(size::glyph_small())
-                    .color(t.accent),
+    let mut line = Row::new().gap(space::s()).align(Align::Center);
+    if answer.own {
+        line = line.child(
+            MdIcon::outlined("check_circle", outlined::ICON_CHECK_CIRCLE)
+                .size(size::glyph_small())
+                .color(t.accent),
+        );
+    } else if marked {
+        // In the outline's grey, which holds 3:1 on the line's ground, as a radio's ring.
+        line = line.child(
+            MdIcon::outlined(
+                "radio_button_unchecked",
+                outlined::ICON_RADIO_BUTTON_UNCHECKED,
             )
-        } else {
-            // The other answers keep the check's room, so the words start at one edge.
-            boxed(Column::new().width(size::glyph_small()))
-        });
+            .size(size::glyph_small())
+            .color(t.outline),
+        );
+    }
     // The winner in bold, so it stands out before the eye finds the trophy, and the user's
     // own vote, so it is more than the small check and the accent edge.
     let words = Text::new(answer.text.clone())
@@ -379,10 +397,25 @@ fn end_controls(ui: &Ui, t: &Theme, item: &TimelineItem) -> AnyView {
     let id = item.id.clone();
     if !ui.poll_end_asked(&id) {
         let ask_ui = ui.clone();
-        return boxed(Row::new().child(super::common::danger(
-            t,
-            small(ui.t("poll.end")).on_click(move || ask_ui.ask_end_poll(&id, true)),
-        )));
+        // Why this user has End poll, beside it: the others in the room do not see it, and a
+        // red button with no word on that read as something everyone could press.
+        let why = ui.t(if item.own {
+            "poll.end_note_own"
+        } else {
+            "poll.end_note_mod"
+        });
+        return boxed(
+            Row::new()
+                .gap(space::s())
+                .align(Align::Center)
+                .wrap()
+                .child(super::common::danger(
+                    t,
+                    small(ui.t("poll.end")).on_click(move || ask_ui.ask_end_poll(&id, true)),
+                ))
+                // On one line beside the button where it fits, under it where it does not.
+                .child(caption_line(t, why)),
+        );
     }
     let (end_ui, keep_ui, keep_id, muted) = (ui.clone(), ui.clone(), id.clone(), t.text_muted);
     boxed(
@@ -476,13 +509,14 @@ fn poll_field(
     hint: String,
     value: &str,
     refused: bool,
+    width: f32,
     on_input: impl FnMut(&str) + 'static,
 ) -> AnyView {
     boxed(super::common::with_label(
         schnellui::widgets::TextInput::new(value)
             .hint(hint)
             .invalid(refused)
-            .width(crate::theme::poll_field_w())
+            .width(width)
             .text_size(text::body())
             .height(size::field())
             .on_input(on_input),
@@ -561,29 +595,16 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PollKey) -> AnyView {
         .width(crate::theme::poll_form_w())
         .align(Align::Stretch)
         .child(label_line(ui.t("poll.question")))
-        // In a row with the answers' remove column, so all the fields end at one edge.
-        .child(
-            Row::new()
-                .gap(space::s())
-                .align(Align::Center)
-                .child(
-                    Flex::new()
-                        .grow(GROW)
-                        .shrink(SHRINK)
-                        .basis(space::none())
-                        .min_width(space::none())
-                        .child(poll_field(
-                            ui.t("poll.question"),
-                            ui.t("poll.question_hint"),
-                            &question,
-                            refused(&all, PollField::Question),
-                            move |v| {
-                                question_ui.inner.forms.borrow_mut().poll_question = v.to_owned()
-                            },
-                        )),
-                )
-                .child(Column::new().width(size::ACTION)),
-        );
+        // As wide as the answers, so every field of the form ends at one edge; the bins
+        // stand right of that edge.
+        .child(Row::new().child(poll_field(
+            ui.t("poll.question"),
+            ui.t("poll.question_hint"),
+            &question,
+            refused(&all, PollField::Question),
+            crate::theme::poll_field_w(),
+            move |v| question_ui.inner.forms.borrow_mut().poll_question = v.to_owned(),
+        )));
     if let Some(line) = problem(ui, t, &all, PollField::Question) {
         form = form.child(line);
     }
@@ -604,6 +625,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PollKey) -> AnyView {
                     label,
                     answer,
                     refused(&all, PollField::Answer(index)),
+                    crate::theme::poll_field_w(),
                     move |v| {
                         if let Some(a) = input_ui
                             .inner

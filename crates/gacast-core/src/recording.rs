@@ -27,6 +27,8 @@ pub enum RecordPhase {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VoiceRecording {
     pub room: RoomId,
+    /// The root of the open thread whose composer records it; `None` for the room's.
+    pub thread: Option<crate::EventId>,
     pub phase: RecordPhase,
     /// Milliseconds recorded.
     pub elapsed_ms: u64,
@@ -37,9 +39,17 @@ impl VoiceRecording {
     pub fn new(room: RoomId) -> Self {
         Self {
             room,
+            thread: None,
             phase: RecordPhase::Starting,
             elapsed_ms: 0,
         }
+    }
+
+    /// The same recording, made in the composer of the open thread `root`.
+    #[must_use]
+    pub fn in_thread(mut self, root: Option<crate::EventId>) -> Self {
+        self.thread = root;
+        self
     }
 
     /// Whether samples are coming in or are kept: Send has something to send.

@@ -7,6 +7,9 @@ use gacast_core::{
 
 use super::{ForwardKey, ForwardRowsKey, PinsKey, Ui};
 
+/// How long the pinned bar offers Undo after a pin left it, in milliseconds.
+const UNPIN_UNDO_MS: u64 = 8_000;
+
 impl Ui {
     /// Rebuilds every loaded message row, for a change each row may show.
     pub(crate) fn refresh_all_messages(&self) {
@@ -195,13 +198,62 @@ impl Ui {
         self.inner.pins_expanded.set(!shown);
     }
 
-    /// Takes the pin off the message `event` of the open room.
+    /// Takes the pin off the message `event` of the open room. The bar offers Undo for a
+    /// moment once the pin has left it: an unpin changes the room for everyone.
     pub fn unpin(&self, event: &EventId) {
         if let Some(room) = self.inner.timeline_room.borrow().clone() {
+            *self.inner.pins_unpinned.borrow_mut() = Some((room.clone(), event.clone(), None));
             self.dispatch(Command::UnpinMessage {
                 room,
                 event: event.clone(),
             });
+        }
+    }
+
+    /// Pins again the message the user took the pin off last, from the bar's Undo.
+    pub fn undo_unpin(&self) {
+        let taken = self.inner.pins_unpinned.borrow_mut().take();
+        if let Some((room, event, _)) = taken
+            && self.inner.timeline_room.borrow().as_ref() == Some(&room)
+        {
+            self.dispatch(Command::PinMessage { room, event });
+        }
+    }
+
+    /// Whether the bar shows Undo for a pin taken off. The window host wakes the window while
+    /// it does, so the line goes when its time is up without further input.
+    #[must_use]
+    pub fn pin_undo_pending(&self) -> bool {
+        self.inner.pins_unpinned.borrow().is_some()
+    }
+
+    /// Whether the bar offers Undo for the pin taken off last: from when it left the list,
+    /// for [`UNPIN_UNDO_MS`]. A failed unpin, or another room, ends the offer.
+    fn unpin_undo(
+        &self,
+        room: Option<&gacast_core::RoomId>,
+        pins: &[PinnedMessage],
+        failed: bool,
+    ) -> bool {
+        let mut slot = self.inner.pins_unpinned.borrow_mut();
+        let Some((of, event, gone)) = slot.as_mut() else {
+            return false;
+        };
+        if failed || room != Some(&*of) {
+            *slot = None;
+            return false;
+        }
+        // Still in the list: the server has not taken it off yet.
+        if pins.iter().any(|p| p.event == *event) {
+            return false;
+        }
+        let now = (self.inner.clock.borrow())();
+        let since = *gone.get_or_insert(now);
+        if now.saturating_sub(since) < UNPIN_UNDO_MS {
+            true
+        } else {
+            *slot = None;
+            false
         }
     }
 
@@ -292,6 +344,7 @@ impl Ui {
                 jump.filter(|j| j.error.is_some()).map(|j| j.event.clone()),
             )
         });
+        let undo = self.unpin_undo(room.as_ref(), &pins, error.is_some() && !jump_failed);
         // A dismissed failure stays hidden while it lasts; the next one shows again.
         let error = {
             let mut dismissed = self.inner.pins_dismissed.borrow_mut();
@@ -311,6 +364,7 @@ impl Ui {
             window_h: self.inner.window.get().1.max(0.0) as u32,
             error,
             jump_failed,
+            undo,
         }
     }
 }

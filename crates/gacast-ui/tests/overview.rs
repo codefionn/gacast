@@ -52,10 +52,14 @@ fn click_last(sim: &mut Simulator, name: &str) {
     }));
 }
 
+/// Where the window folds the room list away, the page is the only place with the spaces
+/// and rooms, so it lists them.
 #[test]
 fn an_open_server_offers_its_spaces_and_rooms_in_the_main_pane() {
     let _guard = serial();
     let (ui, mut sim, _sink) = start(fixtures::signed_in_with_homeserver_rooms());
+    sim.resize(700.0, 700.0);
+    settle(&ui, &mut sim);
     click(
         &ui,
         &mut sim,
@@ -91,6 +95,33 @@ fn an_open_server_offers_its_spaces_and_rooms_in_the_main_pane() {
         Selection::Room(fixtures::room_id("reading"))
     );
     assert!(offered(&sim, "Rooms of Book Club").is_empty());
+}
+
+/// With the room list beside it, the page does not list the same rooms again: it says where
+/// they are and offers the rooms of the space the user is not in yet.
+#[test]
+fn beside_the_list_the_page_points_to_it_and_browses_the_space() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
+    sim.resize(1100.0, 700.0);
+    settle(&ui, &mut sim);
+    click(&ui, &mut sim, Role::Button, "Rust Lang");
+    settle(&ui, &mut sim);
+    assert!(common::mentions(
+        &sim,
+        "The rooms you are in are listed on the left."
+    ));
+    let offered = offered(&sim, "Rooms of Rust Lang");
+    assert!(
+        !offered.iter().any(|name| name == "general"),
+        "the page lists the rooms again: {offered:?}"
+    );
+    click(&ui, &mut sim, Role::Button, "Browse rooms in this space");
+    settle(&ui, &mut sim);
+    assert!(matches!(
+        ui.with_state(|s| s.selection.clone()),
+        Selection::Browse(_)
+    ));
 }
 
 /// A homeserver with no space and no room keeps the welcome, which says how to start.

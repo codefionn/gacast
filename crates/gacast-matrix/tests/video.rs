@@ -92,6 +92,7 @@ async fn an_mp4_goes_out_as_a_video_and_loads_byte_for_byte(server: ServerKind) 
     alice.dispatch(Command::SendFile {
         room: room.clone(),
         path,
+        thread: None,
     });
     wait_op(&alice, PendingOp::SendFile).await;
     bob.wait_for("bob got the video", |l| {
@@ -183,6 +184,7 @@ async fn a_film_goes_out_with_its_size_length_and_poster(server: ServerKind) {
     alice.dispatch(Command::SendFile {
         room: room.clone(),
         path,
+        thread: None,
     });
     wait_op(&alice, PendingOp::SendFile).await;
     bob.wait_for("bob got the film", |l| video_named(l, "walk.mp4").is_some())
@@ -236,6 +238,7 @@ async fn an_aac_clip_decodes_through_ffmpeg_on_the_receiving_side(server: Server
     alice.dispatch(Command::SendFile {
         room: room.clone(),
         path,
+        thread: None,
     });
     wait_op(&alice, PendingOp::SendFile).await;
     let named = |l: &Log| {

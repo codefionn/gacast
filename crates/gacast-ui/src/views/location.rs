@@ -20,7 +20,7 @@ pub mod names {
     pub const TITLE: &str = "Share location";
     pub const LATITUDE: &str = "Latitude";
     pub const LONGITUDE: &str = "Longitude";
-    pub const GEO_URI: &str = "Paste coordinates, a map link or a geo: URI";
+    pub const GEO_URI: &str = "Coordinates or map link";
     pub const DESCRIPTION: &str = "Description (optional)";
     pub const SEND: &str = "Send location";
 }
@@ -326,6 +326,9 @@ fn field(ui: &Ui, t: &Theme, field: LocationField, name: String) -> AnyView {
     } else {
         text_input
     };
+    // The example in the empty paste field is a step lighter than the muted ink, so beside
+    // the typed numbers it does not read as a value.
+    let hint_theme = crate::theme::field_hint(t);
     let text_input = text_input
         .text_size(text::body())
         .height(size::field())
@@ -343,6 +346,11 @@ fn field(ui: &Ui, t: &Theme, field: LocationField, name: String) -> AnyView {
                 .size(wide, size::field())
                 .child(super::common::with_label(text_input, name))
                 .child(read_field(t, wide, from_paste)),
+        )
+    } else if field == LocationField::GeoUri {
+        named_caption(
+            name,
+            schnellui::widgets::ThemeProvider::new(hint_theme, text_input),
         )
     } else {
         named_caption(name, text_input)
@@ -397,6 +405,8 @@ fn field(ui: &Ui, t: &Theme, field: LocationField, name: String) -> AnyView {
 }
 
 /// Why the latitude or the longitude was refused, under the two fields and as wide as both.
+/// No refusal, no line and no gap: a kept empty line read as a hole between the pair and the
+/// description. The gap over the line lies inside it, so it goes with the line.
 fn pair_error(ui: &Ui, t: &Theme) -> AnyView {
     let (local, said_ui) = (ui.inner.sig.dialog_local, ui.clone());
     let refused = move || {
@@ -408,16 +418,22 @@ fn pair_error(ui: &Ui, t: &Theme) -> AnyView {
         })
     };
     let shown = refused;
-    boxed(super::create::collapsing(
-        error_dynamic(t, move || {
-            if shown() {
-                said_ui.said(local.get().as_ref())
-            } else {
-                String::new()
-            }
-        }),
-        move || !refused(),
-    ))
+    super::create::collapsing(
+        boxed(
+            schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                top: space::xs(),
+                ..schnellui::layout::EdgeInsets::default()
+            })
+            .child(error_dynamic(t, move || {
+                if refused() {
+                    said_ui.said(local.get().as_ref())
+                } else {
+                    String::new()
+                }
+            })),
+        ),
+        move || !shown(),
+    )
 }
 
 /// The number a pasted place gives a latitude or longitude field, where the field stands
@@ -598,7 +614,6 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &LocationKey) -> AnyView {
         // full-width fields made the form a field taller than it needs to be.
         .child(
             Column::new()
-                .gap(space::xs())
                 .align(Align::Stretch)
                 .width(dialog_body())
                 .child(

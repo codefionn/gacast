@@ -123,7 +123,7 @@ fn sign_in_step_embeds_the_sign_in_pages_and_moves_on_when_signed_in() {
     assert!(mentions(&sim, "Step 3 of 4"));
     assert!(mentions(
         &sim,
-        "Sign in with your Matrix account. Your homeserver is the part after the colon in @you:server."
+        "Your server address, e.g. matrix.org. It is the part after the colon in your user ID (@you:matrix.org)."
     ));
     // The page has its own Next, so the wizard's is left out: the skip is Sign in later.
     assert!(sim.find(Role::Button, Some("Next")).is_err());

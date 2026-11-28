@@ -31,6 +31,8 @@ use crate::calls::AudioBackend;
 
 struct Current {
     room: RoomId,
+    /// The open thread whose composer records it, if any.
+    thread: Option<gacast_core::EventId>,
     recording: Recording,
     /// Hands the recording another microphone.
     switch: DeviceSwitch<dyn AudioSource>,
@@ -75,7 +77,13 @@ impl Shared {
 
     /// Runs on a blocking thread: opens the microphone and starts recording, unless a later
     /// command moved the generation on meanwhile.
-    fn open(&self, generation: u64, room: RoomId, input: Option<String>) {
+    fn open(
+        &self,
+        generation: u64,
+        room: RoomId,
+        thread: Option<gacast_core::EventId>,
+        input: Option<String>,
+    ) {
         let source = self.backend.source(input.as_deref());
         let mut slot = self.lock();
         if slot.generation != generation {
@@ -109,6 +117,7 @@ impl Shared {
         });
         slot.current = Some(Current {
             room,
+            thread,
             recording,
             switch,
         });
@@ -147,14 +156,26 @@ impl Recorder {
     /// Starts recording for `room` from `input`, or the default microphone for `None`. Any
     /// earlier recording is thrown away. Returns at once: the microphone opens on a blocking
     /// thread.
+    #[cfg(test)]
     pub(crate) fn start(&self, room: RoomId, input: Option<&str>) {
+        self.start_in(room, None, input);
+    }
+
+    /// As [`Recorder::start`], for the composer of the open thread `thread` of `room` when
+    /// it is `Some`: the voice message goes into that thread.
+    pub(crate) fn start_in(
+        &self,
+        room: RoomId,
+        thread: Option<gacast_core::EventId>,
+        input: Option<&str>,
+    ) {
         let (generation, old) = self.shared.next_generation();
         let shared = self.shared.clone();
         let input = input.map(str::to_owned);
         tokio::task::spawn_blocking(move || {
             // Joining the old recording's thread waits at most one 10 ms frame.
             drop(old);
-            shared.open(generation, room, input);
+            shared.open(generation, room, thread, input);
         });
     }
 
@@ -210,7 +231,10 @@ impl Recorder {
     pub(crate) fn finish(&self) {
         let (_, current) = self.shared.next_generation();
         let Some(Current {
-            room, recording, ..
+            room,
+            thread,
+            recording,
+            ..
         }) = current
         else {
             return;
@@ -223,6 +247,7 @@ impl Recorder {
                     ogg,
                     duration_ms,
                     waveform,
+                    thread,
                 }),
                 Err(error) => Item::Event(Event::OpFinished {
                     op: PendingOp::SendVoice,
@@ -378,15 +403,39 @@ mod tests {
             ogg,
             duration_ms,
             waveform,
+            thread,
         } = cmd
         else {
             panic!("{cmd:?}");
         };
         assert_eq!(room, rid());
+        assert_eq!(thread, None);
         assert!(duration_ms >= 300, "{duration_ms}");
         assert!(!waveform.is_empty() && waveform.len() <= 100);
         let pcm = gacast_media::decode(ogg, Some("audio/ogg")).unwrap();
         assert!(pcm.duration_ms().abs_diff(duration_ms) <= 20);
+    }
+
+    #[tokio::test]
+    async fn a_recording_in_a_thread_goes_to_that_thread() {
+        let (r, mut rx) = recorder(Some(440.0));
+        let root = gacast_core::EventId::new("$root:x").unwrap();
+        r.start_in(rid(), Some(root.clone()), None);
+        assert!(matches!(
+            rx.recv().await,
+            Some(Item::Event(Event::RecordingStarted))
+        ));
+        r.finish();
+        let cmd = loop {
+            match tokio::time::timeout(Duration::from_secs(10), rx.recv())
+                .await
+                .unwrap()
+            {
+                Some(Item::Command(c)) => break c,
+                _ => continue,
+            }
+        };
+        assert!(matches!(cmd, Command::SendVoice { thread: Some(t), .. } if t == root));
     }
 
     #[tokio::test]

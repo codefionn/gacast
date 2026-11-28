@@ -189,9 +189,9 @@ pub(crate) fn member_rows(ui: &Ui, members: &crate::ui::MembersDock) -> AnyView 
 }
 
 /// The thread composer's Send, off or not, as a replacement view.
-pub(crate) fn thread_send(ui: &Ui, off: bool) -> AnyView {
+pub(crate) fn thread_send(ui: &Ui, key: (bool, bool, bool)) -> AnyView {
     let ui = ui.clone();
-    boxed(themed(move |t| thread::send_button(&ui, t, off)))
+    boxed(themed(move |t| thread::send_button(&ui, t, key)))
 }
 
 /// The messages of the open thread, as a replacement view.
@@ -384,6 +384,7 @@ pub(crate) fn root(ui: &Ui, key: &RootKey) -> AnyView {
     let ui = ui.clone();
     match key.clone() {
         RootKey::Shell => boxed(themed(move |t| shell(&ui, t))),
+        RootKey::Starting => boxed(themed(move |t| starting(&ui, t))),
         setup @ RootKey::Setup { .. } => boxed(themed(move |t| setup::screen(&ui, t, &setup))),
         lock @ RootKey::Lock { .. } => boxed(themed(move |t| lock::screen(&ui, t, &lock))),
         page => sign_in_page(&ui, page, login::Place::Window),
@@ -391,11 +392,20 @@ pub(crate) fn root(ui: &Ui, key: &RootKey) -> AnyView {
 }
 
 /// The sign-in page `key` names, in the window or as a step of the setup wizard.
+/// Builds a sign-in page: in the setup wizard's card its forms take the card's width.
+fn at<R>(place: login::Place, build: impl FnOnce() -> R) -> R {
+    if place == login::Place::Step {
+        crate::theme::with_wide_form(build)
+    } else {
+        build()
+    }
+}
+
 fn sign_in_page(ui: &Ui, key: RootKey, place: login::Place) -> AnyView {
     let ui = ui.clone();
     match key {
         RootKey::Server { message, pending } => boxed(themed(move |t| {
-            login::server(&ui, t, &message, pending, place)
+            at(place, || login::server(&ui, t, &message, pending, place))
         })),
         RootKey::Methods {
             server,
@@ -404,12 +414,14 @@ fn sign_in_page(ui: &Ui, key: RootKey, place: login::Place) -> AnyView {
             message,
             pending,
         } => boxed(themed(move |t| {
-            place.wrap(
-                t,
-                login::methods(
-                    &ui, t, &server, &methods, starting, &message, pending, place,
-                ),
-            )
+            at(place, || {
+                place.wrap(
+                    t,
+                    login::methods(
+                        &ui, t, &server, &methods, starting, &message, pending, place,
+                    ),
+                )
+            })
         })),
         RootKey::Waiting { url, .. } => boxed(themed(move |t| login::waiting(&ui, t, &url, place))),
         RootKey::Device {
@@ -426,7 +438,9 @@ fn sign_in_page(ui: &Ui, key: RootKey, place: login::Place) -> AnyView {
             message,
             pending,
         } => boxed(themed(move |t| {
-            login::register(&ui, t, &server, &signup, &step, &message, pending, place)
+            at(place, || {
+                login::register(&ui, t, &server, &signup, &step, &message, pending, place)
+            })
         })),
         RootKey::Qr {
             phase,
@@ -438,10 +452,24 @@ fn sign_in_page(ui: &Ui, key: RootKey, place: login::Place) -> AnyView {
         })),
         // Under the storage passphrase prompt the page is empty: the prompt comes first,
         // and the card around it read as a second thing to fill in.
-        RootKey::Shell | RootKey::Lock { .. } | RootKey::Setup { .. } | RootKey::Veiled => {
-            common::nothing()
-        }
+        RootKey::Shell
+        | RootKey::Starting
+        | RootKey::Lock { .. }
+        | RootKey::Setup { .. }
+        | RootKey::Veiled => common::nothing(),
     }
+}
+
+/// The wait while the stored accounts open: one quiet line in the middle of the window, where
+/// the sign-in card would have stood.
+fn starting(ui: &Ui, t: &schnellui::widgets::Theme) -> AnyView {
+    boxed(
+        Column::new()
+            .fill()
+            .align(Align::Center)
+            .justify(Justify::Center)
+            .child(common::loading_line(t, ui.t("start.opening"))),
+    )
 }
 
 fn shell(ui: &Ui, _t: &schnellui::widgets::Theme) -> AnyView {
@@ -628,7 +656,9 @@ pub(crate) fn main_pane(ui: &Ui, slot: &MainSlot) -> AnyView {
             } => welcome(&ui, t, *dms, *empty, *back, *forward),
             MainKey::Overview(key) => overview::overview(&ui, t, key),
             MainKey::Home(home) => home::home(&ui, t, home),
-            MainKey::Room(_, layout) => timeline::timeline(&ui, t, *layout),
+            MainKey::Room(_, layout, under_call) => {
+                timeline::timeline(&ui, t, *layout, *under_call)
+            }
             MainKey::Explore { back, forward } => explore::explore(&ui, t, *back, *forward),
             MainKey::Hierarchy(key) => hierarchy::hierarchy(&ui, t, key),
             MainKey::Profile(account, ..) => {
@@ -659,16 +689,24 @@ pub(crate) fn main_pane(ui: &Ui, slot: &MainSlot) -> AnyView {
                     .grow(GROW)
                     .basis(space::none())
                     // One tile of a call filling the window has it edge to edge.
-                    .child(
-                        Pad::all(
-                            if matches!(key, MainKey::Room(_, crate::ui::RoomLayout::Full)) {
-                                space::none()
-                            } else {
-                                space::l()
-                            },
-                        )
-                        .child(pane),
-                    ),
+                    .child({
+                        let full = matches!(key, MainKey::Room(_, crate::ui::RoomLayout::Full, _));
+                        let inset = if full { space::none() } else { space::l() };
+                        // Home scrolls to the window's foot, so a card that goes on under the
+                        // edge fades there. Over a strip of page the fade read as a scrollbar.
+                        let foot = if matches!(key, MainKey::Home(_)) {
+                            space::none()
+                        } else {
+                            inset
+                        };
+                        Pad::insets(schnellui::layout::EdgeInsets {
+                            top: inset,
+                            left: inset,
+                            right: inset,
+                            bottom: foot,
+                        })
+                        .child(pane)
+                    }),
             ),
         )
     }));

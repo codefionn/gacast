@@ -34,6 +34,14 @@ pub mod names {
     pub fn moderate(name: &str) -> String {
         format!("Moderate {name}")
     }
+    /// The Unban button beside a banned person's row.
+    pub fn unban(name: &str) -> String {
+        format!("Lift the ban on {name}")
+    }
+    /// The captions of the member list's groups by role.
+    pub const ADMINS: &str = "Admins";
+    pub const MODERATORS: &str = "Moderators";
+    pub const MEMBERS: &str = "Members";
 }
 
 /// The words for a role. A level with no name of its own says so, with its number: "Custom
@@ -57,7 +65,13 @@ fn action_words(ui: &Ui, action: ModerationAction) -> String {
 }
 
 /// An icon button that opens `menu`, with `name` as its tooltip and accessible name.
-fn menu_button(t: &Theme, name: String, menu: ContextMenu) -> AnyView {
+pub(super) fn menu_button(t: &Theme, name: String, menu: ContextMenu) -> AnyView {
+    menu_button_tip(t, name.clone(), name, menu)
+}
+
+/// `menu_button` with a tooltip shorter than its accessible name: "More actions" over the
+/// glyph, where the name says whose actions they are.
+pub(super) fn menu_button_tip(t: &Theme, name: String, tip: String, menu: ContextMenu) -> AnyView {
     // The words of the app's controls, not the toolkit's larger default, on full rows.
     let menu = menu
         .text_size(crate::theme::text::control())
@@ -73,9 +87,9 @@ fn menu_button(t: &Theme, name: String, menu: ContextMenu) -> AnyView {
                 ),
             )
             .child(
-                button(name.clone())
+                button(name)
                     .icon_only()
-                    .tooltip(name)
+                    .tooltip(tip)
                     .appearance(ButtonAppearance::Ghost)
                     .width(size::ACTION)
                     .height(size::ACTION)
@@ -97,22 +111,25 @@ pub(super) fn room_menu_button(
     let mut menu = ContextMenu::new().name(ui.t("report.room_menu"));
     // A narrow header has no room for Search and Threads: they head its menu.
     if key.folded {
-        let (search_ui, threads_ui) = (ui.clone(), ui.clone());
-        menu = menu
-            .item(
-                ContextMenuItem::new(ui.t("search.button"))
-                    .on_select(move || search_ui.toggle_room_search()),
-            )
-            .item(
-                ContextMenuItem::new(ui.t("thread.button"))
-                    .on_select(move || threads_ui.toggle_threads()),
-            );
+        let search_ui = ui.clone();
+        menu = menu.item(
+            ContextMenuItem::new(ui.t("search.button"))
+                .on_select(move || search_ui.toggle_room_search()),
+        );
+    }
+    // Threads goes a step before Search, so a header with room for one keeps Search.
+    if key.folded || key.no_threads {
+        let threads_ui = ui.clone();
+        menu = menu.item(
+            ContextMenuItem::new(ui.t("thread.button"))
+                .on_select(move || threads_ui.toggle_threads()),
+        );
     }
     // A narrower one has no room for the person, Members and Invite either.
     if key.crowded {
         menu = crowded_items(ui, key, menu);
     }
-    if key.folded || key.crowded {
+    if key.folded || key.no_threads || key.crowded {
         menu = menu.item(ContextMenuItem::separator());
     }
     if let Some(room) = &key.room {
@@ -183,10 +200,10 @@ pub(super) fn moderate_button(ui: &Ui, t: &Theme, member: &MemberRow) -> Option<
             )
             .item(ContextMenuItem::separator());
     }
-    for (at, action) in member.actions.iter().enumerate() {
-        if at > 0 {
-            menu = menu.item(ContextMenuItem::separator());
-        }
+    // The actions that take someone out are one group under the rule, Kick then Ban: a rule
+    // between every item made all three look alike, and Ban's red alone sets the worse one
+    // apart within the group.
+    for action in &member.actions {
         let (item_ui, user, action) = (ui.clone(), member.user.clone(), *action);
         menu = menu.item(
             ContextMenuItem::new(action_words(ui, action))

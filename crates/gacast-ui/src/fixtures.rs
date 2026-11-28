@@ -2258,6 +2258,31 @@ pub fn search_hits() -> Vec<gacast_core::SearchHit> {
     ]
 }
 
+/// What the search of an encrypted room finds for "sync": the loaded messages of
+/// [`conversation`] whose words hold it in any case, newest first, as the adapter's local
+/// search reads the event cache.
+pub fn local_search_hits() -> Vec<gacast_core::SearchHit> {
+    let mut hits: Vec<gacast_core::SearchHit> = conversation()
+        .into_iter()
+        .filter_map(|i| {
+            let body = i.body.text()?.to_owned();
+            if !body.to_lowercase().contains("sync") {
+                return None;
+            }
+            Some(gacast_core::SearchHit {
+                event_id: i.event_id.clone()?,
+                sender: i.sender.clone(),
+                sender_name: i.sender_name.clone(),
+                timestamp_ms: i.timestamp_ms,
+                body,
+                thread_root: None,
+            })
+        })
+        .collect();
+    hits.reverse();
+    hits
+}
+
 /// The hit of [`search_hits`] the timeline has not loaded.
 pub fn search_hit_older() -> gacast_core::SearchHit {
     gacast_core::SearchHit {

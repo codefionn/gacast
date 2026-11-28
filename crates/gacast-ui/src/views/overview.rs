@@ -1,6 +1,6 @@
 //! The main pane while a server or a space is open and no room is: its spaces and its rooms,
 //! to pick from. The list column beside it shows the same rooms with what was said last; here
-//! a room says what the list does not: its address and whether it is encrypted.
+//! a room says what the list does not: whether it is encrypted.
 
 use gacast_core::Command;
 use schnellui::layout::EdgeInsets;
@@ -25,6 +25,55 @@ pub(super) fn overview(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
     // The sections stand as far apart as the list beside the page has its groups, so the two
     // read as one layout.
     let mut body = Column::new().gap(space::l()).align(Align::Stretch);
+    if key.list_beside {
+        body = body.child(beside(ui, t, key));
+    } else {
+        body = listed(ui, t, key, body);
+    }
+    let page = Pad::insets(EdgeInsets {
+        top: space::m(),
+        bottom: space::xxl(),
+        ..EdgeInsets::default()
+    })
+    .child(super::home::centered(body));
+    page_frame(ui, t, key, page)
+}
+
+/// With the room list beside the page, the page does not list the spaces and rooms again:
+/// the same rows twice side by side told nothing new. It says where they are and, in a
+/// space, offers the way to the rooms of the space the user is not in yet.
+fn beside(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
+    let empty = key.spaces.is_empty() && key.all_rooms == 0;
+    let words = if empty {
+        "rooms.none_in_space"
+    } else if key.head.space.is_some() {
+        "overview.listed_space"
+    } else {
+        "overview.listed_home"
+    };
+    let mut column = Column::new()
+        .gap(space::s())
+        .align(Align::Start)
+        .child(super::common::muted_wrapped(t, ui.t(words)));
+    if let Some(space) = key.head.space.clone() {
+        let (go, name) = (ui.clone(), key.title.clone());
+        column = column.child(
+            button(ui.t("overview.browse"))
+                .appearance(ButtonAppearance::Outline)
+                .on_click(move || {
+                    go.dispatch(Command::BrowseSpace {
+                        space: space.clone(),
+                        name: name.clone(),
+                    });
+                }),
+        );
+    }
+    boxed(column)
+}
+
+/// The spaces and rooms of the page, where the room list is folded away and the page is the
+/// only place that shows them.
+fn listed(ui: &Ui, t: &Theme, key: &OverviewKey, mut body: Column) -> Column {
     if !key.spaces.is_empty() {
         let mut rows = Column::new().align(Align::Stretch);
         for space in &key.spaces {
@@ -68,25 +117,30 @@ pub(super) fn overview(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
                     t,
                     ui.n("overview.filter_hides", key.all_rooms as u64, &[]),
                 ))
-                .child(super::common::link_action(
+                // An outlined button, as the list's own empty state has it.
+                .child(
                     button(ui.t("rooms.show_all"))
-                        .side_pad(space::none())
+                        .appearance(ButtonAppearance::Outline)
                         .on_click(move || {
                             clear_ui.clear_room_filter();
                         }),
-                )),
+                ),
         );
         // "0 of 3" beside the caption only repeated the line under it.
         body = body.child(section(t, ui.t("spaces.rooms_heading"), None, line));
     } else if key.spaces.is_empty() {
         body = body.child(super::common::muted(t, ui.t("rooms.none_in_space")));
     }
-    let page = Pad::insets(EdgeInsets {
-        top: space::m(),
-        bottom: space::xxl(),
-        ..EdgeInsets::default()
-    })
-    .child(super::home::centered(body));
+    body
+}
+
+/// The page around `page`: the head over a scrolling column.
+fn page_frame(
+    ui: &Ui,
+    t: &Theme,
+    key: &OverviewKey,
+    page: impl schnellui::widgets::View + 'static,
+) -> AnyView {
     let title = if key.title.trim().is_empty() {
         ui.t("rooms.unnamed_space")
     } else {
@@ -161,7 +215,7 @@ fn head(ui: &Ui, t: &Theme, key: &OverviewKey, title: &str) -> AnyView {
                             .ellipsis(),
                     ),
             )
-            .child(head_buttons(ui, t, key)),
+            .child(head_buttons(ui, key)),
     );
     if let Some(topic) = about.topic.clone().filter(|s| !s.trim().is_empty()) {
         words = words.child(Text::new(topic).size(text::body()).wrap(WrapMode::Word));
@@ -180,7 +234,7 @@ fn head(ui: &Ui, t: &Theme, key: &OverviewKey, title: &str) -> AnyView {
             top: space::s(),
             ..EdgeInsets::default()
         })
-        .child(actions(ui, key, title)),
+        .child(actions(ui, t, key)),
     );
     // Back and forward stand in the row of the picture and the name, as they stand before
     // the title of Explore: on a row of their own they floated over the page. They are
@@ -276,10 +330,9 @@ fn facts(ui: &Ui, key: &OverviewKey) -> String {
 }
 
 /// What the user may do with what is open, in words, in a row that wraps where the pane is
-/// narrow. In a space: Invite and Add existing rooms where the space lets them, Browse
-/// rooms, New room and the settings. On the homeserver: New room, the public rooms and the
-/// way to another space.
-fn actions(ui: &Ui, key: &OverviewKey, title: &str) -> AnyView {
+/// narrow. In a space: Invite and Add existing rooms where the space lets them, and New
+/// room. On the homeserver: New room, the public rooms and the way to another space.
+fn actions(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
     let mut row = Row::new().wrap().gap(space::s()).align(Align::Center);
     let outline = |words: &str| button(ui.t(words)).appearance(ButtonAppearance::Outline);
     let Some(space) = key.head.space.clone() else {
@@ -313,17 +366,9 @@ fn actions(ui: &Ui, key: &OverviewKey, title: &str) -> AnyView {
             Box::new(move || go.open_space_invite(&id)),
         );
     }
-    let (go, id, name) = (ui.clone(), space.clone(), title.to_owned());
-    row = add(
-        row,
-        "hierarchy.browse",
-        Box::new(move || {
-            go.dispatch(Command::BrowseSpace {
-                space: id.clone(),
-                name: name.clone(),
-            });
-        }),
-    );
+    // Browse rooms is the first button of the list's title bar beside the page, under the
+    // same name. A second one here made four buttons in a row for one space, and the two
+    // did the same thing a few centimetres apart.
     if key.head.can_add {
         let (go, id) = (ui.clone(), space.clone());
         row = add(
@@ -338,28 +383,28 @@ fn actions(ui: &Ui, key: &OverviewKey, title: &str) -> AnyView {
         "create.room.title",
         Box::new(move || go.open_new_room()),
     );
-    boxed(row)
-}
-
-/// The buttons at the end of the name's line: pin or unpin, and the space's settings as an
-/// icon, as a room has its settings in its header. Among the actions under the name, Space
-/// settings stood alone on a second line in a pane of 628 or 900. The two wrap under the
-/// name together.
-fn head_buttons(ui: &Ui, t: &Theme, key: &OverviewKey) -> AnyView {
-    let row = Row::new()
-        .gap(space::s())
-        .align(Align::Center)
-        .child(pin_button(ui, key));
-    let Some(space) = key.head.space.clone() else {
-        return boxed(row);
-    };
-    let go = ui.clone();
-    boxed(row.child(super::common::header_icon_button(
+    // The space's settings close the row of what the user may do with it, as an icon with
+    // its name as the tooltip. At the far end of the name's line the gear stood apart from
+    // the title and from these buttons.
+    let (go, id) = (ui.clone(), space);
+    row = row.child(super::common::header_icon_button(
         t,
         ui.t("spaces.settings"),
         MdIcon::outlined("settings", outlined::ICON_SETTINGS),
-        move || go.open_space_settings(&space),
-    )))
+        move || go.open_space_settings(&id),
+    ));
+    boxed(row)
+}
+
+/// The button at the end of the name's line: Pin to sidebar, for a space opened from the
+/// homeserver's list. The space's settings stand with the actions under the name.
+fn head_buttons(ui: &Ui, key: &OverviewKey) -> AnyView {
+    boxed(
+        Row::new()
+            .gap(space::s())
+            .align(Align::Center)
+            .child(pin_button(ui, key)),
+    )
 }
 
 /// Pins the open space to the sidebar: an outlined button at the end of the name's line, for
@@ -546,29 +591,31 @@ fn room_row(ui: &Ui, t: &Theme, room: &OverviewRoom, width: u32, quiet: bool) ->
         } else {
             "timeline.not_encrypted"
         });
+        // Whether it is encrypted, which the list beside the page does not say. The address
+        // is for a screen reader only: drawn, it was a long grey id on every row.
         let line = match &room.alias {
             Some(alias) => ui.f("overview.facts", &[("first", alias), ("rest", &lock)]),
-            None => lock,
+            None => lock.clone(),
         };
-        said.push(line.clone());
-        row = row.height(crate::theme::row_title()).subtitle(line);
+        said.push(line);
+        row = row.height(crate::theme::row_title()).subtitle(lock);
     }
     if let Some(time) = &room.time {
         row = row.meta(time.clone());
-    } else if room.unread > 0 || room.marked {
-        // No time over the count: an empty one keeps the count on the address's line, where
-        // the rooms with a time have it. Alone it stood at the name's line.
+    } else if room.unread > 0 {
+        // No time over the count: it stands in the middle of the row, as high as the
+        // picture. An empty time put it on the second line, a few pixels under the middle,
+        // and it read as out of line.
+        row = row.trailing_centered();
+    } else if room.marked {
+        // The marked dot sits beside a time; an empty one gives it its place.
         row = row.meta(" ".to_owned());
     }
     if room.unread == 0 && room.marked {
-        // The dot the list beside the page has for a room set aside.
-        let (dot, _) = crate::theme::strong_fill(t.accent);
+        // The mark the list beside the page has for a room set aside: a dot before the time.
         let marked = ui.t("rooms.marked_unread");
         said.push(marked.clone());
-        row = row
-            .trailing(super::rooms::MARKED_DOT)
-            .trailing_pill_ink(crate::theme::CLEAR, dot)
-            .tooltip(marked);
+        row = row.meta_dot(super::rooms::marked_dot(t)).tooltip(marked);
     }
     if room.muted {
         said.push(ui.t("rooms.notify.muted_value"));
@@ -598,11 +645,12 @@ fn room_row(ui: &Ui, t: &Theme, room: &OverviewRoom, width: u32, quiet: bool) ->
 
 /// The pin at the end of a row whose space is pinned to the sidebar, over the row and as
 /// high as it is. It is only drawn: the row carries the words. Filled, as a pin that holds
-/// something: the outline read as a button to pin it.
+/// something: the outline read as a button to pin it. In the text color: small and grey it
+/// read as a faint control that shows under the pointer, not as a state.
 pub(super) fn pin_mark(t: &Theme) -> AnyView {
     end_mark(
         MdIcon::outlined_filled("push_pin", outlined::filled::ICON_PUSH_PIN),
-        t.text_muted,
+        t.text,
     )
 }
 

@@ -671,6 +671,7 @@ impl Ui {
                 pixels: pixels(file.media.as_ref()),
                 clip: None,
                 failed: false,
+                muted: false,
                 item: item.clone(),
             },
             TimelineBody::Video(video) => EnlargedKey {
@@ -681,6 +682,7 @@ impl Ui {
                     .media
                     .as_ref()
                     .is_some_and(|m| self.audio_failed(m).is_some()),
+                muted: self.video_muted(),
                 item: item.clone(),
             },
             _ => {

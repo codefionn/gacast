@@ -137,9 +137,12 @@ fn click_theme(app: &Theme, rail: &Theme, outline: Outline) -> Theme {
         separator: app.separator,
         ..shaped
     };
-    // The focus ring is the rail's ink, light on the dark rail, so the keyboard's ring and the
-    // accent frame of the selected space never look alike, also when they are on one entry.
-    let ring = schnellui::widgets::InteractionStyle::border(rail.text);
+    // The focus ring is the one every control wears: the rail's accent a gap outside the entry,
+    // with its halo, or the layout's own ring color (high contrast's yellow).
+    let ring = match app.interactions.focus.border {
+        Some(color) if color != app.accent => schnellui::widgets::InteractionStyle::border(color),
+        _ => schnellui::widgets::InteractionStyle::border(rail.accent),
+    };
     theme.interactions.focus = ring;
     if let Some(button) = theme.component_interactions.button.as_mut() {
         button.focus = ring;
@@ -209,26 +212,25 @@ fn rail_button_kept(
                     crate::theme::avatar_tint(app, seed),
                     crate::theme::avatar_ink(app, seed),
                 ),
-                // Selected, letters keep their plate inside the open entry's frame, as a
-                // picture does: an accent plate for letters and a frame for a picture showed
-                // one state two ways.
+                // Selected, letters lie on a plate in the rail's accent: with the bar at the
+                // entry's left that is the mark of the open entry.
+                _ if selected => crate::theme::rail_badge(),
                 _ => (t.surface, t.text),
             };
-            let plate = if selected {
-                // The open entry's frame, round its plate: a person keeps their color in it.
-                selected_frame(t, outline, framed_plate(outline, disc))
-            } else {
-                edged(
-                    t,
-                    // A person's disc has its own color, which stands off the strip.
-                    person,
-                    Panel::new()
-                        .width(size::icon())
-                        .height(size::icon())
-                        .radius(outline.radius())
-                        .surface(disc),
-                )
-            };
+            // No ring round the open entry: a ring is what the keyboard's focus draws, and an
+            // accent ring for the open entry beside the light ring of focus looked alike. The
+            // bar in the strip and the plate's tint mark the open entry.
+            let plate = edged(
+                t,
+                // A person's disc has its own color, which stands off the strip, as does the
+                // accent plate.
+                person || selected,
+                Panel::new()
+                    .width(size::icon())
+                    .height(size::icon())
+                    .radius(outline.radius())
+                    .surface(disc),
+            );
             let button = with_value(
                 click_button(app, t, icon, outline, selected, drag.clone(), on_click),
                 initials.clone(),
@@ -260,21 +262,11 @@ fn rail_button_kept(
             height,
             rgba,
         } => {
-            // A picture cannot take the selected fill: it sits in the open entry's frame,
-            // with the bar at its left as on every entry.
-            let face: AnyView = if selected {
-                let inner = crate::theme::framed_inner(size::icon(), size::HAIRLINE);
-                boxed(selected_frame(
-                    t,
-                    outline,
-                    Image::from_rgba(*width, *height, rgba.clone()).size(inner, inner),
-                ))
-            } else {
-                boxed(
-                    Image::from_rgba(*width, *height, rgba.clone())
-                        .size(size::icon(), size::icon()),
-                )
-            };
+            // A picture cannot take the selected tint: the bar at its left marks it open,
+            // as it does on every entry. A ring round it looked like the keyboard's.
+            let face: AnyView = boxed(
+                Image::from_rgba(*width, *height, rgba.clone()).size(size::icon(), size::icon()),
+            );
             boxed(
                 Stack::new()
                     .size(size::icon(), size::icon())
@@ -317,50 +309,6 @@ fn rail_button_kept(
     )
 }
 
-/// The open entry's frame: a ring in the rail's accent at the entry's edge, a hairline of the
-/// strip inside it, and `face` inside that, [`crate::theme::framed_inner`] across. Every kind
-/// of entry has it, with the bar at its left: a picture, a person's disc, and letters or a
-/// symbol on the accent plate. A picture once had a frame and the others a fill alone, so the
-/// rail had three looks for one state. The strip's hairline keeps the ring apart from a plate
-/// in the accent's own color. The keyboard's ring is the rail's light ink and stands outside
-/// the entry, so the two never look alike.
-fn selected_frame(
-    t: &Theme,
-    outline: Outline,
-    face: impl schnellui::widgets::View + 'static,
-) -> Panel {
-    Panel::new()
-        .padding(size::RING_WIDTH)
-        .no_outline()
-        .radius(outline.radius())
-        .surface(t.accent)
-        .child(
-            Panel::new()
-                .padding(size::HAIRLINE)
-                .no_outline()
-                .radius(inner_radius(outline, size::RING_WIDTH))
-                .surface(t.surface_muted)
-                .child(face),
-        )
-}
-
-/// The corner radius of what lies `inset` in from an entry's edge, so its corners follow the
-/// entry's: a circle stays a circle.
-fn inner_radius(outline: Outline, inset: f32) -> f32 {
-    (outline.radius() - inset).max(space::none())
-}
-
-/// A plate in `fill` that fits in the open entry's frame.
-fn framed_plate(outline: Outline, fill: schnellui::scene::Color) -> Panel {
-    let inner = crate::theme::framed_inner(size::icon(), size::HAIRLINE);
-    Panel::new()
-        .width(inner)
-        .height(inner)
-        .no_outline()
-        .radius(inner_radius(outline, size::RING_WIDTH + size::HAIRLINE))
-        .surface(fill)
-}
-
 /// A rail plate that is not the open one, with a hairline in the rail's outline color: the
 /// plate's fill is a small step off the strip, and the hairline gives its edge 3:1. The
 /// keyboard's ring is wider, lighter and stands off the entry, so the two are not alike.
@@ -393,23 +341,23 @@ fn symbol_face(
     keep: Option<ComponentRef>,
     on_click: impl FnMut() + 'static,
 ) -> AnyView {
-    // Home looks like every other entry; open, it has the frame and the bar every open entry
-    // has. A tinted home disc read as an entry that was half selected.
-    let (disc, ink) = (t.surface, t.text);
-    let button = click_button(app, t, icon, Outline::Circle, selected, None, on_click);
-    let plate = if selected {
-        selected_frame(t, Outline::Circle, framed_plate(Outline::Circle, disc))
+    // Home looks like every other entry; open, it has the accent plate and the bar every
+    // open entry has.
+    let (disc, ink) = if selected {
+        crate::theme::rail_badge()
     } else {
-        edged(
-            t,
-            false,
-            Panel::new()
-                .width(size::icon())
-                .height(size::icon())
-                .radius(size::icon_radius())
-                .surface(disc),
-        )
+        (t.surface, t.text)
     };
+    let button = click_button(app, t, icon, Outline::Circle, selected, None, on_click);
+    let plate = edged(
+        t,
+        selected,
+        Panel::new()
+            .width(size::icon())
+            .height(size::icon())
+            .radius(size::icon_radius())
+            .surface(disc),
+    );
     boxed(
         Stack::new()
             .size(size::icon(), size::icon())
@@ -440,7 +388,7 @@ fn glyph(name: String, face: &str) -> ServerIcon {
     }
 }
 
-/// The unread count as a solid pill in the rail's accent with a bold numeral, the same look as
+/// The unread count as a solid pill in the rail's unread red with a bold numeral, the same look as
 /// the pill of a room row. It is `size::rail_badge()` high and at least as wide, so one digit
 /// sits in a circle. With no count it has no size and no ring. The text keeps the status
 /// role, so the count stays in the accessibility tree.
@@ -448,7 +396,7 @@ fn glyph(name: String, face: &str) -> ServerIcon {
 /// A ring in the strip's color keeps it apart from the disc it sits on. It looks the same on
 /// the open entry, whose plate keeps its own color inside the frame.
 fn unread_badge(unread: impl Fn() -> u32 + Clone + 'static) -> AnyView {
-    let (fill, ink) = crate::theme::rail_badge();
+    let (fill, ink) = crate::theme::rail_unread();
     let strip = crate::theme::current(|l| l.rail.strip);
     let (count, pad) = (unread.clone(), unread.clone());
     let edge = move || {
@@ -502,7 +450,7 @@ fn unread_badge(unread: impl Fn() -> u32 + Clone + 'static) -> AnyView {
 /// and dot are pictures: a panel's fill is drawn under a space's picture. Hidden they have no
 /// size.
 fn news_dot(shown: impl Fn() -> bool + Clone + 'static) -> AnyView {
-    let (fill, _) = crate::theme::rail_badge();
+    let (fill, _) = crate::theme::rail_unread();
     let strip = crate::theme::current(|l| l.rail.strip);
     let dot = crate::theme::rail_news_dot();
     let ringed = crate::theme::rail_news_ringed();
@@ -652,7 +600,9 @@ pub(crate) fn sidebar_head(ui: &Ui, key: &HeadKey) -> AnyView {
         for (id, host) in &key.others {
             let icon = ServerIcon {
                 name: ui.f("rail.switch_to", &[("user", &id.as_str()), ("host", host)]),
-                tooltip: ui.f("rail.tooltip", &[("host", host), ("user", &id.as_str())]),
+                // The tooltip says what the entry does: the host and the user alone did not
+                // tell an account to switch to from one more place.
+                tooltip: ui.f("rail.switch_tip", &[("host", host), ("user", &id.as_str())]),
                 face: Face::Person {
                     initials: space_initials(
                         id.as_str()
@@ -683,10 +633,12 @@ pub(crate) fn sidebar_head(ui: &Ui, key: &HeadKey) -> AnyView {
                     .child(switch_mark(t)),
             );
         }
-        let others: AnyView = if key.others.is_empty() {
-            super::common::nothing()
+        // The other accounts stand between two rules, a group of their own between Home and
+        // the places of this account: right under Home they read as one more space.
+        let (others, accounts_rule): (AnyView, AnyView) = if key.others.is_empty() {
+            (super::common::nothing(), super::common::nothing())
         } else {
-            boxed(others)
+            (boxed(others), boxed(Divider::new()))
         };
         // The provider hands the rail's palette to the divider.
         boxed(ThemeProvider::new(
@@ -712,6 +664,7 @@ pub(crate) fn sidebar_head(ui: &Ui, key: &HeadKey) -> AnyView {
                             move || unread.get()
                         }))),
                 )
+                .child(accounts_rule)
                 .child(others)
                 .child(Divider::new())
                 .child(

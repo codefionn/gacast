@@ -60,9 +60,11 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
                 String::new()
             }
         };
+        // Details on the line's first row of words: centred beside two wrapped rows it stood
+        // between them and read as on neither.
         let line = Row::new()
             .gap(space::s())
-            .align(Align::Center)
+            .align(Align::Start)
             .child(note(
                 MdIcon::outlined("error", outlined::ICON_ERROR),
                 ui.t("message.video_failed"),
@@ -72,6 +74,8 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
                 super::common::inline_button(ui.t("timeline.details"))
                     .appearance(schnellui::widgets::ButtonAppearance::Link)
                     .text_size(text::caption())
+                    // One caption line tall, so its word stands on the note's first line.
+                    .height(crate::theme::note_link())
                     .on_click(move || shown.set(!shown.peek(|s| *s))),
             );
         // Why it does not play right under the card, as an audio clip has it, and the
@@ -105,7 +109,13 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
         }
         return boxed(column);
     }
-    let (width, height) = place(video.file.width, video.file.height);
+    // With no poster the place shows nothing but Play: a smaller frame, so the empty box does
+    // not take a full picture's height in the conversation. The viewer still shows it large.
+    let (width, height) = if video.thumbnail.is_none() {
+        crate::theme::video_bare(place(video.file.width, video.file.height))
+    } else {
+        place(video.file.width, video.file.height)
+    };
     let muted = t.text_muted;
     let inside = player(ui, t, item, video, media, (width, height));
     let detail = match video.file.size {
@@ -117,39 +127,32 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
     };
     // The picture and its controls in one card, as an audio clip's are: a play button, a thin
     // slider and a save icon loose under the picture did not read as the film's own bar.
-    let card = Panel::new()
-        .padding(space::xs())
-        .radius(size::ROW_RADIUS)
-        .outline(t.separator)
-        .surface(t.surface_muted)
-        .child(inside);
-    // The name and size under the card with the save button at its right edge, as a
-    // picture has them.
+    let card = super::message::media_frame(t, inside);
+    // The name and size under the card with Enlarge and Save at its right edge, as a picture
+    // has them. They stay there while it plays: in the bar Enlarge moved as the film started.
+    let under = Row::new()
+        .width(width + space::xs() + space::xs())
+        .gap(space::xs())
+        .align(Align::Center)
+        .child(
+            Flex::new()
+                .grow(GROW)
+                .shrink(SHRINK)
+                .basis(space::none())
+                .min_width(space::none())
+                .child(
+                    Text::new(detail)
+                        .size(text::caption())
+                        .ellipsis()
+                        .reactive_attr(Attribute::Color, move || muted),
+                ),
+        )
+        .child(enlarge_button(ui, t, item, &video.file));
     let mut column = Column::new()
         .gap(space::xs())
         .align(Align::Start)
         .child(card)
-        .child(
-            Row::new()
-                .width(width + space::xs() + space::xs())
-                .gap(space::xs())
-                .align(Align::Center)
-                .child(
-                    Flex::new()
-                        .grow(GROW)
-                        .shrink(SHRINK)
-                        .basis(space::none())
-                        .min_width(space::none())
-                        .child(
-                            Text::new(detail)
-                                .size(text::caption())
-                                .ellipsis()
-                                .reactive_attr(Attribute::Color, move || muted),
-                        ),
-                )
-                .child(enlarge_button(ui, t, item, &video.file))
-                .child(save_button(ui, t, item, &video.file)),
-        );
+        .child(under.child(save_button(ui, t, item, &video.file)));
     if let Some(line) = save_note(ui, t, item) {
         column = column.child(line);
     }
@@ -203,7 +206,7 @@ pub(super) fn player(
     // corner are all it shows: a bar of controls under them had a second Play and the length
     // a second time. Once it started, the bar has Play and Pause, the seek bar and the time.
     let controls = clip.as_ref().map(|clip| {
-        Row::new()
+        let bar = Row::new()
             .width(width)
             .gap(space::s())
             .align(Align::Center)
@@ -220,7 +223,9 @@ pub(super) fn player(
                 Text::dynamic(times)
                     .size(text::caption())
                     .reactive_attr(Attribute::Color, move || muted),
-            )
+            );
+        // The sound on or off at the bar's end, where players have it.
+        bar.child(mute_button(ui, t))
     });
     let mut inside = Column::new()
         .gap(space::xs())
@@ -230,6 +235,27 @@ pub(super) fn player(
         inside = inside.child(controls);
     }
     inside
+}
+
+/// The sound of the video on or off, at the end of its bar. The glyph shows the state: a
+/// struck speaker while it is off.
+fn mute_button(ui: &Ui, t: &Theme) -> AnyView {
+    let muted = ui.video_muted();
+    let (name, glyph) = if muted {
+        (
+            ui.t("message.video_unmute"),
+            MdIcon::outlined("volume_off", outlined::ICON_VOLUME_OFF),
+        )
+    } else {
+        (
+            ui.t("message.video_mute"),
+            MdIcon::outlined("volume_up", outlined::ICON_VOLUME_UP),
+        )
+    };
+    let mute_ui = ui.clone();
+    super::message::square_icon_button(size::SMALL, name, glyph, t.text, move || {
+        mute_ui.set_video_muted(!muted)
+    })
 }
 
 /// The length of a video that has not started, in a dark chip at the picture's bottom right
@@ -292,8 +318,9 @@ pub(super) fn backdrop(
             Some(MediaState::Loading | MediaState::Failed(_)) => {}
         }
     }
-    // With no poster, a film mark and "No preview" in the corner say what the place holds,
-    // so the grey box does not read as a picture that failed to load.
+    // With no poster, a film mark and "No preview" say what the place holds, so the grey box
+    // does not read as a picture that failed to load. They stand centred under the Play
+    // button: in the corner they read as a caption of the box, apart from the button.
     boxed(
         Stack::new()
             .size(width, height)
@@ -306,8 +333,12 @@ pub(super) fn backdrop(
                     .surface(t.media),
             )
             .child(
-                Row::new().fill().align(Align::Start).child(
-                    schnellui::widgets::Pad::all(space::s()).child(
+                Column::new().fill().align(Align::Center).child(
+                    schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                        top: crate::theme::video_label_top(height),
+                        ..schnellui::layout::EdgeInsets::default()
+                    })
+                    .child(
                         Row::new()
                             .gap(space::xs())
                             .align(Align::Center)

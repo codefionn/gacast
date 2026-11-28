@@ -9,8 +9,8 @@ use schnellui::widgets::{
 use schnellui_icons_md::{MdIcon, outlined};
 
 use super::common::{
-    Choice, boxed, caption, error_dynamic, muted, muted_wrapped, outcome_dynamic, radio_list_keyed,
-    with_label,
+    Choice, boxed, caption, error_dynamic, muted, muted_wrapped, outcome_dynamic,
+    radio_list_described, with_label,
 };
 use crate::theme::{GROW, SHRINK, dialog_body, size, space, text};
 use crate::ui::{AnyViewRef, DropdownRef, RoomKey, Ui};
@@ -187,6 +187,7 @@ fn labelled(label: String, child: AnyView) -> AnyView {
 /// A switch with its name, and under the name one line that says what it does.
 fn switch_row(
     ui: &Ui,
+    t: &Theme,
     kept: &str,
     name: String,
     about: AnyView,
@@ -201,7 +202,12 @@ fn switch_row(
             .child(AnyViewRef::new(
                 ui.kept_ref(kept),
                 with_label(
-                    Switch::new(on).on_toggle(move |v| toggle(&toggle_ui, v)),
+                    // Off is outlined in the muted ink, so it reads as a live switch that is
+                    // off and not as a faint, disabled one.
+                    schnellui::widgets::ThemeProvider::new(
+                        crate::theme::strong_switch(t),
+                        Switch::new(on).on_toggle(move |v| toggle(&toggle_ui, v)),
+                    ),
                     name.clone(),
                 ),
             ))
@@ -253,7 +259,9 @@ fn access_radios(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
             }
         })
         .collect();
-    radio_list_keyed(
+    // What each choice means stands under its name, so the names and the meanings each start
+    // at one edge.
+    radio_list_described(
         ui,
         t,
         "new-room-access",
@@ -513,6 +521,7 @@ fn advanced(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
         column = column
             .child(switch_row(
                 ui,
+                t,
                 "new-room-encryption",
                 ui.t("create.room.encryption"),
                 about,
@@ -523,6 +532,7 @@ fn advanced(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
     }
     column = column.child(switch_row(
         ui,
+        t,
         "new-room-federation",
         ui.t("create.room.federation"),
         muted_wrapped(t, ui.t("create.room.federation_about")),
@@ -586,7 +596,11 @@ fn room_fields(ui: &Ui, t: &Theme, key: &RoomKey, gap: f32) -> AnyView {
                 TextArea::new(topic)
                     // Says what goes in it.
                     .placeholder(ui.t("create.room.topic_hint"))
-                    .rows(size::TOPIC_ROWS)
+                    .rows(if gap < space::m() {
+                        crate::theme::TOPIC_ROWS_PACKED
+                    } else {
+                        size::TOPIC_ROWS
+                    })
                     .size(text::body())
                     .wrap(WrapMode::Word)
                     .on_input(move |v| topic_ui.inner.forms.borrow_mut().room_topic = v.to_owned()),
@@ -699,7 +713,9 @@ pub(super) fn new_room_dialog(ui: &Ui, t: &Theme, key: &RoomKey) -> AnyView {
                     } else {
                         air
                     },
-                    bottom: air,
+                    // Under the last field always the full air, as deep as the fade at the
+                    // area's foot: packed closer, the last line ended right on the rule.
+                    bottom: space::m(),
                     ..EdgeInsets::default()
                 })
                 .child(

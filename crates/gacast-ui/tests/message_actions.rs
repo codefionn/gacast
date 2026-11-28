@@ -469,7 +469,8 @@ fn the_actions_of_a_continued_message_stay_on_the_way_up_to_them() {
     let (ui, mut sim, _sink) = open_help(items.clone());
     let middle = items[1].id.clone();
 
-    // The middle message has no name line: its actions lie mostly over the message before.
+    // The middle message has no name line: its actions stand inside its own row, clear of
+    // the words of the message before.
     let words = middle_of(&sim, "Then the tests.");
     point_at(&ui, &mut sim, words);
     let edit = sim.find(Role::Button, Some(names::EDIT)).unwrap();
@@ -480,11 +481,11 @@ fn the_actions_of_a_continued_message_stay_on_the_way_up_to_them() {
     let above = sim.app().scene().composited_rect(first);
     let row_top = above.y + above.height;
     assert!(
-        target.y < row_top,
-        "{target:?} does not reach over the row before"
+        target.y >= row_top,
+        "{target:?} reaches over the words of the row before, which end at {row_top}"
     );
 
-    // The pointer goes up to Edit, over the row before, and the actions stay where they are.
+    // The pointer goes up to Edit and the actions stay where they are.
     let on_edit = schnellui::scene::Point {
         x: target.x + target.width / 2.0,
         y: target.y + target.height / 2.0,
@@ -1032,13 +1033,24 @@ fn pin_and_unpin_follow_the_pinned_list() {
         }],
     });
     settle(&ui, &mut sim);
-    // One pin has its count and Unpin at the end of the line: no toggle opens a list of one.
+    // One pin has its count and the toggle at the end of the line, as more pins have. Unpin
+    // waits in the opened list.
     assert!(mentions(&sim, &gacast_ui::names::pins::count(1)));
+    assert!(!mentions(
+        &sim,
+        &gacast_ui::names::pins::unpin("Alice: pinned words")
+    ));
+    assert!(mentions(&sim, gacast_ui::names::pins::SHOW_ALL));
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        gacast_ui::names::pins::SHOW_ALL,
+    );
     assert!(mentions(
         &sim,
         &gacast_ui::names::pins::unpin("Alice: pinned words")
     ));
-    assert!(!mentions(&sim, gacast_ui::names::pins::SHOW_ALL));
     click(&ui, &mut sim, Role::Button, names::ACTIONS);
     click(&ui, &mut sim, Role::Button, names::UNPIN);
     assert_eq!(
@@ -1349,16 +1361,31 @@ fn a_picture_opens_bigger_and_close_or_escape_shuts_it() {
     // Nor has an own picture still on its way.
     assert_eq!(count(&sim, &names::enlarge("server-log.txt")), 0);
 
-    click(&ui, &mut sim, Role::Button, &names::enlarge("sync-flow.png"));
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &names::enlarge("sync-flow.png"),
+    );
     assert!(dialog_shows(&sim, "sync-flow.png"));
     // The viewer is modal: the reader has its picture, not the row's under the scrim.
     assert_eq!(images(&sim, picture), 1);
 
-    click_in_dialog(&ui, &mut sim, "sync-flow.png", gacast_ui::names::viewer::CLOSE);
+    click_in_dialog(
+        &ui,
+        &mut sim,
+        "sync-flow.png",
+        gacast_ui::names::viewer::CLOSE,
+    );
     assert!(!dialog_shows(&sim, "sync-flow.png"));
     assert_eq!(images(&sim, picture), 1);
 
-    click(&ui, &mut sim, Role::Button, &names::enlarge("sync-flow.png"));
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &names::enlarge("sync-flow.png"),
+    );
     assert!(dialog_shows(&sim, "sync-flow.png"));
     sim.key(schnellui::UiKey::Escape);
     settle(&ui, &mut sim);
@@ -1371,9 +1398,16 @@ fn the_viewer_draws_the_picture_larger_than_the_row() {
     let (ui, mut sim, _sink) = picture_loaded();
     let name = "Picture sync-flow.png";
     let scene = sim.app().scene();
-    let row = sim.find(Role::Image, Some(name)).expect("the row's picture");
+    let row = sim
+        .find(Role::Image, Some(name))
+        .expect("the row's picture");
     let small = scene.layout(row).expect("laid out").rect.width;
-    click(&ui, &mut sim, Role::Button, &names::enlarge("sync-flow.png"));
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &names::enlarge("sync-flow.png"),
+    );
     let dialog = sim
         .find(Role::Dialog, Some("sync-flow.png"))
         .expect("the viewer");
@@ -1386,7 +1420,10 @@ fn the_viewer_draws_the_picture_larger_than_the_row() {
         .expect("the viewer's picture")
         .rect
         .width;
-    assert!(large > small, "the viewer's picture is {large} wide, the row's {small}");
+    assert!(
+        large > small,
+        "the viewer's picture is {large} wide, the row's {small}"
+    );
 }
 
 #[test]
@@ -1411,7 +1448,12 @@ fn a_picture_opens_bigger_from_the_more_menu() {
 fn a_picture_still_loading_opens_with_its_place_and_fills_in() {
     let _guard = serial();
     let (ui, mut sim, _sink) = open_help(fixtures::attachment_messages());
-    click(&ui, &mut sim, Role::Button, &names::enlarge("sync-flow.png"));
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &names::enlarge("sync-flow.png"),
+    );
     assert!(dialog_shows(&sim, "sync-flow.png"));
     assert_eq!(images(&sim, "Picture sync-flow.png"), 0);
     ui.apply_event(Event::MediaLoaded {
@@ -1426,7 +1468,12 @@ fn a_picture_still_loading_opens_with_its_place_and_fills_in() {
 fn the_viewer_closes_when_its_message_leaves_the_timeline() {
     let _guard = serial();
     let (ui, mut sim, _sink) = picture_loaded();
-    click(&ui, &mut sim, Role::Button, &names::enlarge("sync-flow.png"));
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &names::enlarge("sync-flow.png"),
+    );
     assert!(dialog_shows(&sim, "sync-flow.png"));
     ui.apply_event(Event::TimelineChanged {
         room: help(),
@@ -1447,17 +1494,27 @@ fn the_viewer_closes_when_its_message_leaves_the_timeline() {
 fn a_video_plays_in_the_viewer_and_on_in_its_row() {
     let _guard = serial();
     let (ui, mut sim, sink) = open_help(fixtures::video_messages());
-    click(&ui, &mut sim, Role::Button, &names::enlarge("harbour-walk.mp4"));
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &names::enlarge("harbour-walk.mp4"),
+    );
     assert!(dialog_shows(&sim, "harbour-walk.mp4"));
     // The viewer is modal: its own Play over the picture is the one the reader has.
     assert_eq!(count(&sim, gacast_ui::names::film::PLAY_VIDEO), 1);
 
     sink.clear();
-    click_in_dialog(&ui, &mut sim, "harbour-walk.mp4", gacast_ui::names::film::PLAY_VIDEO);
+    click_in_dialog(
+        &ui,
+        &mut sim,
+        "harbour-walk.mp4",
+        gacast_ui::names::film::PLAY_VIDEO,
+    );
     assert!(
-        sink.commands()
-            .iter()
-            .any(|c| matches!(c, Command::StartVideo { media, .. } if *media == fixtures::video_media())),
+        sink.commands().iter().any(
+            |c| matches!(c, Command::StartVideo { media, .. } if *media == fixtures::video_media())
+        ),
         "the viewer's Play plays the row's video: {:?}",
         sink.commands()
     );
@@ -1471,8 +1528,12 @@ fn a_video_plays_in_the_viewer_and_on_in_its_row() {
     assert_eq!(images(&sim, "Video harbour-walk.mp4"), 1);
     assert!(dialog_shows(&sim, "harbour-walk.mp4"));
     // Closed, the row has the clip playing with its own Pause.
-    click_in_dialog(&ui, &mut sim, "harbour-walk.mp4", gacast_ui::names::viewer::CLOSE);
+    click_in_dialog(
+        &ui,
+        &mut sim,
+        "harbour-walk.mp4",
+        gacast_ui::names::viewer::CLOSE,
+    );
     assert_eq!(count(&sim, gacast_ui::names::audio::PAUSE), 1);
     assert!(!dialog_shows(&sim, "harbour-walk.mp4"));
 }
-

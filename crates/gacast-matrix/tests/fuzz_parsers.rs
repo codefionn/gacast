@@ -43,7 +43,10 @@ impl Rng {
 const SEED: u64 = 0x9E3779B97F4A7C15;
 const ITERS: usize = 20_000;
 fn iters() -> usize {
-    std::env::var("FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(ITERS)
+    std::env::var("FUZZ_ITERS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(ITERS)
 }
 
 /// Replays every file of `security-audit/corpus/<name>/` through `f` when the directory exists.
@@ -62,9 +65,43 @@ fn corpus(name: &str, f: impl Fn(&[u8])) {
 }
 
 const TAGS: &[&str] = &[
-    "b", "strong", "i", "em", "u", "s", "del", "strike", "code", "a", "span", "img", "br", "p",
-    "div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "ul", "ol", "li", "mx-reply",
-    "script", "style", "head", "title", "template", "iframe", "font", "unknown", "svg", "math",
+    "b",
+    "strong",
+    "i",
+    "em",
+    "u",
+    "s",
+    "del",
+    "strike",
+    "code",
+    "a",
+    "span",
+    "img",
+    "br",
+    "p",
+    "div",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "blockquote",
+    "pre",
+    "ul",
+    "ol",
+    "li",
+    "mx-reply",
+    "script",
+    "style",
+    "head",
+    "title",
+    "template",
+    "iframe",
+    "font",
+    "unknown",
+    "svg",
+    "math",
 ];
 
 const HREF_SCHEMES: &[&str] = &[
@@ -91,8 +128,22 @@ const HREF_SCHEMES: &[&str] = &[
 // the UI as-is.
 #[allow(clippy::invisible_characters)]
 const TEXTS: &[&str] = &[
-    "hello", "@room", "@roomy", " ", "\n\t", "a<b", "x&y", "\u{202E}tpircs", "\u{061C}",
-    "émoji 🎉", "]]>", "</p>", "<", ">", "&amp;", " ­",
+    "hello",
+    "@room",
+    "@roomy",
+    " ",
+    "\n\t",
+    "a<b",
+    "x&y",
+    "\u{202E}tpircs",
+    "\u{061C}",
+    "émoji 🎉",
+    "]]>",
+    "</p>",
+    "<",
+    ">",
+    "&amp;",
+    " ­",
 ];
 
 fn gen_html(rng: &mut Rng) -> String {
@@ -222,7 +273,10 @@ fn fuzz_link_targets() {
         }
         if let Some(target) = target_of(&href) {
             // A mention pill always comes from a matrix.to link that safe_link accepts.
-            assert!(safe_link(&href), "pill from unsafe link {href:?} -> {target:?}");
+            assert!(
+                safe_link(&href),
+                "pill from unsafe link {href:?} -> {target:?}"
+            );
         }
         assert!(!safe_link("javascript:x"));
         assert!(!safe_link("data:x"));
@@ -233,7 +287,13 @@ fn fuzz_link_targets() {
 #[test]
 fn fuzz_opengraph_preview() {
     let mut rng = Rng(SEED ^ 0x1234);
-    let keys = ["og:title", "og:description", "og:image", "matrix:image:size", "x"];
+    let keys = [
+        "og:title",
+        "og:description",
+        "og:image",
+        "matrix:image:size",
+        "x",
+    ];
     for _ in 0..iters() {
         let mut map = serde_json::Map::new();
         for _ in 0..1 + rng.below(5) {
@@ -297,7 +357,12 @@ fn fuzz_bounded_image_decode() {
             );
         }
         if let Ok(t) = decode_scaled(&bytes, 480) {
-            assert!(t.width <= 480 && t.height <= 480, "{}x{}", t.width, t.height);
+            assert!(
+                t.width <= 480 && t.height <= 480,
+                "{}x{}",
+                t.width,
+                t.height
+            );
             assert_eq!(t.rgba.len(), (t.width * t.height * 4) as usize);
         }
     }

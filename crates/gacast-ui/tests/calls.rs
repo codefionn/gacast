@@ -39,6 +39,15 @@ fn count_named(sim: &Simulator, name: &str) -> usize {
         .count()
 }
 
+/// How many marks are named `name`: the words under the call's controls ("Muted" under a
+/// muted microphone) are labels and do not count.
+fn count_marks(sim: &Simulator, name: &str) -> usize {
+    flatten(&sim.tree())
+        .into_iter()
+        .filter(|n| n.role != "label" && n.name.as_deref() == Some(name))
+        .count()
+}
+
 #[test]
 fn join_shows_the_member_count_and_dispatches_at_once() {
     let _guard = serial();
@@ -209,12 +218,12 @@ fn the_call_bar_mutes_deafens_and_leaves() {
         "the button flips in the same frame"
     );
     // Alice's own row follows the button at once.
-    assert_eq!(count_named(&sim, calls::MUTED), 0);
+    assert_eq!(count_marks(&sim, calls::MUTED), 0);
 
     sink.clear();
     click(&ui, &mut sim, Role::Button, calls::MUTE);
     assert_eq!(sink.commands(), vec![Command::SetMuted(true)]);
-    assert_eq!(count_named(&sim, calls::MUTED), 1);
+    assert_eq!(count_marks(&sim, calls::MUTED), 1);
 
     sink.clear();
     click(&ui, &mut sim, Role::Button, calls::DEAFEN);
@@ -257,7 +266,7 @@ fn participants_show_speaking_muted_and_encryption() {
     });
     settle(&ui, &mut sim);
     assert_eq!(count_named(&sim, calls::SPEAKING), 1);
-    assert_eq!(count_named(&sim, calls::MUTED), 2);
+    assert_eq!(count_marks(&sim, calls::MUTED), 2);
     assert_eq!(count_named(&sim, calls::NOT_ENCRYPTED), 0);
 
     // Somebody leaves. Carol is also a row of the DM list, which stays.
@@ -566,12 +575,13 @@ fn the_call_bar_sits_at_the_bottom_of_the_list_column_at_its_full_width() {
     let _guard = serial();
     let (ui, mut sim, _) = start(fixtures::signed_in_in_call());
     open_bob(&ui, &mut sim);
-    // With the call's room open its card has the controls: the window has one Leave.
+    // With the call's room open its card has the controls, and the dock keeps the microphone
+    // and Leave: the window has two Leaves, the card's and the dock's.
     let leaves = button_names(&sim)
         .iter()
         .filter(|n| *n == calls::LEAVE)
         .count();
-    assert_eq!(leaves, 1, "{:?}", button_names(&sim));
+    assert_eq!(leaves, 2, "{:?}", button_names(&sim));
     // In another room the bar has them.
     click(&ui, &mut sim, Role::Button, "Carol");
     // The bar is a named group, so its own rect is what is measured, not the constants.
@@ -745,7 +755,8 @@ fn the_noise_device_picker_sends_the_choice_and_says_why_the_cpu_runs() {
     // The saved GPU stays chosen while the CPU runs. Its row says it is not in use, the
     // reason is in words under the list, and no second line repeats what runs.
     assert!(!mentions(&sim, &calls::backend("the CPU")));
-    assert!(mentions(&sim, "(CPU used instead)"));
+    assert!(mentions(&sim, "(too slow, falls back to the CPU)"));
+    assert!(!mentions(&sim, "(in use)"));
     assert!(mentions(
         &sim,
         "Intel UHD 770 is too slow for live noise suppression. Choose Automatic or another device."
@@ -857,9 +868,9 @@ fn muting_marks_this_device_and_not_our_other_device() {
     });
     open_bob(&ui, &mut sim);
     click(&ui, &mut sim, Role::Button, calls::UNMUTE);
-    assert_eq!(count_named(&sim, calls::MUTED), 0);
+    assert_eq!(count_marks(&sim, calls::MUTED), 0);
     click(&ui, &mut sim, Role::Button, calls::MUTE);
-    assert_eq!(count_named(&sim, calls::MUTED), 1, "this device only");
+    assert_eq!(count_marks(&sim, calls::MUTED), 1, "this device only");
 }
 
 /// The tints of the icons on the microphone control, in paint order: the microphone glyph,
@@ -959,7 +970,7 @@ fn the_noise_device_picker_names_the_gpu_kind_in_german() {
         "Rauschunterdrückung auf Intel UHD 770 (integriert) ausführen"
     ));
     // The chosen GPU does not run: its row says so in place of its kind.
-    assert!(mentions(&sim, "(stattdessen läuft die CPU)"));
+    assert!(mentions(&sim, "(zu langsam, weicht auf die CPU aus)"));
     assert!(mentions(&sim, "Dedizierte GPU"));
     let tree = sim.tree();
     let nodes = flatten(&tree);

@@ -36,7 +36,12 @@ fn has(sim: &Simulator, role: &str, name: &str) -> bool {
 }
 
 fn pick(ui: &Ui, sim: &mut Simulator, sink: &RecordingSink) {
-    click(ui, sim, Role::Button, keys::CHOOSE);
+    let choose = if has(sim, "button", keys::CHOOSE_SAVE) {
+        keys::CHOOSE_SAVE
+    } else {
+        keys::CHOOSE
+    };
+    click(ui, sim, Role::Button, choose);
     assert!(
         sink.commands()
             .iter()

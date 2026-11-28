@@ -35,11 +35,12 @@ pub(crate) async fn jump(inner: &Inner, room: RoomId, event: EventId) {
 async fn load_until(inner: &Inner, room: &RoomId, event: &EventId) -> Result<()> {
     let (timeline, _) = open_timeline(inner, room).await?;
     let id = OwnedEventId::try_from(event.as_str()).map_err(Error::external)?;
+    let mut at_start = false;
     for _ in 0..MAX_PAGES {
         if timeline.item_by_event_id(&id).await.is_some() {
             return Ok(());
         }
-        let at_start = timeline
+        at_start = timeline
             .paginate_backwards(PAGE)
             .await
             .map_err(Error::external)?;
@@ -49,8 +50,11 @@ async fn load_until(inner: &Inner, room: &RoomId, event: &EventId) -> Result<()>
     }
     if timeline.item_by_event_id(&id).await.is_some() {
         Ok(())
-    } else {
-        // Past the start of the room, or further back than a jump reads.
+    } else if at_start {
+        // The whole history is loaded and the message is not in it.
         Err(Error::other("err.message_not_found"))
+    } else {
+        // Further back than one jump reads: the next jump goes on from the pages loaded.
+        Err(Error::other("err.message_too_far"))
     }
 }

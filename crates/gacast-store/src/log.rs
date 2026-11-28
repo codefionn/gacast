@@ -203,7 +203,11 @@ mod tests {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         let _ = LogDb::open(&dir).unwrap();
         let dir_mode = std::fs::metadata(&dir).unwrap().permissions().mode();
-        assert_eq!(dir_mode & 0o777, 0o700, "data dir must be 0700 before files appear");
+        assert_eq!(
+            dir_mode & 0o777,
+            0o700,
+            "data dir must be 0700 before files appear"
+        );
         let file_mode = std::fs::metadata(dir.join(LOG_FILE))
             .unwrap()
             .permissions()
