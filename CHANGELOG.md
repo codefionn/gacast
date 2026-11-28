@@ -67,6 +67,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Audio, camera video, and screen shares in end-to-end encrypted calls now keep arriving after participants leave and rejoin: local senders switch to the rotated key index on rotation and on newly published tracks, and delayed keys no longer lock out decryption of a remote track.
+- Audio capture, playback, and device selection on Linux now use PipeWire when available (falling back to cpal/ALSA), so named microphones and speakers work across simultaneous sessions without exclusive ALSA device locks, and echo cancellation monitors the selected output.
+- Linux screen sharing now requests mappable shared-memory buffers instead of unmappable GPU-only frames, and high-resolution screen shares and full-screen call pictures are scaled within the renderer's texture budget so they display instead of showing blank placeholders.
+- Stacked call layouts keep participants' camera tiles visible alongside a shared screen or focused tile whenever readable tiles fit.
 - Calls no longer fail with "call server URL scheme is not allowed" against a local test server: loopback call server addresses (`ws://127.0.0.1`, `http://localhost`, …) are now accepted, plaintext included, because only the user's own machine can listen there. Saving an unencrypted call server address to a non-loopback host in Profile, Audio and calls now asks for a second click of Save first, and production builds still refuse to call through it.
 - `scripts/dev.sh` now prints the exact sign-in details (homeserver URL, user, password) for the windows it opens, and the Synapse test server it starts answers `/.well-known/matrix/client`, so signing in to the test servers in the opened windows works without relying on client-side fallback.
 - Starting gacast with a signed-in account no longer shows the sign-in screen first. The window says it is opening your account, and the account opens faster: the keyring is no longer probed at every start, the account key and session are read side by side, and a fingerprint reader check no longer delays the start when the app lock is off.

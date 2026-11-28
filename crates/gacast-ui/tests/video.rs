@@ -1038,3 +1038,51 @@ fn one_picture_fills_the_window_until_the_way_back() {
     assert!(!has_image(&sim, &screen));
     assert!(sim.find(Role::Group, Some(calls::BAR)).is_ok());
 }
+
+/// High-resolution (4K) screenshare and camera frames fit in the shared image atlas and draw
+/// pixels both in the call grid and when expanded to fill the window.
+#[test]
+fn large_screenshare_and_fullscreen_frames_draw_pixels() {
+    let _guard = serial();
+    let bob = fixtures::user_id("bob").as_str().to_owned();
+    let pictures = StillPictures::call()
+        .with(
+            PictureSpot::Participant {
+                user: bob.clone(),
+                device: "DEVICE".to_owned(),
+                kind: gacast_ui::PictureKind::Screen,
+            },
+            fixtures::swatch(3840, 2160, [20, 120, 220]),
+        )
+        .with(
+            PictureSpot::Participant {
+                user: bob,
+                device: "DEVICE".to_owned(),
+                kind: gacast_ui::PictureKind::Camera,
+            },
+            fixtures::swatch(1920, 1080, [200, 80, 60]),
+        );
+    let (ui, mut sim, _sink) = start_with(fixtures::signed_in_in_video_call(), pictures);
+    wide(&ui, &mut sim);
+    open_bob(&ui, &mut sim);
+    let screen = video::screen_tile("Bob");
+    let camera = video::camera_tile("Bob");
+    assert!(draws(&sim, &screen), "4K screenshare tile draws pixels");
+    assert!(draws(&sim, &camera), "1080p camera tile draws pixels");
+
+    // Expand the 4K screenshare to fill a wide window (different aspect ratio, letterboxed).
+    click(&ui, &mut sim, Role::Button, &calls::full(&screen));
+    assert!(
+        draws(&sim, &screen),
+        "4K screenshare draws pixels in full screen"
+    );
+    click(&ui, &mut sim, Role::Button, calls::LEAVE_FULL);
+
+    // Expand the 1080p camera to fill the window too.
+    click(&ui, &mut sim, Role::Button, &video::focus(&camera));
+    click(&ui, &mut sim, Role::Button, &calls::full(&camera));
+    assert!(
+        draws(&sim, &camera),
+        "1080p camera draws pixels in full screen"
+    );
+}

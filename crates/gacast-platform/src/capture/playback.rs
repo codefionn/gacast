@@ -41,12 +41,19 @@ impl PlaybackMonitor {
     /// `live` is on while samples flow. It stays off when PipeWire is missing, the stream
     /// fails, or the sink plays nothing at all, and the reason goes to the log.
     pub fn start(far: FarEnd, live: Arc<AtomicBool>) -> Self {
+        Self::start_for(None, far, live)
+    }
+
+    /// Like [`PlaybackMonitor::start`], monitoring `output` (by description, node name, or ALSA
+    /// card name) when `Some`, or the default sink when `None` or a default alias.
+    pub fn start_for(output: Option<&str>, far: FarEnd, live: Arc<AtomicBool>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let (thread_stop, thread_live) = (stop.clone(), live.clone());
+        let output = output.map(str::to_owned);
         let spawned = std::thread::Builder::new()
             .name("gacast-playback-monitor".into())
             .spawn(move || {
-                if let Err(e) = run(far, &thread_live, &thread_stop) {
+                if let Err(e) = run(output.as_deref(), far, &thread_live, &thread_stop) {
                     log::warn!("recording the system's playback failed: {e}");
                 }
                 thread_live.store(false, Ordering::Release);
@@ -87,8 +94,17 @@ fn format_pod() -> Vec<u8> {
     .unwrap_or_default()
 }
 
-fn run(far: FarEnd, live: &Arc<AtomicBool>, stop: &Arc<AtomicBool>) -> Result<(), String> {
+fn run(
+    output: Option<&str>,
+    far: FarEnd,
+    live: &Arc<AtomicBool>,
+    stop: &Arc<AtomicBool>,
+) -> Result<(), String> {
     pipewire_init().map_err(|e| e.to_string())?;
+    let target = output
+        .filter(|n| !crate::audio::default_device_aliases().contains(n))
+        .and_then(|name| super::audio::resolve_node(name, false))
+        .transpose()?;
     let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(|e| format!("loop: {e}"))?;
     let context =
         pw::context::ContextRc::new(&mainloop, None).map_err(|e| format!("context: {e}"))?;
@@ -96,17 +112,20 @@ fn run(far: FarEnd, live: &Arc<AtomicBool>, stop: &Arc<AtomicBool>) -> Result<()
         .connect_rc(None)
         .map_err(|e| format!("connect: {e}"))?;
 
-    let props = properties! {
+    let mut props = properties! {
         *pw::keys::MEDIA_TYPE => "Audio",
         *pw::keys::MEDIA_CATEGORY => "Capture",
         *pw::keys::MEDIA_ROLE => "Communication",
         *pw::keys::NODE_NAME => "gacast-echo-reference",
         *pw::keys::NODE_DESCRIPTION => "gacast echo cancellation",
-        // `PW_KEY_STREAM_CAPTURE_SINK`: read the default sink's monitor, not a microphone.
+        // `PW_KEY_STREAM_CAPTURE_SINK`: read the sink's monitor, not a microphone.
         "stream.capture.sink" => "true",
         // Never fall back to a microphone when the sink goes away.
         "node.dont-reconnect" => "true",
     };
+    if let Some(node) = target {
+        props.insert("target.object", node);
+    }
     let stream = pw::stream::StreamBox::new(&core, "gacast-echo-reference", props)
         .map_err(|e| format!("stream: {e}"))?;
 

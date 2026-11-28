@@ -170,6 +170,8 @@ impl Drop for StopOnDrop {
 struct StreamData {
     info: VideoInfoRaw,
     slot: FrameSlot,
+    warned_unmapped: bool,
+    warned_format: bool,
 }
 
 fn pixels_of(f: VideoFormat) -> Option<Pixels> {
@@ -271,15 +273,24 @@ fn enum_format_pod() -> Vec<u8> {
     .unwrap_or_default()
 }
 
-/// The buffer kinds we can read. Without this param PipeWire leaves the kind open, and a
-/// V4L2 camera then hands out pointers into its own mapping. Those cannot cross into our
-/// process, so the link fails with "error use input buffers: -22". Asking for DMA or memfd
-/// buffers makes the camera export them; we map them ourselves (`MAP_BUFFERS`).
-const BUFFER_TYPES: i32 = (1 << spa::sys::SPA_DATA_DmaBuf)
+/// Buffer kinds for camera capture. Without this param PipeWire leaves the kind open, and a
+/// V4L2 camera then hands out pointers into its own mapping that cannot cross into our process,
+/// failing with "error use input buffers: -22". Asking for DMA or memfd buffers makes V4L2 export
+/// CPU-mappable buffers that `MAP_BUFFERS` maps for us.
+const CAMERA_BUFFER_TYPES: i32 = (1 << spa::sys::SPA_DATA_DmaBuf)
     | (1 << spa::sys::SPA_DATA_MemFd)
     | (1 << spa::sys::SPA_DATA_MemPtr);
 
-fn buffers_pod() -> Vec<u8> {
+/// Buffer kinds for screen capture. Wayland compositors export GPU DMA-BUFs that `MAP_BUFFERS`
+/// cannot map (`d.data()` is `None`) or that use GPU tiling we cannot read on the CPU, so screen
+/// capture asks only for shared-memory buffers.
+const SCREEN_BUFFER_TYPES: i32 = (1 << spa::sys::SPA_DATA_MemFd) | (1 << spa::sys::SPA_DATA_MemPtr);
+
+fn buffers_pod(target: PipeWireTarget) -> Vec<u8> {
+    let types = match target {
+        PipeWireTarget::Camera => CAMERA_BUFFER_TYPES,
+        PipeWireTarget::Screen => SCREEN_BUFFER_TYPES,
+    };
     let obj = Object {
         type_: spa::utils::SpaTypes::ObjectParamBuffers.as_raw(),
         id: spa::param::ParamType::Buffers.as_raw(),
@@ -288,7 +299,7 @@ fn buffers_pod() -> Vec<u8> {
             Value::Choice(ChoiceValue::Int(Choice(
                 ChoiceFlags::empty(),
                 ChoiceEnum::Flags {
-                    default: BUFFER_TYPES,
+                    default: types,
                     flags: Vec::new(),
                 },
             ))),
@@ -395,6 +406,8 @@ fn run_loop(
     let data = StreamData {
         info: VideoInfoRaw::new(),
         slot: slot.clone(),
+        warned_unmapped: false,
+        warned_format: false,
     };
     let state_loop = mainloop.clone();
     let _listener = stream
@@ -416,7 +429,7 @@ fn run_loop(
                 _ => {}
             }
         })
-        .param_changed(|stream, data, id, param| {
+        .param_changed(move |stream, data, id, param| {
             let Some(param) = param else { return };
             if id != spa::param::ParamType::Format.as_raw() {
                 return;
@@ -427,7 +440,7 @@ fn run_loop(
             {
                 log::warn!("unreadable video format: {e}");
             }
-            let bytes = buffers_pod();
+            let bytes = buffers_pod(target);
             if let Some(pod) = Pod::from_bytes(&bytes)
                 && let Err(e) = stream.update_params(&mut [pod])
             {
@@ -440,6 +453,13 @@ fn run_loop(
             };
             let size = data.info.size();
             let Some(px) = pixels_of(data.info.format()) else {
+                if !data.warned_format {
+                    data.warned_format = true;
+                    log::warn!(
+                        "unsupported PipeWire video format: {:?}",
+                        data.info.format()
+                    );
+                }
                 return;
             };
             let (w, h) = (size.width as usize, size.height as usize);
@@ -450,7 +470,13 @@ fn run_loop(
                     (c.size() as usize, c.offset() as usize, c.stride())
                 };
                 let Some(bytes) = d.data() else {
-                    // A buffer we cannot map (a DMA buffer): we never ask for those.
+                    if !data.warned_unmapped {
+                        data.warned_unmapped = true;
+                        log::warn!(
+                            "PipeWire delivered an unmapped video buffer (type {:?})",
+                            d.type_()
+                        );
+                    }
                     return;
                 };
                 let end = if chunk_size > 0 {
@@ -1079,30 +1105,45 @@ mod tests {
 
     // A V4L2 camera exports DMA buffers only when the reader names a buffer kind; with
     // the kind left open it shares pointers our process cannot read, and the link fails.
+    // Screen capture asks only for shared-memory buffers so Wayland compositors do not hand out
+    // unmappable GPU DMA-BUFs.
     #[test]
-    fn the_buffers_param_asks_for_dma_memfd_and_shared_pointer_buffers() {
-        let bytes = buffers_pod();
-        let (_, value) = PodDeserializer::deserialize_any_from(&bytes).expect("a pod");
-        let Value::Object(obj) = value else {
-            panic!("not an object: {value:?}")
+    fn the_buffers_param_asks_for_dma_for_camera_and_shm_for_screen() {
+        let flags_of = |target| {
+            let bytes = buffers_pod(target);
+            let (_, value) = PodDeserializer::deserialize_any_from(&bytes).expect("a pod");
+            let Value::Object(obj) = value else {
+                panic!("not an object: {value:?}")
+            };
+            assert_eq!(obj.type_, spa::sys::SPA_TYPE_OBJECT_ParamBuffers);
+            assert_eq!(obj.id, spa::sys::SPA_PARAM_Buffers);
+            let [prop] = obj.properties.as_slice() else {
+                panic!("one property expected: {:?}", obj.properties)
+            };
+            assert_eq!(prop.key, spa::sys::SPA_PARAM_BUFFERS_dataType);
+            let Value::Choice(ChoiceValue::Int(Choice(_, ChoiceEnum::Flags { default, .. }))) =
+                &prop.value
+            else {
+                panic!("not a flags choice: {:?}", prop.value)
+            };
+            *default
         };
-        assert_eq!(obj.type_, spa::sys::SPA_TYPE_OBJECT_ParamBuffers);
-        assert_eq!(obj.id, spa::sys::SPA_PARAM_Buffers);
-        let [prop] = obj.properties.as_slice() else {
-            panic!("one property expected: {:?}", obj.properties)
-        };
-        assert_eq!(prop.key, spa::sys::SPA_PARAM_BUFFERS_dataType);
-        let Value::Choice(ChoiceValue::Int(Choice(_, ChoiceEnum::Flags { default, .. }))) =
-            &prop.value
-        else {
-            panic!("not a flags choice: {:?}", prop.value)
-        };
+        let cam = flags_of(PipeWireTarget::Camera);
         for kind in [
             spa::sys::SPA_DATA_DmaBuf,
             spa::sys::SPA_DATA_MemFd,
             spa::sys::SPA_DATA_MemPtr,
         ] {
-            assert_ne!(default & (1 << kind), 0, "kind {kind} missing");
+            assert_ne!(cam & (1 << kind), 0, "camera kind {kind} missing");
+        }
+        let screen = flags_of(PipeWireTarget::Screen);
+        assert_eq!(
+            screen & (1 << spa::sys::SPA_DATA_DmaBuf),
+            0,
+            "screen capture must not advertise unmappable DMA-BUFs"
+        );
+        for kind in [spa::sys::SPA_DATA_MemFd, spa::sys::SPA_DATA_MemPtr] {
+            assert_ne!(screen & (1 << kind), 0, "screen kind {kind} missing");
         }
     }
 

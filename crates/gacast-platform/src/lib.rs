@@ -28,8 +28,6 @@ pub use audio::{
 #[cfg(any(test, feature = "testing"))]
 pub use browser::RecordingBrowser;
 pub use browser::{Browser, BrowserError, SystemBrowser, is_web_page, may_open};
-#[cfg(target_os = "linux")]
-pub use capture::PlaybackMonitor;
 #[cfg(feature = "testing")]
 pub use capture::pipewire_context_check;
 pub use capture::{
@@ -38,6 +36,11 @@ pub use capture::{
 };
 #[cfg(target_os = "linux")]
 pub use capture::{PipeWireTarget, open_pipewire_fd, open_pipewire_socket, pipewire_cameras};
+#[cfg(target_os = "linux")]
+pub use capture::{
+    PlaybackMonitor, open_pipewire_audio_input, open_pipewire_audio_output, pipewire_audio_inputs,
+    pipewire_audio_outputs,
+};
 #[cfg(any(test, feature = "testing"))]
 pub use capture::{SyntheticCamera, SyntheticScreen};
 #[cfg(any(test, feature = "testing"))]

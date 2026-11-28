@@ -1,7 +1,7 @@
 //! [`RtcSession`]: one LiveKit room connection with a published microphone and a mixed sink.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,7 @@ use livekit::webrtc::audio_frame::AudioFrame;
 use livekit::webrtc::audio_source::AudioSourceOptions;
 use livekit::webrtc::audio_source::native::NativeAudioSource;
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
+use livekit::webrtc::native::frame_cryptor::EncryptionState;
 use livekit::webrtc::video_frame::native::VideoFrameBufferExt;
 use livekit::webrtc::video_frame::{
     I420Buffer, VideoBuffer, VideoFormatType, VideoFrame as RtcVideoFrame, VideoRotation,
@@ -38,12 +39,16 @@ use gacast_core::CallAudio;
 /// itself. That is why the sink is `Send`.
 pub type SinkFactory = Box<dyn FnOnce() -> Box<dyn AudioSink> + Send>;
 
-/// Element Call's `KeyProvider` options: HKDF, ratchet window 10, 256 keys, tolerance 10.
+/// Element Call's `KeyProvider` options: HKDF, ratchet window 10, 256 keys.
+///
+/// `failure_tolerance` is `-1` (unlimited, matching LiveKit's default) so that encrypted frames
+/// arriving before Matrix to-device key delivery or across a key rotation never permanently lock
+/// out a participant's decryptor.
 pub fn element_call_key_options() -> KeyProviderOptions {
     KeyProviderOptions {
         ratchet_window_size: 10,
         key_ring_size: 256,
-        failure_tolerance: 10,
+        failure_tolerance: -1,
         ratchet_salt: b"LKFrameEncryptionKey".to_vec(),
         key_derivation_algorithm: KeyDerivationAlgorithm::HKDF,
     }
@@ -325,6 +330,10 @@ pub struct RtcSession {
     room: Arc<Room>,
     shared: Arc<Shared>,
     key_provider: Option<KeyProvider>,
+    /// Key index currently active for our own outgoing tracks. LiveKit's `KeyProvider::set_key`
+    /// stores the key in the ring without moving sender `FrameCryptor`s off index 0, so we track
+    /// and apply it on rotation and whenever a new local track is published.
+    local_key_index: AtomicI32,
     publication: LocalTrackPublication,
     local_video: Mutex<HashMap<VideoKind, LocalVideo>>,
     events: mpsc::UnboundedSender<RtcEvent>,
@@ -519,6 +528,7 @@ impl RtcSession {
                 room,
                 shared,
                 key_provider,
+                local_key_index: AtomicI32::new(0),
                 publication,
                 local_video: Mutex::default(),
                 events: tx,
@@ -619,9 +629,25 @@ impl RtcSession {
     /// Sets the media key of `identity` (use [`RtcSession::identity`] for our own) at
     /// `index`. Returns false when the session has no encryption or LiveKit refused the key.
     pub fn set_key(&self, identity: &str, index: u32, key: &[u8]) -> bool {
-        match &self.key_provider {
-            Some(kp) => kp.set_key(&identity.into(), index as i32, key.to_vec()),
-            None => false,
+        let Some(kp) = &self.key_provider else {
+            return false;
+        };
+        let idx = index as i32;
+        let ok = kp.set_key(&identity.into(), idx, key.to_vec());
+        if ok && identity == self.local_identity {
+            self.local_key_index.store(idx, Ordering::SeqCst);
+            self.apply_local_key_index();
+        }
+        ok
+    }
+
+    /// Points every sender `FrameCryptor` for our local participant at `local_key_index`.
+    fn apply_local_key_index(&self) {
+        let index = self.local_key_index.load(Ordering::SeqCst);
+        for ((participant, _), cryptor) in self.room.e2ee_manager().frame_cryptors() {
+            if participant.as_str() == self.local_identity && cryptor.key_index() != index {
+                cryptor.set_key_index(index);
+            }
         }
     }
 
@@ -754,6 +780,9 @@ impl RtcSession {
             )
             .await
             .map_err(|e| Error::Room(e.to_string()))?;
+        // A video track published after a key rotation starts with LiveKit's default index 0;
+        // move its sender cryptor to the currently active local key index immediately.
+        self.apply_local_key_index();
         let stop = Arc::new(AtomicBool::new(false));
         let events = self.events.clone();
         let thread_stop = stop.clone();
@@ -1282,6 +1311,17 @@ fn handle_room_event(
                 muted: false,
             });
         }
+        RoomEvent::E2eeStateChanged { participant, state } => match state {
+            EncryptionState::New | EncryptionState::Ok => {
+                tracing::debug!("E2EE state for {}: {:?}", participant.identity(), state);
+            }
+            EncryptionState::KeyRatcheted => {
+                tracing::info!("E2EE key ratcheted for {}", participant.identity());
+            }
+            other => {
+                tracing::warn!("E2EE state for {}: {:?}", participant.identity(), other);
+            }
+        },
         RoomEvent::ParticipantEncryptionStatusChanged {
             participant,
             is_encrypted,

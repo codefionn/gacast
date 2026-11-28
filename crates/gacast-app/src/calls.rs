@@ -143,47 +143,75 @@ pub trait AudioBackend: Send + Sync + 'static {
     }
 }
 
-/// Whether the cpal speakers called `output` play through the sound server, where its
-/// default sink's monitor hears them. A named card is opened past the server.
-#[cfg(target_os = "linux")]
-fn plays_through_server(output: Option<&str>) -> bool {
-    matches!(output, None | Some("default" | "pipewire" | "pulse"))
-}
-
-/// The machine's audio devices, through cpal.
+/// The machine's audio devices: PipeWire on Linux (when running, falling back to cpal/ALSA),
+/// and cpal elsewhere.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemAudio;
 
 impl AudioBackend for SystemAudio {
     fn inputs(&self) -> Vec<String> {
+        #[cfg(target_os = "linux")]
+        {
+            gacast_platform::set_pipewire_preinit(gacast_rtc::load_pipewire);
+            if let Some(list) = gacast_platform::pipewire_audio_inputs() {
+                return list;
+            }
+        }
         gacast_media::input_device_names()
     }
 
     fn outputs(&self) -> Vec<String> {
+        #[cfg(target_os = "linux")]
+        {
+            gacast_platform::set_pipewire_preinit(gacast_rtc::load_pipewire);
+            if let Some(list) = gacast_platform::pipewire_audio_outputs() {
+                return list;
+            }
+        }
         gacast_media::output_device_names()
     }
 
     fn source(&self, device: Option<&str>) -> Result<Box<dyn AudioSource>, String> {
+        #[cfg(target_os = "linux")]
+        {
+            gacast_platform::set_pipewire_preinit(gacast_rtc::load_pipewire);
+            if let Some(res) = gacast_platform::open_pipewire_audio_input(device) {
+                return res;
+            }
+        }
         CpalSource::open(device)
             .map(|s| Box::new(s) as Box<dyn AudioSource>)
             .map_err(|e| e.to_string())
     }
 
     fn sink(&self, device: Option<&str>) -> Result<Box<dyn AudioSink>, String> {
+        #[cfg(target_os = "linux")]
+        {
+            gacast_platform::set_pipewire_preinit(gacast_rtc::load_pipewire);
+            if let Some(res) = gacast_platform::open_pipewire_audio_output(device) {
+                return res;
+            }
+        }
         CpalSink::open(device)
             .map(|s| Box::new(s) as Box<dyn AudioSink>)
             .map_err(|e| e.to_string())
     }
 
     fn default_input(&self) -> Option<String> {
+        #[cfg(target_os = "linux")]
+        gacast_platform::set_pipewire_preinit(gacast_rtc::load_pipewire);
         gacast_platform::audio_defaults().input
     }
 
     fn default_output(&self) -> Option<String> {
+        #[cfg(target_os = "linux")]
+        gacast_platform::set_pipewire_preinit(gacast_rtc::load_pipewire);
         gacast_platform::audio_defaults().output
     }
 
     fn defaults(&self) -> (Option<String>, Option<String>) {
+        #[cfg(target_os = "linux")]
+        gacast_platform::set_pipewire_preinit(gacast_rtc::load_pipewire);
         let d = gacast_platform::audio_defaults();
         (d.input, d.output)
     }
@@ -200,6 +228,8 @@ impl AudioBackend for SystemAudio {
     }
 
     fn watch_defaults(&self, mut changed: DefaultsChanged) -> Option<Box<dyn Send>> {
+        #[cfg(target_os = "linux")]
+        gacast_platform::set_pipewire_preinit(gacast_rtc::load_pipewire);
         let watch = gacast_platform::AudioDefaultsWatch::start(move |d| changed(d.input, d.output));
         Some(Box::new(watch))
     }
@@ -211,8 +241,10 @@ impl AudioBackend for SystemAudio {
         far: FarEnd,
         live: Arc<AtomicBool>,
     ) -> Option<Box<dyn Send>> {
-        plays_through_server(output)
-            .then(|| Box::new(gacast_platform::PlaybackMonitor::start(far, live)) as Box<dyn Send>)
+        gacast_platform::set_pipewire_preinit(gacast_rtc::load_pipewire);
+        Some(Box::new(gacast_platform::PlaybackMonitor::start_for(
+            output, far, live,
+        )))
     }
 }
 
@@ -2176,7 +2208,13 @@ impl Calls {
             tokio::select! {
                 key = keys.recv() => {
                     let Some(key) = key else { break };
-                    held.retain(|(k, _)| !(k.identity == key.identity && k.index == key.index));
+                    if key.local {
+                        // A rotated local key supersedes earlier local keys so an older index is
+                        // never re-applied to LiveKit's sender FrameCryptors.
+                        held.retain(|(k, _)| !k.local);
+                    } else {
+                        held.retain(|(k, _)| !(k.identity == key.identity && k.index == key.index));
+                    }
                     if held.len() >= HELD_KEYS {
                         held.remove(0);
                     }

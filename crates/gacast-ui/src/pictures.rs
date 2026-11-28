@@ -63,33 +63,99 @@ pub trait Pictures {
     fn picture(&self, spot: &PictureSpot) -> Option<Picture>;
 }
 
-/// Copies `picture` into the shared form schnellui draws. A mirrored copy reads each row from
-/// its end. With `box_aspect` (width over height of the place it is drawn in) a picture of
-/// another shape gets dark bars, so the place scales it without stretching it.
-fn to_frame(picture: &Picture, mirrored: bool, box_aspect: Option<f32>) -> DynamicImageFrame {
-    let (width, height) = (picture.width as usize, picture.height as usize);
-    let bars = box_aspect
-        .filter(|a| *a > 0.0 && width > 0 && height > 0)
-        .map(|a| {
-            if width as f32 / height as f32 > a {
-                (width, ((width as f32 / a).round() as usize).max(height))
-            } else {
-                (((height as f32 * a).round() as usize).max(width), height)
+/// Maximum frame side uploaded to schnellui's shared 4096×4096 image atlas. Capping each live
+/// video / fullscreen / screenshare frame at 1920 px keeps a 16:9 frame crisp at 1080p while
+/// leaving room in the 4096×4096 atlas for multiple tiles, icons, and avatars at once (and
+/// preventing letterboxed 4K frames from exceeding `ImageAtlas::MAX_DIM` and falling back to a
+/// blank placeholder).
+const MAX_FRAME_DIM: usize = 1920;
+
+/// Copies `picture` into the shared form schnellui draws, scaled down when needed so that its
+/// output (including any letterbox bars) stays within `target` pixel budget and
+/// [`MAX_FRAME_DIM`]. A mirrored copy reads each row from its end. With `box_aspect` (width over
+/// height of the place it is drawn in) a picture of another shape gets dark bars, so the place
+/// scales it without stretching it.
+fn to_frame(
+    picture: &Picture,
+    mirrored: bool,
+    box_aspect: Option<f32>,
+    max_target: Option<(usize, usize)>,
+) -> DynamicImageFrame {
+    let (src_w, src_h) = (picture.width as usize, picture.height as usize);
+    if src_w == 0 || src_h == 0 || picture.pixels.len() < src_w * src_h * 4 {
+        return DynamicImageFrame::new(
+            picture.width,
+            picture.height,
+            Rc::<[u8]>::from(&picture.pixels[..]),
+        );
+    }
+    let (cap_w, cap_h) = max_target.map_or((MAX_FRAME_DIM, MAX_FRAME_DIM), |(w, h)| {
+        (w.clamp(1, MAX_FRAME_DIM), h.clamp(1, MAX_FRAME_DIM))
+    });
+    // Natural letterboxed dimensions at source resolution, or source dimensions without bars.
+    let (nat_w, nat_h) = box_aspect.filter(|a| *a > 0.0).map_or((src_w, src_h), |a| {
+        if src_w as f32 / src_h as f32 > a {
+            (src_w, ((src_w as f32 / a).round() as usize).max(src_h))
+        } else {
+            (((src_h as f32 * a).round() as usize).max(src_w), src_h)
+        }
+    });
+    // Downscale proportionally if either natural dimension exceeds the pixel budget.
+    let scale = (cap_w as f32 / nat_w as f32)
+        .min(cap_h as f32 / nat_h as f32)
+        .min(1.0);
+    let (draw_w, draw_h, out_w, out_h) = if scale < 1.0 {
+        let dw = ((src_w as f32 * scale).round() as usize).clamp(1, cap_w);
+        let dh = ((src_h as f32 * scale).round() as usize).clamp(1, cap_h);
+        let (ow, oh) = if box_aspect.is_some() {
+            (
+                ((nat_w as f32 * scale).round() as usize).clamp(dw, cap_w),
+                ((nat_h as f32 * scale).round() as usize).clamp(dh, cap_h),
+            )
+        } else {
+            (dw, dh)
+        };
+        (dw, dh, ow, oh)
+    } else {
+        (src_w, src_h, nat_w, nat_h)
+    };
+    let scaled = draw_w != src_w || draw_h != src_h;
+    let has_bars = out_w != draw_w || out_h != draw_h;
+    let pixels: Rc<[u8]> = if scaled {
+        let (left, top) = ((out_w - draw_w) / 2, (out_h - draw_h) / 2);
+        let mut out = if has_bars {
+            let mut v = Vec::with_capacity(out_w * out_h * 4);
+            v.extend(std::iter::repeat_n([0u8, 0, 0, 255], out_w * out_h).flatten());
+            v
+        } else {
+            vec![0u8; out_w * out_h * 4]
+        };
+        let step_x = src_w as f32 / draw_w as f32;
+        let step_y = src_h as f32 / draw_h as f32;
+        for y in 0..draw_h {
+            let sy = (((y as f32 + 0.5) * step_y).floor() as usize).min(src_h - 1);
+            let src_row = sy * src_w;
+            let dst_row = (y + top) * out_w + left;
+            for x in 0..draw_w {
+                let sample_x = if mirrored { draw_w - 1 - x } else { x };
+                let sx = (((sample_x as f32 + 0.5) * step_x).floor() as usize).min(src_w - 1);
+                let src_at = (src_row + sx) * 4;
+                let dst_at = (dst_row + x) * 4;
+                out[dst_at..dst_at + 4].copy_from_slice(&picture.pixels[src_at..src_at + 4]);
             }
-        })
-        .filter(|&(w, h)| (w, h) != (width, height));
-    let pixels: Rc<[u8]> = if mirrored || bars.is_some() {
-        let (out_w, out_h) = bars.unwrap_or((width, height));
-        let (left, top) = ((out_w - width) / 2, (out_h - height) / 2);
+        }
+        out.into()
+    } else if mirrored || has_bars {
+        let (left, top) = ((out_w - src_w) / 2, (out_h - src_h) / 2);
         let mut out = Vec::with_capacity(out_w * out_h * 4);
-        if bars.is_some() {
+        if has_bars {
             out.extend(std::iter::repeat_n([0u8, 0, 0, 255], out_w * out_h).flatten());
         } else {
             out.resize(out_w * out_h * 4, 0);
         }
-        for (y, line) in picture.pixels.chunks_exact((width * 4).max(4)).enumerate() {
+        for (y, line) in picture.pixels.chunks_exact((src_w * 4).max(4)).enumerate() {
             let start = ((y + top) * out_w + left) * 4;
-            let dst = &mut out[start..start + width * 4];
+            let dst = &mut out[start..start + src_w * 4];
             if mirrored {
                 for (d, px) in dst.chunks_exact_mut(4).zip(line.chunks_exact(4).rev()) {
                     d.copy_from_slice(px);
@@ -102,10 +168,14 @@ fn to_frame(picture: &Picture, mirrored: bool, box_aspect: Option<f32>) -> Dynam
     } else {
         Rc::from(&picture.pixels[..])
     };
-    match bars {
-        Some((w, h)) => DynamicImageFrame::new(w as u32, h as u32, pixels),
-        None => DynamicImageFrame::new(picture.width, picture.height, pixels),
-    }
+    DynamicImageFrame::new(out_w as u32, out_h as u32, pixels)
+}
+
+/// HiDPI pixel budget for a live image shown at logical `(width, height)`.
+fn frame_budget(width: f32, height: f32) -> (usize, usize) {
+    let w = (width.max(1.0) * 2.0).ceil() as usize;
+    let h = (height.max(1.0) * 2.0).ceil() as usize;
+    (w.clamp(1, MAX_FRAME_DIM), h.clamp(1, MAX_FRAME_DIM))
 }
 
 /// A live image of `spot`, named `alt`, `width` by `height` logical pixels. It redraws when the
@@ -121,12 +191,14 @@ pub(crate) fn live_image(
 ) -> Image {
     let (rev_ui, rev_spot) = (ui.clone(), spot.clone());
     let frame_ui = ui.clone();
+    let aspect = (letterbox && height > 0.0).then(|| width / height);
+    let budget = Some(frame_budget(width, height));
     Image::dynamic_rgba_versioned(
         move || rev_ui.picture_revision(&rev_spot),
         move || {
             frame_ui
                 .picture(&spot)
-                .map(|picture| to_frame(&picture, mirrored, letterbox.then_some(width / height)))
+                .map(|picture| to_frame(&picture, mirrored, aspect, budget))
         },
     )
     .alt(alt)
@@ -148,11 +220,13 @@ pub(crate) fn live_image_rounded(
 ) -> Image {
     let (rev_ui, rev_spot) = (ui.clone(), spot.clone());
     let frame_ui = ui.clone();
+    let aspect = (letterbox && height > 0.0).then(|| width / height);
+    let budget = Some(frame_budget(width, height));
     Image::dynamic_rgba_versioned(
         move || rev_ui.picture_revision(&rev_spot),
         move || {
             frame_ui.picture(&spot).map(|picture| {
-                let mut frame = to_frame(&picture, mirrored, letterbox.then_some(width / height));
+                let mut frame = to_frame(&picture, mirrored, aspect, budget);
                 // The radius in the pixels of the frame, which may be more than it is shown at.
                 let cut = radius * frame.width as f32 / width.max(1.0);
                 let (w, h) = (frame.width as usize, frame.height as usize);
@@ -211,9 +285,19 @@ pub fn rounded(
     if w == 0 || h == 0 || rgba.len() < w * h * 4 {
         return (rgba.to_vec(), width, height);
     }
-    let (to_w, to_h) = (shown_w.round() as usize, shown_h.round() as usize);
+    let (to_w, to_h) = (
+        (shown_w.round() as usize).min(MAX_FRAME_DIM),
+        (shown_h.round() as usize).min(MAX_FRAME_DIM),
+    );
     let (mut out, w, h) = if to_w > w && to_h > h {
         (scale_up(rgba, (w, h), (to_w, to_h)), to_w, to_h)
+    } else if w > MAX_FRAME_DIM || h > MAX_FRAME_DIM {
+        let s = (MAX_FRAME_DIM as f32 / w as f32).min(MAX_FRAME_DIM as f32 / h as f32);
+        let (dw, dh) = (
+            ((w as f32 * s).round() as usize).clamp(1, MAX_FRAME_DIM),
+            ((h as f32 * s).round() as usize).clamp(1, MAX_FRAME_DIM),
+        );
+        (scale_up(rgba, (w, h), (dw, dh)), dw, dh)
     } else {
         (rgba.to_vec(), w, h)
     };
@@ -308,14 +392,51 @@ mod tests {
             height: 2,
             pixels: Arc::from(vec![9u8; 16]),
         };
-        let framed = to_frame(&picture, false, Some(4.0));
+        let framed = to_frame(&picture, false, Some(4.0), None);
         assert_eq!((framed.width, framed.height), (8, 2));
         let row = &framed.pixels[..8 * 4];
         assert_eq!(&row[..12], &[0, 0, 0, 255].repeat(3)[..]);
         assert_eq!(&row[12..20], &[9u8; 8]);
         // A picture of the box's shape is copied as it is.
-        let fits = to_frame(&picture, false, Some(1.0));
+        let fits = to_frame(&picture, false, Some(1.0), None);
         assert_eq!((fits.width, fits.height), (2, 2));
+    }
+
+    #[test]
+    fn oversized_and_letterboxed_frames_scale_within_atlas_budget() {
+        // A 4K screen share letterboxed into a wide fullscreen window would pad past 4096 px
+        // without scaling, causing ImageAtlas::insert to fail and drop the frame.
+        let picture = Picture {
+            width: 3840,
+            height: 2160,
+            pixels: Arc::from(vec![42u8; 3840 * 2160 * 4]),
+        };
+        let full = to_frame(
+            &picture,
+            false,
+            Some(2.2),
+            Some(frame_budget(1600.0, 720.0)),
+        );
+        assert!(full.width <= MAX_FRAME_DIM as u32 && full.height <= MAX_FRAME_DIM as u32);
+        assert_eq!(full.pixels.len(), (full.width * full.height * 4) as usize);
+        // The middle pixel keeps the picture; the far left is a black letterbox bar.
+        let mid = ((full.height / 2 * full.width + full.width / 2) * 4) as usize;
+        assert_eq!(&full.pixels[mid..mid + 4], &[42, 42, 42, 42]);
+        assert_eq!(&full.pixels[0..4], &[0, 0, 0, 255]);
+
+        // A small tile downscales the 4K stream to its HiDPI display budget.
+        let tile = to_frame(
+            &picture,
+            false,
+            Some(16.0 / 9.0),
+            Some(frame_budget(320.0, 180.0)),
+        );
+        assert!(
+            tile.width <= 640 && tile.height <= 360,
+            "{}x{}",
+            tile.width,
+            tile.height
+        );
     }
 
     #[test]
@@ -328,13 +449,13 @@ mod tests {
                 3, 3, 3, 3, 4, 4, 4, 4,
             ]),
         };
-        let flipped = to_frame(&picture, true, None);
+        let flipped = to_frame(&picture, true, None, None);
         assert_eq!(
             &flipped.pixels[..],
             &[2, 2, 2, 2, 1, 1, 1, 1, 4, 4, 4, 4, 3, 3, 3, 3]
         );
         assert_eq!(
-            &to_frame(&picture, false, None).pixels[..],
+            &to_frame(&picture, false, None, None).pixels[..],
             &picture.pixels[..]
         );
     }

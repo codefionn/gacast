@@ -24,6 +24,8 @@ use std::fmt;
 
 use gacast_media::VideoSource;
 
+#[cfg(target_os = "linux")]
+mod audio;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod convert;
 #[cfg(target_os = "linux")]
@@ -47,6 +49,11 @@ mod windows;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod worker;
 
+#[cfg(target_os = "linux")]
+pub use audio::{
+    open_pipewire_audio_input, open_pipewire_audio_output, pipewire_audio_inputs,
+    pipewire_audio_outputs,
+};
 #[cfg(target_os = "linux")]
 pub use linux::{PipeWireTarget, open_pipewire_fd, open_pipewire_socket, pipewire_cameras};
 #[cfg(target_os = "linux")]

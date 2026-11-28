@@ -560,14 +560,9 @@ pub fn stacked(stage: (u32, u32), tiles: usize, large: bool) -> Stage {
     }
     // A box too low for people that wide keeps the large tile and has the people as name
     // chips beside it or under it: a strip of tiles 64 px wide showed no face, and kept the
-    // screen at 128 px.
-    // One row of people beside the large tile that stands far lower than it left a band of
-    // the card empty over the row: as chips the people take a slim column, and the large
-    // tile keeps all of the height.
-    let low_row = best.is_some_and(|(.., beside)| beside) && !best_rank.0;
-    if (best.is_none() || low_row)
+    // screen at 128 px. Only fall back to chips when readable people tiles do not fit at all.
+    if best.is_none()
         && let Some(chips) = chips(width, height, tiles)
-            .filter(|c| best.is_none_or(|(_, large, ..)| c.screen.0 >= large))
     {
         return chips;
     }
@@ -890,10 +885,17 @@ mod tests {
     fn people(s: &Stage, tiles: usize) -> (f32, f32) {
         let rows = tiles.div_ceil(s.per_row) as f32;
         let per_row = s.per_row.min(tiles) as f32;
-        (
-            per_row * (s.tile.0 + RING) + (per_row - 1.0) * space::s(),
-            rows * (s.tile.1 + RING + CAPTION) + (rows - 1.0) * space::m(),
-        )
+        if s.chips {
+            (
+                per_row * s.tile.0 + (per_row - 1.0) * space::s(),
+                rows * s.tile.1 + (rows - 1.0) * space::s(),
+            )
+        } else {
+            (
+                per_row * (s.tile.0 + RING) + (per_row - 1.0) * space::s(),
+                rows * (s.tile.1 + RING + CAPTION) + (rows - 1.0) * space::m(),
+            )
+        }
     }
 
     const WINDOWS: [(f32, f32); 7] = [
@@ -998,8 +1000,9 @@ mod tests {
             let stage = stacked_box(window, pane(window));
             for tiles in 1..=6 {
                 let s = stacked(stage, tiles, true);
-                // Together, the screen is one tile of the grid, as large as the people.
-                if !s.together && s.tile.0 > least_tile() {
+                // Together, the screen is one tile of the grid, as large as the people; with
+                // chips, `s.tile` is a name chip width rather than a video tile.
+                if !s.together && !s.chips && s.tile.0 > least_tile() {
                     assert!(
                         s.screen.0 >= LARGE_OVER * s.tile.0,
                         "{window:?} {tiles}: {s:?} in {stage:?}"
