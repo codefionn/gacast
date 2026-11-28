@@ -458,6 +458,9 @@ fn skip_means_a_restart_opens_both_accounts_with_no_dialog(server: ServerKind) {
         assert!(app.mentions(
             "Without a passphrase, anyone who can read this computer's files can read your messages."
         ));
+        // The first click asks to confirm, the second skips.
+        app.click("Use no passphrase");
+        assert!(app.mentions("Click Use no passphrase again to confirm."));
         app.click("Use no passphrase");
         app.wait_for("ada", |s| s.ready() && s.has_button("Add"));
         // The second account does not ask again.

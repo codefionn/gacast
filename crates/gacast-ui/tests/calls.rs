@@ -874,7 +874,7 @@ fn muting_marks_this_device_and_not_our_other_device() {
 }
 
 /// The tints of the icons on the microphone control, in paint order: the microphone glyph,
-/// then one fill per step of the level.
+/// one fill per step of the level, then the green glyph that lies on the plain one.
 fn mic_icon_tints(sim: &Simulator, control: &str) -> Vec<schnellui::scene::Color> {
     let mute = rect_of(sim, control);
     let scene = sim.app().scene();
@@ -901,18 +901,25 @@ fn mic_icon_tints(sim: &Simulator, control: &str) -> Vec<schnellui::scene::Color
 /// The step the microphone glyph is filled to, and the fill's color. None when it is empty.
 fn mic_fill(sim: &Simulator) -> Option<(u8, schnellui::scene::Color)> {
     let tints = mic_icon_tints(sim, calls::MUTE);
+    let steps = usize::from(gacast_ui::theme::MIC_FILL_STEPS);
     assert_eq!(
         tints.len(),
-        1 + usize::from(gacast_ui::theme::MIC_FILL_STEPS),
-        "the glyph and one fill per step"
+        2 + steps,
+        "the glyph, one fill per step and the speaking glyph"
     );
-    let lit: Vec<_> = tints[1..]
+    let lit: Vec<_> = tints[1..=steps]
         .iter()
         .enumerate()
         .filter(|(_, c)| c.a > 0)
         .collect();
     assert!(lit.len() <= 1, "one fill at a time: {lit:?}");
     lit.first().map(|(i, c)| (*i as u8 + 1, **c))
+}
+
+/// Whether the green glyph on the microphone control shows: only while the user speaks.
+fn mic_glyph_speaks(sim: &Simulator) -> bool {
+    let tints = mic_icon_tints(sim, calls::MUTE);
+    tints.last().is_some_and(|c| c.a > 0)
 }
 
 #[test]
@@ -941,11 +948,13 @@ fn the_microphone_control_fills_with_the_level_and_empties_when_muted() {
     settle(&ui, &mut sim);
     let (step, speech) = mic_fill(&sim).expect("a fill");
     assert_eq!(step, MIC_FILL_STEPS / 2);
+    assert!(mic_glyph_speaks(&sim), "speech turns the glyph green");
     // Sound under the speaking threshold fills in another color than speech.
     ui.set_mic_level(50, false);
     settle(&ui, &mut sim);
     let (_, sound) = mic_fill(&sim).expect("a fill");
     assert_ne!(sound, speech);
+    assert!(!mic_glyph_speaks(&sim), "sound alone keeps the glyph plain");
     ui.set_mic_level(100, true);
     settle(&ui, &mut sim);
     assert_eq!(mic_fill(&sim), Some((MIC_FILL_STEPS, speech)));

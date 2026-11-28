@@ -9,11 +9,14 @@ jobs = 4
 # pkg-config). cpal needs the ALSA headers (libasound2-dev). Nothing to set here.
 
 # macOS: libwebrtc's Objective-C classes only load when the linker keeps all of them.
+# screencapturekit's Swift bridge loads libswift_Concurrency through @rpath. Its build
+# script adds /usr/lib/swift as an rpath, but a library's link args never reach the
+# binaries and tests that link it, so every one of them gets the rpath here.
 [target.aarch64-apple-darwin]
-rustflags = ["-C", "link-args=-ObjC"]
+rustflags = ["-C", "link-args=-ObjC", "-C", "link-args=-Wl,-rpath,/usr/lib/swift"]
 
 [target.x86_64-apple-darwin]
-rustflags = ["-C", "link-args=-ObjC"]
+rustflags = ["-C", "link-args=-ObjC", "-C", "link-args=-Wl,-rpath,/usr/lib/swift"]
 
 # Windows: the prebuilt libwebrtc is built against the static CRT, so everything linked
 # with it must be too. If crt-static breaks another crate, say so in the PR instead of
