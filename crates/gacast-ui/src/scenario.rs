@@ -203,7 +203,8 @@ pub enum Scenario {
     RoomSpoiler,
     /// The same message after a click on the spoiler: its words show.
     RoomSpoilerRevealed,
-    /// An emote ("* Dave waves" in italics) and a notice from a bot in the muted style.
+    /// An emote (Dave's name line, then "waves" in italics) and a notice from a bot in the
+    /// muted style.
     RoomEmoteNotice,
     /// Bob's and Carol's read receipts as small avatars under the last message they read.
     RoomReadReceipts,
@@ -2590,7 +2591,8 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
         Scenario::NewDm => {
             let (ui, mut app, sink) = fresh(fixtures::signed_in_with_spaces());
             click(&ui, &mut app, Role::Button, names::new_dm::TITLE)?;
-            type_into(&ui, &mut app, names::new_dm::USER, "@bob:synapse.test")?;
+            // Part of a name: the people the account knows that it finds list under it.
+            type_into(&ui, &mut app, names::new_dm::USER, "b")?;
             Ok(Built { ui, app, sink })
         }
         Scenario::NewRoom => {
@@ -7892,7 +7894,8 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
                     "{lit} messages stand out as mentioning the user, not 1"
                 ));
             }
-            // The emote and the quote of Carol's answer both name who acts.
+            // The quote of Carol's answer names who acts. The emote itself stands under Dave's
+            // name line, so it does not name him a second time.
             let acts = flat(&tree)
                 .into_iter()
                 .filter(|n| {
@@ -7902,12 +7905,12 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
                     })
                 })
                 .count();
-            if acts < 2 {
+            if acts != 1 {
                 return Err(format!(
-                    "the emote reads as one by Dave {acts} times, not twice"
+                    "the emote reads as one by Dave {acts} times, not once in the quote"
                 ));
             }
-            Ok(())
+            need_text(&tree, "waves at everyone")
         }
         Scenario::RoomMentions => {
             // The pills stand in the flow of the words, each name in the text, and the
@@ -8224,7 +8227,11 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             Ok(())
         }
         Scenario::RoomEmoteNotice => {
-            need_text(&tree, "* Dave waves")?;
+            // Under Dave's name line the emote is the action alone, not "* Dave waves".
+            need_text(&tree, "waves")?;
+            if has_text(&tree, "* Dave waves") {
+                return Err("the emote names Dave under his own name line".into());
+            }
             need_text(&tree, "Nightly build passed")
         }
         Scenario::RoomReadReceipts
@@ -8279,10 +8286,10 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "button", names::new_dm::START)?;
             let field = find_by_role_name(&tree, "text_input", Some(names::new_dm::USER))
                 .ok_or("missing user id field")?;
-            if field.value.as_deref() != Some("@bob:synapse.test") {
+            if field.value.as_deref() != Some("b") {
                 return Err(format!("user id field holds {:?}", field.value));
             }
-            Ok(())
+            need(&tree, "button", "Bob")
         }
         Scenario::NewRoom => {
             need(&tree, "dialog", names::new_room::TITLE)?;
@@ -9415,27 +9422,35 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::CallVideoNarrow => {
             let screen = rect_of(&built.app, Role::Image, Some(&video::screen_tile("Bob")))?;
-            let bob = rect_of(&built.app, Role::Image, Some(&video::camera_tile("Bob")))?;
-            let carol = rect_of(&built.app, Role::Image, Some(&video::camera_tile("Carol")))?;
-            // The people stand under the screen or beside it, never on it, in one strip of
-            // smaller tiles: a grid of four equal tiles hid which one was the screen, and the
-            // card it needed left the chat about 100 pixels.
+            // People's tiles would be narrower than a face reads: they are name chips under
+            // or beside the screen, and the screen takes the card's width the height allows.
+            // A strip of tiles 64 px wide showed nobody and kept the screen at 128 px.
+            if find_by_role_name(&tree, "image", Some(&video::camera_tile("Bob"))).is_some() {
+                return Err("Bob shows as a tile, not as a name chip".to_owned());
+            }
+            let chip = |name: &str| {
+                rect_of(
+                    &built.app,
+                    Role::Button,
+                    Some(&video::focus(&video::camera_tile(name))),
+                )
+            };
+            let (bob, carol) = (chip("Bob")?, chip("Carol")?);
             if bob.y < screen.y + screen.height && bob.x < screen.x + screen.width {
-                return Err(format!("Bob {bob:?} is on the screen {screen:?}"));
+                return Err(format!("Bob's chip {bob:?} is on the screen {screen:?}"));
             }
-            if screen.width < 1.5 * bob.width {
-                return Err(format!(
-                    "the screen {screen:?} is not larger than Bob {bob:?}"
-                ));
+            if screen.width < 1.5 * size::thumb_w() {
+                return Err(format!("the screen {screen:?} is still small"));
             }
-            // On one line: the middles level. A speaker's picture is a ring's width smaller.
-            if ((bob.y + bob.height / 2.0) - (carol.y + carol.height / 2.0)).abs() > 1.0 {
-                return Err(format!(
-                    "Bob {bob:?} and Carol {carol:?} are not in one strip"
-                ));
+            if bob.height >= size::thumb_h() {
+                return Err(format!("Bob's chip {bob:?} is as high as a tile"));
             }
-            if bob.width < 0.45 * size::thumb_w() {
-                return Err(format!("Bob {bob:?} is too narrow to read"));
+            // Bob speaks and Carol is muted: their chips say so.
+            let names = flatten_names(&tree);
+            for mark in [built.ui.t("call.speaking"), built.ui.t("call.muted")] {
+                if !names.contains(&mark) {
+                    return Err(format!("no chip says {mark:?}"));
+                }
             }
             // The card keeps to about half of the window, and the chat has 200 px or more.
             let composer = rect_of(
@@ -10975,7 +10990,10 @@ fn check_leave_invite(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Option<R
         }),
         Scenario::RoomInviteFailed => invite().and_then(|()| {
             need(tree, "group", names::invite::PREVIEW)?;
-            need_text(tree, names::invite::FAILED)
+            need_text(tree, names::invite::FAILED)?;
+            // The same invite again, or back to the search with the person still found.
+            need(tree, "button", "Send the invite to Bob again")?;
+            need(tree, "button", names::invite::BACK)
         }),
         _ => return None,
     })

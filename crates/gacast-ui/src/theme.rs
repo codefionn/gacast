@@ -2916,6 +2916,13 @@ pub fn video_play_disc() -> (Color, Color) {
     (Color::rgb(0x22, 0x24, 0x2C), Color::rgb(0xFF, 0xFF, 0xFF))
 }
 
+/// How far the message actions reach above the top edge of their row's fill: half their
+/// height with the outline, so the bar's middle lies on that edge.
+#[must_use]
+pub fn message_bar_straddle() -> f32 {
+    (message_bar_h() + 2.0 * size::HAIRLINE) / 2.0
+}
+
 /// How tall the layer of a menu that opens upward is when its bar starts `bar_up` above the
 /// row: from [`menu_up_reach`] above the row down to the foot of the bar and its outline.
 #[must_use]
@@ -4334,6 +4341,13 @@ pub fn tile_corner_mark() -> (Color, Color) {
     )
 }
 
+/// `color` while `on`, else nothing: a mark laid over a view that shows only at times, as
+/// the marks of a hovered call tile and the green glyph of a speaking microphone.
+#[must_use]
+pub fn shown_if(on: bool, color: Color) -> Color {
+    if on { color } else { Color::TRANSPARENT }
+}
+
 /// Gap between the microphone and Leave in the call dock: twice a row's gap, so a slip that
 /// meant to mute does not end the call.
 #[must_use]
@@ -5717,16 +5731,19 @@ fn viewer_room((width, height): (f32, f32), below: f32) -> (f32, f32) {
 
 /// The size a picture or a video `pixels` (width, height) big is drawn at in the viewer of a
 /// window `window`, with `below` taken under it: as large as the room allows, its shape kept,
-/// so the dialog takes the window less its edges. Capped at twice its pixels, a picture
-/// filled less than half of a large window. A size nobody gave is 16 by 9.
+/// so the dialog takes the window less its edges. Never larger than its own pixels, one to a
+/// point (the display's scale factor makes them sharp): scaled up, a small picture turned to
+/// blur. A size nobody gave is 16 by 9, as large as the room allows.
 #[must_use]
 pub fn viewer_fit(window: (f32, f32), pixels: Option<(u32, u32)>, below: f32) -> (f32, f32) {
     let (most_w, most_h) = viewer_room(window, below);
-    let (width, height) = match pixels.filter(|(w, h)| *w > 0 && *h > 0) {
+    let known = pixels.filter(|(w, h)| *w > 0 && *h > 0);
+    let (width, height) = match known {
         Some((w, h)) => (w as f32, h as f32),
         None => (size::VIDEO_UNKNOWN_W, size::VIDEO_UNKNOWN_H),
     };
-    let scale = (most_w / width).min(most_h / height).max(0.0);
+    let most = if known.is_some() { 1.0 } else { f32::MAX };
+    let scale = (most_w / width).min(most_h / height).min(most).max(0.0);
     ((width * scale).floor(), (height * scale).floor())
 }
 

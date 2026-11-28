@@ -425,6 +425,11 @@ mod tests {
             rx.recv().await,
             Some(Item::Event(Event::RecordingStarted))
         ));
+        // Something recorded, so there is a message to send.
+        while !matches!(
+            rx.recv().await,
+            Some(Item::Event(Event::RecordingProgress { .. }))
+        ) {}
         r.finish();
         let cmd = loop {
             match tokio::time::timeout(Duration::from_secs(10), rx.recv())

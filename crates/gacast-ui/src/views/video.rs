@@ -901,10 +901,11 @@ fn hover_marks(
     width: f32,
     high: f32,
 ) -> AnyView {
+    use crate::theme::shown_if;
     use schnellui::scene::Color;
     let wash = crate::theme::tile_hover_wash();
     let (dot, ink) = crate::theme::tile_corner_mark();
-    let shown = move |color: Color| move || if hot.get() { color } else { Color::TRANSPARENT };
+    let shown = move |color: Color| move || shown_if(hot.get(), color);
     let edge = crate::theme::tile_corner_dot();
     let glyph = if focused {
         MdIcon::outlined("close_fullscreen", outlined::ICON_CLOSE_FULLSCREEN)
@@ -916,7 +917,7 @@ fn hover_marks(
         .child(
             schnellui::icons::Icon::new(TileMark(false))
                 .size(edge)
-                .color(Color::TRANSPARENT)
+                .color(shown_if(false, wash))
                 .reactive_attr(Attribute::Color, shown(dot)),
         )
         .child(
@@ -927,7 +928,7 @@ fn hover_marks(
                 .child(
                     glyph
                         .size(size::glyph_small())
-                        .color(Color::TRANSPARENT)
+                        .color(shown_if(false, wash))
                         .reactive_attr(Attribute::Color, shown(ink)),
                 ),
         );
@@ -937,7 +938,7 @@ fn hover_marks(
             .child(
                 schnellui::icons::Icon::new(TileMark(true))
                     .size_xy(width, high)
-                    .color(Color::TRANSPARENT)
+                    .color(shown_if(false, wash))
                     .reactive_attr(Attribute::Color, shown(wash)),
             )
             .child(
@@ -1208,7 +1209,8 @@ fn tile_view(
     let mut tile = Stack::new()
         .size(width, height)
         .child(face)
-        .child(hover_marks(hot, focused, width, ringed(size.1)))
+        // Inside the ring, so a speaker's green ring keeps its color.
+        .child(Pad::all(size::RING_WIDTH).child(hover_marks(hot, focused, size.0, size.1)))
         .child(
             Column::new()
                 .size(width, height)
@@ -1224,7 +1226,12 @@ fn tile_view(
                         ui.kept_ref(&id.kept_key()),
                         boxed(schnellui::widgets::ThemeProvider::new(
                             tile_theme(t),
-                            button,
+                            // Under the pointer the tile darkens and shows the enlarge glyph
+                            // in its corner. The area is the button: a control with a
+                            // tooltip is lifted into a layer of its own, and an area round
+                            // the whole tile counted the pointer on it as covered.
+                            schnellui::widgets::HoverWithin::new(button)
+                                .on_change(move |inside| hot.set(inside)),
                         )),
                     )),
                 ),
@@ -1246,8 +1253,6 @@ fn tile_view(
                 ),
         );
     }
-    // Under the pointer the tile darkens and shows the enlarge glyph in its corner.
-    let tile = schnellui::widgets::HoverWithin::new(tile).on_change(move |inside| hot.set(inside));
     // Someone else's tile has a volume menu: a right click anywhere on it opens it, and the
     // menu key or Shift+F10 on its button, which sits inside. Its kept reference lets the
     // open menu follow the tile when a slider's move rebuilds the call.

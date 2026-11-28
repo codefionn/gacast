@@ -613,6 +613,9 @@ pub(super) fn space_items(
     if menu.can_add {
         items.push(item("space_children.add_title", Ui::open_add_to_space));
     }
+    // What the space holds, then the space itself: its link and its settings. The toolkit's
+    // menu has no submenus, so rules part the groups of this long menu.
+    items.push(ContextMenuItem::separator());
     items.push(item("spaces.copy_link", Ui::copy_space_link));
     items.push(item("spaces.settings", Ui::open_space_settings));
     // A space with none of its rooms joined has nothing to read and no notifications to set.
@@ -830,29 +833,41 @@ fn create_button(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
                 ui.open_new_room();
             })
         }
-        // A space the user may change also takes rooms they are already in.
+        // A space the user may change also takes rooms they are already in. Both ways in
+        // are entries of one plus's menu: two icons side by side, a list taking a line and a
+        // plus, were told apart by their tooltips alone.
         ListKey::Space {
             id, can_add: true, ..
         } => {
-            let (new_ui, id) = (ui.clone(), id.clone());
+            let (new_ui, add_ui, id) = (ui.clone(), ui.clone(), id.clone());
+            let menu = schnellui::widgets::ContextMenu::new()
+                .text_size(text::control())
+                .row_height(crate::theme::menu_row())
+                .item(
+                    ContextMenuItem::new(ui.t("create.room.title"))
+                        .on_select(move || new_ui.open_new_room()),
+                )
+                .item(
+                    ContextMenuItem::new(ui.t("space_children.add_title"))
+                        .on_select(move || add_ui.open_add_to_space(&id)),
+                );
+            let name = ui.t("rooms.add_menu");
             boxed(
-                Row::new()
-                    .gap(space::xs())
-                    .align(Align::Center)
-                    .child(crate::views::common::icon_button(
-                        t,
-                        ui.t("space_children.add_title"),
-                        // A list taking a line: the plus beside it makes a new room, and two
-                        // plus glyphs side by side were told apart by the tooltip alone.
-                        MdIcon::outlined("playlist_add", outlined::ICON_PLAYLIST_ADD),
-                        move || ui.open_add_to_space(&id),
-                    ))
-                    .child(crate::views::common::icon_button(
-                        t,
-                        new_ui.t("create.room.title"),
-                        plus(),
-                        move || new_ui.open_new_room(),
-                    )),
+                Stack::new()
+                    .size(size::ACTION, size::ACTION)
+                    .child(
+                        Pad::all(size::action_inset())
+                            .child(plus().size(size::glyph()).color(t.text)),
+                    )
+                    .child(
+                        crate::views::common::button(name.clone())
+                            .icon_only()
+                            .tooltip(name)
+                            .appearance(ButtonAppearance::Ghost)
+                            .width(size::ACTION)
+                            .height(size::ACTION)
+                            .menu(menu),
+                    ),
             )
         }
         ListKey::Hidden { .. } | ListKey::SettingsTabs => boxed(Column::new()),

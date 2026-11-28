@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - gacast.exe carries its icon, version and publisher, so Explorer, Task Manager and the installer show them. On macOS the binary names itself and explains why it asks for the camera and microphone, and the AppImage ships AppStream metadata for software centers.
 - An MSIX package for the Microsoft Store. Builds without the new `self-update` feature (on by default) never check for or install updates, and Settings > Updates names the Microsoft Store as a place updates come from.
 - Pictures and videos in a chat have a Make bigger button beside Save, also in the message's More menu. It opens the picture or video in a dialog as large as the window allows, and a video plays there with its controls.
+- The thread composer can attach a file and record a voice message; both go into the thread.
+- A playing video has a mute button at the end of its controls, in the chat and in the viewer. Voice messages and audio clips keep their sound.
 
 ### Changed
 
@@ -64,6 +66,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The screen share picker says in words what Share will show to the call.
 - The lock screen stands in the middle of the window and shows a lock.
 - In a narrow window a call with a shared screen keeps to about half of the height, and a tile that is not encrypted says so in words.
+- The hover actions of a message sit on the top edge of its row, over the gap to the row before, and no longer cover its first line.
+- An emote under its sender's name shows only the action in italics, without "* Name" again. A bot's notice is in the muted text color.
+- The picture viewer shows a small picture at its own size, centred, instead of scaling it up.
+- A video's Make bigger button stays under the video while it plays, and pictures have the same frame as videos.
+- A search hit whose message is not in the room's whole history offers no Retry. One further back than a jump reads offers "Load older history".
+- In a tight call card the people show as name chips under the shared screen, so the screen stays large. A chip makes that person the large tile.
+- Muted and camera-off call buttons use a light red tint and say "Muted" and "Camera off"; solid red is kept for Leave. While you speak, the mic turns green with a level bar instead of a ring.
+- A hovered call tile shows an enlarge mark, and the per-person volume slider names its ends.
+- New message finds people by name as well as by full user ID.
+- A failed invite offers Try again and Back. The space list folds New room and Add existing rooms into one + menu.
+- Settings name the sync mode and the storage protection in plain words.
 
 ### Fixed
 
@@ -86,6 +99,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Windows notifications show up: the installer now registers gacast's app ID on its Start menu shortcut, and the taskbar groups gacast's windows under that shortcut.
 - Release builds on Windows no longer open a console window next to the app. Started from a terminal, gacast still prints there.
 - The Windows installer installs and uninstalls silently without stopping at a dialog, and closes a running gacast that does not quit when asked.
+- A search hit of a short message shows the whole message, not one with its first letters cut off.
 
 ### Security
 

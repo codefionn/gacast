@@ -574,8 +574,11 @@ pub fn search_excerpt(text: &str, term: &str) -> Vec<(String, bool)> {
         }
     }
     let first = marked.iter().position(|m| *m).unwrap_or(0);
-    // A little of what came before the match, so it reads in context.
-    let start = first.saturating_sub(SEARCH_EXCERPT_CHARS / 4);
+    // A little of what came before the match, so it reads in context; more when the text ends
+    // soon after it, so a short message shows whole and not with its first letters cut.
+    let start = first
+        .saturating_sub(SEARCH_EXCERPT_CHARS / 4)
+        .min(flat.len().saturating_sub(SEARCH_EXCERPT_CHARS));
     let end = (start + SEARCH_EXCERPT_CHARS).min(flat.len());
     let mut out: Vec<(String, bool)> = Vec::new();
     if start > 0 {

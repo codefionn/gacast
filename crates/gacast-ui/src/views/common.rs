@@ -1256,25 +1256,9 @@ pub(crate) fn field(
     captioned(label.clone(), field_input(label, width, value, on_input))
 }
 
-/// `field` whose input carries the kept reference `key`, so a dialog can put the keyboard in
-/// it when it opens.
-pub(crate) fn field_kept(
-    ui: &crate::ui::Ui,
-    key: &str,
-    label: impl Into<String>,
-    width: f32,
-    value: &str,
-    on_input: impl FnMut(&str) + 'static,
-) -> AnyView {
-    let label = label.into();
-    captioned(
-        label.clone(),
-        crate::ui::AnyViewRef::new(ui.kept_ref(key), field_input(label, width, value, on_input)),
-    )
-}
-
-/// [`field_kept`] whose value core may refuse: while `refused` says so the field wears the
-/// error outline, also with the keyboard in it.
+/// A field under its caption whose input carries the kept reference `key`, so a dialog can
+/// put the keyboard in it, and whose value core may refuse: while `refused` says so the
+/// field wears the error outline, also with the keyboard in it.
 pub(crate) fn field_kept_checked(
     ui: &crate::ui::Ui,
     key: &str,

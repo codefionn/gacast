@@ -403,7 +403,7 @@ pub(super) fn thread_rows(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
         if let Some(reply) = &item.reply_to {
             words = words.child(super::message::quote(ui, t, reply));
         }
-        words = words.child(super::timeline::body(ui, t, item));
+        words = words.child(super::timeline::body(ui, t, item, !continues));
         // A vote or an end of a poll in the thread is on its way or failed, as in the room.
         if let Some(line) = super::message::op_line(ui, t, item) {
             words = words.child(line);

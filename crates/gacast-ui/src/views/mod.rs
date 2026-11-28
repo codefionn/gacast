@@ -12,6 +12,7 @@ mod changelog;
 pub(crate) mod common;
 mod composer;
 mod create;
+pub(crate) use create::new_dm_pick;
 mod echo;
 mod edit_history;
 mod editor;
@@ -228,6 +229,12 @@ pub(crate) fn ext_rows(ui: &Ui, key: &crate::ui::PickerRowsKey) -> AnyView {
 pub(crate) fn forward_rows(ui: &Ui, key: &crate::ui::ForwardRowsKey) -> AnyView {
     let (ui, key) = (ui.clone(), key.clone());
     boxed(themed(move |t| forward::forward_rows(&ui, t, &key)))
+}
+
+/// The people the New message field finds, as a replacement view.
+pub(crate) fn dm_people(ui: &Ui, typed: &str) -> AnyView {
+    let (ui, typed) = (ui.clone(), typed.to_owned());
+    boxed(themed(move |t| create::dm_people(&ui, t, &typed)))
 }
 
 /// The people of the Invite dialog, as a replacement view.

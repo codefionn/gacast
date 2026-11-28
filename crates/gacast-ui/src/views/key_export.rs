@@ -541,13 +541,22 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &KeyDialogKey) -> AnyView {
     let mut said = Column::new()
         .gap(space::none())
         .align(Align::Stretch)
-        // The line's height is kept, so the buttons do not jump when a refusal comes.
-        .child(
-            Column::new()
-                .min_height(size::status_line())
-                .align(Align::Stretch)
-                .child(error_dynamic(t, move || said_ui.said(local.get().as_ref()))),
-        );
+        // The line's height is kept while the form is open, so the buttons do not jump when
+        // a refusal comes. While the keys go nothing can be refused and the dialog stays as
+        // short as it can, so Close stays inside a short or large-layout window.
+        .child(if running {
+            super::create::collapsing(
+                error_dynamic(t, move || said_ui.said(local.get().as_ref())),
+                move || local.get().is_none(),
+            )
+        } else {
+            boxed(
+                Column::new()
+                    .min_height(size::status_line())
+                    .align(Align::Stretch)
+                    .child(error_dynamic(t, move || said_ui.said(local.get().as_ref()))),
+            )
+        });
     if let Some(why) = key.error.as_ref().filter(|_| bad_file.is_none()) {
         said = said.child(super::common::error_with_cause(
             t,

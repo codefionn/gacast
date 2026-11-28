@@ -469,8 +469,8 @@ fn the_actions_of_a_continued_message_stay_on_the_way_up_to_them() {
     let (ui, mut sim, _sink) = open_help(items.clone());
     let middle = items[1].id.clone();
 
-    // The middle message has no name line: its actions stand inside its own row, clear of
-    // the words of the message before.
+    // The middle message has no name line: its actions straddle its row's top edge, their
+    // middle between the words of the message before and its own.
     let words = middle_of(&sim, "Then the tests.");
     point_at(&ui, &mut sim, words);
     let edit = sim.find(Role::Button, Some(names::EDIT)).unwrap();
@@ -479,10 +479,12 @@ fn the_actions_of_a_continued_message_stay_on_the_way_up_to_them() {
         .find(Role::Label, Some("First I fixed the parser."))
         .unwrap();
     let above = sim.app().scene().composited_rect(first);
-    let row_top = above.y + above.height;
+    let own = sim.find(Role::Label, Some("Then the tests.")).unwrap();
+    let own = sim.app().scene().composited_rect(own);
+    let middle_y = target.y + target.height / 2.0;
     assert!(
-        target.y >= row_top,
-        "{target:?} reaches over the words of the row before, which end at {row_top}"
+        middle_y >= above.y + above.height - 1.0 && middle_y <= own.y + 1.0,
+        "the actions' middle {middle_y} is not between the words above {above:?} and the row's own {own:?}"
     );
 
     // The pointer goes up to Edit and the actions stay where they are.
@@ -1393,7 +1395,7 @@ fn a_picture_opens_bigger_and_close_or_escape_shuts_it() {
 }
 
 #[test]
-fn the_viewer_draws_the_picture_larger_than_the_row() {
+fn the_viewer_draws_a_small_picture_at_its_own_size_in_the_middle() {
     let _guard = serial();
     let (ui, mut sim, _sink) = picture_loaded();
     let name = "Picture sync-flow.png";
@@ -1412,17 +1414,26 @@ fn the_viewer_draws_the_picture_larger_than_the_row() {
         .find(Role::Dialog, Some("sync-flow.png"))
         .expect("the viewer");
     let scene = sim.app().scene();
-    let large = scene
+    let picture = scene
         .subtree_nodes(dialog)
         .into_iter()
         .find(|id| scene.a11y(*id).and_then(|a| a.name.as_deref()) == Some(name))
-        .and_then(|id| scene.layout(id))
-        .expect("the viewer's picture")
-        .rect
-        .width;
+        .expect("the viewer's picture");
+    let large = scene.layout(picture).expect("laid out").rect.width;
+    // The row shows it at its own size already: the viewer does not scale it up to blur.
     assert!(
-        large > small,
+        (large - small).abs() < 1.0,
         "the viewer's picture is {large} wide, the row's {small}"
+    );
+    // It stands in the middle of the dialog.
+    let (shown, frame) = (
+        scene.composited_rect(picture),
+        scene.composited_rect(dialog),
+    );
+    let off = (shown.x + shown.width / 2.0) - (frame.x + frame.width / 2.0);
+    assert!(
+        off.abs() < 1.0,
+        "the picture {shown:?} is {off} off the dialog's middle {frame:?}"
     );
 }
 

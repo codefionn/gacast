@@ -76,7 +76,7 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &EditHistoryKey) -> AnyView {
                         removed |= less;
                         view
                     }
-                    None => super::timeline::plain_body(ui, t, &item),
+                    None => super::timeline::plain_body(ui, t, &item, false),
                 };
                 list = list.child(Column::new().gap(space::xs()).child(line).child(words));
             }

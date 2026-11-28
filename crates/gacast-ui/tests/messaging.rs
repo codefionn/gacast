@@ -201,6 +201,23 @@ fn trust_markers_say_it_in_words() {
     assert_eq!(plain, 2);
 }
 
+/// A name finds the people the account knows, and Enter starts the chat with the first.
+#[test]
+fn new_message_dialog_finds_a_known_person_by_name() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = start(fixtures::signed_in_with_spaces());
+    click(&ui, &mut sim, Role::Button, "New message");
+    type_into(&ui, &mut sim, "Name or user ID", "bo");
+    assert!(sim.find(Role::Button, Some("Bob")).is_ok());
+    click(&ui, &mut sim, Role::Button, "Start");
+    assert_eq!(
+        common::sent(&sink),
+        vec![Command::CreateDm {
+            user: fixtures::user_id("bob")
+        }]
+    );
+}
+
 #[test]
 fn new_message_dialog_creates_a_dm_with_pending_then_error() {
     let _guard = serial();
@@ -208,13 +225,13 @@ fn new_message_dialog_creates_a_dm_with_pending_then_error() {
     click(&ui, &mut sim, Role::Button, "New message");
     assert!(sim.find(Role::Dialog, Some("New direct message")).is_ok());
 
-    // Not a user id: refused locally.
-    type_into(&ui, &mut sim, "User ID", "bob");
+    // Not a user id, and nobody the account knows: refused locally.
+    type_into(&ui, &mut sim, "Name or user ID", "zed");
     click(&ui, &mut sim, Role::Button, "Start");
     assert!(mentions(&sim, "looks like @name:server"));
     assert!(common::sent(&sink).is_empty());
 
-    type_into(&ui, &mut sim, "User ID", "@bob:synapse.test");
+    type_into(&ui, &mut sim, "Name or user ID", "@bob:synapse.test");
     sim.click(Role::Button, Some("Start")).expect("Start");
     assert_eq!(
         common::sent(&sink),
@@ -429,7 +446,7 @@ fn a_dialog_shows_only_the_error_of_its_own_submit() {
         !mentions(&sim, "room refused"),
         "New message shows a room error"
     );
-    type_into(&ui, &mut sim, "User ID", "@bob:synapse.test");
+    type_into(&ui, &mut sim, "Name or user ID", "@bob:synapse.test");
     click(&ui, &mut sim, Role::Button, "Start");
     ui.apply_event(Event::OpFinished {
         op: PendingOp::CreateDm,

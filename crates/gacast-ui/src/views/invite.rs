@@ -91,33 +91,26 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &InviteKey) -> AnyView {
         }
         body = body.child(step);
         let sending = key.sending;
-        // After a refusal that asking again cannot change, Send goes and a filled Close takes
-        // its place, as in every dialog; Back still picks someone else.
-        let refused = key.error.as_ref().is_some_and(crate::i18n::final_refusal);
-        // A role that may not invite may not invite anyone else either, so Back to the
-        // search goes too, and Close is the one way on.
-        let barred = key
-            .error
-            .as_ref()
-            .is_some_and(super::room_settings::forbidden);
-        if !barred {
-            buttons = buttons.child(
-                button(ui.t("invite.back"))
-                    .appearance(ButtonAppearance::Outline)
-                    .disabled(sending)
-                    .on_click(move || back_ui.clear_invitee()),
-            );
-        }
-        buttons = if refused {
-            let shut_ui = close_ui.clone();
-            buttons.child(button(ui.t("dialog.close")).on_click(move || shut_ui.close_invite()))
+        // Back goes to the search, which keeps what was typed and the people found, so the
+        // person is still there to pick again or to pass over for someone else. After a
+        // failure Send invite says Try again: it sends the same invite once more, for a
+        // role that has changed meanwhile or a server that answers this time.
+        buttons = buttons.child(
+            button(ui.t("invite.back"))
+                .appearance(ButtonAppearance::Outline)
+                .disabled(sending)
+                .on_click(move || back_ui.clear_invitee()),
+        );
+        let send = if key.error.is_some() {
+            button(ui.f("invite.retry_named", &[("name", &picked.shown_name())]))
+                .display(ui.t("invite.retry"))
         } else {
-            buttons.child(
-                button(ui.t("invite.send"))
-                    .disabled(sending)
-                    .on_click(move || send_ui.send_invite()),
-            )
+            button(ui.t("invite.send"))
         };
+        buttons = buttons.child(
+            send.disabled(sending)
+                .on_click(move || send_ui.send_invite()),
+        );
     } else {
         let (input_ui, enter_ui) = (ui.clone(), ui.clone());
         let rows_key = ui.invite_rows_key();

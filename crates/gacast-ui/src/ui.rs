@@ -357,6 +357,8 @@ pub(crate) struct Sig {
     pub last_error: Signal<String>,
     /// Errors of the last New message and New room submits, each its own.
     pub dm_error: Signal<String>,
+    /// What the New message field holds, so its list of people follows each key.
+    pub dm_text: Signal<String>,
     pub room_error: Signal<String>,
     /// The first problem core found with the New room form and the field it belongs to. Empty
     /// until the form was submitted once.
@@ -2187,6 +2189,8 @@ pub(crate) struct Regions {
     pub forward_rows: Region<ForwardRowsKey>,
     /// The people the Invite dialog found, keyed by the search and whether an invite goes.
     pub invite_rows: Region<InviteRowsKey>,
+    /// The people the New message field finds, keyed by what it holds.
+    pub dm_people: Region<String>,
     /// The rooms of the "Add existing rooms" picker, keyed by what its filter leaves.
     pub space_rows: Region<crate::views::SpaceRowsKey>,
     /// The rooms of an extension's room picker, keyed by what its filter leaves.
@@ -2631,6 +2635,7 @@ impl Ui {
             clip_position: create_signal(0),
             last_error: create_signal(String::new()),
             dm_error: create_signal(String::new()),
+            dm_text: create_signal(String::new()),
             room_error: create_signal(String::new()),
             room_problem: create_signal((None, String::new())),
             founder_local: create_signal(None),
@@ -2894,6 +2899,7 @@ impl Ui {
                 member_filter_clear: Region::new(),
                 forward_rows: Region::new(),
                 invite_rows: Region::new(),
+                dm_people: Region::new(),
                 space_rows: Region::new(),
                 ext_rows: Region::new(),
                 pinned_bar: Region::new(),
@@ -3970,6 +3976,7 @@ impl Ui {
     pub fn open_new_dm(&self) {
         let inner = &self.inner;
         inner.forms.borrow_mut().dm_user.clear();
+        inner.sig.dm_text.set(String::new());
         inner.sig.dialog_local.set(None);
         inner.dm_submitted.set(false);
         inner.room_focus.set(Some(DIALOG_FOCUS_DM_USER));
@@ -4154,6 +4161,12 @@ impl Ui {
     pub fn submit_new_dm(&self) {
         let inner = &self.inner;
         let raw = inner.forms.borrow().dm_user.trim().to_owned();
+        // A name rather than an id starts the chat with the first person it finds among
+        // those the account knows, as Enter does in the list under the field.
+        let raw = match crate::views::new_dm_pick(self, &raw) {
+            Some(user) if UserId::new(raw.clone()).is_err() => user.as_str().to_owned(),
+            _ => raw,
+        };
         if raw.is_empty() {
             inner
                 .sig
@@ -4729,6 +4742,17 @@ impl Ui {
                     reference,
                     views::invite_rows(self, &rows),
                     "gacast invite rows",
+                ));
+            }
+        }
+        // The New message dialog's people follow the field the same way.
+        if overlay_key.dm_open {
+            let typed = inner.sig.dm_text.get();
+            if let Some(reference) = inner.regions.dm_people.update(&typed) {
+                out.push(SubtreeReplacement::new(
+                    reference,
+                    views::dm_people(self, &typed),
+                    "gacast dm people",
                 ));
             }
         }

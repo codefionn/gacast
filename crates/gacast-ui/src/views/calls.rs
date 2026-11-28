@@ -453,13 +453,9 @@ fn level_ring(ui: &Ui, t: &Theme) -> AnyView {
         .child(
             MdIcon::outlined("mic", outlined::ICON_MIC)
                 .size(size::glyph())
-                .color(schnellui::scene::Color::TRANSPARENT)
+                .color(crate::theme::shown_if(false, voice))
                 .reactive_attr(Attribute::Color, move || {
-                    if speaking.get() {
-                        voice
-                    } else {
-                        schnellui::scene::Color::TRANSPARENT
-                    }
+                    crate::theme::shown_if(speaking.get(), voice)
                 }),
         );
     boxed(steps.child(glyph))

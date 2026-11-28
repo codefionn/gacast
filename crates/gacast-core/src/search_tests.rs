@@ -345,6 +345,17 @@ fn a_long_message_is_cut_around_the_first_match() {
 }
 
 #[test]
+fn a_message_that_fits_shows_whole_even_with_a_late_match() {
+    let text = format!("Yes, {}sync works.", "pulled it an hour ago. ".repeat(3));
+    assert!(text.chars().count() <= crate::SEARCH_EXCERPT_CHARS);
+    let all: String = search_excerpt(&text, "sync")
+        .iter()
+        .map(|(t, _)| t.as_str())
+        .collect();
+    assert_eq!(all, text);
+}
+
+#[test]
 fn text_without_a_match_shows_unmarked() {
     let runs = search_excerpt("running fast", "run ran");
     assert_eq!(marked(&runs), ["run"]);

@@ -2,8 +2,9 @@
 //! file's name and Close over it, and under a video its controls once it plays. Escape and a
 //! click on the scrim close it, as they close every dialog.
 //!
-//! The picture is drawn from the pixels the timeline already has, scaled to fill the window
-//! less the dialog's edges.
+//! The picture is drawn from the pixels the timeline already has, scaled down to fit the
+//! window less the dialog's edges and never up past its own size; a small one stands in the
+//! middle of the dialog.
 //! A video plays in the same player as its row: the row and the viewer show one clip.
 
 use std::cell::RefCell;

@@ -4,7 +4,7 @@ use gacast_core::{Access, RoomField, RoomKind};
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
     Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Dropdown, DropdownOption, Flex,
-    Pad, Row, Scroll, Switch, Text, TextArea, TextInput, Theme, View as _, WrapMode,
+    ListRow, Pad, Row, Scroll, Switch, Text, TextArea, TextInput, Theme, View as _, WrapMode,
 };
 use schnellui_icons_md::{MdIcon, outlined};
 
@@ -21,7 +21,7 @@ pub mod dm_names {
     /// The dialog's own title: the button says "New message" beside the chats, the dialog
     /// says what kind of message it starts.
     pub const DIALOG: &str = "New direct message";
-    pub const USER: &str = "User ID";
+    pub const USER: &str = "Name or user ID";
     pub const START: &str = "Start";
     pub const CANCEL: &str = "Cancel";
 }
@@ -47,6 +47,85 @@ pub mod room_names {
     pub const FEDERATION: &str = "Allow people on other servers to join";
 }
 
+/// The people the account knows, to start a chat with by name: the peers of its direct
+/// messages and the members of the open room, each once, without the account itself.
+fn known_people(ui: &Ui) -> Vec<(gacast_core::UserId, String)> {
+    ui.with_state(|s| {
+        let me = s.active_account.as_ref().map(|a| a.as_str().to_owned());
+        let mut people: Vec<(gacast_core::UserId, String)> = Vec::new();
+        let dms = s
+            .rooms
+            .iter()
+            .filter_map(|r| r.dm_peer.clone().map(|peer| (peer, r.name.clone())));
+        let members = s.members.iter().flat_map(|(_, list)| {
+            list.iter().map(|m| {
+                (
+                    m.user.clone(),
+                    m.name.clone().unwrap_or_else(|| m.user.as_str().to_owned()),
+                )
+            })
+        });
+        for (user, name) in dms.chain(members) {
+            if Some(user.as_str()) != me.as_deref() && !people.iter().any(|(u, _)| *u == user) {
+                people.push((user, name));
+            }
+        }
+        people
+    })
+}
+
+/// Whether `typed`, trimmed and in any case, is part of the person's name or id.
+fn finds(typed: &str, user: &gacast_core::UserId, name: &str) -> bool {
+    let needle = typed.trim().to_lowercase();
+    !needle.is_empty()
+        && (name.to_lowercase().contains(&needle) || user.as_str().to_lowercase().contains(&needle))
+}
+
+/// The first known person `typed` finds: Enter and Start take them where the text is a
+/// name and not a whole user id.
+pub(crate) fn new_dm_pick(ui: &Ui, typed: &str) -> Option<gacast_core::UserId> {
+    known_people(ui)
+        .into_iter()
+        .find(|(user, name)| finds(typed, user, name))
+        .map(|(user, _)| user)
+}
+
+/// The people the field finds, as the Invite dialog lists them: a row each, under the
+/// field, in the order Enter and Start take them. A row starts the chat.
+pub(super) fn dm_people(ui: &Ui, t: &Theme, typed: &str) -> AnyView {
+    let mut list = Column::new().align(Align::Stretch);
+    for (user, name) in known_people(ui)
+        .into_iter()
+        .filter(|(user, name)| finds(typed, user, name))
+    {
+        let (go, id) = (ui.clone(), user.clone());
+        let row = ListRow::new(name.clone())
+            .width(dialog_body())
+            .height(crate::theme::row_title())
+            .padding(space::s())
+            .leading_mark(
+                gacast_core::space_initials(&name),
+                crate::theme::avatar_tint(t, user.as_str()),
+                crate::theme::avatar_ink(t, user.as_str()),
+                size::row_mark(),
+            )
+            .leading_mark_text(text::body())
+            .title_size(text::body())
+            .meta_size(text::caption())
+            .subtitle(user.as_str().to_owned())
+            .on_click(move || {
+                id.as_str()
+                    .clone_into(&mut go.inner.forms.borrow_mut().dm_user);
+                go.submit_new_dm();
+            });
+        list = list.child(schnellui::widgets::ThemeProvider::new(
+            crate::theme::list_rows(*t),
+            row,
+        ));
+    }
+    boxed(list)
+}
+
 pub(super) fn new_dm_dialog(ui: &Ui, t: &Theme) -> AnyView {
     let sig = ui.inner.sig;
     let (pending, pending_a, local, last_error) = (
@@ -58,21 +137,30 @@ pub(super) fn new_dm_dialog(ui: &Ui, t: &Theme) -> AnyView {
     let said_ui = ui.clone();
     let draft = ui.inner.forms.borrow().dm_user.clone();
     let creating = ui.t("create.dm.creating");
-    let (input_ui, start_ui, close_ui, dismiss_ui) =
-        (ui.clone(), ui.clone(), ui.clone(), ui.clone());
+    let (input_ui, start_ui, close_ui, dismiss_ui, enter_ui) =
+        (ui.clone(), ui.clone(), ui.clone(), ui.clone(), ui.clone());
+    let label = ui.t("create.dm.user");
+    // A name finds the people the account knows, as in the Invite dialog; a whole user id
+    // still starts a chat with anyone. Enter takes the first person found.
+    let input = super::common::with_label(
+        TextInput::new(&draft)
+            .width(dialog_body())
+            .text_size(text::body())
+            .height(size::field())
+            .on_input(move |v| {
+                input_ui.inner.forms.borrow_mut().dm_user = v.to_owned();
+                input_ui.inner.sig.dm_text.set(v.to_owned());
+            })
+            .on_submit(move || enter_ui.submit_new_dm()),
+        label.clone(),
+    );
     let body = Column::new()
         .gap(space::m())
         .width(dialog_body())
         .child(super::common::body_wrapped(ui.t("create.dm.about")))
-        .child(super::common::field_kept(
-            ui,
-            crate::ui::DIALOG_FOCUS_DM_USER,
-            ui.t("create.dm.user"),
-            dialog_body(),
-            &draft,
-            move |v| {
-                input_ui.inner.forms.borrow_mut().dm_user = v.to_owned();
-            },
+        .child(super::common::captioned(
+            label,
+            AnyViewRef::new(ui.kept_ref(crate::ui::DIALOG_FOCUS_DM_USER), input),
         ))
         // How a user id is written, small under the field it belongs to.
         .child({
@@ -81,6 +169,17 @@ pub(super) fn new_dm_dialog(ui: &Ui, t: &Theme) -> AnyView {
                 .size(text::caption())
                 .reactive_attr(Attribute::Color, move || color)
         })
+        .child(super::common::scroll_frame(
+            Scroll::new()
+                .label(ui.t("create.dm.people"))
+                .scrollbar(true)
+                .size(dialog_body(), crate::theme::invite_list())
+                .child({
+                    let typed = ui.inner.sig.dm_text.get();
+                    let rows = ui.inner.regions.dm_people.begin(typed.clone());
+                    AnyViewRef::new(rows, dm_people(ui, t, &typed))
+                }),
+        ))
         .child(outcome(t, move || {
             if pending.get() {
                 return (creating.clone(), false);

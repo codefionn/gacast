@@ -1749,8 +1749,9 @@ const SPOILER_TARGET: &str = "gacast-spoiler:";
 const SPOILER_HIDE: &str = "gacast-spoiler-hide:";
 
 /// A written message with its formatting: blocks, inline styles, links and spoilers. An emote
-/// starts with "* Alice" and is italic; a notice is in the text color, with the Bot tag on its
-/// name line (see the timeline's `sender_line`). Links open in the
+/// is italic and starts with "* Alice" when `sender` is given; under a name line that names
+/// Alice already it is the italic action alone. A notice is in the muted ink, with the Bot tag
+/// on its name line (see the timeline's `sender_line`). Links open in the
 /// system browser; a hidden spoiler is a link that shows its words.
 ///
 /// A paragraph with pills is a wrapping run of formatted pieces and chips, like
@@ -1762,14 +1763,15 @@ pub(super) fn rich(
     t: &Theme,
     item: &TimelineItem,
     body: &RichBody,
-    sender: &str,
+    sender: Option<&str>,
 ) -> AnyView {
     use schnellui::widgets::{
         ListMarker, RichBlock as Block, RichDoc, RichSpan as Span, RichText, SpanStyle,
     };
     let emote = body.kind == TextKind::Emote;
-    // A notice keeps the text color: in the muted grey of times and dates it read as a line
-    // of the app's, not as a message somebody's bot sent. Its name line says "Bot".
+    // A notice, what a bot posts, is in the muted ink, so the people's words stand out from
+    // it. Its name line says "Bot", so it does not read as a line of the app's.
+    let notice = (body.kind == TextKind::Notice).then_some(t.text_muted);
     let me = my_id(ui);
     let hidden = |span: &RichSpan| span.spoiler.filter(|i| !ui.spoiler_shown(&item.id, *i));
     let spans = |spans: &[RichSpan]| -> Vec<Span> {
@@ -1823,7 +1825,8 @@ pub(super) fn rich(
                 color: pill
                     .map(|(_, ink)| ink)
                     .or(code.map(|_| t.text))
-                    .or(shown_spoiler.map(|_| t.text)),
+                    .or(shown_spoiler.map(|_| t.text))
+                    .or(notice),
                 background: pill
                     .map(|(fill, _)| fill)
                     .or(code)
@@ -1902,12 +1905,17 @@ pub(super) fn rich(
     };
     let mut parts: Vec<AnyView> = Vec::new();
     let mut doc = RichDoc::new();
-    if emote && !matches!(body.blocks.first(), Some(RichBlock::Paragraph(_))) {
+    let named = sender.filter(|_| emote);
+    if let Some(sender) = named
+        && !matches!(body.blocks.first(), Some(RichBlock::Paragraph(_)))
+    {
         let words = ui.f("message.emote", &[("name", &sender)]);
         doc = doc.block(Block::Paragraph(vec![prefix(words)]));
     }
     for (n, block) in body.blocks.iter().enumerate() {
-        let lead = (emote && n == 0).then(|| ui.f("message.emote", &[("name", &sender)]));
+        let lead = named
+            .filter(|_| n == 0)
+            .map(|sender| ui.f("message.emote", &[("name", &sender)]));
         let block = match block {
             RichBlock::Paragraph(s) => {
                 let mut s = spans(s);

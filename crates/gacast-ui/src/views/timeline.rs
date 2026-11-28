@@ -728,7 +728,7 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
         if let Some(reply) = &item.reply_to {
             column = column.child(super::message::quote(&ui, t, reply));
         }
-        column = column.child(body(&ui, t, &item));
+        column = column.child(body(&ui, t, &item, !continues));
         if let Some(card) = super::preview::card(&ui, t, &item) {
             column = column.child(card);
         }
@@ -993,10 +993,11 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
             toolbar
         };
         let actions_ui = ui.clone();
-        // They stand inside the row's fill, from its top edge, at its far right end, on every
-        // row: half over the row before, they covered the end of its words and read as that
-        // row's. A row of one line is as tall as the bar, so the bar ends where the fill does.
-        let bar_up = -(above + ring);
+        // They straddle the top edge of the row's fill at its far right end, half over the gap
+        // to the row before, as chat apps place them: from the fill's top edge they lay over
+        // the first line of the row's own words. Over a row at the list's top edge the
+        // top-in-view clamp slides them down into what shows.
+        let bar_up = crate::theme::message_bar_straddle() - (above + ring);
         // A menu above the bar: the layer reaches far up and ends at the bar's foot, its
         // content at the bottom, so the bar stays where it is and the menu grows upward.
         // Shown over a row whose top lies under the list's edge, the bar slides down into what
@@ -1623,8 +1624,10 @@ pub(super) fn subdued(t: &Theme, content: String) -> impl View + use<> {
         .reactive_attr(Attribute::Color, move || color)
 }
 
-pub(super) fn body(ui: &Ui, t: &Theme, item: &TimelineItem) -> AnyView {
-    let view = plain_body(ui, t, item);
+/// The words of `item`. `header`: its name line shows above them, so an emote does not name
+/// the sender a second time.
+pub(super) fn body(ui: &Ui, t: &Theme, item: &TimelineItem, header: bool) -> AnyView {
+    let view = plain_body(ui, t, item, header);
     if !item.mentions_me {
         return view;
     }
@@ -1644,7 +1647,7 @@ pub(super) fn mention_ground(t: &Theme) -> (schnellui::scene::Color, schnellui::
     (crate::theme::mention_wash(t), crate::theme::caution(t))
 }
 
-pub(super) fn plain_body(ui: &Ui, t: &Theme, item: &TimelineItem) -> AnyView {
+pub(super) fn plain_body(ui: &Ui, t: &Theme, item: &TimelineItem, header: bool) -> AnyView {
     let color = t.text_muted;
     match &item.body {
         // Words on their way to the server are muted until it takes them, so they do not read
@@ -1667,7 +1670,10 @@ pub(super) fn plain_body(ui: &Ui, t: &Theme, item: &TimelineItem) -> AnyView {
                 .size(text::body())
                 .wrap(WrapMode::Word),
         ),
-        TimelineBody::Rich(rich) => super::message::rich(ui, t, item, rich, &sender(item)),
+        TimelineBody::Rich(rich) => {
+            let name = (!header).then(|| sender(item));
+            super::message::rich(ui, t, item, rich, name.as_deref())
+        }
         TimelineBody::File(file) => super::message::file(ui, t, item, file),
         TimelineBody::Image(file) => super::message::image(ui, t, item, file),
         TimelineBody::Sticker(file) => super::message::sticker(ui, t, file),

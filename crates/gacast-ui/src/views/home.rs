@@ -175,9 +175,14 @@ fn section(title: String, body: AnyView) -> AnyView {
         Column::new()
             .gap(space::s())
             .align(Align::Stretch)
-            // A label over a group of cards, small and bold as the group headings of the room
-            // list, so the cards' own titles lead and the label does not compete with them.
-            .child(Text::new(title).size(text::caption()).bold())
+            // The heading of a group of cards, a step above the cards' own titles, so the page
+            // reads as two sections and not as one list of cards under small grey words.
+            .child(
+                Text::new(title)
+                    .size(text::title())
+                    .bold()
+                    .role(schnellui::a11y::Role::Heading),
+            )
             .child(body),
     )
 }
