@@ -5,13 +5,23 @@ on:
     branches: [main]
   pull_request:
 
+# A newer push makes the run of the one before it moot.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
 
+# Three kinds of tests, so the slow ones run beside the rest instead of after it: the
+# workspace on every OS, and on Linux the crates that start Synapse, Conduit and LiveKit
+# containers, and the UI end-to-end tests. Only the Linux runner has a container engine
+# (SOUL section 10).
 jobs:
   check:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -29,64 +39,68 @@ jobs:
         with:
           repository: codefionn/oximond
           path: oximond
-      - name: Install toolchain from rust-toolchain.toml
-        working-directory: gacast
-        shell: bash
-        run: |
-          rustup show active-toolchain || rustup toolchain install
-          rustc --version
-      # Cargo reads .patched/ through [patch.crates-io], so this comes before any cargo call.
-      - name: Patch crates
-        working-directory: gacast
-        shell: bash
-        run: scripts/patch-crates.sh
-      # A failed job saves its cache too. Without it every run after a red one
-      # builds the workspace from nothing.
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: gacast
-          cache-on-failure: true
-      # Same packages as schnellui's CI: fontconfig for the font crates, Mesa's
-      # software Vulkan for the headless render tests. libpipewire-0.3-dev is for the
-      # PipeWire capture code. The PipeWire daemon, pw-link and the GStreamer plugin are
-      # what gacast-platform's capture test starts as a private daemon with a test camera.
-      # The runner already has /var/run/docker.sock, which gacast-testbed tries before Podman.
-      - name: Native dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg pkg-config clang libasound2-dev libglib2.0-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core libpipewire-0.3-dev pipewire pipewire-bin libspa-0.2-modules gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-pipewire
-          echo WGPU_BACKEND=vulkan >> "$GITHUB_ENV"
-      # Videos in the timeline play through the system's FFmpeg (gacast-media's film module);
-      # its tests require it under CI. The Linux step above installs it with the rest.
-      - name: FFmpeg (macOS)
-        if: runner.os == 'macOS'
-        run: brew install ffmpeg
-      - name: FFmpeg (Windows)
-        if: runner.os == 'Windows'
-        run: choco install ffmpeg --no-progress -y
+      - uses: ./gacast/.github/actions/setup
       - name: Format
         working-directory: gacast
         run: cargo fmt --check
       - name: Clippy
         working-directory: gacast
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Test (Linux)
-        if: runner.os == 'Linux'
+      # gacast-app has Synapse-backed tests too, and gacast-rtc starts the LiveKit testbed
+      # containers, so they run in the integration job with the other container crates.
+      - name: Test
         working-directory: gacast
-        run: cargo test --workspace
+        shell: bash
+        run: cargo test --workspace --exclude gacast-e2e --exclude gacast-testbed --exclude gacast-matrix --exclude gacast-app --exclude gacast-rtc
       # The GPU path of gacast-denoise on Mesa's lavapipe, the only Vulkan adapter on the
-      # runner (libvulkan1 and mesa-vulkan-drivers come from the step above). It runs
-      # twice on purpose: here with the timings printed. On macOS and Windows the
-      # workspace test step runs the same tests on Metal and DX12.
+      # runner (libvulkan1 and mesa-vulkan-drivers come from the setup). It runs twice on
+      # purpose: here with the timings printed. On macOS and Windows the test step runs the
+      # same tests on Metal and DX12.
       - name: Test denoise on lavapipe (Linux)
         if: runner.os == 'Linux'
         working-directory: gacast
         run: cargo test -p gacast-denoise --test gpu --test backend -- --nocapture
-      # No container engine on these runners until the remote engine exists (SOUL section 10).
-      # gacast-app has Synapse-backed tests too, so it is excluded with the others.
-      # gacast-rtc starts the LiveKit testbed containers, so it is excluded for the same reason.
-      - name: Test (macOS, Windows)
-        if: runner.os != 'Linux'
+
+  integration:
+    name: integration (Synapse, Conduit, LiveKit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # schnellui and oximond are path dependencies next to gacast.
+      - uses: actions/checkout@v7
+        with:
+          path: gacast
+      - uses: actions/checkout@v7
+        with:
+          repository: codefionn/schnellui
+          path: schnellui
+      - uses: actions/checkout@v7
+        with:
+          repository: codefionn/oximond
+          path: oximond
+      - uses: ./gacast/.github/actions/setup
+      - name: Test
         working-directory: gacast
-        run: cargo test --workspace --exclude gacast-e2e --exclude gacast-testbed --exclude gacast-matrix --exclude gacast-app --exclude gacast-rtc
+        run: cargo test -p gacast-app -p gacast-matrix -p gacast-rtc -p gacast-testbed
+
+  e2e:
+    name: e2e (UI against Synapse and Conduit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      # schnellui and oximond are path dependencies next to gacast.
+      - uses: actions/checkout@v7
+        with:
+          path: gacast
+      - uses: actions/checkout@v7
+        with:
+          repository: codefionn/schnellui
+          path: schnellui
+      - uses: actions/checkout@v7
+        with:
+          repository: codefionn/oximond
+          path: oximond
+      - uses: ./gacast/.github/actions/setup
+      - name: Test
+        working-directory: gacast
+        run: cargo test -p gacast-e2e

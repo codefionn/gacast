@@ -1,0 +1,47 @@
+# The setup every ci.yml job shares: toolchain, patched crates, the build cache and the
+# native libraries. The caller checks out gacast, schnellui and oximond next to each other
+# first, since this file lives in the gacast checkout.
+name: setup
+description: Toolchain, patched crates, cache and native dependencies for a gacast build
+runs:
+  using: composite
+  steps:
+    - name: Install toolchain from rust-toolchain.toml
+      working-directory: gacast
+      shell: bash
+      run: |
+        rustup show active-toolchain || rustup toolchain install
+        rustc --version
+    # Cargo reads .patched/ through [patch.crates-io], so this comes before any cargo call.
+    - name: Patch crates
+      working-directory: gacast
+      shell: bash
+      run: scripts/patch-crates.sh
+    # A failed job saves its cache too. Without it every run after a red one builds the
+    # workspace from nothing.
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: gacast
+        cache-on-failure: true
+    # Same packages as schnellui's CI: fontconfig for the font crates, Mesa's software Vulkan
+    # for the headless render tests. libpipewire-0.3-dev is for the PipeWire capture code.
+    # The PipeWire daemon, pw-link and the GStreamer plugin are what gacast-platform's
+    # capture test starts as a private daemon with a test camera. The runner already has
+    # /var/run/docker.sock, which gacast-testbed tries before Podman.
+    - name: Native dependencies (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ffmpeg pkg-config clang libasound2-dev libglib2.0-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core libpipewire-0.3-dev pipewire pipewire-bin libspa-0.2-modules gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-pipewire
+        echo WGPU_BACKEND=vulkan >> "$GITHUB_ENV"
+    # Videos in the timeline play through the system's FFmpeg (gacast-media's film module);
+    # its tests require it under CI. The Linux step above installs it with the rest.
+    - name: FFmpeg (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: brew install ffmpeg
+    - name: FFmpeg (Windows)
+      if: runner.os == 'Windows'
+      shell: bash
+      run: choco install ffmpeg --no-progress -y
