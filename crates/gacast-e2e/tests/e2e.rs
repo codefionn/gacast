@@ -1442,8 +1442,8 @@ fn alice_verifies_bob_from_the_lobby_and_notices_his_identity_change(server: Ser
     // Alice's own message carries her mark, so the marks are counted. The room changes before
     // it are quiet lines without a sender, so she writes one.
     alice.send_from_composer("hello from alice");
-    // The mark is the icon alone, named "Verified".
-    let marks = |d: &A11yTreeDump| count_nodes(d, Role::Image, |n| n == "Verified");
+    // The mark is the icon alone, a button named "Verified" that says what it means.
+    let marks = |d: &A11yTreeDump| count_nodes(d, Role::Button, |n| n == "Verified");
     alice.wait_for("alice's own mark", |d| marks(d) >= 1);
 
     // She opens his panel and asks.
@@ -2197,10 +2197,12 @@ fn the_ping_extension_answers_in_a_granted_room_until_send_is_revoked(server: Se
     );
     // Ping sends as alice, so a pong that was sent would show in her own timeline at once (local
     // echo), before the server round trip. It holds the one pong bob counted, and no more.
+    let tree = alice.sim.tree();
     assert_eq!(
-        count_text(&alice.sim.tree(), "pong"),
+        count_text(&tree, "pong"),
         pongs,
-        "no local echo of a second pong in alice's timeline"
+        "no local echo of a second pong in alice's timeline:\n{}",
+        dump_text(&tree)
     );
     drop(alice);
     drop(bob);
@@ -2247,7 +2249,18 @@ fn ignoring_bob_from_his_panel_hides_his_next_message(server: ServerKind) {
         has_node(d, Role::Group, |n| n == "User panel")
             && has_node(d, Role::Button, |n| n.starts_with("Ignore bob"))
     });
-    alice.click_starting_with("Ignore bob");
+    // Ignore sits in the menu at the end of the Message line.
+    alice.click_starting_with("More actions for bob");
+    alice.wait_for("the Ignore item", |d| {
+        has_node(d, Role::MenuItem, |n| n.starts_with("Ignore bob"))
+    });
+    let item = alice
+        .sim
+        .names(Role::MenuItem)
+        .into_iter()
+        .find(|n| n.starts_with("Ignore bob"))
+        .expect("the Ignore item");
+    alice.click_role(Role::MenuItem, &item);
     alice.wait_for("the Ignore dialog", |d| {
         has_node(d, Role::Dialog, |n| n.starts_with("Ignore bob"))
             && mentions(d, "You will no longer see messages or invites from bob")
@@ -2607,7 +2620,8 @@ fn alice_and_bob_call_through_the_ui_and_a_calls_read_extension_watches(server: 
         &mut alice,
         &mut bob,
         "alice marked muted on both sides",
-        |d| count_text(d, "Muted") == 1,
+        // Alice's own controls also say Muted under her Unmute button.
+        |d| count_text(d, "Muted") == 2,
         |d| count_text(d, "Muted") == 1,
     );
     let start = Instant::now();
@@ -3467,7 +3481,9 @@ fn alice_moves_her_room_keys_by_key_export_and_import(server: ServerKind) {
     alice1.wait_for_button("Export room keys");
     alice1.click("Export room keys");
     alice1.click("Choose where to save…");
-    alice1.wait_for("the picked file", |d| has_text(d, &file_text));
+    alice1.wait_for("the picked file", |d| {
+        has_text(d, &format!("Will be saved to {file_text}"))
+    });
     assert_eq!(picker.saved(), vec!["gacast-room-keys.txt".to_owned()]);
     alice1.type_into("Passphrase", PASS);
     alice1.wait_for("the hint", |d| has_text(d, "Strong passphrase."));
