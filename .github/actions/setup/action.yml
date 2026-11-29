@@ -3,6 +3,15 @@
 # first, since this file lives in the gacast checkout.
 name: setup
 description: Toolchain, patched crates, cache and native dependencies for a gacast build
+inputs:
+  shared-key:
+    description: A cache several jobs share, instead of one per job
+    required: false
+    default: ""
+  save-cache:
+    description: Whether this job saves the cache
+    required: false
+    default: "true"
 runs:
   using: composite
   steps:
@@ -23,6 +32,8 @@ runs:
       with:
         workspaces: gacast
         cache-on-failure: true
+        shared-key: ${{ inputs.shared-key }}
+        save-if: ${{ inputs.save-cache }}
     # Same packages as schnellui's CI: fontconfig for the font crates, Mesa's software Vulkan
     # for the headless render tests. libpipewire-0.3-dev is for the PipeWire capture code.
     # The PipeWire daemon, pw-link and the GStreamer plugin are what gacast-platform's

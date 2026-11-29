@@ -61,7 +61,8 @@ jobs:
         working-directory: gacast
         run: cargo test -p gacast-denoise --test gpu --test backend -- --nocapture
 
-  # Two jobs: gacast-app and gacast-matrix each take about 10 minutes against the servers.
+  # The container suites, split so no share runs much over ten minutes: gacast-app,
+  # gacast-matrix in two shares of its test files, and gacast-rtc with gacast-testbed.
   integration:
     name: integration ${{ matrix.part.name }}
     runs-on: ubuntu-latest
@@ -71,9 +72,13 @@ jobs:
       matrix:
         part:
           - name: app
-            crates: -p gacast-app
-          - name: matrix, rtc, testbed
-            crates: -p gacast-matrix -p gacast-rtc -p gacast-testbed
+            run: cargo test --no-fail-fast -p gacast-app
+          - name: matrix 1/2
+            run: scripts/ci-shard.sh matrix 0 2
+          - name: matrix 2/2
+            run: scripts/ci-shard.sh matrix 1 2
+          - name: rtc, testbed
+            run: cargo test --no-fail-fast -p gacast-rtc -p gacast-testbed
     steps:
       # schnellui and oximond are path dependencies next to gacast.
       - uses: actions/checkout@v7
@@ -87,15 +92,28 @@ jobs:
         with:
           repository: codefionn/oximond
           path: oximond
+      # The cache holds the dependencies only, the same for every container job, so they
+      # share one, and the first e2e share, which builds the most of them, saves it.
       - uses: ./gacast/.github/actions/setup
+        with:
+          shared-key: linux-containers
+          save-cache: false
       - name: Test
         working-directory: gacast
-        run: cargo test ${{ matrix.part.crates }}
+        shell: bash
+        run: ${{ matrix.part.run }}
 
+  # The UI end-to-end tests run one at a time against fresh servers, about 20 seconds each, so
+  # three runners take a third of them each. Each test's output and failure show up as they
+  # happen instead of after the last test.
   e2e:
-    name: e2e (UI against Synapse and Conduit)
+    name: e2e ${{ matrix.shard }}/3
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       # schnellui and oximond are path dependencies next to gacast.
       - uses: actions/checkout@v7
@@ -110,8 +128,10 @@ jobs:
           repository: codefionn/oximond
           path: oximond
       - uses: ./gacast/.github/actions/setup
-      # The tests run one at a time and print little, so their output and each failure show
-      # up as they happen instead of after the last test.
+        with:
+          shared-key: linux-containers
+          save-cache: ${{ matrix.shard == 1 }}
       - name: Test
         working-directory: gacast
-        run: cargo test -p gacast-e2e -- --nocapture
+        shell: bash
+        run: scripts/ci-shard.sh e2e $(( ${{ matrix.shard }} - 1 )) 3 --nocapture
