@@ -225,6 +225,20 @@ const LOWERCASE_NOT_USER_TEXT: &[(&str, &str)] = &[
     ),
     ("gacast-platform/src/kdf.rs", "invalid kdf params"),
     ("gacast-platform/src/kdf.rs", "bad or missing"),
+    // Bounds checks on stored data. The window shows each as the `error` (or `status`) argument
+    // of a typed message, like the Display of a library error.
+    ("gacast-platform/src/kdf.rs", "kdf parameters exceed"),
+    (
+        "gacast-platform/src/verify.rs",
+        "unsupported hash algorithm",
+    ),
+    ("gacast-platform/src/verify.rs", "hash parameters exceed"),
+    ("gacast-app/src/engine/export.rs", "not a regular file"),
+    ("gacast-matrix/src/login.rs", "insecure revocation endpoint"),
+    ("gacast-matrix/src/chat.rs", "media exceeds maximum"),
+    ("gacast-matrix/src/service.rs", "invalid session store name"),
+    // AppleScript source that osascript runs, not text anyone reads.
+    ("gacast-platform/src/picker.rs", "on run argv"),
     // Why Windows will not tell of new default audio devices: logged, never shown.
     (
         "gacast-platform/src/audio/windows.rs",
@@ -256,6 +270,12 @@ const LOWERCASE_NOT_USER_TEXT: &[(&str, &str)] = &[
     ("gacast-ext/src/sandbox.rs", "module name is not UTF-8"),
     ("gacast-ext/src/sandbox.rs", "invalid module name"),
     ("gacast-ext/src/vm.rs", "extension state is gone"),
+    ("gacast-ext/src/vm.rs", "extension is stopped"),
+    ("gacast-ext/src/vm.rs", "handlers may be registered"),
+    ("gacast-ext/src/vm.rs", "reader function must return"),
+    ("gacast-ext/src/vm.rs", "chunk is too large"),
+    ("gacast-ext/src/manifest.rs", "version string is too long"),
+    ("gacast-ext/src/host.rs", "previous extension instance"),
     ("gacast-ext/src/vm.rs", "gacast.on needs a function"),
     ("gacast-ext/src/vm.rs", "cannot handle event"),
     ("gacast-ext/src/vm.rs", "calls.active: room"),

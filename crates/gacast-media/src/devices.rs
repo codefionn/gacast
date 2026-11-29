@@ -22,38 +22,49 @@ const RING_CAP: usize = SAMPLE_RATE as usize;
 
 type Ring = Arc<Mutex<VecDeque<i16>>>;
 
+/// One caller at a time asks the audio host for devices or builds a stream. On the macOS CI
+/// runner, which has no audio devices, CoreAudio crashed (SIGSEGV) when two threads listed
+/// devices and opened one at the same moment.
+static HOST: Mutex<()> = Mutex::new(());
+
+fn host() -> (std::sync::MutexGuard<'static, ()>, cpal::Host) {
+    let guard = HOST.lock().unwrap_or_else(|e| e.into_inner());
+    (guard, cpal::default_host())
+}
+
 fn lock(ring: &Ring) -> std::sync::MutexGuard<'_, VecDeque<i16>> {
     ring.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Names of the input devices, empty when there are none.
 pub fn input_device_names() -> Vec<String> {
-    cpal::default_host()
-        .input_devices()
+    let (_guard, host) = host();
+    host.input_devices()
         .map(|it| it.filter_map(|d| d.name().ok()).collect())
         .unwrap_or_default()
 }
 
 /// Names of the output devices, empty when there are none.
 pub fn output_device_names() -> Vec<String> {
-    cpal::default_host()
-        .output_devices()
+    let (_guard, host) = host();
+    host.output_devices()
         .map(|it| it.filter_map(|d| d.name().ok()).collect())
         .unwrap_or_default()
 }
 
 /// Name of the default input device, if there is one.
 pub fn default_input_name() -> Option<String> {
-    cpal::default_host().default_input_device()?.name().ok()
+    let (_guard, host) = host();
+    host.default_input_device()?.name().ok()
 }
 
 /// Name of the default output device, if there is one.
 pub fn default_output_name() -> Option<String> {
-    cpal::default_host().default_output_device()?.name().ok()
+    let (_guard, host) = host();
+    host.default_output_device()?.name().ok()
 }
 
-fn find(name: Option<&str>, input: bool) -> Result<Device> {
-    let host = cpal::default_host();
+fn find(host: &cpal::Host, name: Option<&str>, input: bool) -> Result<Device> {
     match name {
         None => if input {
             host.default_input_device()
@@ -124,17 +135,21 @@ struct StreamThread {
 impl StreamThread {
     fn start<F>(build: F) -> Result<Self>
     where
-        F: FnOnce() -> Result<cpal::Stream> + Send + 'static,
+        F: FnOnce(&cpal::Host) -> Result<cpal::Stream> + Send + 'static,
     {
         let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let join = std::thread::Builder::new()
             .name("gacast-audio-stream".into())
             .spawn(move || {
-                let stream = match build().and_then(|s| {
-                    s.play().map_err(|e| Error::Device(e.to_string()))?;
-                    Ok(s)
-                }) {
+                let built = {
+                    let (_guard, host) = host();
+                    build(&host).and_then(|s| {
+                        s.play().map_err(|e| Error::Device(e.to_string()))?;
+                        Ok(s)
+                    })
+                };
+                let stream = match built {
                     Ok(s) => s,
                     Err(e) => {
                         let _ = ready_tx.send(Err(e));
@@ -182,8 +197,8 @@ impl CpalSource {
         let name = name.map(str::to_owned);
         let ring: Ring = Ring::default();
         let cb_ring = ring.clone();
-        let stream = StreamThread::start(move || {
-            let device = find(name.as_deref(), true)?;
+        let stream = StreamThread::start(move |host| {
+            let device = find(host, name.as_deref(), true)?;
             let supported = device
                 .default_input_config()
                 .map_err(|e| Error::Device(e.to_string()))?;
@@ -288,8 +303,8 @@ impl CpalSink {
         let name = name.map(str::to_owned);
         let playing = PlayingRef::default();
         let cb_playing = playing.clone();
-        let stream = StreamThread::start(move || {
-            let device = find(name.as_deref(), false)?;
+        let stream = StreamThread::start(move |host| {
+            let device = find(host, name.as_deref(), false)?;
             let supported = device
                 .default_output_config()
                 .map_err(|e| Error::Device(e.to_string()))?;
