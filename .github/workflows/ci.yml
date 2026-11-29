@@ -61,10 +61,19 @@ jobs:
         working-directory: gacast
         run: cargo test -p gacast-denoise --test gpu --test backend -- --nocapture
 
+  # Two jobs: gacast-app and gacast-matrix each take about 10 minutes against the servers.
   integration:
-    name: integration (Synapse, Conduit, LiveKit)
+    name: integration ${{ matrix.part.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - name: app
+            crates: -p gacast-app
+          - name: matrix, rtc, testbed
+            crates: -p gacast-matrix -p gacast-rtc -p gacast-testbed
     steps:
       # schnellui and oximond are path dependencies next to gacast.
       - uses: actions/checkout@v7
@@ -81,12 +90,12 @@ jobs:
       - uses: ./gacast/.github/actions/setup
       - name: Test
         working-directory: gacast
-        run: cargo test -p gacast-app -p gacast-matrix -p gacast-rtc -p gacast-testbed
+        run: cargo test ${{ matrix.part.crates }}
 
   e2e:
     name: e2e (UI against Synapse and Conduit)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       # schnellui and oximond are path dependencies next to gacast.
       - uses: actions/checkout@v7
