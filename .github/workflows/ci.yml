@@ -40,9 +40,12 @@ jobs:
         working-directory: gacast
         shell: bash
         run: scripts/patch-crates.sh
+      # A failed job saves its cache too. Without it every run after a red one
+      # builds the workspace from nothing.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: gacast
+          cache-on-failure: true
       # Same packages as schnellui's CI: fontconfig for the font crates, Mesa's
       # software Vulkan for the headless render tests. libpipewire-0.3-dev is for the
       # PipeWire capture code. The PipeWire daemon, pw-link and the GStreamer plugin are

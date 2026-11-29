@@ -226,12 +226,14 @@ fn a_slow_pick_falls_back_with_its_time_in_the_reason() {
     };
     let b = Backend::choose(&told, &choice);
     assert_eq!(b.name(), "CPU");
+    // The fake sleeps 12 ms, but a loaded runner wakes it later (20.1 ms on macOS CI), so
+    // the number is only checked to be at least the sleep.
     let why = b.fallback_reason().unwrap().to_string();
-    assert!(
-        why.starts_with("Intel UHD 770 is too slow: 1")
-            && why.ends_with("ms per hop, needs under 8.0 ms"),
-        "{why}"
-    );
+    let ms = why
+        .strip_prefix("Intel UHD 770 is too slow: ")
+        .and_then(|rest| rest.strip_suffix(" ms per hop, needs under 8.0 ms"))
+        .and_then(|ms| ms.parse::<f64>().ok());
+    assert!(ms.is_some_and(|ms| ms >= 12.0), "{why}");
     let Some(Fallback::TooSlow { per_hop_ms, .. }) = b.fallback_reason() else {
         panic!("{:?}", b.fallback_reason());
     };
