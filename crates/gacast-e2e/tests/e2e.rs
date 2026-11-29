@@ -754,7 +754,7 @@ fn a_space_is_left_from_the_menu_of_its_sidebar_entry(server: ServerKind) {
     app.sim
         .action(
             schnellui::accesskit_action::Action::ShowContextMenu,
-            Role::Group,
+            Role::Button,
             Some("Harbor Lights"),
             None,
         )
@@ -1050,8 +1050,10 @@ fn sender_has_mark(dump: &A11yTreeDump, button: &str) -> bool {
                 }
             }
         }
-        // In the timeline a verified sender has the icon alone, named "Verified".
-        let mark = n.role == Role::Label.label() || n.role == Role::Image.label();
+        // In the timeline a verified sender has the icon alone, a button named "Verified".
+        let mark = [Role::Label, Role::Image, Role::Button]
+            .iter()
+            .any(|r| n.role == r.label());
         if mark && n.name.as_deref() == Some("Verified") {
             *marks += 1;
         }

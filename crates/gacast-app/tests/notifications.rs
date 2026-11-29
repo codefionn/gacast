@@ -48,6 +48,16 @@ fn message_content_off_survives_a_restart(server: ServerKind) {
         let mut app = start(dir.path(), &store);
         app.submit_login(tb.homeserver_url().as_str(), "ada", "pw-ada-1", "Sign in");
         app.wait_for("sign-in", |s| s.ready() && s.has_button("Add"));
+        // The stored switches arrive after sign-in, behind the read-receipt setting. A click
+        // before them is overwritten by the stored "on" (Conduit signs in fast enough for it).
+        let until = Instant::now() + Duration::from_secs(10);
+        while !app.handle.ui().with_state(|s| s.read_settings_loaded) && Instant::now() < until {
+            app.step();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for _ in 0..10 {
+            app.step();
+        }
         assert!(show_content(&app));
         app.click("Profile");
         app.sim.click(Role::Tab, Some("Notifications")).unwrap();

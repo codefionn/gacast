@@ -178,13 +178,14 @@ async fn keys_within(session: &mut CallSession, window: Duration) -> Vec<CallKey
     out
 }
 
-/// The next key that satisfies `pred`, within 30 seconds.
+/// The next key that satisfies `pred`, within 60 seconds. Conduit on a busy CI runner took
+/// over 30 to deliver the first key.
 async fn key_where(
     what: &str,
     session: &mut CallSession,
     pred: impl Fn(&CallKey) -> bool,
 ) -> CallKey {
-    let end = tokio::time::Instant::now() + Duration::from_secs(30);
+    let end = tokio::time::Instant::now() + Duration::from_secs(60);
     loop {
         match tokio::time::timeout_at(end, session.keys.recv()).await {
             Ok(Some(k)) if pred(&k) => return k,
