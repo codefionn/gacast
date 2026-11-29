@@ -894,7 +894,7 @@ fn alice_starts_an_encrypted_dm_and_bob_reads_it(server: ServerKind) {
     // Alice starts the DM from the UI.
     alice.click("Direct messages");
     alice.click("New message");
-    alice.type_into("User ID", &bob_id);
+    alice.type_into("Name or user ID", &bob_id);
     alice.click("Start");
     alice.wait_for("the new room's composer", |d| {
         has_node(d, Role::MultilineTextInput, |n| n == "Message")
@@ -989,7 +989,7 @@ fn bob_sets_away_and_alice_sees_his_dot_change(server: ServerKind) {
     let bob_id = bob.user_id();
     alice.click("Direct messages");
     alice.click("New message");
-    alice.type_into("User ID", &bob_id);
+    alice.type_into("Name or user ID", &bob_id);
     alice.click("Start");
     alice.wait_for("the new room's composer", |d| {
         has_node(d, Role::MultilineTextInput, |n| n == "Message")
@@ -1424,9 +1424,10 @@ fn alice_verifies_bob_from_the_lobby_and_notices_his_identity_change(server: Ser
     });
     open_home(&mut bob);
     bob.wait_for("the invitation card", |d| {
-        has_text(d, "Invitation to Lobby") && has_node(d, Role::Button, |n| n == "Join Lobby")
+        has_text(d, "Invitation to Lobby")
+            && has_node(d, Role::Button, |n| n == "Accept invite to Lobby")
     });
-    bob.click("Join Lobby");
+    bob.click("Accept invite to Lobby");
     bob.wait_state("bob joined the Lobby", |s| {
         s.rooms.iter().any(|r| r.name == "Lobby" && !r.is_invited())
     });
@@ -1562,9 +1563,10 @@ fn alice_verifies_bob_from_the_lobby_and_notices_his_identity_change(server: Ser
     });
     open_home(&mut carol);
     carol.wait_for("the invitation card", |d| {
-        has_text(d, "Invitation to Lobby") && has_node(d, Role::Button, |n| n == "Join Lobby")
+        has_text(d, "Invitation to Lobby")
+            && has_node(d, Role::Button, |n| n == "Accept invite to Lobby")
     });
-    carol.click("Join Lobby");
+    carol.click("Accept invite to Lobby");
     carol.wait_state("carol joined the Lobby", |s| {
         s.rooms.iter().any(|r| r.name == "Lobby" && !r.is_invited())
     });
@@ -1737,7 +1739,7 @@ fn mas_oauth_login_through_the_ui_restores_without_a_browser(_server: ServerKind
         app.pick_server(tb.homeserver_url().as_str());
         // MAS owns passwords: only its buttons are there.
         assert!(app.sim.find(Role::PasswordInput, Some("Password")).is_err());
-        app.click_starting_with("Continue with ");
+        app.click("Continue in browser");
         app.wait_for("the home screen", |d| {
             has_node(d, Role::Button, |n| n == "Add")
         });
@@ -2094,7 +2096,7 @@ fn alice_and_bob_in_a_dm_with(
     let bob_id = bob.user_id();
     alice.click("Direct messages");
     alice.click("New message");
-    alice.type_into("User ID", &bob_id);
+    alice.type_into("Name or user ID", &bob_id);
     alice.click("Start");
     alice.wait_for("the new room's composer", |d| {
         has_node(d, Role::MultilineTextInput, |n| n == "Message")
@@ -3464,7 +3466,7 @@ fn alice_moves_her_room_keys_by_key_export_and_import(server: ServerKind) {
     alice1.open_settings("Security");
     alice1.wait_for_button("Export room keys");
     alice1.click("Export room keys");
-    alice1.click("Choose file…");
+    alice1.click("Choose where to save…");
     alice1.wait_for("the picked file", |d| has_text(d, &file_text));
     assert_eq!(picker.saved(), vec!["gacast-room-keys.txt".to_owned()]);
     alice1.type_into("Passphrase", PASS);
@@ -3640,7 +3642,7 @@ fn an_oauth_account_opens_its_account_page_for_the_password(_server: ServerKind)
     let browser = StubBrowser::new(&rt, tb.browser().unwrap(), "mia", "Sup3r-secret-pw");
     let mut app = open_with(dir.path(), memory_store(), None, Some(browser.clone()));
     app.pick_server(tb.homeserver_url().as_str());
-    app.click_starting_with("Continue with ");
+    app.click("Continue in browser");
     app.wait_for("the home screen", |d| {
         has_node(d, Role::Button, |n| n == "Add")
     });
@@ -3847,9 +3849,9 @@ fn the_app_starts_in_german_and_switches_to_english_live_and_keeps_it(server: Se
         app.click_tab("Konto");
         // Text that only the account page shows, in German, and not in English.
         app.wait_for("the German account page", |d| {
-            has_text(d, "Anzeigename")
+            has_text(d, "Dein Name")
                 && has_text(d, "Diese Sitzung")
-                && !has_text(d, "Display name")
+                && !has_text(d, "Your name")
                 && !has_node(d, Role::Tab, |n| n == "Account")
         });
         app.click_tab("Allgemein");
