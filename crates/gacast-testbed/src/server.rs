@@ -312,12 +312,46 @@ pub mod __private {
     {
         fn run(&self) {
             let future = self.0.take().expect("a test runs once");
+            let _watchdog = Watchdog::start();
             tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()
                 .expect("build the test runtime")
                 .block_on(future)
                 .finish()
+        }
+    }
+
+    /// Ends the whole test process when an async test runs past its limit. A test's own waits
+    /// time out, but only while the runtime's timers run: a test whose runtime stopped (all
+    /// workers blocked) hung a CI job for half an hour. Ten minutes, or
+    /// `GACAST_TEST_LIMIT_SECS`.
+    pub struct Watchdog(Option<std::sync::mpsc::Sender<()>>);
+
+    impl Watchdog {
+        pub fn start() -> Self {
+            let limit = std::env::var("GACAST_TEST_LIMIT_SECS")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(600);
+            let name = std::thread::current().name().unwrap_or("a test").to_owned();
+            let (done, wait) = std::sync::mpsc::channel::<()>();
+            std::thread::spawn(move || {
+                if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                    wait.recv_timeout(std::time::Duration::from_secs(limit))
+                {
+                    eprintln!("{name} still runs after {limit} s: stopping the test process");
+                    std::process::abort();
+                }
+            });
+            Self(Some(done))
+        }
+    }
+
+    impl Drop for Watchdog {
+        fn drop(&mut self) {
+            // Dropping the sender ends the watch, also when the test panicked.
+            self.0.take();
         }
     }
 
