@@ -108,6 +108,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release builds on Windows no longer open a console window next to the app. Started from a terminal, gacast still prints there.
 - The Windows installer installs and uninstalls silently without stopping at a dialog, and closes a running gacast that does not quit when asked.
 - A search hit of a short message shows the whole message, not one with its first letters cut off.
+- Noise suppression no longer crashes gacast when two GPU models start or stop at the same moment. All of them share one Vulkan, Metal or DX12 instance now, because the Vulkan loader crashed when one thread tore an instance down while another set one up.
 
 ### Security
 

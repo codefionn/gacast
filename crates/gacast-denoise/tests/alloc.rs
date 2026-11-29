@@ -3,7 +3,8 @@
 //! The CPU model and the 48 kHz wrapper allocate nothing. The GPU path allocates nothing
 //! of its own (the STFT, the spectrum buffers and the readback flag are fields); wgpu
 //! allocates inside its command encoder and boxes the map callback, so the test holds that
-//! count to a constant that does not grow with the hops.
+//! count to a constant that does not grow with the hops. How large that constant is depends
+//! on the backend: Metal allocates about three times what Vulkan does.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -126,5 +127,8 @@ fn the_gpu_path_allocates_a_constant_few_per_hop_and_nothing_grows() {
     let second = count(|| hops(m.as_mut(), &mut io, 50));
     println!("{}: {first} and {second} allocations in 50 hops", c.name);
     assert!(second <= first + 50, "grows: {first} then {second}");
-    assert!(second / 50 <= 200, "{} allocations per hop", second / 50);
+    // Measured per hop: 120 on Vulkan (lavapipe), 380 on Metal (the macOS runner's
+    // paravirtual GPU). The ceiling catches a new per-hop allocation in our own code
+    // without tripping on how much a backend allocates per submit.
+    assert!(second / 50 <= 500, "{} allocations per hop", second / 50);
 }

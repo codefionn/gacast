@@ -329,8 +329,31 @@ struct Context {
     queue: wgpu::Queue,
 }
 
-fn instance() -> wgpu::Instance {
-    wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle().with_env())
+/// The native graphics APIs, the ones [`keep_native`] prefers over OpenGL.
+const NATIVE: wgpu::Backends = wgpu::Backends::VULKAN
+    .union(wgpu::Backends::METAL)
+    .union(wgpu::Backends::DX12);
+
+/// An instance for `backends`, narrowed further by `WGPU_BACKEND` when it is set.
+fn new_instance(backends: wgpu::Backends) -> wgpu::Instance {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle().with_env();
+    desc.backends &= backends;
+    wgpu::Instance::new(desc)
+}
+
+/// The process's one instance for Vulkan, Metal and DX12, made on first use and never
+/// dropped.
+///
+/// A fresh instance per lookup let one thread destroy its Vulkan instance while another
+/// created one. The Vulkan loader does not survive that: the process died with SIGSEGV
+/// inside libvulkan (Mesa 26 lavapipe on the CI runner, with the GPU tests running in
+/// parallel). With one instance the loader sets up its drivers once.
+///
+/// OpenGL stays on a fresh instance per lookup. All adapters of one instance share its EGL
+/// context, and two models on two threads then fail to make it current (`BadAccess`).
+fn native_instance() -> wgpu::Instance {
+    static INSTANCE: std::sync::OnceLock<wgpu::Instance> = std::sync::OnceLock::new();
+    INSTANCE.get_or_init(|| new_instance(NATIVE)).clone()
 }
 
 /// Every adapter wgpu sees that can run the kernels, in the order wgpu lists them. The
@@ -345,7 +368,10 @@ fn instance() -> wgpu::Instance {
 /// see the same GPU (Vulkan and DX12 on Windows), only the first one listed keeps it: the
 /// list names GPUs, and a name stands for one choice.
 pub(crate) fn adapters() -> Vec<wgpu::Adapter> {
-    let mut all = pollster::block_on(instance().enumerate_adapters(wgpu::Backends::all()));
+    let mut all = pollster::block_on(native_instance().enumerate_adapters(NATIVE));
+    all.extend(pollster::block_on(
+        new_instance(!NATIVE).enumerate_adapters(!NATIVE),
+    ));
     all.retain(|a| check_adapter(&a.limits(), a.get_downlevel_capabilities().flags).is_ok());
     let backends: Vec<wgpu::Backend> = all.iter().map(|a| a.get_info().backend).collect();
     let keep = keep_native(&backends);
