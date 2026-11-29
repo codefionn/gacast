@@ -685,7 +685,8 @@ fn agc_ignores_frames_the_noise_suppressor_took_most_of() {
     assert_eq!(run(20.0), 0.0);
 }
 
-/// Halves frames, but the first one takes 150 ms.
+/// Halves frames, but the first one takes 500 ms: far past the chain's 100 ms wait even when a
+/// loaded runner wakes that wait late (the macOS runner overshot a 150 ms stall).
 struct SlowOnce {
     slept: bool,
 }
@@ -694,7 +695,7 @@ impl Denoise for SlowOnce {
     fn process(&mut self, frame: &mut [i16]) {
         if !self.slept {
             self.slept = true;
-            std::thread::sleep(std::time::Duration::from_millis(150));
+            std::thread::sleep(std::time::Duration::from_millis(500));
         }
         for s in frame {
             *s /= 2;
@@ -707,7 +708,7 @@ fn one_slow_frame_does_not_switch_the_chain_off_for_good() {
     let controls = MicControls::new(true, false, false);
     controls.install_denoiser(Box::new(SlowOnce { slept: false }));
     let src = Script {
-        data: vec![1000; FRAME_SAMPLES * 100],
+        data: vec![1000; FRAME_SAMPLES * 400],
         pos: 0,
     };
     let mut chain = MicChain::new(Box::new(src), FarEnd::new(), controls);
@@ -715,7 +716,7 @@ fn one_slow_frame_does_not_switch_the_chain_off_for_good() {
     chain.read(&mut f);
     assert_eq!(f[100], 1000, "the stalled frame goes out raw");
     let mut processed = false;
-    for _ in 0..60 {
+    for _ in 0..300 {
         chain.read(&mut f);
         if f[100] == 500 {
             processed = true;
