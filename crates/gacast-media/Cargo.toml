@@ -14,7 +14,7 @@ workspace = true
 aec3 = "0.4"
 # The echo setup finds the echo path of a sine sweep by spectral division.
 rustfft = "6.4"
-cpal = "0.16"
+cpal = "0.17"
 # Ogg/Opus clips: a pure-Rust Opus decoder for the packets symphonia demuxes.
 opus-rs = "0.1.42"
 # The random path the film server answers under (film::serve).

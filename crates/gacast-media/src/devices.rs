@@ -22,14 +22,37 @@ const RING_CAP: usize = SAMPLE_RATE as usize;
 
 type Ring = Arc<Mutex<VecDeque<i16>>>;
 
-/// One caller at a time asks the audio host for devices or builds a stream. On the macOS CI
-/// runner, which has no audio devices, CoreAudio crashed (SIGSEGV) when two threads listed
-/// devices and opened one at the same moment.
-static HOST: Mutex<()> = Mutex::new(());
+/// The audio host. On Windows cpal keeps one COM device enumerator for the process, made on
+/// the thread that first asks for a device, and every thread that used cpal uninitializes COM
+/// when it ends. Once all of them have ended, COM unloads under that enumerator and the next
+/// device call crashes (STATUS_ACCESS_VIOLATION on the CI runner). A thread that makes the
+/// enumerator and never ends keeps COM loaded.
+fn host() -> cpal::Host {
+    #[cfg(windows)]
+    {
+        static KEEPER: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        KEEPER.get_or_init(|| {
+            let (tx, rx) = mpsc::channel();
+            let spawned = std::thread::Builder::new()
+                .name("gacast-audio-com".into())
+                .spawn(move || {
+                    let _ = cpal::default_host().output_devices().map(Iterator::count);
+                    let _ = tx.send(());
+                    loop {
+                        std::thread::park();
+                    }
+                });
+            if spawned.is_ok() {
+                let _ = rx.recv();
+            }
+        });
+    }
+    cpal::default_host()
+}
 
-fn host() -> (std::sync::MutexGuard<'static, ()>, cpal::Host) {
-    let guard = HOST.lock().unwrap_or_else(|e| e.into_inner());
-    (guard, cpal::default_host())
+/// The name a device is listed, picked and saved under.
+fn device_name(device: &Device) -> Option<String> {
+    Some(device.description().ok()?.name().to_owned())
 }
 
 fn lock(ring: &Ring) -> std::sync::MutexGuard<'_, VecDeque<i16>> {
@@ -38,33 +61,32 @@ fn lock(ring: &Ring) -> std::sync::MutexGuard<'_, VecDeque<i16>> {
 
 /// Names of the input devices, empty when there are none.
 pub fn input_device_names() -> Vec<String> {
-    let (_guard, host) = host();
-    host.input_devices()
-        .map(|it| it.filter_map(|d| d.name().ok()).collect())
+    host()
+        .input_devices()
+        .map(|it| it.filter_map(|d| device_name(&d)).collect())
         .unwrap_or_default()
 }
 
 /// Names of the output devices, empty when there are none.
 pub fn output_device_names() -> Vec<String> {
-    let (_guard, host) = host();
-    host.output_devices()
-        .map(|it| it.filter_map(|d| d.name().ok()).collect())
+    host()
+        .output_devices()
+        .map(|it| it.filter_map(|d| device_name(&d)).collect())
         .unwrap_or_default()
 }
 
 /// Name of the default input device, if there is one.
 pub fn default_input_name() -> Option<String> {
-    let (_guard, host) = host();
-    host.default_input_device()?.name().ok()
+    device_name(&host().default_input_device()?)
 }
 
 /// Name of the default output device, if there is one.
 pub fn default_output_name() -> Option<String> {
-    let (_guard, host) = host();
-    host.default_output_device()?.name().ok()
+    device_name(&host().default_output_device()?)
 }
 
-fn find(host: &cpal::Host, name: Option<&str>, input: bool) -> Result<Device> {
+fn find(name: Option<&str>, input: bool) -> Result<Device> {
+    let host = host();
     match name {
         None => if input {
             host.default_input_device()
@@ -80,7 +102,7 @@ fn find(host: &cpal::Host, name: Option<&str>, input: bool) -> Result<Device> {
             }
             .map_err(|e| Error::Device(e.to_string()))?;
             devices
-                .find(|d| d.name().is_ok_and(|n| n == name))
+                .find(|d| device_name(d).is_some_and(|n| n == name))
                 .ok_or_else(|| Error::NoSuchDevice(name.to_owned()))
         }
     }
@@ -135,21 +157,17 @@ struct StreamThread {
 impl StreamThread {
     fn start<F>(build: F) -> Result<Self>
     where
-        F: FnOnce(&cpal::Host) -> Result<cpal::Stream> + Send + 'static,
+        F: FnOnce() -> Result<cpal::Stream> + Send + 'static,
     {
         let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let join = std::thread::Builder::new()
             .name("gacast-audio-stream".into())
             .spawn(move || {
-                let built = {
-                    let (_guard, host) = host();
-                    build(&host).and_then(|s| {
-                        s.play().map_err(|e| Error::Device(e.to_string()))?;
-                        Ok(s)
-                    })
-                };
-                let stream = match built {
+                let stream = match build().and_then(|s| {
+                    s.play().map_err(|e| Error::Device(e.to_string()))?;
+                    Ok(s)
+                }) {
                     Ok(s) => s,
                     Err(e) => {
                         let _ = ready_tx.send(Err(e));
@@ -197,8 +215,8 @@ impl CpalSource {
         let name = name.map(str::to_owned);
         let ring: Ring = Ring::default();
         let cb_ring = ring.clone();
-        let stream = StreamThread::start(move |host| {
-            let device = find(host, name.as_deref(), true)?;
+        let stream = StreamThread::start(move || {
+            let device = find(name.as_deref(), true)?;
             let supported = device
                 .default_input_config()
                 .map_err(|e| Error::Device(e.to_string()))?;
@@ -226,7 +244,7 @@ where
     f32: FromSample<T>,
 {
     let channels = usize::from(config.channels).max(1);
-    let mut resampler = Resampler::new(config.sample_rate.0, SAMPLE_RATE);
+    let mut resampler = Resampler::new(config.sample_rate, SAMPLE_RATE);
     device
         .build_input_stream(
             config,
@@ -303,8 +321,8 @@ impl CpalSink {
         let name = name.map(str::to_owned);
         let playing = PlayingRef::default();
         let cb_playing = playing.clone();
-        let stream = StreamThread::start(move |host| {
-            let device = find(host, name.as_deref(), false)?;
+        let stream = StreamThread::start(move || {
+            let device = find(name.as_deref(), false)?;
             let supported = device
                 .default_output_config()
                 .map_err(|e| Error::Device(e.to_string()))?;
@@ -336,7 +354,7 @@ where
 {
     let channels = usize::from(config.channels).max(1);
     lock_playing(&playing).channels = channels;
-    let mut resampler = Resampler::new(SAMPLE_RATE, config.sample_rate.0);
+    let mut resampler = Resampler::new(SAMPLE_RATE, config.sample_rate);
     device
         .build_output_stream(
             config,
