@@ -166,6 +166,11 @@ pub enum Scenario {
     RoomReply,
     /// A saved file, a loaded picture with a caption and an own file on its way.
     RoomAttachments,
+    /// A screenshot pasted into the composer of help: the Send picture dialog asks first,
+    /// with the picture small and the room it goes to.
+    RoomPastePicture,
+    /// The composer after Up in it while empty: the newest own message is being changed.
+    ComposerEditLast,
     /// The loaded picture of the attachments made bigger, in the viewer over the room.
     RoomPictureEnlarged,
     /// An audio clip and a voice message that nothing plays yet.
@@ -248,6 +253,11 @@ pub enum Scenario {
     DmInvites,
     /// The New message dialog with a user id typed.
     NewDm,
+    /// Go to, opened with Ctrl+K: the rooms with something new first, from every list.
+    GoTo,
+    /// Go to with "b" typed and Down pressed: the names that start with it first, the second
+    /// picked.
+    GoToTyped,
     /// The New room dialog inside a space with a name typed: Space members is the access.
     NewRoom,
     /// The New room dialog with Public chosen, an address typed and the server after it.
@@ -780,6 +790,8 @@ impl Scenario {
             Scenario::RoomPinnedUnpinned => "room-pinned-unpinned",
             Scenario::RoomReply => "room-reply",
             Scenario::RoomAttachments => "room-attachments",
+            Scenario::RoomPastePicture => "room-paste-picture",
+            Scenario::ComposerEditLast => "composer-edit-last",
             Scenario::RoomPictureEnlarged => "room-picture-enlarged",
             Scenario::RoomAudioIdle => "room-audio-idle",
             Scenario::RoomAudioPlaying => "room-audio-playing",
@@ -815,6 +827,8 @@ impl Scenario {
             Scenario::RoomLinkPreviewNoImage => "room-link-preview-no-image",
             Scenario::DmInvites => "dm-invites",
             Scenario::NewDm => "new-dm",
+            Scenario::GoTo => "go-to",
+            Scenario::GoToTyped => "go-to-typed",
             Scenario::NewRoom => "new-room",
             Scenario::NewRoomPublic => "new-room-public",
             Scenario::NewRoomAdvanced => "new-room-advanced",
@@ -2537,6 +2551,31 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
         }
         Scenario::RoomReply => open_help(after_history(fixtures::reply_messages())),
         Scenario::RoomAttachments => build_attachments(),
+        Scenario::RoomPastePicture => {
+            let mut built = open_help(fixtures::conversation())?;
+            // A screenshot tool leaves a picture and no text on the clipboard.
+            let clipboard = crate::clipboard::MemoryClipboard::new();
+            let shot = fixtures::thumbnail([0x2E, 0x6B, 0xD8], [0xE8, 0x8E, 0x3E]);
+            clipboard.set_picture(crate::clipboard::ClipboardPicture {
+                width: shot.width,
+                height: shot.height,
+                rgba: shot.rgba,
+            });
+            built.ui.set_clipboard(clipboard);
+            if !built.ui.paste_picture(false) {
+                return Err("the pasted picture asked nothing".to_owned());
+            }
+            settle(&built.ui, &mut built.app);
+            Ok(built)
+        }
+        Scenario::ComposerEditLast => {
+            let mut built = open_help(fixtures::reaction_messages())?;
+            if !built.ui.edit_last_own() {
+                return Err("Up found no own message to change".to_owned());
+            }
+            settle(&built.ui, &mut built.app);
+            Ok(built)
+        }
         Scenario::RoomPictureEnlarged => build_picture_enlarged(),
         Scenario::RoomAudioIdle => build_audio(None, 0, false),
         Scenario::RoomAudioPlaying => build_audio(Some(0), 12, false),
@@ -2598,6 +2637,19 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
             click(&ui, &mut app, Role::Button, names::new_dm::TITLE)?;
             // Part of a name: the people the account knows that it finds list under it.
             type_into(&ui, &mut app, names::new_dm::USER, "b")?;
+            Ok(Built { ui, app, sink })
+        }
+        Scenario::GoTo | Scenario::GoToTyped => {
+            let (ui, mut app, sink) = fresh(fixtures::signed_in_with_spaces());
+            if !app.dispatch_shortcut(schnellui::Shortcut::command('k')) {
+                return Err("Ctrl+K opened nothing".to_owned());
+            }
+            settle(&ui, &mut app);
+            if scenario == Scenario::GoToTyped {
+                type_into(&ui, &mut app, names::switcher::FILTER, "b")?;
+                app.dispatch_key(schnellui::UiKey::Down { shift: false });
+                settle(&ui, &mut app);
+            }
             Ok(Built { ui, app, sink })
         }
         Scenario::NewRoom => {
@@ -8088,6 +8140,25 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::RoomReply => check_reply(&tree),
         Scenario::RoomAttachments => check_attachments(&tree),
+        Scenario::RoomPastePicture => {
+            need(&tree, "dialog", names::paste::TITLE)?;
+            need(&tree, "button", names::paste::SEND)?;
+            if built
+                .sink
+                .commands()
+                .iter()
+                .any(|c| matches!(c, Command::SendPicture { .. }))
+            {
+                return Err("the picture went before Send".to_owned());
+            }
+            Ok(())
+        }
+        Scenario::ComposerEditLast => {
+            if built.ui.composing_edit().is_none() {
+                return Err("the composer changes no message".to_owned());
+            }
+            need(&tree, "button", names::composer::CANCEL_EDIT)
+        }
         Scenario::RoomPictureEnlarged => {
             need(&tree, "dialog", "sync-flow.png")?;
             need(&tree, "button", names::viewer::CLOSE)?;
@@ -8299,6 +8370,21 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
                 return Err("expected an Accept and a Decline button per invite".to_owned());
             }
             Ok(())
+        }
+        Scenario::GoTo | Scenario::GoToTyped => {
+            need(&tree, "dialog", names::switcher::TITLE)?;
+            let field = find_by_role_name(&tree, "text_input", Some(names::switcher::FILTER))
+                .ok_or("missing Go to field")?;
+            let typed = scenario == Scenario::GoToTyped;
+            if field.value.as_deref().unwrap_or_default() != if typed { "b" } else { "" } {
+                return Err(format!("Go to field holds {:?}", field.value));
+            }
+            if typed {
+                // Bob's chat and the Book Club rooms start with the letter; the second is picked.
+                need(&tree, "button", "Bob")
+            } else {
+                need(&tree, "button", "help")
+            }
         }
         Scenario::NewDm => {
             need(&tree, "dialog", names::new_dm::DIALOG)?;

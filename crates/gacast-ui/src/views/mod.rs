@@ -38,6 +38,7 @@ mod moderation;
 mod notifications;
 mod overview;
 mod passphrase;
+mod paste;
 mod people;
 mod pins;
 mod poll;
@@ -54,6 +55,7 @@ pub(crate) mod setup;
 mod sidebar;
 mod space_children;
 mod storage;
+mod switcher;
 mod thread;
 pub(crate) mod timeline;
 pub(crate) mod tombstone;
@@ -95,6 +97,7 @@ pub mod names {
     pub use super::moderation::names as moderation;
     pub use super::notifications::names as notifications;
     pub use super::passphrase::names as passphrase;
+    pub use super::paste::names as paste;
     pub use super::people::names as people;
     pub use super::pins::names as pins;
     pub use super::poll::names as poll;
@@ -110,6 +113,7 @@ pub mod names {
     pub use super::sidebar::names as sidebar;
     pub use super::space_children::names as space_children;
     pub use super::storage::names as storage;
+    pub use super::switcher::names as switcher;
     pub use super::tombstone::names as tombstone;
     pub use super::trust::names as trust;
     pub use super::video::names as video;
@@ -235,6 +239,12 @@ pub(crate) fn forward_rows(ui: &Ui, key: &crate::ui::ForwardRowsKey) -> AnyView 
 pub(crate) fn dm_people(ui: &Ui, typed: &str) -> AnyView {
     let (ui, typed) = (ui.clone(), typed.to_owned());
     boxed(themed(move |t| create::dm_people(&ui, t, &typed)))
+}
+
+/// The rooms of the Go to dialog, as a replacement view.
+pub(crate) fn switch_rows(ui: &Ui, key: &crate::ui::SwitchRowsKey) -> AnyView {
+    let (ui, key) = (ui.clone(), key.clone());
+    boxed(themed(move |t| switcher::switch_rows(&ui, t, &key)))
 }
 
 /// The people of the Invite dialog, as a replacement view.
@@ -915,6 +925,9 @@ pub(crate) fn overlay(ui: &Ui, key: &OverlayKey) -> AnyView {
         if key.dm_open {
             column = column.child(create::new_dm_dialog(&ui, t));
         }
+        if key.switcher {
+            column = column.child(switcher::dialog(&ui, t));
+        }
         if let Some(room) = &key.room {
             column = column.child(create::new_room_dialog(&ui, t, room));
         }
@@ -950,6 +963,9 @@ pub(crate) fn overlay(ui: &Ui, key: &OverlayKey) -> AnyView {
         }
         if let Some(forward) = &key.forward {
             column = column.child(forward::dialog(&ui, t, forward));
+        }
+        if let Some(paste) = &key.paste {
+            column = column.child(paste::dialog(&ui, t, paste));
         }
         if let Some(location) = &key.location {
             column = column.child(location::dialog(&ui, t, location));

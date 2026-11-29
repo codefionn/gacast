@@ -1142,6 +1142,24 @@ async fn handle_command(inner: Arc<Inner>, cmd: Command) {
         Command::SendFile { room, path, thread } => {
             spawn_boxed(async move { crate::chat::send_file(&inner, room, path, thread).await });
         }
+        Command::SendPicture {
+            room,
+            name,
+            width,
+            height,
+            rgba,
+            thread,
+        } => {
+            spawn_boxed(async move {
+                let picture = crate::chat::Pasted {
+                    name,
+                    width,
+                    height,
+                    rgba,
+                };
+                crate::chat::send_picture(&inner, room, picture, thread).await;
+            });
+        }
         Command::LoadAvatar { mxc } => {
             spawn_boxed(async move { crate::avatar::load(&inner, mxc).await });
         }

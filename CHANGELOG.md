@@ -34,6 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pictures and videos in a chat have a Make bigger button beside Save, also in the message's More menu. It opens the picture or video in a dialog as large as the window allows, and a video plays there with its controls.
 - The thread composer can attach a file and record a voice message; both go into the thread.
 - A playing video has a mute button at the end of its controls, in the chat and in the viewer. Voice messages and audio clips keep their sound.
+- Go to (Ctrl+K) opens any room or person by name, from any list. With nothing typed it lists the rooms with new messages first; Up, Down and Enter pick one, and it opens with its own list.
+- Alt+Up and Alt+Down open the room above or below in the room list. With Shift they jump to the next room with new messages, in other lists too.
+- Up in an empty message field starts editing your last message.
+- Ctrl+F opens the search of the open room, and Ctrl+Shift+M turns the microphone of a call off or on from anywhere in the app.
+- Ctrl+V of a picture, such as a screenshot, in a message field shows it in a dialog first; Send posts it as a PNG to the room or thread.
+- Settings > General lists the keyboard shortcuts.
 
 ### Changed
 

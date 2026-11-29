@@ -2821,6 +2821,35 @@ pub fn forward_list(window_h: f32) -> f32 {
     (tall / row).floor() * row
 }
 
+/// The most a pasted picture's preview takes in the Send picture dialog, in pixels: the
+/// dialog's width and about half the height of a small window.
+#[must_use]
+pub fn paste_preview() -> (u32, u32) {
+    (dialog_body() as u32, 280)
+}
+
+/// Width of the keys column of the Keyboard shortcuts card: room for "Alt+Shift+Down".
+#[must_use]
+pub fn shortcut_keys() -> f32 {
+    210.0
+}
+
+/// Height of a row of the Go to dialog: the room's name over the list it is in, and the line
+/// under the second one.
+#[must_use]
+pub fn switch_row() -> f32 {
+    row_title() + text::caption() + space::s()
+}
+
+/// How many rows the Go to dialog shows in a window `window_h` high: as many as fit under
+/// its title, field and the line that names the keys, from four up to eight. Typing narrows
+/// them, so the list never scrolls.
+#[must_use]
+pub fn switch_rows(window_h: f32) -> usize {
+    let room = dialog_window(window_h) - 2.0 * DIALOG_EDGE - 6.0 * size::field();
+    ((room / switch_row()).floor().max(4.0) as usize).min(8)
+}
+
 /// The air above and under the typing line, so its words stand clear of the last message and
 /// of the rule above the composer.
 #[must_use]

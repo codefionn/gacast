@@ -32,7 +32,7 @@ pub mod theme;
 mod ui;
 mod views;
 
-pub use clipboard::{Clipboard, MemoryClipboard, SystemClipboard};
+pub use clipboard::{Clipboard, ClipboardPicture, MemoryClipboard, SystemClipboard};
 pub use i18n::Language;
 pub use keyed::{KeyedList, PatchStats};
 pub use pictures::{Picture, PictureKind, PictureSpot, Pictures};

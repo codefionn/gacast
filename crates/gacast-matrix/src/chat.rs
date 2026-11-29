@@ -413,6 +413,83 @@ pub(crate) async fn send_file(
     });
 }
 
+/// A picture pasted from the clipboard: `width * height` RGBA pixels, row by row.
+pub(crate) struct Pasted {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Queues a pasted picture for `room` as `m.image`: a PNG made from its pixels on a blocking
+/// thread, with its size, as a picture file goes.
+pub(crate) async fn send_picture(
+    inner: &Inner,
+    room: RoomId,
+    picture: Pasted,
+    thread: Option<gacast_core::EventId>,
+) {
+    let r = async {
+        let tl = attachment_timeline(inner, &room, thread.as_ref()).await?;
+        let Pasted {
+            name,
+            width,
+            height,
+            rgba,
+        } = picture;
+        let bytes = tokio::task::spawn_blocking(move || encode_png(width, height, rgba))
+            .await
+            .map_err(Error::external)??;
+        if bytes.len() as u64 > MAX_UPLOAD {
+            return Err(Error::other(
+                Message::new("err.attach_too_large").with("name", name),
+            ));
+        }
+        let info = AttachmentInfo::Image(BaseImageInfo {
+            width: Some(width.into()),
+            height: Some(height.into()),
+            size: UInt::try_from(bytes.len() as u64).ok(),
+            blurhash: None,
+            is_animated: None,
+        });
+        let config = AttachmentConfig {
+            info: Some(info),
+            ..AttachmentConfig::default()
+        };
+        tl.send_attachment(
+            AttachmentSource::Data {
+                bytes,
+                filename: name,
+            },
+            mime::IMAGE_PNG,
+            config,
+        )
+        .use_send_queue()
+        .await
+        .map_err(Error::external)
+    }
+    .await;
+    let error = r.err().map(|e| {
+        tracing::info!("send pasted picture failed: {e}");
+        e.user_message()
+    });
+    inner.sink.send(Event::OpFinished {
+        op: PendingOp::SendFile,
+        error,
+    });
+}
+
+/// A PNG of `width * height` RGBA pixels.
+fn encode_png(width: u32, height: u32, rgba: Vec<u8>) -> Result<Vec<u8>> {
+    let picture = image::RgbaImage::from_raw(width, height, rgba)
+        .ok_or_else(|| Error::other("err.paste_picture"))?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    picture
+        .write_to(&mut out, image::ImageFormat::Png)
+        .map_err(Error::external)?;
+    Ok(out.into_inner())
+}
+
 /// Queues a recorded voice message for `room`: `m.audio` as `audio/ogg` with the MSC3245
 /// voice marker and the MSC1767 block of `duration_ms` and `waveform`. The SDK writes both
 /// for a [`AttachmentInfo::Voice`]. It takes the waveform as 0 to 1 and scales it by 1024;

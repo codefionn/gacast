@@ -1223,6 +1223,18 @@ pub enum Command {
         path: std::path::PathBuf,
         thread: Option<EventId>,
     },
+    /// Sends a picture pasted from the clipboard to the open room: `rgba` holds `width *
+    /// height` pixels, row by row. The adapter makes a PNG named `name` of it off the UI
+    /// thread and sends it as `m.image`, as [`Command::SendFile`] sends a picture file, with
+    /// `thread` the same way.
+    SendPicture {
+        room: RoomId,
+        name: String,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+        thread: Option<EventId>,
+    },
     /// Fetches the pixels of a picture of the open room. The answer is
     /// [`Event::MediaLoaded`], and `media` shows `Loading` until then.
     LoadMedia {
@@ -3856,7 +3868,7 @@ impl Core {
                 let open = matches!(&s.timeline, Some((open, _)) if open == room);
                 open.then_some(cmd)
             }
-            Command::SendFile { ref room, .. } => {
+            Command::SendFile { ref room, .. } | Command::SendPicture { ref room, .. } => {
                 let open = matches!(&s.timeline, Some((open, _)) if open == room);
                 if !open {
                     return None;

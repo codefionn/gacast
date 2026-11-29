@@ -35,8 +35,8 @@ use schnellui::scene::ComponentRef;
 use schnellui::signal::{Signal, create_signal};
 use schnellui::widgets::{AnyView, Stack, View};
 use schnellui::{
-    App, ColorScheme, FocusedInputEvent, FocusedInputResult, RawInputState, RawKeyEvent,
-    SubtreeReplacement, WindowUpdate,
+    App, ColorScheme, FocusedClipboardEvent, FocusedInputEvent, FocusedInputResult, RawInputState,
+    RawKeyEvent, SubtreeReplacement, WindowUpdate,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -68,8 +68,13 @@ mod room_list;
 mod room_settings;
 pub(crate) use room_list::{EXPLORE_SEARCH_FOCUS, ROOM_FILTER_FOCUS};
 pub(crate) use room_settings::{RoomSettingsDrafts, RoomSettingsKey, RoomSettingsPage};
+mod paste;
 mod search;
 mod settings_nav;
+pub(crate) use paste::{PASTE_SEND, PasteKey};
+mod shortcuts;
+mod switcher;
+pub(crate) use switcher::{SWITCH_FOCUS, SwitchRowsKey};
 mod threads;
 pub(crate) use composer::{
     COMPOSER_INPUT, ComposerKey, ComposerMode, EMOJI_SEARCH, EmojiGridKey, MentionField,
@@ -1436,6 +1441,8 @@ pub(crate) struct HomeKey {
 pub(crate) struct OverlayKey {
     pub add_open: bool,
     pub dm_open: bool,
+    /// The Go to dialog.
+    pub switcher: bool,
     pub room: Option<RoomKey>,
     pub passphrase: Option<u64>,
     /// The session whose Sign out dialog is open.
@@ -1460,6 +1467,8 @@ pub(crate) struct OverlayKey {
     pub enlarged: Option<EnlargedKey>,
     /// The Forward dialog of a message of the open room.
     pub forward: Option<ForwardKey>,
+    /// A picture pasted into a composer, waiting for Send.
+    pub paste: Option<PasteKey>,
     /// The Send location dialog of the open room.
     pub location: Option<crate::views::LocationKey>,
     /// The Kick, Ban or Unban dialog of a member of the open room.
@@ -1829,6 +1838,7 @@ impl OverlayKey {
         OverlayKey {
             add_open: false,
             dm_open: false,
+            switcher: false,
             room: None,
             passphrase: None,
             sign_out: None,
@@ -1842,6 +1852,7 @@ impl OverlayKey {
             edit_history: None,
             enlarged: None,
             forward: None,
+            paste: None,
             location: None,
             moderation: None,
             report: None,
@@ -2191,6 +2202,8 @@ pub(crate) struct Regions {
     pub invite_rows: Region<InviteRowsKey>,
     /// The people the New message field finds, keyed by what it holds.
     pub dm_people: Region<String>,
+    /// The rooms of the Go to dialog, keyed by what its field finds and the pick.
+    pub switch_rows: Region<SwitchRowsKey>,
     /// The rooms of the "Add existing rooms" picker, keyed by what its filter leaves.
     pub space_rows: Region<crate::views::SpaceRowsKey>,
     /// The rooms of an extension's room picker, keyed by what its filter leaves.
@@ -2355,6 +2368,13 @@ pub(crate) struct Inner {
     pub add_submitted: Cell<bool>,
     pub dm_open: Cell<bool>,
     pub dm_submitted: Cell<bool>,
+    /// The Go to dialog shows, with what its field holds and the row Enter opens.
+    pub switcher_open: Cell<bool>,
+    pub switch_filter: RefCell<String>,
+    pub switch_pick: Cell<usize>,
+    /// A picture pasted into a composer that waits for Send, and how many pastes there were.
+    pub pasting: RefCell<Option<paste::Pasting>>,
+    pub paste_serial: Cell<u64>,
     pub room_open: Cell<bool>,
     pub room_form: RefCell<RoomForm>,
     pub room_submitted: Cell<bool>,
@@ -2748,6 +2768,11 @@ impl Ui {
             add_submitted: Cell::new(false),
             dm_open: Cell::new(false),
             dm_submitted: Cell::new(false),
+            switcher_open: Cell::new(false),
+            pasting: RefCell::new(None),
+            paste_serial: Cell::new(0),
+            switch_filter: RefCell::new(String::new()),
+            switch_pick: Cell::new(0),
             room_open: Cell::new(false),
             room_form: RefCell::new(RoomForm::default()),
             room_submitted: Cell::new(false),
@@ -2901,6 +2926,7 @@ impl Ui {
                 forward_rows: Region::new(),
                 invite_rows: Region::new(),
                 dm_people: Region::new(),
+                switch_rows: Region::new(),
                 space_rows: Region::new(),
                 ext_rows: Region::new(),
                 pinned_bar: Region::new(),
@@ -3327,6 +3353,26 @@ impl Ui {
                     if ui.mention_key_pressed(field, &key) {
                         return FocusedInputResult::Handled;
                     }
+                    // Ctrl+V (Cmd+V) with a picture and no text on the clipboard asks to send it.
+                    let m = &key.modifiers;
+                    if (m.control || m.super_key)
+                        && !m.alt
+                        && !m.shift
+                        && matches!(&key.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("v"))
+                        && key.state == RawInputState::Pressed
+                        && !key.repeat
+                        && ui.paste_picture(thread)
+                    {
+                        return FocusedInputResult::Handled;
+                    }
+                    // Up in the empty room composer changes the newest own message.
+                    if !thread
+                        && is_plain(&key, NamedKey::ArrowUp)
+                        && key.state == RawInputState::Pressed
+                        && ui.edit_last_own()
+                    {
+                        return FocusedInputResult::Handled;
+                    }
                     if !is_plain_enter(&key) {
                         return FocusedInputResult::Ignored;
                     }
@@ -3338,6 +3384,23 @@ impl Ui {
                         }
                     }
                     FocusedInputResult::Handled
+                }
+                // Ctrl+Shift+V: the window hands over the clipboard's picture itself.
+                FocusedInputEvent::Clipboard(FocusedClipboardEvent::PasteImage(image)) => {
+                    let sig = ui.inner.sig;
+                    let thread = sig.thread_focus.peek(|v| *v)
+                        && !sig.composer_focus.peek(|v| *v)
+                        && ui.open_thread_target().is_some();
+                    let picture = crate::clipboard::ClipboardPicture {
+                        width: u32::try_from(image.width).unwrap_or_default(),
+                        height: u32::try_from(image.height).unwrap_or_default(),
+                        rgba: image.rgba,
+                    };
+                    if ui.offer_picture(picture, thread) {
+                        FocusedInputResult::Handled
+                    } else {
+                        FocusedInputResult::Ignored
+                    }
                 }
                 _ => FocusedInputResult::Ignored,
             },
@@ -3390,6 +3453,9 @@ impl Ui {
         // the grid and Enter takes a cell. No name: the field's name follows the language.
         let ui = self.clone();
         app.register_focused_key_handler(Role::TextInput, None, move |key| ui.emoji_key(&key));
+        // The Go to dialog's field leaves Up and Down to its rows.
+        let ui = self.clone();
+        app.register_focused_key_handler(Role::TextInput, None, move |key| ui.switch_key(&key));
         // The thread composer's mention list takes the arrows, Enter and Tab while it shows,
         // as the room composer's does.
         let ui = self.clone();
@@ -3413,6 +3479,36 @@ impl Ui {
         app.register_shortcut(schnellui::Shortcut::command('l'), move || {
             ui.dispatch(Command::Lock);
         });
+        // Alt+Up and Alt+Down open the room before or after the open one in the list; with
+        // Shift, the next room with something new, in any list.
+        for (key, forward) in [
+            (schnellui::ShortcutKey::Up, false),
+            (schnellui::ShortcutKey::Down, true),
+        ] {
+            for news in [false, true] {
+                let ui = self.clone();
+                app.register_shortcut_if(
+                    schnellui::Shortcut::key(key, false, news, true),
+                    move || ui.step_room(forward, news),
+                );
+            }
+        }
+        // Ctrl+K (Cmd+K) opens Go to, which finds any room or direct message by name.
+        let ui = self.clone();
+        app.register_shortcut_if(schnellui::Shortcut::command('k'), move || {
+            ui.toggle_switcher()
+        });
+        // Ctrl+F (Cmd+F) searches the open room.
+        let ui = self.clone();
+        app.register_shortcut_if(schnellui::Shortcut::command('f'), move || {
+            ui.open_room_search()
+        });
+        // Ctrl+Shift+M (Cmd+Shift+M) turns the call's microphone off and on from anywhere.
+        let ui = self.clone();
+        app.register_shortcut_if(
+            schnellui::Shortcut::new('m', true, true, false),
+            move || ui.toggle_call_mute(),
+        );
         // Ctrl+Z and Ctrl+Shift+Z step through the layout editor's history while it is open.
         let ui = self.clone();
         app.register_shortcut_if(
@@ -3726,6 +3822,8 @@ impl Ui {
                     inner.add_submitted.set(false);
                     inner.dm_open.set(false);
                     inner.dm_submitted.set(false);
+                    inner.switcher_open.set(false);
+                    inner.pasting.borrow_mut().take();
                     inner.room_open.set(false);
                     inner.room_submitted.set(false);
                     {
@@ -4720,6 +4818,8 @@ impl Ui {
             } else if (overlay_key.room.is_some()
                 || overlay_key.add_open
                 || overlay_key.dm_open
+                || overlay_key.switcher
+                || overlay_key.paste.is_some()
                 || overlay_key.leave.is_some())
                 && let Some(focus) = inner.room_focus.take()
             {
@@ -4751,6 +4851,17 @@ impl Ui {
                     reference,
                     views::invite_rows(self, &rows),
                     "gacast invite rows",
+                ));
+            }
+        }
+        // The Go to dialog's rooms follow its field and the arrow keys the same way.
+        if overlay_key.switcher {
+            let rows = self.switch_rows_key();
+            if let Some(reference) = inner.regions.switch_rows.update(&rows) {
+                out.push(SubtreeReplacement::new(
+                    reference,
+                    views::switch_rows(self, &rows),
+                    "gacast switch rows",
                 ));
             }
         }
@@ -7218,6 +7329,7 @@ impl Ui {
         let mut key = OverlayKey {
             add_open: self.inner.add_open.get(),
             dm_open: self.inner.dm_open.get(),
+            switcher: self.inner.switcher_open.get(),
             room: self.room_key(),
             passphrase: self.inner.passphrase.borrow().as_ref().map(|p| p.serial),
             sign_out: self.inner.sign_out.borrow().clone(),
@@ -7232,6 +7344,7 @@ impl Ui {
             edit_history: self.edit_history_key(),
             enlarged: self.enlarged_key(),
             forward: self.forward_key(),
+            paste: self.paste_key(),
             location: self.location_key(),
             moderation: self.moderation_key(),
             report: self.report_key(),
@@ -8240,12 +8353,13 @@ impl View for DropdownRef {
 
 /// Enter with no modifier that would mean a newline or a shortcut.
 fn is_plain_enter(key: &RawKeyEvent) -> bool {
+    is_plain(key, NamedKey::Enter)
+}
+
+/// `key` is `named` with no modifier held.
+fn is_plain(key: &RawKeyEvent, named: NamedKey) -> bool {
     let m = &key.modifiers;
-    matches!(key.logical_key, Key::Named(NamedKey::Enter))
-        && !m.shift
-        && !m.control
-        && !m.alt
-        && !m.super_key
+    key.logical_key == Key::Named(named) && !m.shift && !m.control && !m.alt && !m.super_key
 }
 
 impl Ui {

@@ -385,6 +385,62 @@ fn link_previews_card(ui: &Ui, t: &Theme) -> AnyView {
     )
 }
 
+/// The keys of the everyday steps, each with what it does, so the keyboard's ways are found
+/// without guessing. The words of each key come from the catalog: "Strg" in German.
+const SHORTCUTS: &[(&str, &str)] = &[
+    ("settings.shortcuts.go_to_keys", "settings.shortcuts.go_to"),
+    ("settings.shortcuts.step_keys", "settings.shortcuts.step"),
+    ("settings.shortcuts.news_keys", "settings.shortcuts.news"),
+    ("settings.shortcuts.edit_keys", "settings.shortcuts.edit"),
+    (
+        "settings.shortcuts.search_keys",
+        "settings.shortcuts.search",
+    ),
+    ("settings.shortcuts.mute_keys", "settings.shortcuts.mute"),
+    ("settings.shortcuts.paste_keys", "settings.shortcuts.paste"),
+    ("settings.shortcuts.back_keys", "settings.shortcuts.back"),
+    ("settings.shortcuts.lock_keys", "settings.shortcuts.lock"),
+    ("settings.shortcuts.close_keys", "settings.shortcuts.close"),
+];
+
+/// The Keyboard shortcuts card of General: one line per key, the keys in bold over what they
+/// do.
+fn shortcuts_card(ui: &Ui, t: &Theme) -> AnyView {
+    let muted = t.text_muted;
+    let mut body = Column::new().gap(space::s()).align(Align::Stretch);
+    for (keys, does) in SHORTCUTS {
+        body = body.child(
+            Row::new()
+                .gap(space::m())
+                .align(Align::Start)
+                .child(
+                    Column::new()
+                        .width(crate::theme::shortcut_keys())
+                        .align(Align::Start)
+                        .child(Text::new(ui.t(keys)).size(text::body()).bold()),
+                )
+                .child(
+                    Flex::new()
+                        .grow(crate::theme::GROW)
+                        .shrink(crate::theme::SHRINK)
+                        .basis(space::none())
+                        .child(
+                            Text::new(ui.t(does))
+                                .size(text::body())
+                                .wrap(WrapMode::Word)
+                                .reactive_attr(Attribute::Color, move || muted),
+                        ),
+                ),
+        );
+    }
+    settings_card(
+        t,
+        ui.t("settings.shortcuts.title"),
+        ui.t("settings.shortcuts.about"),
+        boxed(body),
+    )
+}
+
 /// One switch with its label in bold, as the General cards show it.
 fn labelled_switch(
     ui: &Ui,
@@ -1122,6 +1178,7 @@ pub(crate) fn page(ui: &Ui, tab: SettingsTab) -> AnyView {
                 .child(appearance_card(&ui, t))
                 .child(typing_card(&ui, t))
                 .child(link_previews_card(&ui, t))
+                .child(shortcuts_card(&ui, t))
                 .child(setup_card(&ui, t))
                 .child(logs_card(&ui, t))
                 .child({

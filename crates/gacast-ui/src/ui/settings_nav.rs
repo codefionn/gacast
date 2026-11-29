@@ -375,7 +375,7 @@ impl Ui {
     }
 
     /// Runs `f` with `navigating` set so internal dispatches do not push onto history.
-    fn while_navigating<R>(&self, f: impl FnOnce() -> R) -> R {
+    pub(super) fn while_navigating<R>(&self, f: impl FnOnce() -> R) -> R {
         let prev = self.inner.navigating.replace(true);
         let out = f();
         self.inner.navigating.set(prev);
