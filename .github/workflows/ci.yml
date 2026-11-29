@@ -101,6 +101,8 @@ jobs:
           repository: codefionn/oximond
           path: oximond
       - uses: ./gacast/.github/actions/setup
+      # The tests run one at a time and print little, so their output and each failure show
+      # up as they happen instead of after the last test.
       - name: Test
         working-directory: gacast
-        run: cargo test -p gacast-e2e
+        run: cargo test -p gacast-e2e -- --nocapture
