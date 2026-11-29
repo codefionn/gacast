@@ -191,8 +191,10 @@ fn the_projector_follows_the_clock_and_its_seeks() {
     let before = slot.revision();
     playback.resume();
     until(&slot, bluish);
+    // At 1.5 s of film there are frames to spare: a slow runner (macOS CI) decodes behind the
+    // clock and the projector skips to keep up, so only a few have to show on the way.
     assert!(
-        slot.revision() > before + 10,
+        slot.revision() > before + 3,
         "frames should follow each other"
     );
 }

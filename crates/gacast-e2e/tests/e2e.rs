@@ -1460,7 +1460,7 @@ fn alice_verifies_bob_from_the_lobby_and_notices_his_identity_change(server: Ser
         has_node(d, Role::Button, |n| n.starts_with("Homeserver ")) && !has_verification_panel(d)
     });
     open_home(&mut bob);
-    bob.click_starting_with("Join ");
+    bob.click_starting_with("Accept invite to ");
     bob.wait_for_button("Accept verification");
     assert!(!has_verification_panel(&bob.sim.tree()));
     bob.click("Accept verification");
@@ -2247,7 +2247,7 @@ fn ignoring_bob_from_his_panel_hides_his_next_message(server: ServerKind) {
     alice.click_starting_with("Show bob");
     alice.wait_for("bob's person panel", |d| {
         has_node(d, Role::Group, |n| n == "User panel")
-            && has_node(d, Role::Button, |n| n.starts_with("Ignore bob"))
+            && has_node(d, Role::Button, |n| n.starts_with("More actions for bob"))
     });
     // Ignore sits in the menu at the end of the Message line.
     alice.click_starting_with("More actions for bob");

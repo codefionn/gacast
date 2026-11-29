@@ -52,7 +52,15 @@ runs:
       if: runner.os == 'macOS'
       shell: bash
       run: brew install ffmpeg
+    # Chocolatey's feed fails now and then, and choco then reports success with nothing
+    # installed. Try a few times and stop here if FFmpeg is still missing.
     - name: FFmpeg (Windows)
       if: runner.os == 'Windows'
       shell: bash
-      run: choco install ffmpeg --no-progress -y
+      run: |
+        for attempt in 1 2 3 4; do
+          choco install ffmpeg --no-progress -y && command -v ffmpeg && command -v ffprobe && exit 0
+          echo "FFmpeg is not installed yet (attempt $attempt), trying again"
+          sleep $((attempt * 15))
+        done
+        exit 1
