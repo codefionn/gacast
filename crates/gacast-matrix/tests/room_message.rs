@@ -83,6 +83,10 @@ async fn a_message_in_an_encrypted_room_arrives_once_decrypted(server: ServerKin
         })
         .await;
     }
+    // A message sent within the second the watcher started in may be taken for history (the
+    // server's `Date` has whole seconds, see messages.rs), and on a fast server sign-in, the
+    // DM and both messages all fit in one second.
+    tokio::time::sleep(Duration::from_secs(2)).await;
 
     bob.dispatch(Command::SendText {
         room: room.clone(),

@@ -73,6 +73,9 @@ async fn bob_messages_alice_and_she_is_notified(server: ServerKind) {
         })
         .await;
     }
+    // A message sent within the second the watcher started in may be taken for history (the
+    // server's `Date` has whole seconds, see messages.rs).
+    tokio::time::sleep(Duration::from_secs(2)).await;
 
     // The open room in a focused window: the push rules say notify, core says no.
     bob.dispatch(Command::SendText {
