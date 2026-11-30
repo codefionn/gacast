@@ -21,6 +21,10 @@ fn http() -> reqwest::Client {
 
 /// What a call member does with the homeserver: an OpenID token, then the jwt service.
 async fn grant(tb: &Testbed, kind: ServerKind, user: &UserCredentials) -> SfuGrant {
+    bounded(60, "the call grant", grant_unbounded(tb, kind, user)).await
+}
+
+async fn grant_unbounded(tb: &Testbed, kind: ServerKind, user: &UserCredentials) -> SfuGrant {
     let token = tb
         .homeserver(kind)
         .unwrap()
@@ -49,12 +53,16 @@ async fn join(grant: &SfuGrant, tone: bool) -> Member {
     } else {
         Box::new(SilenceSource)
     };
-    let (session, events) = RtcSession::connect(
-        &grant.url,
-        &grant.jwt,
-        Some(element_call_key_options()),
-        source,
-        Box::new(move || Box::new(handle)),
+    let (session, events) = bounded(
+        60,
+        "connect",
+        RtcSession::connect(
+            &grant.url,
+            &grant.jwt,
+            Some(element_call_key_options()),
+            source,
+            Box::new(move || Box::new(handle)),
+        ),
     )
     .await
     .expect("connect");
@@ -63,6 +71,14 @@ async fn join(grant: &SfuGrant, tone: bool) -> Member {
         events,
         sink,
     }
+}
+
+/// Awaits `fut` for at most `secs`. A call that never returns fails here, naming `what`,
+/// instead of holding the test until the watchdog aborts the whole binary.
+async fn bounded<T>(secs: u64, what: &str, fut: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(secs), fut)
+        .await
+        .unwrap_or_else(|_| panic!("timed out after {secs} s: {what}"))
 }
 
 /// Polls `check` until it holds, failing with `what` after `secs`.
@@ -211,7 +227,9 @@ async fn alices_tone_is_heard_by_bob_and_mute_gives_silence(server: ServerKind) 
     .await;
 
     // Alice leaves.
-    alice_m.session.close().await.expect("close");
+    bounded(30, "alice_m close", alice_m.session.close())
+        .await
+        .expect("close");
     next_event(
         &mut bob_m.events,
         20,
@@ -221,7 +239,9 @@ async fn alices_tone_is_heard_by_bob_and_mute_gives_silence(server: ServerKind) 
     .await;
     assert!(bob_m.session.participants().is_empty());
 
-    bob_m.session.close().await.expect("close");
+    bounded(30, "bob_m close", bob_m.session.close())
+        .await
+        .expect("close");
     tb.shutdown().await.unwrap();
 }
 gacast_testbed::server_matrix!(alices_tone_is_heard_by_bob_and_mute_gives_silence);
@@ -319,7 +339,9 @@ async fn a_participant_is_reported_once_and_close_says_disconnected(server: Serv
     assert_eq!(seen_by_bob, 1, "alice reported to bob once");
 
     // Closing tells the caller. The events of alice's session outlive the session itself.
-    alice_m.session.close().await.expect("close");
+    bounded(30, "alice_m close", alice_m.session.close())
+        .await
+        .expect("close");
     next_event(
         &mut alice_m.events,
         5,
@@ -334,7 +356,9 @@ async fn a_participant_is_reported_once_and_close_says_disconnected(server: Serv
             "Disconnected came twice"
         );
     }
-    bob_m.session.close().await.expect("close");
+    bounded(30, "bob_m close", bob_m.session.close())
+        .await
+        .expect("close");
     tb.shutdown().await.unwrap();
 }
 gacast_testbed::server_matrix!(a_participant_is_reported_once_and_close_says_disconnected);
@@ -372,16 +396,24 @@ async fn alices_camera_and_screen_reach_bobs_slots_and_unpublish_removes_them(se
     assert!(bob_m.session.set_key(&alice_id, 0, &key(1)));
 
     assert!(!alice_m.session.is_publishing(VideoKind::Camera));
-    alice_m
-        .session
-        .set_camera(Some(Box::new(PatternSource::new(RED, (320, 180), 30))))
-        .await
-        .expect("publish the camera");
-    alice_m
-        .session
-        .set_screen_share(Some(Box::new(PatternSource::new(BLUE, (640, 360), 15))))
-        .await
-        .expect("publish the screen");
+    bounded(
+        30,
+        "alice_m set_camera",
+        alice_m
+            .session
+            .set_camera(Some(Box::new(PatternSource::new(RED, (320, 180), 30)))),
+    )
+    .await
+    .expect("publish the camera");
+    bounded(
+        30,
+        "alice_m set_screen_share",
+        alice_m
+            .session
+            .set_screen_share(Some(Box::new(PatternSource::new(BLUE, (640, 360), 15)))),
+    )
+    .await
+    .expect("publish the screen");
     assert!(alice_m.session.is_publishing(VideoKind::Camera));
     assert!(alice_m.session.is_publishing(VideoKind::Screen));
 
@@ -423,7 +455,13 @@ async fn alices_camera_and_screen_reach_bobs_slots_and_unpublish_removes_them(se
     eventually(10, "more camera frames", || camera.revision() > before + 3).await;
 
     // The screen goes, the camera stays.
-    alice_m.session.set_screen_share(None).await.unwrap();
+    bounded(
+        30,
+        "alice_m set_screen_share",
+        alice_m.session.set_screen_share(None),
+    )
+    .await
+    .unwrap();
     assert!(!alice_m.session.is_publishing(VideoKind::Screen));
     next_event(
         &mut bob_m.events,
@@ -447,7 +485,9 @@ async fn alices_camera_and_screen_reach_bobs_slots_and_unpublish_removes_them(se
     );
 
     // The camera goes.
-    alice_m.session.set_camera(None).await.unwrap();
+    bounded(30, "alice_m set_camera", alice_m.session.set_camera(None))
+        .await
+        .unwrap();
     next_event(
         &mut bob_m.events,
         20,
@@ -463,11 +503,15 @@ async fn alices_camera_and_screen_reach_bobs_slots_and_unpublish_removes_them(se
     );
 
     // A new camera publishes again, and its slot is a fresh one.
-    alice_m
-        .session
-        .set_camera(Some(Box::new(PatternSource::new(BLUE, (320, 180), 30))))
-        .await
-        .unwrap();
+    bounded(
+        30,
+        "alice_m set_camera",
+        alice_m
+            .session
+            .set_camera(Some(Box::new(PatternSource::new(BLUE, (320, 180), 30)))),
+    )
+    .await
+    .unwrap();
     next_event(&mut bob_m.events, 30, "the camera comes back", |e| {
         matches!(
             e,
@@ -488,7 +532,9 @@ async fn alices_camera_and_screen_reach_bobs_slots_and_unpublish_removes_them(se
     .await;
 
     // Leaving takes the video with her.
-    alice_m.session.close().await.unwrap();
+    bounded(30, "alice_m close", alice_m.session.close())
+        .await
+        .unwrap();
     next_event(
         &mut bob_m.events,
         20,
@@ -510,7 +556,9 @@ async fn alices_camera_and_screen_reach_bobs_slots_and_unpublish_removes_them(se
             .video_slot(&alice_id, VideoKind::Camera)
             .is_none()
     );
-    bob_m.session.close().await.unwrap();
+    bounded(30, "bob_m close", bob_m.session.close())
+        .await
+        .unwrap();
     tb.shutdown().await.unwrap();
 }
 gacast_testbed::server_matrix!(
@@ -535,11 +583,15 @@ async fn a_wrong_key_gives_no_decodable_frames(server: ServerKind) {
     assert!(alice_m.session.set_key(&alice_id, 0, &key(1)));
     assert!(carol_m.session.set_key(&alice_id, 0, &key(1)));
     assert!(bob_m.session.set_key(&alice_id, 0, &key(99)));
-    alice_m
-        .session
-        .set_camera(Some(Box::new(PatternSource::new(RED, (320, 180), 30))))
-        .await
-        .unwrap();
+    bounded(
+        30,
+        "alice_m set_camera",
+        alice_m
+            .session
+            .set_camera(Some(Box::new(PatternSource::new(RED, (320, 180), 30)))),
+    )
+    .await
+    .unwrap();
 
     let carols = {
         eventually(30, "carol gets alice's camera slot", || {

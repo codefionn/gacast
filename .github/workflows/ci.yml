@@ -59,7 +59,9 @@ jobs:
       - name: Test denoise on lavapipe (Linux)
         if: runner.os == 'Linux'
         working-directory: gacast
-        run: cargo test -p gacast-denoise --test gpu --test backend -- --nocapture
+        # The Test step's packages: a selection of its own resolves other features and
+        # builds 70 crates again.
+        run: cargo test --workspace --exclude gacast-e2e --exclude gacast-testbed --exclude gacast-matrix --exclude gacast-app --exclude gacast-rtc --test gpu --test backend -- --nocapture
 
   # The container suites, split so no share runs much over ten minutes: gacast-app,
   # gacast-matrix in two shares of its test files, and gacast-rtc with gacast-testbed.
@@ -92,11 +94,11 @@ jobs:
         with:
           repository: codefionn/oximond
           path: oximond
-      # The cache holds the dependencies only, the same for every container job, so they
-      # share one, and the first e2e share, which builds the most of them, saves it.
+      # The cache holds the dependencies only. The container jobs share one, which the first
+      # e2e share saves with the dependencies of every container suite in it (see there).
       - uses: ./gacast/.github/actions/setup
         with:
-          shared-key: linux-containers
+          shared-key: linux-containers-2
           save-cache: false
       - name: Test
         working-directory: gacast
@@ -128,10 +130,29 @@ jobs:
           repository: codefionn/oximond
           path: oximond
       - uses: ./gacast/.github/actions/setup
+        id: setup
         with:
-          shared-key: linux-containers
+          shared-key: linux-containers-2
           save-cache: ${{ matrix.shard == 1 }}
       - name: Test
         working-directory: gacast
         shell: bash
         run: scripts/ci-shard.sh e2e $(( ${{ matrix.shard }} - 1 )) 3 --nocapture
+      # Cargo resolves features over the packages a command names, so `-p gacast-matrix`
+      # builds tokio, matrix-sdk and the rest with other features than `-p gacast-e2e`, and
+      # the matrix and rtc jobs built 200 to 250 crates the cache did not hold. The share that
+      # saves the cache builds what each container job's command builds, once per new cache
+      # key (a new Cargo.lock or toolchain). The command lines match the jobs' exactly.
+      - name: Dependencies of the other container suites, for the cache
+        # After the tests, so they do not wait for it, and also after a failed test, since a
+        # failed job saves its cache too.
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.setup.outputs.cache-hit != 'true' }}
+        working-directory: gacast
+        shell: bash
+        # The test programs go after each build: 54 of gacast-matrix alone take 6 GB, and the
+        # cache keeps only the dependencies.
+        run: |
+          for packages in "-p gacast-app" "-p gacast-matrix" "-p gacast-rtc -p gacast-testbed"; do
+            cargo test --no-run $packages
+            find target/debug/deps -maxdepth 1 -type f -executable ! -name '*.*' -delete
+          done

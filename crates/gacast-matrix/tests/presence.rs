@@ -155,8 +155,9 @@ async fn a_stored_offline_choice_never_shows_online(server: ServerKind) {
             l.core.state().presence_supported
         })
         .await;
-    // Two sliding-sync poll rounds of Bob, the peer of Alice's direct message.
-    tokio::time::sleep(std::time::Duration::from_secs(35)).await;
+    // Two sliding-sync poll rounds of Bob, the peer of Alice's direct message (the `testing`
+    // feature polls every 3 s), and a sync of classic sync's presence.
+    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
     {
         let g = alice.sink.lock();
         let seen_online = g.events.iter().any(|e| {

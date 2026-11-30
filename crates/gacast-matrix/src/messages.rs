@@ -142,7 +142,11 @@ pub(crate) async fn watch_messages(
             let mut stream = Box::pin(cache.subscribe_to_decryption_reports());
             let _ = ready_tx.send(());
             while let Some(report) = stream.next().await {
+                if let Err(e) = &report {
+                    tracing::warn!("decryption reports: {e}: decrypted messages may be missed");
+                }
                 if let Ok(RedecryptorReport::ResolvedUtds { room_id, events }) = report {
+                    tracing::debug!("decrypted later in {room_id}: {events:?}");
                     for id in events {
                         if tx.send(Work::Resolved(room_id.clone(), id)).is_err() {
                             return;
@@ -229,14 +233,25 @@ async fn work(client: Client, sink: Arc<dyn EventSink>, mut rx: mpsc::UnboundedR
             Work::Resolved(room_id, event_id) => {
                 match resolved(&client, &room_id, &event_id).await {
                     Some(found) => found,
-                    None => continue,
+                    None => {
+                        tracing::debug!("decrypted {event_id} is no room message, or not found");
+                        continue;
+                    }
                 }
             }
         };
+        tracing::debug!("message {} in {}", ev.event_id, room.room_id());
         if room.state() != RoomState::Joined {
+            tracing::debug!("passed over {}: the room is not joined", ev.event_id);
             continue;
         }
         if is_history(ev.origin_server_ts, skew.server_time(started)) {
+            tracing::debug!(
+                "passed over {} as history: sent {}, watcher started {} on the server's clock",
+                ev.event_id,
+                ev.origin_server_ts.get(),
+                skew.server_time(started).get()
+            );
             continue;
         }
         // Edits change a message that was already seen: neither extensions nor
@@ -253,6 +268,7 @@ async fn work(client: Client, sink: Arc<dyn EventSink>, mut rx: mpsc::UnboundedR
             continue;
         };
         if !seen.first_time(event_id.as_str()) {
+            tracing::debug!("passed over {event_id}: delivered before");
             continue;
         }
         let sender_name = match room.get_member_no_sync(&ev.sender).await {

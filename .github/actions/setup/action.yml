@@ -12,6 +12,10 @@ inputs:
     description: Whether this job saves the cache
     required: false
     default: "true"
+outputs:
+  cache-hit:
+    description: Whether the build cache matched its key exactly, so it will not be saved again
+    value: ${{ steps.cache.outputs.cache-hit }}
 runs:
   using: composite
   steps:
@@ -29,6 +33,7 @@ runs:
     # A failed job saves its cache too. Without it every run after a red one builds the
     # workspace from nothing.
     - uses: Swatinem/rust-cache@v2
+      id: cache
       with:
         workspaces: gacast
         cache-on-failure: true

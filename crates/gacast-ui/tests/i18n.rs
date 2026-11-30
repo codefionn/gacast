@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use common::{button_names, click, flatten, mentions, open_tab, serial, settle, start};
 use gacast_core::Command;
@@ -1023,20 +1023,39 @@ fn every_id_of_the_files_is_used_somewhere() {
         .map(|(_, s)| s.as_str())
         .collect::<Vec<_>>()
         .join("\n");
+    // One pass over the code instead of a search of all of it per id and per dot, which took
+    // minutes. Ids hold no quote and no brace, so a search for `"x"`, `"x{` or `}x"` can
+    // only match inside one stretch between two quotes, and these sets answer it alike.
+    let pieces: Vec<&str> = code.split('"').collect();
+    let last = pieces.len().saturating_sub(1);
+    // `"x"`: a piece with a quote on either side.
+    let literals: HashSet<&str> = pieces.iter().take(last).skip(1).copied().collect();
+    // `"x{`: what a piece after a quote holds up to its first brace.
+    let before_brace: HashSet<&str> = pieces
+        .iter()
+        .skip(1)
+        .filter_map(|p| p.find('{').map(|at| &p[..at]))
+        .collect();
+    // `}x"`: what a piece before a quote holds after its last brace.
+    let after_brace: HashSet<&str> = pieces
+        .iter()
+        .take(last)
+        .filter_map(|p| p.rfind('}').map(|at| &p[at + 1..]))
+        .collect();
     let mut unused = Vec::new();
     for id in messages(Language::En).keys() {
         let stem = id
             .strip_suffix(".one")
             .or_else(|| id.strip_suffix(".other"))
             .unwrap_or(id);
-        let literal = code.contains(&format!("\"{stem}\""));
+        let literal = literals.contains(stem);
         // Built ids: a literal prefix then `{`, or `}` then a literal suffix.
         let built = stem.char_indices().any(|(i, c)| {
             let (head, tail) = stem.split_at(i);
             (c == '.' || c == '_')
-                && ((!head.is_empty() && code.contains(&format!("\"{head}.{{")))
-                    || code.contains(&format!("\"{}{{", &stem[..=i]))
-                    || code.contains(&format!("}}{tail}\"")))
+                && ((!head.is_empty() && before_brace.contains(format!("{head}.").as_str()))
+                    || before_brace.contains(&stem[..=i])
+                    || after_brace.contains(tail))
         });
         if !literal && !built {
             unused.push(id.clone());

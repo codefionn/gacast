@@ -30,11 +30,18 @@ use tokio::task::JoinHandle;
 
 use crate::service::{EventSink, Inner, active_client, spawn_boxed};
 
-/// How often the sliding-sync poll asks again about one watched user.
+/// How often the sliding-sync poll asks again about one watched user. The crate's own tests
+/// poll faster, so a test that waits out poll rounds waits seconds, not minutes.
+#[cfg(not(feature = "testing"))]
 const POLL: Duration = Duration::from_secs(30);
+#[cfg(feature = "testing")]
+const POLL: Duration = Duration::from_secs(3);
 
 /// How often the poll wakes to see whose answer is due and whether the own state is due.
+#[cfg(not(feature = "testing"))]
 const TICK: Duration = Duration::from_secs(10);
+#[cfg(feature = "testing")]
+const TICK: Duration = Duration::from_secs(1);
 
 /// How often the own state is sent again under sliding sync. Synapse does not count a
 /// sliding sync as being online and marks the user offline after half a minute without it.
