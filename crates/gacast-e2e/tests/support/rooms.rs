@@ -193,9 +193,16 @@ impl Session {
 
     /// Opens the context menu of the row button `row`, as a secondary click does.
     pub fn open_menu(&mut self, row: &str) {
-        self.sim
+        let opened = self
+            .sim
             .action(Action::ShowContextMenu, Role::Button, Some(row), None)
             .unwrap_or_else(|e| panic!("menu of {row:?}: {e}\n{}", dump_text(&self.sim.tree())));
+        // A widget without a menu takes the action and opens nothing.
+        assert!(
+            opened,
+            "no menu opened on {row:?}\n{}",
+            dump_text(&self.sim.tree())
+        );
         self.settle();
     }
 

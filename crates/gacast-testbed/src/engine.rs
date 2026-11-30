@@ -187,7 +187,14 @@ async fn remove_container(docker: &Docker, id: &str) -> Result<()> {
         .force(true)
         .v(true)
         .build();
-    ignore_not_found(docker.remove_container(id, Some(opts)).await)
+    match docker.remove_container(id, Some(opts)).await {
+        // Another test's start removes the same stale container: it goes either way.
+        Err(bollard::errors::Error::DockerResponseServerError {
+            status_code: 409,
+            message,
+        }) if message.contains("already in progress") => Ok(()),
+        other => ignore_not_found(other),
+    }
 }
 
 async fn remove_network(docker: &Docker, id: &str) -> Result<()> {

@@ -210,7 +210,11 @@ impl Testbed {
     pub async fn start(stack: Stack) -> Result<Testbed> {
         let engine = Engine::discover().await?;
         let docker = engine.connect()?;
-        engine::cleanup_stale(&docker).await?;
+        // Tests start in parallel and all clean up the runs of a test process that died, so a
+        // stale run may be half gone under this one. What is left goes at the next start.
+        if let Err(e) = engine::cleanup_stale(&docker).await {
+            eprintln!("testbed: cleaning up stale runs: {e}");
+        }
 
         let run_id = format!("gacast-tb-{}", uuid::Uuid::new_v4().simple());
         let labels = engine::run_labels(&run_id, std::process::id(), &engine::local_hostname());

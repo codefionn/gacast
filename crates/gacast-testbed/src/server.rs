@@ -340,7 +340,13 @@ pub mod __private {
                 if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
                     wait.recv_timeout(std::time::Duration::from_secs(limit))
                 {
-                    eprintln!("{name} still runs after {limit} s: stopping the test process");
+                    // Straight to stderr: the thread inherits the test's output capture,
+                    // and the abort drops what was captured.
+                    use std::io::Write as _;
+                    let _ = writeln!(
+                        std::io::stderr().lock(),
+                        "{name} still runs after {limit} s: stopping the test process"
+                    );
                     std::process::abort();
                 }
             });

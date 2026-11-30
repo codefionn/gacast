@@ -87,6 +87,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A space you leave goes from the sidebar and the homeserver's list at once, also on a homeserver such as Conduit whose sync never reports the leave. Before, it stayed until the next restart.
 - The room list's scrollbar stands beside the rows instead of over their ends, where it covered the times, unread counts and call buttons of a list long enough to scroll.
 - Audio, camera video, and screen shares in end-to-end encrypted calls now keep arriving after participants leave and rejoin: local senders switch to the rotated key index on rotation and on newly published tracks, and delayed keys no longer lock out decryption of a remote track.
 - Audio capture, playback, and device selection on Linux now use PipeWire when available (falling back to cpal/ALSA), so named microphones and speakers work across simultaneous sessions without exclusive ALSA device locks, and echo cancellation monitors the selected output.

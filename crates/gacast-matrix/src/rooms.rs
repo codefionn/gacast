@@ -555,7 +555,13 @@ pub(crate) async fn run_v2(
                 Err(Lagged(_)) => None,
                 Err(Closed) => return,
             },
-            () = local_change.notified() => None,
+            // A leave here, which a server on classic sync may never answer with a response.
+            // The space list is recomputed only on a response, so it is recomputed here too:
+            // a left space leaves the sidebar, and its rooms lose it as a parent.
+            () = local_change.notified() => {
+                spaces.top_level_joined_spaces().await;
+                None
+            }
             // Only a new latest message. The other reasons come with a sync response, which
             // the first arm reads, or before the room's first response, when the room is not
             // ready to be listed.

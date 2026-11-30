@@ -750,15 +750,22 @@ fn a_space_is_left_from_the_menu_of_its_sidebar_entry(server: ServerKind) {
     app.wait_for_button("Pin to sidebar");
     app.click("Pin to sidebar");
     app.wait_for_button("Harbor Lights");
-    // The entry's menu, as a secondary click opens it.
-    app.sim
+    // The entry's menu, as a secondary click opens it. The menu belongs to the group around
+    // the entry's button: sent to the button, the action opens nothing.
+    let opened = app
+        .sim
         .action(
             schnellui::accesskit_action::Action::ShowContextMenu,
-            Role::Button,
+            Role::Group,
             Some("Harbor Lights"),
             None,
         )
         .unwrap_or_else(|e| panic!("the space's menu: {e}\n{}", dump_text(&app.sim.tree())));
+    assert!(
+        opened,
+        "the space's menu did not open\n{}",
+        dump_text(&app.sim.tree())
+    );
     app.settle();
     app.click_role(Role::MenuItem, &en("spaces.leave"));
     // Ada made the space: she is its only admin, and it is invite-only.
@@ -4259,7 +4266,7 @@ fn alice_mutes_a_room_from_its_menu(server: ServerKind) {
         has_node(d, Role::Button, |n| n == "Quiet")
     });
 
-    alice
+    let opened = alice
         .sim
         .action(
             schnellui::accesskit_action::Action::ShowContextMenu,
@@ -4267,7 +4274,8 @@ fn alice_mutes_a_room_from_its_menu(server: ServerKind) {
             Some("Quiet"),
             None,
         )
-        .expect("the row menu opens");
+        .expect("the row's button is there");
+    assert!(opened, "the row menu opens");
     alice.settle();
     alice.click_role(Role::MenuItem, &en("rooms.notify.mute"));
     alice.wait_state("the server muted the room", |s| {
