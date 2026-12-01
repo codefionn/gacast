@@ -3145,6 +3145,7 @@ dependencies = [
  "schnellui",
  "tempfile",
  "tokio",
+ "tracing-subscriber",
  "url",
  "zeroize",
 ]

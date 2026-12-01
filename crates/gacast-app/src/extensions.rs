@@ -206,7 +206,12 @@ impl Worker {
                 let _ = done.send(());
             }
             Msg::Message(msg) => {
-                self.host.deliver_message(&msg);
+                let got = self.host.deliver_message(&msg);
+                tracing::debug!(
+                    "message {} in {} went to {got} extension(s)",
+                    msg.event_id.as_str(),
+                    msg.room.as_str()
+                );
             }
             Msg::Call(call) => {
                 let known = self.calls.iter().any(|c| c.room == call.room);

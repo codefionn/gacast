@@ -21,6 +21,7 @@ matrix-sdk = { version = "0.19.1", default-features = false, features = ["e2e-en
 schnellui = { workspace = true }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 url = "2"
 zeroize = "1.9"
 

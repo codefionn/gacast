@@ -84,11 +84,23 @@ impl Error {
         .iter()
         .any(|m| text.contains(m))
     }
+
+    /// True if the engine's socket broke off in the middle of an answer, as in
+    /// "bytes remaining on stream". The request may well work a second time.
+    pub fn is_engine_hiccup(&self) -> bool {
+        matches!(self, Error::Docker(bollard::errors::Error::IOError { .. }))
+    }
+
+    /// Whether starting the stack again may work: a taken port or an engine hiccup.
+    fn is_worth_a_retry(&self) -> bool {
+        self.is_port_taken() || self.is_engine_hiccup()
+    }
 }
 
-/// Runs `start`. If it fails because a published port was taken, runs
-/// `cleanup` and `start` once more; `start` picks new ports each time.
-async fn start_with_port_retry<T, S, SF, C, CF>(mut start: S, mut cleanup: C) -> Result<T>
+/// Runs `start`. If it fails because a published port was taken or the engine
+/// broke off an answer, runs `cleanup` and `start` once more; `start` picks
+/// new ports each time.
+async fn start_with_retry<T, S, SF, C, CF>(mut start: S, mut cleanup: C) -> Result<T>
 where
     S: FnMut() -> SF,
     SF: std::future::Future<Output = Result<T>>,
@@ -96,7 +108,7 @@ where
     CF: std::future::Future<Output = Result<()>>,
 {
     match start().await {
-        Err(e) if e.is_port_taken() => {
+        Err(e) if e.is_worth_a_retry() => {
             tracing_note(&e);
             cleanup().await?;
             start().await
@@ -106,7 +118,7 @@ where
 }
 
 fn tracing_note(e: &Error) {
-    eprintln!("gacast-testbed: a published port was taken, starting again with new ports: {e}");
+    eprintln!("gacast-testbed: starting the stack again with new ports after: {e}");
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -251,7 +263,7 @@ impl Testbed {
             Stack::Conduit | Stack::ConduitInvite | Stack::ConduitClosed => {
                 let token = (stack == Stack::ConduitInvite).then(|| synapse::random_token(24));
                 let closed = stack == Stack::ConduitClosed;
-                let url = start_with_port_retry(
+                let url = start_with_retry(
                     || {
                         stacks::start_conduit(
                             &docker,
@@ -275,7 +287,7 @@ impl Testbed {
                     Stack::SynapseEmail => stacks::SignUpKind::Email,
                     _ => stacks::SignUpKind::Closed,
                 };
-                let started = start_with_port_retry(
+                let started = start_with_retry(
                     || stacks::start_sign_up(&docker, &tb.http, &run_id, &labels, kind),
                     || engine::remove_containers(&docker, &run_id),
                 )
@@ -285,7 +297,7 @@ impl Testbed {
                 tb.endpoints = started.endpoints;
             }
             Stack::Federation => {
-                let started = start_with_port_retry(
+                let started = start_with_retry(
                     || stacks::start_federation(&docker, &tb.http, &run_id, &labels),
                     || engine::remove_containers(&docker, &run_id),
                 )
@@ -295,7 +307,7 @@ impl Testbed {
                 tb.endpoints.conduit = Some(started.conduit_url);
             }
             Stack::FederationRtc => {
-                let started = start_with_port_retry(
+                let started = start_with_retry(
                     || stacks::start_federation_rtc(&docker, &tb.http, &run_id, &labels),
                     || engine::remove_containers(&docker, &run_id),
                 )
@@ -311,7 +323,7 @@ impl Testbed {
                 } else {
                     ServerKind::Conduit
                 };
-                let started = start_with_port_retry(
+                let started = start_with_retry(
                     || stacks::start_rtc(&docker, &tb.http, &run_id, &labels, kind),
                     || engine::remove_containers(&docker, &run_id),
                 )
@@ -324,7 +336,7 @@ impl Testbed {
                 tb.endpoints.rtc = Some(started.rtc);
             }
             Stack::SynapseSso | Stack::Mas => {
-                let started = start_with_port_retry(
+                let started = start_with_retry(
                     || async {
                         if stack == Stack::Mas {
                             stacks::start_mas(&docker, &tb.http, &run_id, &labels).await
@@ -717,10 +729,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_taken_port_starts_the_stack_once_more() {
+    async fn a_taken_port_or_an_engine_hiccup_starts_the_stack_once_more() {
         use std::cell::Cell;
         let (starts, cleanups) = (Cell::new(0), Cell::new(0));
-        let r = start_with_port_retry(
+        let r = start_with_retry(
             || async {
                 starts.set(starts.get() + 1);
                 if starts.get() == 1 {
@@ -738,9 +750,27 @@ mod tests {
         assert_eq!(r.unwrap(), 2);
         assert_eq!((starts.get(), cleanups.get()), (2, 1));
 
-        // Only once, and only for a taken port.
+        // An engine that broke off an answer gets the same second try.
+        let starts = Cell::new(0);
+        let r = start_with_retry(
+            || async {
+                starts.set(starts.get() + 1);
+                if starts.get() == 1 {
+                    Err(Error::Docker(bollard::errors::Error::IOError {
+                        err: std::io::Error::other("bytes remaining on stream"),
+                    }))
+                } else {
+                    Ok(starts.get())
+                }
+            },
+            || async { Ok(()) },
+        )
+        .await;
+        assert_eq!(r.unwrap(), 2);
+
+        // Only once, and only for a taken port or a hiccup.
         let (starts, cleanups) = (Cell::new(0), Cell::new(0));
-        let r: Result<()> = start_with_port_retry(
+        let r: Result<()> = start_with_retry(
             || async {
                 starts.set(starts.get() + 1);
                 Err(Error::Other("port is already allocated".into()))
@@ -754,7 +784,7 @@ mod tests {
         assert!(r.is_err());
         assert_eq!((starts.get(), cleanups.get()), (2, 1));
         let starts = Cell::new(0);
-        let r: Result<()> = start_with_port_retry(
+        let r: Result<()> = start_with_retry(
             || async {
                 starts.set(starts.get() + 1);
                 Err(Error::Other("image not found".into()))

@@ -94,10 +94,27 @@ fn serial() -> MutexGuard<'static, ()> {
 }
 
 fn runtime() -> tokio::runtime::Runtime {
+    log_to_test_output();
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap()
+}
+
+/// Sends the app's log to the test's output. The message worker says at debug why it passed over
+/// a message and the extension worker how many extensions got one, so a message an extension
+/// never saw shows where it stopped. `RUST_LOG` overrides the default.
+fn log_to_test_output() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        tracing_subscriber::EnvFilter::new(
+            "gacast_app=warn,gacast_matrix=warn,gacast_matrix::messages=debug,\
+             gacast_app::extensions=debug",
+        )
+    });
+    let _ = tracing_subscriber::fmt()
+        .with_test_writer()
+        .with_env_filter(filter)
+        .try_init();
 }
 
 struct FixedPrompt(Option<String>);
