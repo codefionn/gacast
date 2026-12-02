@@ -356,7 +356,33 @@ pub async fn run_sas(asker: &App, other: &App, request: Command) {
 }
 
 /// How long one step of an emoji verification may take, start to emoji and confirm to done.
-const STEP_SECS: u64 = 20;
+/// An in-room start on Conduit took more than 20 s on a slow runner (CI, 2026-12-02); a step
+/// that waits for a long poll to end still takes 30 s or more and fails here.
+const STEP_SECS: u64 = 30;
+
+/// Waits until both sides show the emoji. On a timeout it names where each side's flow stands,
+/// since the stuck side is often not the one being waited for.
+async fn both_show_emoji(asker: &App, other: &App) {
+    let end = Instant::now() + Duration::from_secs(STEP_SECS);
+    loop {
+        let (a, o) = (
+            verification(&asker.sink.lock()),
+            verification(&other.sink.lock()),
+        );
+        let shows = |v: &Option<Verification>| {
+            v.as_ref()
+                .is_some_and(|v| matches!(v.phase, VerificationPhase::Sas { .. }))
+        };
+        if shows(&a) && shows(&o) {
+            return;
+        }
+        assert!(
+            Instant::now() < end,
+            "timeout waiting for emoji after {STEP_SECS} s; asker: {a:#?}; other: {o:#?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
 
 /// The rest of `run_sas`, once `asker` has sent the request. The asker starts the emoji.
 pub async fn finish_sas(asker: &App, other: &App) {
@@ -380,12 +406,7 @@ pub async fn finish_sas_started_by(asker: &App, other: &App, other_starts: bool)
     starter.dispatch(Command::StartSas);
     // Each step is a round trip, not a wait for a long poll to end: with sliding sync, the
     // answers the SDK queues for an in-room flow would otherwise wait up to 30 s each.
-    asker
-        .wait_for_within("emoji", STEP_SECS, |l| emoji_of(l).is_some())
-        .await;
-    other
-        .wait_for_within("emoji", STEP_SECS, |l| emoji_of(l).is_some())
-        .await;
+    both_show_emoji(asker, other).await;
     let (a, b) = (
         emoji_of(&asker.sink.lock()).unwrap(),
         emoji_of(&other.sink.lock()).unwrap(),

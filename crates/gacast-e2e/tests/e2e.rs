@@ -767,6 +767,11 @@ fn a_space_is_left_from_the_menu_of_its_sidebar_entry(server: ServerKind) {
     app.wait_for_button("Pin to sidebar");
     app.click("Pin to sidebar");
     app.wait_for_button("Harbor Lights");
+    // The button can show a frame before the group around it has its name and menu (Conduit,
+    // CI 2026-12-02: a nameless group with no actions), so wait for the group itself.
+    app.wait_for("the entry's group", |d| {
+        has_node(d, Role::Group, |n| n == "Harbor Lights")
+    });
     // The entry's menu, as a secondary click opens it. The menu belongs to the group around
     // the entry's button: sent to the button, the action opens nothing.
     let opened = app

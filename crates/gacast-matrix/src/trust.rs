@@ -484,8 +484,28 @@ async fn wait_for_join(
 }
 
 pub(crate) async fn setup_recovery(client: &Client, sink: &Arc<dyn EventSink>) -> Result<()> {
-    let key = Zeroizing::new(client.encryption().recovery().enable().await?);
-    sink.send(Event::RecoveryKey(key));
+    let enc = client.encryption();
+    // With `auto_enable_backups` the SDK creates a backup of its own after login. While it
+    // does, the backup is on the server but not yet enabled here, and `enable()` refuses with
+    // `BackupExistsOnServer` (Synapse in CI, recovery set up right after sign-in). Let the
+    // SDK finish first, and if it still came in between, give its backup a moment to be
+    // enabled: `enable()` then goes on with the backup it finds.
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        enc.wait_for_e2ee_initialization_tasks(),
+    )
+    .await;
+    let key = match enc.recovery().enable().await {
+        Err(matrix_sdk::encryption::recovery::RecoveryError::BackupExistsOnServer) => {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+            while !enc.backups().are_enabled().await && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+            enc.recovery().enable().await?
+        }
+        r => r?,
+    };
+    sink.send(Event::RecoveryKey(Zeroizing::new(key)));
     Ok(())
 }
 
