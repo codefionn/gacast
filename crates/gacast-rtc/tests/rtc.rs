@@ -417,14 +417,19 @@ async fn alices_camera_and_screen_reach_bobs_slots_and_unpublish_removes_them(se
     assert!(alice_m.session.is_publishing(VideoKind::Camera));
     assert!(alice_m.session.is_publishing(VideoKind::Screen));
 
-    for kind in [VideoKind::Camera, VideoKind::Screen] {
-        next_event(
+    // The two tracks may arrive in either order, and next_event drops what it passes over.
+    let mut seen = Vec::new();
+    while seen.len() < 2 {
+        let e = next_event(
             &mut bob_m.events,
             30,
             "bob sees alice's video arrive",
-            |e| matches!(e, RtcEvent::VideoPublished { identity, kind: k } if *identity == alice_id && *k == kind),
+            |e| matches!(e, RtcEvent::VideoPublished { identity, kind } if *identity == alice_id && !seen.contains(kind)),
         )
         .await;
+        if let RtcEvent::VideoPublished { kind, .. } = e {
+            seen.push(kind);
+        }
     }
     let camera = bob_m
         .session
