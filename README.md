@@ -35,6 +35,10 @@ cargo run -p gacast-ui --bin gacast-ui-scenarios -- \
 
 [SOUL.md](SOUL.md) states the principles and non-goals that decide design questions.
 
+## AI Disclosure
+
+This project is being developed with AI assistance.
+
 ## License
 
 MIT or Apache-2.0, at your option. See [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
