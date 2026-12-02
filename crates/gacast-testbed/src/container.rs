@@ -30,10 +30,36 @@ impl Image {
 }
 
 /// Pull `image` unless the engine already has it.
+///
+/// A registry that drops the connection ("EOF" from ghcr.io, as on 2026-12-02) fails every
+/// test that needs the image, so a failed pull is tried again a few times, about two
+/// minutes in all. An image the registry says it does not have fails at once.
 pub async fn pull_image(docker: &Docker, image: Image) -> Result<()> {
     if docker.inspect_image(&image.reference()).await.is_ok() {
         return Ok(());
     }
+    let mut waits = PULL_WAITS.iter();
+    loop {
+        match pull_once(docker, image).await {
+            Err(e) if !is_missing_image(&e) => match waits.next() {
+                Some(&secs) => {
+                    eprintln!(
+                        "gacast-testbed: pulling {} again in {secs} s after: {e}",
+                        image.reference()
+                    );
+                    tokio::time::sleep(Duration::from_secs(secs)).await;
+                }
+                None => return Err(e),
+            },
+            other => return other,
+        }
+    }
+}
+
+/// Seconds to wait before each further try of a pull.
+const PULL_WAITS: [u64; 4] = [5, 15, 30, 60];
+
+async fn pull_once(docker: &Docker, image: Image) -> Result<()> {
     let opts = CreateImageOptionsBuilder::new()
         .from_image(image.name)
         .tag(image.tag)
@@ -43,6 +69,15 @@ pub async fn pull_image(docker: &Docker, image: Image) -> Result<()> {
         item?;
     }
     Ok(())
+}
+
+/// Whether a pull failed because the registry has no such image or refuses it, which no
+/// second try changes.
+fn is_missing_image(e: &Error) -> bool {
+    let text = e.to_string().to_lowercase();
+    ["manifest unknown", "not found", "unauthorized", "denied"]
+        .iter()
+        .any(|m| text.contains(m))
 }
 
 /// What to create. `port` publishes `container_port` on 127.0.0.1, on
@@ -306,4 +341,21 @@ pub async fn run_once(docker: &Docker, spec: Spec) -> Result<String> {
         .build();
     docker.remove_container(&name, Some(rm)).await?;
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dropped_registry_connection_is_tried_again_and_a_missing_image_is_not() {
+        let dropped = Error::Other(
+            "failed to resolve reference \"ghcr.io/dexidp/dex:v2.46.0\": failed to do request: \
+             Head \"https://ghcr.io/v2/dexidp/dex/manifests/v2.46.0\": EOF"
+                .into(),
+        );
+        assert!(!is_missing_image(&dropped));
+        let missing = Error::Other("manifest unknown: manifest unknown".into());
+        assert!(is_missing_image(&missing));
+    }
 }
