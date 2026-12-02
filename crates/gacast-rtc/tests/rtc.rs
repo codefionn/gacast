@@ -284,8 +284,19 @@ async fn a_wrong_key_hears_nothing(server: ServerKind) {
         "rms {}",
         bob_m.sink.rms_last(1000)
     );
-    // A point-in-time window can land on a jitter-buffer refill, so give carol a moment.
-    eventually(5, "carol still hears alice", || carol_m.sink.hears(TONE)).await;
+    // A point-in-time window can land on a jitter-buffer refill, and on a busy runner the
+    // playout can stall for some seconds (CI, 2026-12-02), so give carol a while. Say what
+    // her sink holds if she never hears the tone again.
+    let end = Instant::now() + Duration::from_secs(20);
+    while !carol_m.sink.hears(TONE) {
+        assert!(
+            Instant::now() < end,
+            "timed out: carol still hears alice (samples {}, rms {})",
+            carol_m.sink.total_samples(),
+            carol_m.sink.rms_last(500)
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 
     // Fixing the key makes bob hear her.
     assert!(bob_m.session.set_key(&alice_id, 0, &key(1)));
