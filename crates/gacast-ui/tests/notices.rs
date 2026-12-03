@@ -84,3 +84,14 @@ fn a_change_in_the_room_list_is_said_without_a_sender_in_front() {
     };
     assert_eq!(ui.preview_line(&room).as_deref(), Some("Bob joined"));
 }
+
+#[test]
+fn a_deleted_message_says_it_was_deleted_not_that_its_type_is_unsupported() {
+    let _guard = serial();
+    let (_ui, sim) = open_room_with(vec![TimelineItem {
+        body: TimelineBody::Other(Message::new("timeline.kind.deleted")),
+        ..fixtures::message("bob", "Bob", "", 1)
+    }]);
+    assert!(mentions(&sim, "Message deleted"));
+    assert!(!mentions(&sim, "Unsupported message type"));
+}

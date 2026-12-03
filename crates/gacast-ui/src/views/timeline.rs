@@ -1694,7 +1694,12 @@ pub(super) fn plain_body(ui: &Ui, t: &Theme, item: &TimelineItem, header: bool) 
         ),
         // Something the app cannot draw yet, a poll or a sticker: a muted line with a puzzle
         // mark, as the encrypted message has its key. A card like a file's read as a file
-        // to open or save.
+        // to open or save. A deleted message has the bin instead.
+        TimelineBody::Other(kind) if kind.id() == "timeline.kind.deleted" => placeholder(
+            t,
+            MdIcon::outlined("delete", outlined::ICON_DELETE),
+            super::message::other_words(ui, kind),
+        ),
         TimelineBody::Other(kind) => placeholder(
             t,
             MdIcon::outlined("extension", outlined::ICON_EXTENSION),

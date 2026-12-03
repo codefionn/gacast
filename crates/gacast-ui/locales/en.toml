@@ -1677,7 +1677,7 @@ lock.wrong_wait = "Wrong lock passphrase. Wait {seconds} s before trying again."
 sync.offline = "Offline"
 
 # What the timeline shows for events it cannot show as text.
-timeline.kind.deleted = "message deleted"
+timeline.kind.deleted = "Message deleted"
 timeline.kind.raw = "{body}"
 timeline.kind.unsupported_event = "unsupported event"
 timeline.kind.unsupported_message = "unsupported message"

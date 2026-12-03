@@ -264,9 +264,12 @@ pub(super) fn body_words(ui: &Ui, body: &TimelineBody) -> String {
 }
 
 /// The line of a message gacast cannot show. An event or message type gacast does not know
-/// says so in one sentence: "Unsupported message type: unsupported event" said it twice.
+/// says so in one sentence: "Unsupported message type: unsupported event" said it twice. A
+/// deleted message is no type at all: it says it was deleted.
 pub(super) fn other_words(ui: &Ui, kind: &gacast_core::Message) -> String {
-    if matches!(
+    if kind.id() == "timeline.kind.deleted" {
+        ui.m(kind)
+    } else if matches!(
         kind.id(),
         "timeline.kind.unsupported_event" | "timeline.kind.unsupported_message"
     ) {

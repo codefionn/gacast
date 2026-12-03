@@ -87,6 +87,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A deleted message in a chat says "Message deleted" with a bin icon, no longer "Unsupported message type: message deleted".
 - Setting up recovery right after signing in no longer fails with "A backup already exists on the homeserver" while the app is still creating its own key backup.
 - A space you leave goes from the sidebar and the homeserver's list at once, also on a homeserver such as Conduit whose sync never reports the leave. Before, it stayed until the next restart.
 - The room list's scrollbar stands beside the rows instead of over their ends, where it covered the times, unread counts and call buttons of a list long enough to scroll.
