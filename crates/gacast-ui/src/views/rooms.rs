@@ -117,6 +117,12 @@ pub mod list_names {
     pub const CLEAR_FILTER: &str = "Clear filter";
     /// A filter that leaves no row.
     pub const NO_MATCH: &str = "No rooms match";
+    /// The buttons beside the captions of the voice rooms and the rooms for chat that fold
+    /// the group away and open it again.
+    pub const COLLAPSE_VOICE: &str = "Collapse voice rooms";
+    pub const EXPAND_VOICE: &str = "Expand voice rooms";
+    pub const COLLAPSE_CHATS: &str = "Collapse chat rooms";
+    pub const EXPAND_CHATS: &str = "Expand chat rooms";
 }
 
 pub(super) fn room_list(ui: &Ui, t: &Theme, key: &ListKey) -> AnyView {
@@ -925,17 +931,21 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
                 .is_some_and(|r| r.id == room.id);
             return invite_row(&ui, t, &room, inviter, answer, first);
         }
-        // The first room of a group carries the group's caption. The rooms for calls come
-        // last under theirs, and with them in the list the rooms for chat have one too. Under
-        // a group of invites, the first joined room has a caption so the rooms below do not
+        // The first room of a group carries the group's caption. The voice rooms have theirs,
+        // above the rooms for chat or below them as the user chose, and with them in the list
+        // the rooms for chat have one too. Both captions have a button that folds the group
+        // away: a folded group keeps its first row, which shows only the caption. Under a
+        // group of invites, the first joined room has a caption so the rooms below do not
         // read as more invites. Favourites lead the rooms for chat under a caption of their
         // own and low priority rooms end them under theirs, so the list says why a room sits
         // where it does: a star squeezed in beside the time said it too quietly. With
         // favourites above them, the untagged rooms have a caption as well.
         let tag = ui.with_state(|s| gacast_core::tag_of(s, &room.id));
+        let rooms = ui.inner.rooms.values();
+        let head = crate::ui::group_head(&rooms, &room.id);
+        let folded = head.is_some_and(|g| ui.group_folded(g));
         let caption = {
             use gacast_core::RoomTag::{Favourite, LowPriority};
-            let rooms = ui.inner.rooms.values();
             let invited = |r: &RoomSummary| matches!(r.membership, Membership::Invited { .. });
             let first = |call: bool| {
                 rooms
@@ -959,9 +969,8 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
             let favourites = chats.contains(&Some(Some(Favourite)));
             let calls = rooms.iter().any(|r| !invited(r) && r.is_call);
             let dms = matches!(ui.list_key(), crate::ui::ListKey::Dms);
-            if first(true) {
-                Some("rooms.voice")
-            } else if room.is_call {
+            if room.is_call || folded {
+                // The voice rooms' caption is the group's head.
                 None
             } else if tag == Some(Favourite) && first_tagged(tag) {
                 Some("rooms.favourites")
@@ -970,15 +979,12 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
             } else if tag.is_none() && favourites && first_tagged(None) {
                 Some(if dms {
                     "rooms.joined_chats"
-                } else if calls {
-                    "rooms.text"
                 } else {
                     "spaces.rooms_heading"
                 })
-            } else if !first(false) {
+            } else if !first(false) || calls {
+                // With voice rooms in the list, the first room for chat has the group's head.
                 None
-            } else if calls {
-                Some("rooms.text")
             } else if !rooms.iter().any(&invited) {
                 None
             } else if dms {
@@ -1337,26 +1343,74 @@ fn room_row(ui: &Ui, id: &gacast_core::RoomId) -> AnyView {
         } else {
             boxed(row)
         };
-        if let Some(caption) = caption {
-            let muted = t.text_muted;
-            boxed(
-                Column::new()
-                    .width(crate::theme::room_list_row())
-                    .align(Align::Stretch)
-                    .child(
-                        Pad::all(space::s()).child(
-                            Text::new(ui.t(caption))
-                                .size(text::caption())
-                                .bold()
-                                .reactive_attr(Attribute::Color, move || muted),
-                        ),
-                    )
-                    .child(row),
-            )
-        } else {
-            boxed(row)
+        if head.is_none() && caption.is_none() {
+            return boxed(row);
         }
+        let mut column = Column::new()
+            .width(crate::theme::room_list_row())
+            .align(Align::Stretch);
+        if let Some(group) = head {
+            column = column.child(group_caption(&ui, t, group, folded));
+        }
+        // A folded group shows its caption alone.
+        if folded {
+            return boxed(column);
+        }
+        if let Some(caption) = caption {
+            column = column.child(caption_line(t, ui.t(caption)));
+        }
+        boxed(column.child(row))
     }))
+}
+
+/// A caption over a group of rows, in the muted ink.
+fn caption_line(t: &Theme, words: String) -> AnyView {
+    let muted = t.text_muted;
+    boxed(
+        Pad::all(space::s()).child(
+            Text::new(words)
+                .size(text::caption())
+                .bold()
+                .reactive_attr(Attribute::Color, move || muted),
+        ),
+    )
+}
+
+/// The caption of the voice rooms or the rooms for chat, with the button at its right that
+/// folds the group away or opens it again. The chevron points where the rows go.
+fn group_caption(ui: &Ui, t: &Theme, group: crate::ui::RoomGroup, folded: bool) -> AnyView {
+    use crate::ui::RoomGroup;
+    let name = match (group, folded) {
+        (RoomGroup::Voice, false) => "rooms.collapse_voice",
+        (RoomGroup::Voice, true) => "rooms.expand_voice",
+        (RoomGroup::Chats, false) => "rooms.collapse_chats",
+        (RoomGroup::Chats, true) => "rooms.expand_chats",
+    };
+    let glyph = if folded {
+        MdIcon::outlined("expand_more", outlined::ICON_EXPAND_MORE)
+    } else {
+        MdIcon::outlined("expand_less", outlined::ICON_EXPAND_LESS)
+    };
+    let click = ui.clone();
+    boxed(
+        Row::new()
+            .align(Align::Center)
+            .child(
+                Flex::new()
+                    .grow(GROW)
+                    .basis(space::none())
+                    .min_width(space::none())
+                    .child(caption_line(t, ui.t(group.caption()))),
+            )
+            .child(super::common::icon_button(
+                t,
+                ui.t(name),
+                glyph,
+                move || {
+                    click.fold_room_group(group, !folded);
+                },
+            )),
+    )
 }
 
 /// Whether a row asks for attention with a bold title and an accent pill: it has something

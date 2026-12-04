@@ -1,7 +1,7 @@
 //! The room list's own state: the filter typed above the rows, the line under a room's name
 //! that says what was said last, and the search of the Explore page.
 
-use gacast_core::{Command, RoomSummary, TimelineBody};
+use gacast_core::{Command, RoomGroups, RoomId, RoomSummary, TimelineBody};
 use schnellui::SubtreeReplacement;
 
 use super::{Ui, set_if};
@@ -13,7 +13,118 @@ pub(crate) const ROOM_FILTER_FOCUS: &str = "room-filter";
 /// The component key of the search field of Explore.
 pub(crate) const EXPLORE_SEARCH_FOCUS: &str = "explore-search";
 
+/// A group of the room list under a caption the user can fold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoomGroup {
+    /// The rooms for calls.
+    Voice,
+    /// The rooms for chat, which have a caption only where voice rooms share the list.
+    Chats,
+}
+
+impl RoomGroup {
+    /// The catalog key of the group's caption.
+    pub(crate) fn caption(self) -> &'static str {
+        match self {
+            Self::Voice => "rooms.voice",
+            Self::Chats => "rooms.text",
+        }
+    }
+
+    pub(crate) fn folded(self, groups: RoomGroups) -> bool {
+        match self {
+            Self::Voice => groups.voice_folded,
+            Self::Chats => groups.chats_folded,
+        }
+    }
+
+    /// `groups` with this group folded or open.
+    pub(crate) fn with_folded(self, mut groups: RoomGroups, folded: bool) -> RoomGroups {
+        match self {
+            Self::Voice => groups.voice_folded = folded,
+            Self::Chats => groups.chats_folded = folded,
+        }
+        groups
+    }
+}
+
+/// The group whose caption stands over `room` in `rows`, the rows of the list: the voice
+/// rooms' caption over the first of them, and the caption of the rooms for chat over the
+/// first of those where voice rooms are in the list too. Invites belong to neither group.
+pub(crate) fn group_head(rows: &[RoomSummary], room: &RoomId) -> Option<RoomGroup> {
+    let first = |call: bool| rows.iter().find(|r| !r.is_invited() && r.is_call == call);
+    let voice = first(true);
+    if voice.is_some_and(|r| r.id == *room) {
+        Some(RoomGroup::Voice)
+    } else if voice.is_some() && first(false).is_some_and(|r| r.id == *room) {
+        Some(RoomGroup::Chats)
+    } else {
+        None
+    }
+}
+
+/// `rows` with the folded groups closed. A folded group keeps its first room, whose row then
+/// shows only the group's caption, so the caption stays to open it again. The rooms for chat
+/// fold only where they have a caption: with voice rooms in the list.
+pub(crate) fn fold(rows: Vec<RoomSummary>, groups: RoomGroups) -> Vec<RoomSummary> {
+    let voice = rows.iter().any(|r| !r.is_invited() && r.is_call);
+    let (mut voice_seen, mut chats_seen) = (false, false);
+    let mut out = Vec::with_capacity(rows.len());
+    for room in rows {
+        if !room.is_invited() {
+            let (folded, seen) = if room.is_call {
+                (groups.voice_folded, &mut voice_seen)
+            } else {
+                (groups.chats_folded && voice, &mut chats_seen)
+            };
+            let hidden = folded && *seen;
+            *seen = true;
+            if hidden {
+                continue;
+            }
+        }
+        out.push(room);
+    }
+    out
+}
+
 impl Ui {
+    /// `visible` with the folded groups closed. While a filter narrows the list every group
+    /// is open, so a room the filter found is never folded away.
+    pub(super) fn folded_rooms(&self, visible: Vec<RoomSummary>) -> Vec<RoomSummary> {
+        if !self.inner.room_filter.borrow().trim().is_empty() {
+            return visible;
+        }
+        fold(visible, self.with_state(|s| s.room_groups))
+    }
+
+    /// Whether `group` shows folded: the user folded it and no filter opens it.
+    pub(crate) fn group_folded(&self, group: RoomGroup) -> bool {
+        self.inner.room_filter.borrow().trim().is_empty()
+            && group.folded(self.with_state(|s| s.room_groups))
+    }
+
+    /// Folds or opens `group` of the room list. The choice is saved for the account.
+    pub fn fold_room_group(&self, group: RoomGroup, folded: bool) {
+        let groups = group.with_folded(self.with_state(|s| s.room_groups), folded);
+        self.set_room_groups(groups);
+    }
+
+    /// Sets the order and the folds of the room list's groups. The choice is saved for the
+    /// account.
+    pub fn set_room_groups(&self, groups: RoomGroups) {
+        self.dispatch(Command::SetRoomGroups(groups));
+        self.refresh_room_rows();
+    }
+
+    /// Builds every row of the room list again: a caption stands over the first room of its
+    /// group, which may be another row now.
+    pub(crate) fn refresh_room_rows(&self) {
+        for room in self.inner.rooms.keys() {
+            self.inner.rooms.refresh(&room);
+        }
+    }
+
     /// What the filter field of the room list holds.
     #[must_use]
     pub fn room_filter(&self) -> String {

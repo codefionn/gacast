@@ -376,3 +376,84 @@ fn a_room_with_a_picture_asks_for_it_once_and_shows_it_in_its_row() {
     // A row built again with the picture asks for nothing new.
     assert_eq!(avatar_loads(&sink, face), 1);
 }
+
+/// The rows of the list among `wanted`, in the order of the list.
+fn rows_of(sim: &Simulator, wanted: &[&str]) -> Vec<String> {
+    let tree = sim.tree();
+    let list = flatten(&tree)
+        .into_iter()
+        .find(|n| n.role.contains("scroll") && n.name.as_deref() == Some("Rooms"))
+        .expect("the room list");
+    let mut names = Vec::new();
+    let mut todo = vec![list];
+    while let Some(node) = todo.pop() {
+        if node.role == "button"
+            && let Some(name) = &node.name
+            && wanted.contains(&name.as_str())
+        {
+            names.push(name.clone());
+        }
+        todo.extend(node.children.iter().rev());
+    }
+    names
+}
+
+#[test]
+fn voice_rooms_lead_the_list_and_each_group_folds_under_its_caption() {
+    use gacast_core::{Command, RoomGroups};
+    const ALL: [&str; 6] = [
+        "Standup", "Pairing", "Lounge", "general", "help", "async-wg",
+    ];
+    let _guard = serial();
+    let (ui, mut sim, sink) = start(fixtures::signed_in_with_voice_rooms());
+    click(&ui, &mut sim, Role::Button, "Rust Lang");
+    settle(&ui, &mut sim);
+    assert_eq!(
+        rows_of(&sim, &ALL),
+        ALL,
+        "voice rooms come first by default"
+    );
+
+    sink.clear();
+    click(&ui, &mut sim, Role::Button, names::rooms::COLLAPSE_VOICE);
+    settle(&ui, &mut sim);
+    let folded = RoomGroups {
+        voice_folded: true,
+        ..RoomGroups::default()
+    };
+    assert_eq!(sink.commands(), vec![Command::SetRoomGroups(folded)]);
+    assert_eq!(rows_of(&sim, &ALL), ["general", "help", "async-wg"]);
+    assert!(mentions(&sim, names::rooms::EXPAND_VOICE));
+
+    click(&ui, &mut sim, Role::Button, names::rooms::COLLAPSE_CHATS);
+    settle(&ui, &mut sim);
+    assert!(
+        rows_of(&sim, &ALL).is_empty(),
+        "both groups show only their captions"
+    );
+
+    // A filter opens every group, so what it finds shows.
+    type_into(&ui, &mut sim, names::rooms::FILTER, "l");
+    settle(&ui, &mut sim);
+    assert_eq!(rows_of(&sim, &ALL), ["Lounge", "general", "help"]);
+    ui.clear_room_filter();
+    settle(&ui, &mut sim);
+
+    click(&ui, &mut sim, Role::Button, names::rooms::EXPAND_VOICE);
+    click(&ui, &mut sim, Role::Button, names::rooms::EXPAND_CHATS);
+    settle(&ui, &mut sim);
+    assert_eq!(rows_of(&sim, &ALL), ALL);
+
+    // The setting puts the rooms for chat first.
+    ui.set_room_groups(RoomGroups {
+        voice_first: false,
+        ..RoomGroups::default()
+    });
+    settle(&ui, &mut sim);
+    assert_eq!(
+        rows_of(&sim, &ALL),
+        [
+            "general", "help", "async-wg", "Standup", "Pairing", "Lounge"
+        ]
+    );
+}

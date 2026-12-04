@@ -1,13 +1,20 @@
 use std::{
-    collections::{BTreeMap, HashSet},
-    sync::Arc,
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    sync::{Arc, Mutex},
 };
 
 use futures_util::{StreamExt, pin_mut};
 use gacast_core::{Event, ListDiff, Membership, RoomId, RoomPreview, RoomSummary, UserId};
 use matrix_sdk::{
     Client, Room, RoomState,
-    ruma::events::{GlobalAccountDataEvent, direct::DirectEventContent},
+    deserialized_responses::SyncOrStrippedState,
+    ruma::{
+        OwnedRoomId,
+        events::{
+            GlobalAccountDataEvent, StateEventType, SyncStateEvent, direct::DirectEventContent,
+            space::parent::SpaceParentEventContent,
+        },
+    },
 };
 use matrix_sdk_ui::{
     RoomListService,
@@ -21,11 +28,117 @@ use crate::{diff::list_diff, service::EventSink};
 /// How many rooms the list asks for. Sliding sync loads them in ranges.
 const PAGE: usize = 2000;
 
+/// Which joined spaces a room is in, for the room list.
+///
+/// A space lists a room with `m.space.child`, which the SDK's space graph holds. A room can
+/// also name its space with its own `m.space.parent`, which the graph leaves out for rooms;
+/// the spec counts that claim when its sender may add children to the space. A room in a
+/// joined sub-space is in every joined space above it as well, so the rail's top-level space
+/// lists it: the rail shows no sub-spaces of its own.
+///
+/// The graph is rebuilt by the SDK on each sync response, in a task of its own that can run
+/// after the room list read a room. A list that waits for nothing would keep a room out of
+/// its space until the room changes again, so the list rebuilds the graph itself
+/// ([`Parents::rebuild`]) and looks every room up again ([`Parents::of`]).
+pub(crate) struct Parents {
+    spaces: Arc<SpaceService>,
+    /// The joined spaces each room claims in its `m.space.parent`, as last read.
+    claims: Mutex<HashMap<OwnedRoomId, Vec<OwnedRoomId>>>,
+}
+
+impl Parents {
+    pub(crate) fn new(spaces: Arc<SpaceService>) -> Self {
+        Self {
+            spaces,
+            claims: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Reads the `m.space.parent` claims of `room` again and returns its spaces.
+    async fn read(&self, room: &Room) -> Vec<RoomId> {
+        let claimed = claimed_parents(room).await;
+        self.claims
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(room.room_id().to_owned(), claimed);
+        self.of(room.room_id()).await
+    }
+
+    /// The spaces of `room` from the graph and the claims last read: its direct parents and
+    /// all the joined spaces above them, nearest first.
+    async fn of(&self, room: &matrix_sdk::ruma::RoomId) -> Vec<RoomId> {
+        let claimed = self
+            .claims
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(room)
+            .cloned()
+            .unwrap_or_default();
+        let mut queue: VecDeque<OwnedRoomId> =
+            self.spaces.joined_parent_ids_of_child(room).await.into();
+        queue.extend(claimed);
+        let mut found: Vec<OwnedRoomId> = Vec::new();
+        while let Some(space) = queue.pop_front() {
+            if space == room || found.contains(&space) {
+                continue;
+            }
+            queue.extend(self.spaces.joined_parent_ids_of_child(&space).await);
+            found.push(space);
+        }
+        found
+            .iter()
+            .filter_map(|p| RoomId::new(p.to_string()).ok())
+            .collect()
+    }
+
+    /// Builds the space graph again from the store, so it holds what the last sync response
+    /// brought.
+    async fn rebuild(&self) {
+        self.spaces.top_level_joined_spaces().await;
+    }
+}
+
+/// The joined spaces `room` names in its `m.space.parent` events, where the sender of the
+/// event may send `m.space.child` in that space. An event with no `via` was removed.
+async fn claimed_parents(room: &Room) -> Vec<OwnedRoomId> {
+    let Ok(events) = room
+        .get_state_events_static::<SpaceParentEventContent>()
+        .await
+    else {
+        return Vec::new();
+    };
+    let client = room.client();
+    let mut out = Vec::new();
+    for raw in events {
+        let Ok(SyncOrStrippedState::Sync(SyncStateEvent::Original(event))) = raw.deserialize()
+        else {
+            continue;
+        };
+        if event.content.via.is_empty() {
+            continue;
+        }
+        let Some(space) = client.get_room(&event.state_key) else {
+            continue;
+        };
+        if !space.is_space() || space.state() != RoomState::Joined {
+            continue;
+        }
+        if space
+            .power_levels_or_default()
+            .await
+            .user_can_send_state(&event.sender, StateEventType::SpaceChild)
+        {
+            out.push(event.state_key);
+        }
+    }
+    out
+}
+
 /// One row of the room list. `None` for a room that stays out of it: an invite from a user
 /// in `ignored`, or an id core rejects.
 async fn summarize(
     item: &Room,
-    spaces: &SpaceService,
+    parents: &Parents,
     ignored: &HashSet<String>,
 ) -> Option<RoomSummary> {
     let id = RoomId::new(item.room_id().to_string()).ok()?;
@@ -75,7 +188,7 @@ async fn summarize(
         // Not known yet: the server decides, core keeps `@room` out and offers no pin.
         Err(_) => (true, false, false, false),
     };
-    let parents = spaces.joined_parent_ids_of_child(item.room_id()).await;
+    let parent_spaces = parents.read(item).await;
     Some(RoomSummary {
         id,
         name,
@@ -86,10 +199,7 @@ async fn summarize(
                 .max(item.num_unread_notifications()),
         ),
         highlight: clamp(counts.highlight_count.max(item.num_unread_mentions())),
-        parent_spaces: parents
-            .iter()
-            .filter_map(|p| RoomId::new(p.to_string()).ok())
-            .collect(),
+        parent_spaces,
         encrypted: item.encryption_state().is_encrypted(),
         membership,
         dm_peer,
@@ -278,10 +388,15 @@ fn clamp(n: u64) -> u32 {
 /// up, and [`shown_diff`] turns each SDK diff into the diff of the rows that show. A change
 /// of the ignored users summarizes every room again, so an unignore brings a pending invite
 /// back and the previews skip or show that user's messages.
+///
+/// The SDK list sends a room again only when the room changes. Its spaces can change without
+/// that: a space and its `m.space.child` often arrive in a later response than a quiet room
+/// of it. So after each sync response the space graph is rebuilt and every row whose spaces
+/// differ is set again.
 pub(crate) async fn run(
     client: Client,
     service: Arc<RoomListService>,
-    spaces: Arc<SpaceService>,
+    parents: Arc<Parents>,
     sink: Arc<dyn EventSink>,
 ) {
     let list = match service.all_rooms().await {
@@ -302,6 +417,7 @@ pub(crate) async fn run(
         ))),
     ])));
     pin_mut!(stream);
+    let mut updates = client.subscribe_to_all_room_updates();
     let mut ignores = client.subscribe_to_ignore_user_list_changes();
     let mut ignored = crate::ignore::current(&client).await;
     let mut raw: Vec<RoomListItem> = Vec::new();
@@ -313,7 +429,7 @@ pub(crate) async fn run(
                 for d in batch {
                     let d = list_diff(d, |r| r);
                     d.apply(&mut raw);
-                    let row = convert(d, &spaces, &ignored).await;
+                    let row = convert(d, &parents, &ignored).await;
                     if let Some(shown) = shown_diff(row, &mut rows) {
                         sink.send(Event::RoomsChanged(shown));
                     }
@@ -324,7 +440,7 @@ pub(crate) async fn run(
                 let Some(list) = changed else { return };
                 ignored = list.into_iter().collect();
                 for (index, item) in raw.iter().enumerate() {
-                    let value = summarize(item, &spaces, &ignored).await;
+                    let value = summarize(item, &parents, &ignored).await;
                     if rows.get(index) == Some(&value) {
                         continue;
                     }
@@ -333,6 +449,35 @@ pub(crate) async fn run(
                     }
                 }
                 sink.send(Event::RoomsBatchEnd);
+            }
+            response = updates.recv() => {
+                use tokio::sync::broadcast::error::RecvError::{Closed, Lagged};
+                match response {
+                    Ok(response) if response.is_empty() => continue,
+                    Ok(_) | Err(Lagged(_)) => {}
+                    Err(Closed) => return,
+                }
+                parents.rebuild().await;
+                let mut changed = false;
+                for (index, item) in raw.iter().enumerate() {
+                    let Some(Some(row)) = rows.get(index) else {
+                        continue;
+                    };
+                    let now = parents.of(item.room_id()).await;
+                    if row.parent_spaces == now {
+                        continue;
+                    }
+                    let mut value = row.clone();
+                    value.parent_spaces = now;
+                    let diff = ListDiff::Set { index, value: Some(value) };
+                    if let Some(shown) = shown_diff(diff, &mut rows) {
+                        sink.send(Event::RoomsChanged(shown));
+                        changed = true;
+                    }
+                }
+                if changed {
+                    sink.send(Event::RoomsBatchEnd);
+                }
             }
         }
     }
@@ -410,38 +555,38 @@ fn shown_diff<T: Clone>(d: ListDiff<Option<T>>, rows: &mut Vec<Option<T>>) -> Op
 
 async fn convert(
     raw: ListDiff<RoomListItem>,
-    spaces: &SpaceService,
+    parents: &Parents,
     ignored: &HashSet<String>,
 ) -> ListDiff<Option<RoomSummary>> {
     match raw {
-        ListDiff::Append(v) => ListDiff::Append(many(&v, spaces, ignored).await),
+        ListDiff::Append(v) => ListDiff::Append(many(&v, parents, ignored).await),
         ListDiff::Clear => ListDiff::Clear,
-        ListDiff::PushFront(v) => ListDiff::PushFront(summarize(&v, spaces, ignored).await),
-        ListDiff::PushBack(v) => ListDiff::PushBack(summarize(&v, spaces, ignored).await),
+        ListDiff::PushFront(v) => ListDiff::PushFront(summarize(&v, parents, ignored).await),
+        ListDiff::PushBack(v) => ListDiff::PushBack(summarize(&v, parents, ignored).await),
         ListDiff::PopFront => ListDiff::PopFront,
         ListDiff::PopBack => ListDiff::PopBack,
         ListDiff::Insert { index, value } => ListDiff::Insert {
             index,
-            value: summarize(&value, spaces, ignored).await,
+            value: summarize(&value, parents, ignored).await,
         },
         ListDiff::Set { index, value } => ListDiff::Set {
             index,
-            value: summarize(&value, spaces, ignored).await,
+            value: summarize(&value, parents, ignored).await,
         },
         ListDiff::Remove { index } => ListDiff::Remove { index },
         ListDiff::Truncate { length } => ListDiff::Truncate { length },
-        ListDiff::Reset(v) => ListDiff::Reset(many(&v, spaces, ignored).await),
+        ListDiff::Reset(v) => ListDiff::Reset(many(&v, parents, ignored).await),
     }
 }
 
 async fn many(
     items: &[RoomListItem],
-    spaces: &SpaceService,
+    parents: &Parents,
     ignored: &HashSet<String>,
 ) -> Vec<Option<RoomSummary>> {
     let mut out = Vec::with_capacity(items.len());
     for i in items {
-        out.push(summarize(i, spaces, ignored).await);
+        out.push(summarize(i, parents, ignored).await);
     }
     out
 }
@@ -457,9 +602,9 @@ fn listed(room: &Room) -> bool {
 ///
 /// The SDK has no room list stream without sliding sync. The first pass reads
 /// every room. After that, each sync response re-summarizes only the rooms it
-/// names and sends what changed. Parent spaces are the exception: the SDK
-/// recomputes the space graph on its own, so every pass looks them up again,
-/// which costs a lookup in memory per room. A change of the direct message
+/// names and sends what changed. Parent spaces are the exception: their graph
+/// changes with the spaces, not the room, so every pass rebuilds it and looks
+/// each room up again, which costs a lookup in memory per room. A change of the direct message
 /// list, which names no room, a change the adapter made itself (a declined
 /// invite leaves the room with no response to say so), and a lagged receiver,
 /// which missed responses, re-read everything. So does a change of the ignored users. A room
@@ -467,7 +612,7 @@ fn listed(room: &Room) -> bool {
 /// as hidden, so it is read again only when a response names it.
 pub(crate) async fn run_v2(
     client: Client,
-    spaces: Arc<SpaceService>,
+    parents: Arc<Parents>,
     sink: Arc<dyn EventSink>,
     local_change: Arc<tokio::sync::Notify>,
 ) {
@@ -501,6 +646,9 @@ pub(crate) async fn run_v2(
                 }
             }
         }
+        // The SDK rebuilds the space graph in a task of its own, which may not
+        // have read this response yet.
+        parents.rebuild().await;
         // Summarize the rooms the response names. Whether a room belongs in
         // the list at all is cheap to ask for every room: a room that left
         // it (declined invite, left, became a space) goes, and one that
@@ -519,7 +667,7 @@ pub(crate) async fn run_v2(
             }
         }
         for room in to_summarize {
-            match summarize(&room, &spaces, &ignored).await {
+            match summarize(&room, &parents, &ignored).await {
                 Some(summary) => {
                     known.insert(summary.id.as_str().to_owned(), summary);
                 }
@@ -528,17 +676,12 @@ pub(crate) async fn run_v2(
                 }
             }
         }
-        // The space graph is recomputed on its own schedule, so a room the
-        // response did not name can still have new parents. Reading them is a
-        // lookup in memory, unlike the rest of a summary.
+        // A room the response did not name can still have new parents: the
+        // graph changes with the spaces. Reading them is a lookup in memory,
+        // unlike the rest of a summary.
         for (id, summary) in &mut known {
             if let Ok(room_id) = matrix_sdk::ruma::RoomId::parse(id.as_str()) {
-                summary.parent_spaces = spaces
-                    .joined_parent_ids_of_child(&room_id)
-                    .await
-                    .iter()
-                    .filter_map(|p| RoomId::new(p.to_string()).ok())
-                    .collect();
+                summary.parent_spaces = parents.of(&room_id).await;
             }
         }
         // `BTreeMap` iterates by id, the stable order that keeps diffs small.
@@ -558,10 +701,7 @@ pub(crate) async fn run_v2(
             // A leave here, which a server on classic sync may never answer with a response.
             // The space list is recomputed only on a response, so it is recomputed here too:
             // a left space leaves the sidebar, and its rooms lose it as a parent.
-            () = local_change.notified() => {
-                spaces.top_level_joined_spaces().await;
-                None
-            }
+            () = local_change.notified() => None,
             // Only a new latest message. The other reasons come with a sync response, which
             // the first arm reads, or before the room's first response, when the room is not
             // ready to be listed.

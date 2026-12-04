@@ -62,6 +62,8 @@ pub(crate) const SETTING_SEND_TYPING: &str = "send_typing";
 /// The spaces pinned to the sidebar, one room id a line. Absent when none is pinned.
 pub(crate) const SETTING_PINNED_SPACES: &str = "pinned_spaces";
 pub(crate) const SETTING_LINK_PREVIEWS: &str = "link_previews";
+/// The order and folds of the room list's groups, as `RoomGroups::encode` writes them.
+pub(crate) const SETTING_ROOM_GROUPS: &str = "room_groups";
 pub(crate) const SETTING_PRESENCE: &str = "presence";
 pub(crate) const SETTING_NOTIFICATIONS: &str = "notifications";
 pub(crate) const SETTING_NOTIFICATION_CONTENT: &str = "notification_content";
@@ -1045,7 +1047,7 @@ impl Engine {
             let dir = engine.data_dir.join(account_dir_name(id.as_str()));
             let files = engine.account_files.clone();
             let stored = match key {
-                Some(key) => blocking(move || -> Option<[Option<String>; 17]> {
+                Some(key) => blocking(move || -> Option<[Option<String>; 18]> {
                     assert_off_ui_thread("GlueSQL");
                     let _held = lock(&files);
                     // A sign-out deletes the directory under this lock; do not make it again.
@@ -1071,6 +1073,7 @@ impl Engine {
                         db.get_setting(SETTING_INPUT_LEVEL).ok().flatten(),
                         db.get_setting(SETTING_OUTPUT_LEVEL).ok().flatten(),
                         db.get_setting(SETTING_PINNED_SPACES).ok().flatten(),
+                        db.get_setting(SETTING_ROOM_GROUPS).ok().flatten(),
                     ])
                 })
                 .await
@@ -1096,6 +1099,7 @@ impl Engine {
                 input_level,
                 output_level,
                 pinned_spaces,
+                room_groups,
             ] = stored.unwrap_or_default();
             let voice_gate = crate::calls::decode_gate(gate.as_deref());
             // Absent or unreadable means 100 %. One out of range is clamped.
@@ -1174,6 +1178,9 @@ impl Engine {
                 // Link previews are off unless the user turned them on.
                 let _ = engine.queue.send(Item::Event(Event::LinkPreviewsLoaded(
                     previews.as_deref() == Some("true"),
+                )));
+                let _ = engine.queue.send(Item::Event(Event::RoomGroupsLoaded(
+                    gacast_core::RoomGroups::decode(room_groups.as_deref()),
                 )));
                 engine.calls.set_call_server(server.clone());
                 engine.calls.set_input(input.clone());

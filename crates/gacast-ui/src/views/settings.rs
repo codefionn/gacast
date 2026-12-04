@@ -34,6 +34,7 @@ pub mod names {
     pub const SEND_TYPING: &str = "Send typing notifications";
     /// The switch of "Show link previews".
     pub const LINK_PREVIEWS: &str = "Show link previews";
+    pub const VOICE_FIRST: &str = "Voice rooms above chat rooms";
     /// The switch of "Show notifications".
     pub const NOTIFICATIONS: &str = "Show notifications";
     /// The switch of "Show message content" in notifications.
@@ -381,6 +382,37 @@ fn link_previews_card(ui: &Ui, t: &Theme) -> AnyView {
         t,
         ui.t("settings.link_previews.title"),
         ui.t("settings.link_previews.about"),
+        boxed(body),
+    )
+}
+
+/// The Room list card of General: whether the voice rooms come before the rooms for chat.
+fn room_list_card(ui: &Ui, t: &Theme) -> AnyView {
+    let groups = ui.with_state(|s| s.room_groups);
+    let name = ui.t("settings.room_list.voice_first");
+    let toggle_ui = ui.clone();
+    let switch = AnyViewRef::new(
+        ui.kept_ref(names::VOICE_FIRST),
+        with_label(
+            schnellui::widgets::Switch::new(groups.voice_first).on_toggle(move |v| {
+                let groups = toggle_ui.with_state(|s| s.room_groups);
+                toggle_ui.set_room_groups(gacast_core::RoomGroups {
+                    voice_first: v,
+                    ..groups
+                });
+            }),
+            name.clone(),
+        ),
+    );
+    let body = Row::new()
+        .gap(space::m())
+        .align(Align::Center)
+        .child(switch)
+        .child(Text::new(name).size(text::body()).bold());
+    settings_card(
+        t,
+        ui.t("settings.room_list.title"),
+        ui.t("settings.room_list.about"),
         boxed(body),
     )
 }
@@ -1178,6 +1210,7 @@ pub(crate) fn page(ui: &Ui, tab: SettingsTab) -> AnyView {
                 .child(appearance_card(&ui, t))
                 .child(typing_card(&ui, t))
                 .child(link_previews_card(&ui, t))
+                .child(room_list_card(&ui, t))
                 .child(shortcuts_card(&ui, t))
                 .child(setup_card(&ui, t))
                 .child(logs_card(&ui, t))

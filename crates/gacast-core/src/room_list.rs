@@ -88,3 +88,93 @@ fn arrange_with(
     });
     rooms
 }
+
+/// How the room list shows its two groups of rooms: the rooms for calls ("Voice rooms") and
+/// the rooms for chat. Saved for the account, as a device setting, while it is not the default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoomGroups {
+    /// The voice rooms come before the rooms for chat. On by default.
+    pub voice_first: bool,
+    /// The voice rooms are folded under their caption.
+    pub voice_folded: bool,
+    /// The rooms for chat are folded under their caption. Only a list that has voice rooms
+    /// too has that caption.
+    pub chats_folded: bool,
+}
+
+impl Default for RoomGroups {
+    fn default() -> Self {
+        Self {
+            voice_first: true,
+            voice_folded: false,
+            chats_folded: false,
+        }
+    }
+}
+
+impl RoomGroups {
+    const CHATS_FIRST: &'static str = "chats_first";
+    const VOICE_FOLDED: &'static str = "voice_folded";
+    const CHATS_FOLDED: &'static str = "chats_folded";
+
+    /// The stored form: the words for what differs from the default, comma separated. `None`
+    /// for the default, which is not stored.
+    #[must_use]
+    pub fn encode(self) -> Option<String> {
+        let words: Vec<&str> = [
+            (!self.voice_first).then_some(Self::CHATS_FIRST),
+            self.voice_folded.then_some(Self::VOICE_FOLDED),
+            self.chats_folded.then_some(Self::CHATS_FOLDED),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (!words.is_empty()).then(|| words.join(","))
+    }
+
+    /// Reads what [`Self::encode`] wrote. Absent, and any word it does not know, is the
+    /// default.
+    #[must_use]
+    pub fn decode(stored: Option<&str>) -> Self {
+        let mut groups = Self::default();
+        for word in stored.unwrap_or_default().split(',').map(str::trim) {
+            match word {
+                Self::CHATS_FIRST => groups.voice_first = false,
+                Self::VOICE_FOLDED => groups.voice_folded = true,
+                Self::CHATS_FOLDED => groups.chats_folded = true,
+                _ => {}
+            }
+        }
+        groups
+    }
+}
+
+#[cfg(test)]
+mod groups_tests {
+    use super::RoomGroups;
+
+    #[test]
+    fn the_default_is_not_stored_and_each_change_round_trips() {
+        assert_eq!(RoomGroups::default().encode(), None);
+        assert_eq!(RoomGroups::decode(None), RoomGroups::default());
+        let all = RoomGroups {
+            voice_first: false,
+            voice_folded: true,
+            chats_folded: true,
+        };
+        assert_eq!(
+            all.encode().as_deref(),
+            Some("chats_first,voice_folded,chats_folded")
+        );
+        assert_eq!(RoomGroups::decode(all.encode().as_deref()), all);
+        let folded = RoomGroups {
+            voice_folded: true,
+            ..RoomGroups::default()
+        };
+        assert_eq!(RoomGroups::decode(folded.encode().as_deref()), folded);
+        assert_eq!(
+            RoomGroups::decode(Some("later_word")),
+            RoomGroups::default()
+        );
+    }
+}

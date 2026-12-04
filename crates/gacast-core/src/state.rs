@@ -267,6 +267,9 @@ pub struct AppState {
     pub own_presence: crate::presence::PresenceKind,
     /// The "Show link previews" setting. Off by default.
     pub link_previews: bool,
+    /// The order of the room list's voice rooms and rooms for chat, and which of them are
+    /// folded.
+    pub room_groups: crate::RoomGroups,
     /// How loud the user hears people in calls, by Matrix user, where it is not the
     /// default. Saved for the account; every call uses it.
     pub call_volumes: BTreeMap<(UserId, CallAudio), Volume>,
@@ -596,6 +599,7 @@ impl Default for AppState {
             presence_supported: false,
             own_presence: crate::presence::PresenceKind::Online,
             link_previews: false,
+            room_groups: crate::RoomGroups::default(),
             call_volumes: BTreeMap::new(),
             notifications: crate::NotifySettings::default(),
             previews: BTreeMap::new(),
@@ -843,6 +847,9 @@ pub enum Command {
     WatchPresence(Vec<UserId>),
     /// Turns the "Show link previews" setting on or off. The app stores it.
     SetLinkPreviews(bool),
+    /// Sets the order of the room list's groups and which of them are folded. The app stores
+    /// it.
+    SetRoomGroups(crate::RoomGroups),
     /// Turns OS notifications on or off. The app stores it; the adapter gets nothing.
     SetNotifications(bool),
     /// Turns "Show message content" in OS notifications on or off. The app stores it.
@@ -2189,6 +2196,8 @@ pub enum Event {
     PresenceSupported(bool),
     /// The stored "Show link previews" setting of the active account was read.
     LinkPreviewsLoaded(bool),
+    /// The stored order and folds of the room list's groups of the active account were read.
+    RoomGroupsLoaded(crate::RoomGroups),
     /// The stored call volumes of the active account were read. They replace the ones held.
     CallVolumesLoaded(Vec<(UserId, CallAudio, Volume)>),
     /// The stored notification switches of the active account were read.
@@ -2600,6 +2609,8 @@ pub enum Change {
     Preview(String),
     /// `link_previews` changed.
     LinkPreviews,
+    /// `room_groups` changed.
+    RoomGroups,
     /// `call_volumes` changed.
     CallVolumes,
     /// `echo` changed: a profile, the default devices or the setup's run.
@@ -4712,6 +4723,13 @@ impl Core {
                 s.link_previews = on;
                 Some(cmd)
             }
+            Command::SetRoomGroups(groups) => {
+                if s.room_groups == groups {
+                    return None;
+                }
+                s.room_groups = groups;
+                Some(cmd)
+            }
             Command::LoadPreview { ref room, ref url } => {
                 let open = matches!(&s.timeline, Some((open, _)) if open == room);
                 // Loading or loaded already. A failed one stays failed for the session.
@@ -6255,6 +6273,12 @@ impl Core {
                     out.push(Change::LinkPreviews);
                 }
             }
+            Event::RoomGroupsLoaded(groups) => {
+                if s.room_groups != groups {
+                    s.room_groups = groups;
+                    out.push(Change::RoomGroups);
+                }
+            }
             event @ (Event::DefaultAudioDevices { .. }
             | Event::EchoProfilesLoaded(_)
             | Event::EchoSetupProgress(_)
@@ -7284,6 +7308,7 @@ fn reset_account_data(s: &mut AppState) {
     // Off is the safe default until the next account's setting loads, so its links never
     // reach a homeserver early. A late PreviewLoaded finds no Loading entry and is dropped.
     s.link_previews = false;
+    s.room_groups = crate::RoomGroups::default();
     s.call_volumes.clear();
     s.notifications = crate::NotifySettings::default();
     s.previews.clear();

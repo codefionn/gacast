@@ -210,8 +210,8 @@ pub use room::{
     default_access, default_encrypted,
 };
 pub use room_list::{
-    Replacement, RoomTag, arrange, is_joined, predecessor_of, replaced_and_joined, successor_of,
-    tag_of,
+    Replacement, RoomGroups, RoomTag, arrange, is_joined, predecessor_of, replaced_and_joined,
+    successor_of, tag_of,
 };
 pub use room_settings::{
     HistoryVisibility, JoinRule, RoomSettings, RoomSettingsPanel, SettingChange, SettingsField,

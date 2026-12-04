@@ -40,7 +40,7 @@ pub use server::{Face, ServerIcon, Symbol};
 pub use sink::{CommandSink, RecordingSink};
 pub use theme::{Layout, LayoutId, SizeId};
 pub use ui::{
-    Crumb, LayoutChoice, NavPlace, PassphraseAnswer, PassphraseMode, PassphraseRequest,
+    Crumb, LayoutChoice, NavPlace, PassphraseAnswer, PassphraseMode, PassphraseRequest, RoomGroup,
     RoomListContext, SettingsPlace, SettingsTab, Ui,
 };
 pub use views::{KeyField, LocationField, names, protection_text};

@@ -674,6 +674,11 @@ pub fn build(config: AppConfig) -> (App, AppHandle) {
                             .save_setting(engine::SETTING_LINK_PREVIEWS, Some(on.to_string()))
                             .await;
                     }
+                    Command::SetRoomGroups(groups) => {
+                        engine
+                            .save_setting(engine::SETTING_ROOM_GROUPS, groups.encode())
+                            .await;
+                    }
                     Command::SetNotifications(on) => {
                         engine
                             .save_setting(engine::SETTING_NOTIFICATIONS, Some(on.to_string()))

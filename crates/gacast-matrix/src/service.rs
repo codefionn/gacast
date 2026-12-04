@@ -1742,6 +1742,8 @@ async fn handle_command(inner: Arc<Inner>, cmd: Command) {
         | Command::SetSendReadReceipts(_)
         // The app saves the setting; core keeps `LoadPreview` back while it is off.
         | Command::SetLinkPreviews(_)
+        // The app saves it; the room list is the UI's.
+        | Command::SetRoomGroups(_)
         // The app saves these settings and decides about OS notifications itself.
         | Command::SetNotifications(_)
         | Command::SetNotificationContent(_)
@@ -3069,7 +3071,7 @@ async fn activate(
             tasks.push(spawn_boxed(rooms::run(
                 client.clone(),
                 sliding.service().room_list_service(),
-                spaces_svc,
+                Arc::new(rooms::Parents::new(spaces_svc)),
                 inner.sink.clone(),
             )));
             sliding.start().await;
@@ -3077,7 +3079,7 @@ async fn activate(
         Syncer::V2(v2) => {
             tasks.push(spawn_boxed(rooms::run_v2(
                 client,
-                spaces_svc,
+                Arc::new(rooms::Parents::new(spaces_svc)),
                 inner.sink.clone(),
                 inner.rooms_changed.clone(),
             )));

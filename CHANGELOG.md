@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Changelog viewer in Settings showing notable changes per release.
 - A homeserver with one space of its own shows that space as the server: its sidebar entry has the space's name and picture, and the space's rooms are listed there. Pinning the space gives it an entry of its own again.
 - `scripts/dev.sh` starts its Synapse and Conduit test servers federating with each other (new `federation_rtc` stack with a shared call server), so rooms and calls across the two servers can be tested in the same session.
-- The room list groups rooms for chat and rooms for calls under their own captions, and a room for calls names up to four people in its call, those you have a direct message with first.
+- The room list groups rooms for chat and rooms for calls under their own captions, and a room for calls names up to four people in its call, those you have a direct message with first. Voice rooms come first. Settings > General > Room list can move them below the chat rooms, and the arrow beside each caption folds its group away. Both choices are kept for the account.
 - Each voice room in the room list has a call button at the end of its row, so one click joins its call without opening the room. It is green while people are in the call, and turns into the red hang-up button while you are in it. The row's menu has Join call or Leave call too, for the keyboard.
 - Starting a call tells the room: other clients ring in a direct message and show a notification in any other room.
 - Back and forward navigation across chats, rooms, spaces, Home, Explore, and Settings using header buttons, mouse back/forward buttons, browser keys, and Ctrl+[ / Ctrl+] (Cmd+[ / Cmd+] on macOS).
@@ -87,6 +87,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Rooms show up in their space again when the space arrived in a later sync than the room, when the room names the space only in its own `m.space.parent`, and when the room is in a sub-space. The top-level space in the sidebar now lists the rooms of its sub-spaces too.
 - A deleted message in a chat says "Message deleted" with a bin icon, no longer "Unsupported message type: message deleted".
 - Setting up recovery right after signing in no longer fails with "A backup already exists on the homeserver" while the app is still creating its own key backup.
 - A space you leave goes from the sidebar and the homeserver's list at once, also on a homeserver such as Conduit whose sync never reports the leave. Before, it stayed until the next restart.

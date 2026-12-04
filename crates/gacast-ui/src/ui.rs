@@ -66,7 +66,8 @@ pub(crate) use message_ops::short_path;
 pub(crate) use power_levels::{POWER_BACK, PowerKey};
 mod room_list;
 mod room_settings;
-pub(crate) use room_list::{EXPLORE_SEARCH_FOCUS, ROOM_FILTER_FOCUS};
+pub use room_list::RoomGroup;
+pub(crate) use room_list::{EXPLORE_SEARCH_FOCUS, ROOM_FILTER_FOCUS, group_head};
 pub(crate) use room_settings::{RoomSettingsDrafts, RoomSettingsKey, RoomSettingsPage};
 mod paste;
 mod search;
@@ -2611,6 +2612,10 @@ pub(crate) struct Inner {
     pub passphrase_serial: Cell<u64>,
     pub servers: KeyedList<RoomId, Space>,
     pub rooms: KeyedList<RoomId, RoomSummary>,
+    /// Whether the voice rooms and the rooms for chat showed folded when the room rows were
+    /// last built. A row keeps its view while its room is the same, so a change of either
+    /// builds the rows again.
+    pub room_folds: Cell<(bool, bool)>,
     pub timeline: KeyedList<u64, TimelineItem>,
     pub timeline_room: RefCell<Option<RoomId>>,
     pub explore: KeyedList<RoomId, PublicRoom>,
@@ -2886,6 +2891,7 @@ impl Ui {
             passphrase_serial: Cell::new(0),
             servers: KeyedList::new(size::row_estimate(), |_, s: &Space| s.id.clone()),
             rooms: KeyedList::new(size::row_estimate(), |_, r: &RoomSummary| r.id.clone()),
+            room_folds: Cell::new((false, false)),
             timeline: KeyedList::new(size::row_estimate(), move |prev, _| match prev {
                 Some(key) => *key,
                 None => {
@@ -3957,6 +3963,8 @@ impl Ui {
                 Change::Playback(media) => self.playback_changed(media),
                 Change::Preview(url) => self.refresh_preview_rows(Some(url)),
                 Change::LinkPreviews => self.refresh_preview_rows(None),
+                // The groups' order and folds move the captions.
+                Change::RoomGroups => self.refresh_room_rows(),
                 // The overlay key carries the dialog's state.
                 Change::EditHistory | Change::Forward | Change::Location | Change::PollDialog => {}
                 // The overlay key carries the moderation and report dialogs, the dock's key
@@ -7747,6 +7755,7 @@ impl Ui {
             },
         });
         let visible = self.filtered_rooms(visible);
+        let visible = self.folded_rooms(visible);
         // Core can swap lists without a Change (SwitchAccount), so compare.
         // Core can swap lists without a Change (SwitchAccount), and a pin is a command.
         self.sync_servers();
@@ -7756,6 +7765,13 @@ impl Ui {
         }
         if inner.rooms.values() != visible {
             inner.rooms.reset(&visible);
+        }
+        let folds = (
+            self.group_folded(RoomGroup::Voice),
+            self.group_folded(RoomGroup::Chats),
+        );
+        if inner.room_folds.replace(folds) != folds {
+            self.refresh_room_rows();
         }
         set_if(inner.sig.rooms_shown, visible.len());
         // Timeline: a different open room starts a fresh list.
@@ -8087,11 +8103,17 @@ pub(crate) fn visible_rooms(s: &AppState) -> Vec<RoomSummary> {
     let (mut invites, rest): (Vec<RoomSummary>, Vec<RoomSummary>) = listed_rooms(s)
         .into_iter()
         .partition(|r| matches!(r.membership, gacast_core::Membership::Invited { .. }));
-    // Then the rooms for chat, then the rooms for calls, each group in the list's order.
+    // Then the voice rooms and the rooms for chat, in the order the user chose (voice rooms
+    // first by default), each group in the list's order.
     let (calls, chats): (Vec<RoomSummary>, Vec<RoomSummary>) =
         rest.into_iter().partition(|r| r.is_call);
-    invites.extend(chats);
-    invites.extend(calls);
+    if s.room_groups.voice_first {
+        invites.extend(calls);
+        invites.extend(chats);
+    } else {
+        invites.extend(chats);
+        invites.extend(calls);
+    }
     invites
 }
 
