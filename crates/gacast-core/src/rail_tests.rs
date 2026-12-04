@@ -158,8 +158,54 @@ fn a_space_link_goes_through_a_server_that_knows_the_space() {
 }
 
 #[test]
-fn the_only_space_of_the_own_server_is_its_main_space_until_pinned_or_joined_by_another() {
+fn a_space_the_directory_does_not_list_is_no_main_space_even_if_it_is_the_only_one() {
+    // The user's own space, alone on the server: it stays a row under the homeserver.
+    let c = signed_in(&["!mine:x", "!far:y"]);
+    assert!(crate::main_space(c.state()).is_none());
+    assert_eq!(ids(&home_spaces(c.state())), ["!mine:x"]);
+
+    // The directory names a space the user has not joined: still none.
+    let mut c = signed_in(&["!mine:x"]);
+    c.apply(Event::ServerSpace(Some(rid("!lobby:x"))));
+    assert!(crate::main_space(c.state()).is_none());
+}
+
+#[test]
+fn the_directory_space_is_the_main_space_beside_other_spaces_of_the_server() {
+    let mut c = signed_in(&["!mine:x", "!main:x", "!v12"]);
+    assert_eq!(
+        c.apply(Event::ServerSpace(Some(rid("!main:x")))),
+        [Change::ServerSpace]
+    );
+    assert_eq!(c.apply(Event::ServerSpace(Some(rid("!main:x")))), []);
+    assert_eq!(
+        crate::main_space(c.state()).map(|s| s.id.as_str()),
+        Some("!main:x")
+    );
+    assert_eq!(ids(&home_spaces(c.state())), ["!mine:x", "!v12"]);
+
+    // The directory stops listing it, or lists a second space.
+    c.apply(Event::ServerSpace(None));
+    assert!(crate::main_space(c.state()).is_none());
+    assert_eq!(ids(&home_spaces(c.state())), ["!mine:x", "!main:x", "!v12"]);
+}
+
+#[test]
+fn a_directory_space_made_on_another_server_counts_as_the_homeservers() {
+    let mut c = signed_in(&["!hq:elsewhere"]);
+    assert_eq!(ids(&rail_spaces(c.state())), ["!hq:elsewhere"]);
+    c.apply(Event::ServerSpace(Some(rid("!hq:elsewhere"))));
+    assert!(rail_spaces(c.state()).is_empty());
+    assert_eq!(
+        crate::main_space(c.state()).map(|s| s.id.as_str()),
+        Some("!hq:elsewhere")
+    );
+}
+
+#[test]
+fn the_directory_space_is_the_main_space_until_pinned() {
     let mut c = signed_in(&["!main:x", "!far:y"]);
+    c.apply(Event::ServerSpace(Some(rid("!main:x"))));
     assert_eq!(
         crate::main_space(c.state()).map(|s| s.id.as_str()),
         Some("!main:x")
@@ -177,9 +223,4 @@ fn the_only_space_of_the_own_server_is_its_main_space_until_pinned_or_joined_by_
     assert!(crate::main_space(c.state()).is_none());
     assert_eq!(ids(&home_spaces(c.state())), ["!main:x"]);
     assert_eq!(ids(&rail_spaces(c.state())), ["!main:x", "!far:y"]);
-
-    // Two spaces on the server: neither is the main one.
-    let c = signed_in(&["!one:x", "!two:x"]);
-    assert!(crate::main_space(c.state()).is_none());
-    assert!(!crate::is_main_space(c.state(), &rid("!one:x")));
 }

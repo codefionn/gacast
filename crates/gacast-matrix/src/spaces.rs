@@ -94,6 +94,46 @@ pub(crate) async fn reorder(inner: &crate::service::Inner, order: Vec<RoomId>) {
     futures_util::future::join_all(writes).await;
 }
 
+/// Where the last answer of [`crate::explore::directory_space`] is kept, so the sidebar has
+/// the main space from the start and does not wait for the directory.
+const SERVER_SPACE_KEY: &[u8] = b"gacast.server_space";
+
+/// How long the directory's answer stands before it is asked again.
+const SERVER_SPACE_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// Reports the space the homeserver's public room directory stands behind as
+/// `ServerSpace`: the stored answer first, then the directory's, again every hour. A failed
+/// request keeps the answer there is.
+pub(crate) async fn run_server_space(client: Client, sink: Arc<dyn EventSink>) {
+    let store = client.state_store();
+    let stored = store
+        .get_custom_value(SERVER_SPACE_KEY)
+        .await
+        .ok()
+        .flatten()
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    let mut last = stored.as_deref().and_then(|id| RoomId::new(id).ok());
+    sink.send(Event::ServerSpace(last.clone()));
+    loop {
+        match crate::explore::directory_space(&client).await {
+            Ok(space) => {
+                if space != last {
+                    let bytes = space
+                        .as_ref()
+                        .map_or_else(Vec::new, |id| id.as_str().into());
+                    if let Err(e) = store.set_custom_value(SERVER_SPACE_KEY, bytes).await {
+                        tracing::debug!("keeping the server's space failed: {e}");
+                    }
+                    sink.send(Event::ServerSpace(space.clone()));
+                    last = space;
+                }
+            }
+            Err(e) => tracing::debug!("reading the server's space from its directory: {e}"),
+        }
+        tokio::time::sleep(SERVER_SPACE_EVERY).await;
+    }
+}
+
 /// Streams top-level joined spaces as `SpacesChanged` diffs and fills in
 /// avatar thumbnails with `Set` diffs once they are decoded.
 pub(crate) async fn run(client: Client, service: Arc<SpaceService>, sink: Arc<dyn EventSink>) {

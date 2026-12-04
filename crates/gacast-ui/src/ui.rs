@@ -3757,7 +3757,9 @@ impl Ui {
         for change in changes {
             match change {
                 // The sidebar shows some of the spaces, so the diff's indexes are not its own.
-                Change::Spaces(_) | Change::PinnedSpaces => self.sync_servers(),
+                Change::Spaces(_) | Change::PinnedSpaces | Change::ServerSpace => {
+                    self.sync_servers()
+                }
                 Change::Timeline { room, diff } => {
                     if inner.timeline_room.borrow().as_ref() == Some(room) {
                         inner.timeline.apply(diff);

@@ -237,6 +237,9 @@ pub struct AppState {
     pub spaces: Vec<Space>,
     /// The spaces the user pinned to the sidebar, saved for the account. See [`crate::on_rail`].
     pub pinned_spaces: std::collections::BTreeSet<RoomId>,
+    /// The one space the homeserver's public room directory lists, if it lists exactly one.
+    /// See [`crate::main_space`].
+    pub server_space: Option<RoomId>,
     pub rooms: Vec<RoomSummary>,
     /// Derived: sum of `unread` over direct messages.
     pub dm_unread: u32,
@@ -584,6 +587,7 @@ impl Default for AppState {
             forwards: Vec::new(),
             spaces: Vec::new(),
             pinned_spaces: std::collections::BTreeSet::new(),
+            server_space: None,
             rooms: Vec::new(),
             dm_unread: 0,
             selection: Selection::Dms,
@@ -2366,6 +2370,9 @@ pub enum Event {
     SendReadReceipts(bool),
     /// The spaces the account pinned to the sidebar, as saved.
     PinnedSpaces(Vec<RoomId>),
+    /// The one space the homeserver's public room directory lists, or `None` when it lists
+    /// none or several.
+    ServerSpace(Option<RoomId>),
     /// What runs the noise suppression, as the end of a sentence ("the CPU").
     DenoiseBackend(Message),
     /// The GPUs noise suppression can run on.
@@ -2511,6 +2518,8 @@ pub enum Change {
     SendReadReceipts,
     /// `pinned_spaces` changed.
     PinnedSpaces,
+    /// `server_space` changed.
+    ServerSpace,
     Selection,
     Timeline {
         room: RoomId,
@@ -6871,6 +6880,12 @@ impl Core {
                     out.push(Change::PinnedSpaces);
                 }
             }
+            Event::ServerSpace(space) => {
+                if s.server_space != space {
+                    s.server_space = space;
+                    out.push(Change::ServerSpace);
+                }
+            }
             Event::SendReadReceipts(on) => {
                 // The first load also tells the UI it may now send the receipt it held back.
                 if !s.read_settings_loaded || s.send_read_receipts != on {
@@ -7282,6 +7297,7 @@ fn reset_account_data(s: &mut AppState) {
     s.violations.clear();
     s.spaces.clear();
     s.pinned_spaces.clear();
+    s.server_space = None;
     s.rooms.clear();
     s.dm_unread = 0;
     s.selection = Selection::Dms;

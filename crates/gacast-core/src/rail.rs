@@ -4,7 +4,8 @@
 //! of its own in the sidebar only when the user pinned it. A space of another server has no
 //! server entry to be listed under, so it always has one.
 //!
-//! A server with one space of its own has a main space: see [`main_space`].
+//! A homeserver whose public room directory lists exactly one space has a main space: see
+//! [`main_space`].
 
 use crate::id::RoomId;
 use crate::model::Space;
@@ -17,8 +18,12 @@ fn server_of(id: &str) -> Option<&str> {
 }
 
 /// Whether `space` is on another server than the active account. A space whose id names no
-/// server counts as the account's own.
+/// server counts as the account's own, and so does the space the homeserver's directory
+/// lists, wherever it was made.
 pub fn is_foreign_space(s: &AppState, space: &RoomId) -> bool {
+    if s.server_space.as_ref() == Some(space) {
+        return false;
+    }
     let own = s
         .active_account
         .as_ref()
@@ -60,17 +65,22 @@ pub fn is_pinned_space(s: &AppState, space: &RoomId) -> bool {
     s.pinned_spaces.contains(space)
 }
 
-/// The main space of the homeserver: the only joined top-level space of the account's own
-/// server, unless the user pinned it. It stands for the server. The homeserver's entry in the
-/// sidebar has its name and picture, and its rooms are listed with the rooms in no space. With
-/// a second space on the server, or with a pin, no space is the main one.
+/// The main space of the homeserver: the space its public room directory lists when it lists
+/// exactly one, if the user joined it as a top-level space and did not pin it. It stands for
+/// the server. The homeserver's entry in the sidebar has its name and picture, and its rooms
+/// are listed with the rooms in no space.
+///
+/// Matrix has no field for a server's own space: no spec section, MSC, `.well-known` key or
+/// client config names one, and Synapse's `auto_join_rooms` stays on the server. The public
+/// directory is what the server shows everyone, so a directory with one space in it is the
+/// server saying which space is its. A space the user made or joined is not enough, however
+/// few the user has.
 pub fn main_space(s: &AppState) -> Option<&Space> {
-    let mut own = s
-        .spaces
-        .iter()
-        .filter(|space| !is_foreign_space(s, &space.id));
-    let only = own.next()?;
-    (own.next().is_none() && !is_pinned_space(s, &only.id)).then_some(only)
+    let id = s.server_space.as_ref()?;
+    if is_pinned_space(s, id) {
+        return None;
+    }
+    s.spaces.iter().find(|space| space.id == *id)
 }
 
 /// Whether `space` is the [`main_space`].

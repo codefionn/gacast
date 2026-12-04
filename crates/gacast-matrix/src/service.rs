@@ -3066,6 +3066,10 @@ async fn activate(
         spaces_svc.clone(),
         inner.sink.clone(),
     )));
+    tasks.push(spawn_boxed(spaces::run_server_space(
+        client.clone(),
+        inner.sink.clone(),
+    )));
     match &*sync {
         Syncer::Sliding(sliding) => {
             tasks.push(spawn_boxed(rooms::run(
