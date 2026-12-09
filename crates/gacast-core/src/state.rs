@@ -237,6 +237,12 @@ pub struct AppState {
     pub spaces: Vec<Space>,
     /// The spaces the user pinned to the sidebar, saved for the account. See [`crate::on_rail`].
     pub pinned_spaces: std::collections::BTreeSet<RoomId>,
+    /// The saved pins arrived ([`Event::PinnedSpaces`]) since the account signed in.
+    pub(crate) pinned_spaces_loaded: bool,
+    /// Pins the user set or took off before the saved pins arrived, oldest first. The load
+    /// reads the account's database off the UI thread and can come seconds after sign-in; it
+    /// replaced a pin made in the meantime, and the space left the sidebar again.
+    pub(crate) pin_edits: Vec<(RoomId, bool)>,
     /// The one space the homeserver's public room directory lists, if it lists exactly one.
     /// See [`crate::main_space`].
     pub server_space: Option<RoomId>,
@@ -587,6 +593,8 @@ impl Default for AppState {
             forwards: Vec::new(),
             spaces: Vec::new(),
             pinned_spaces: std::collections::BTreeSet::new(),
+            pinned_spaces_loaded: false,
+            pin_edits: Vec::new(),
             server_space: None,
             rooms: Vec::new(),
             dm_unread: 0,
@@ -4923,6 +4931,9 @@ impl Core {
                 } else {
                     s.pinned_spaces.remove(&space)
                 };
+                if changed && !s.pinned_spaces_loaded {
+                    s.pin_edits.push((space.clone(), pinned));
+                }
                 changed.then(|| Command::SetSpacePinned {
                     space,
                     pinned,
@@ -6874,7 +6885,29 @@ impl Core {
                 }
             }
             Event::PinnedSpaces(spaces) => {
-                let spaces: std::collections::BTreeSet<RoomId> = spaces.into_iter().collect();
+                let mut spaces: std::collections::BTreeSet<RoomId> = spaces.into_iter().collect();
+                if !s.pinned_spaces_loaded {
+                    s.pinned_spaces_loaded = true;
+                    // What the user did before the load still holds, on top of what was saved.
+                    let edits = std::mem::take(&mut s.pin_edits);
+                    let saved = spaces.clone();
+                    for (space, pinned) in &edits {
+                        if *pinned {
+                            spaces.insert(space.clone());
+                        } else {
+                            spaces.remove(space);
+                        }
+                    }
+                    // The app saved the set core knew then, without the saved pins: it saves
+                    // the whole set again.
+                    if let Some((space, pinned)) = edits.last().filter(|_| spaces != saved) {
+                        s.forwards.push(Command::SetSpacePinned {
+                            space: space.clone(),
+                            pinned: *pinned,
+                            all: spaces.iter().cloned().collect(),
+                        });
+                    }
+                }
                 if s.pinned_spaces != spaces {
                     s.pinned_spaces = spaces;
                     out.push(Change::PinnedSpaces);
@@ -7297,6 +7330,8 @@ fn reset_account_data(s: &mut AppState) {
     s.violations.clear();
     s.spaces.clear();
     s.pinned_spaces.clear();
+    s.pinned_spaces_loaded = false;
+    s.pin_edits.clear();
     s.server_space = None;
     s.rooms.clear();
     s.dm_unread = 0;

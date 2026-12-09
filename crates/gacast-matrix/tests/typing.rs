@@ -136,9 +136,21 @@ async fn typing_starts_and_stops_on_send_clear_idle_and_switch(server: ServerKin
     alice.dispatch(Command::SelectRoom(other));
     bob_sees(false, "a room switch stops typing").await;
 
-    // Bob never sees himself typing.
-    bob.dispatch(typing(false));
+    // Bob never sees himself typing. Alice watches who types only in the room she has open,
+    // so she is back in it before bob types: Conduit sent bob's notice while she was still in
+    // the other room, and she never saw it (CI 2026-12-09).
+    // The adapter starts watching the room's typing next to its header, so the header it
+    // sends after the switch says the watch is up.
+    let seen = alice.sink.lock().events.len();
     alice.dispatch(Command::SelectRoom(room.clone()));
+    alice
+        .wait_for("alice back in the dm", |l| {
+            l.events[seen..]
+                .iter()
+                .any(|e| matches!(e, Event::RoomHeaderChanged { room: r, .. } if *r == room))
+        })
+        .await;
+    bob.dispatch(typing(false));
     alice
         .wait_for("alice sees bob typing", |l| sees_typing(l, &room, &bob_id))
         .await;

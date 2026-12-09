@@ -87,6 +87,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A space you pin to the sidebar right after signing in stays there. Before, the saved pins could load a few seconds later and take the new pin away.
+- In a call, a click on a person's name under their tile shows the tile larger again. When the name was too long for the tile, the cut name took the click instead.
 - Rooms show up in their space again when the space arrived in a later sync than the room, when the room names the space only in its own `m.space.parent`, and when the room is in a sub-space. The top-level space in the sidebar now lists the rooms of its sub-spaces too.
 - A deleted message in a chat says "Message deleted" with a bin icon, no longer "Unsupported message type: message deleted".
 - Setting up recovery right after signing in no longer fails with "A backup already exists on the homeserver" while the app is still creating its own key backup.

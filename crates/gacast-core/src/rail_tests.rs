@@ -116,6 +116,63 @@ fn the_saved_pins_arrive_as_an_event() {
 }
 
 #[test]
+fn a_pin_set_before_the_saved_pins_arrive_stays() {
+    // The load reads the account's database and can come seconds after sign-in (Conduit,
+    // CI 2026-12-09: a space pinned right after it was made left the sidebar again).
+    let mut c = signed_in(&["!new:x", "!old:x", "!other:x"]);
+    c.dispatch(Command::SetSpacePinned {
+        space: rid("!new:x"),
+        pinned: true,
+        all: vec![],
+    });
+    assert!(c.take_forwards().is_empty());
+    assert_eq!(
+        c.apply(Event::PinnedSpaces(vec![rid("!old:x")])),
+        [Change::PinnedSpaces]
+    );
+    assert_eq!(ids(&rail_spaces(c.state())), ["!new:x", "!old:x"]);
+    // The app saved only the new pin, so it saves the whole set again.
+    assert_eq!(
+        c.take_forwards(),
+        [Command::SetSpacePinned {
+            space: rid("!new:x"),
+            pinned: true,
+            all: vec![rid("!new:x"), rid("!old:x")],
+        }]
+    );
+
+    // Once loaded, a later load is the saved set as it is.
+    assert_eq!(
+        c.apply(Event::PinnedSpaces(vec![rid("!other:x")])),
+        [Change::PinnedSpaces]
+    );
+    assert_eq!(ids(&rail_spaces(c.state())), ["!other:x"]);
+    assert!(c.take_forwards().is_empty());
+}
+
+#[test]
+fn an_unpin_before_the_saved_pins_arrive_stays() {
+    let mut c = signed_in(&["!one:x"]);
+    let pin = |pinned| Command::SetSpacePinned {
+        space: rid("!one:x"),
+        pinned,
+        all: vec![],
+    };
+    c.dispatch(pin(true));
+    c.dispatch(pin(false));
+    c.apply(Event::PinnedSpaces(vec![rid("!one:x")]));
+    assert!(rail_spaces(c.state()).is_empty());
+    assert_eq!(
+        c.take_forwards(),
+        [Command::SetSpacePinned {
+            space: rid("!one:x"),
+            pinned: false,
+            all: vec![],
+        }]
+    );
+}
+
+#[test]
 fn moving_a_space_sends_the_whole_new_order_and_waits_for_sync() {
     let mut c = signed_in(&["!a:x", "!b:x", "!c:x"]);
     let mv = |space: &str, target: &str| Command::MoveSpace {
