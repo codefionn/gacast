@@ -10254,8 +10254,13 @@ fn check_presence(
         let tip = built
             .app
             .tooltip_label(find(&built.app, Role::Button, name)?);
-        // A member's tooltip names the whole id after the presence.
-        if tip.as_deref().is_some_and(|tip| tip.starts_with(words)) {
+        // A member's tooltip names the whole id after the presence. A row whose preview the
+        // ellipsis cuts shows the whole preview first, then the row's own words.
+        let after_cut = format!(" · {words}");
+        if tip
+            .as_deref()
+            .is_some_and(|tip| tip.starts_with(words) || tip.contains(&after_cut))
+        {
             Ok(())
         } else {
             Err(format!(
