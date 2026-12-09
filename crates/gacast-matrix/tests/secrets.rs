@@ -49,7 +49,8 @@ fn log_lines_never_mention_keys_or_passwords() {
 fn recovery_keys_are_zeroizing_in_the_adapter() {
     let src = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/trust.rs"))
         .unwrap();
-    assert!(src.contains("Zeroizing::new(client.encryption().recovery().enable().await?)"));
+    assert!(src.contains("Zeroizing::new(enc.recovery().enable().await?)"));
+    assert!(src.contains("r => Zeroizing::new(r?)"));
     assert!(src.contains("Zeroizing::new(client.encryption().recovery().reset_key().await?)"));
     assert!(src.contains("key: &Zeroizing<String>"));
     assert!(src.contains("password: &Zeroizing<String>"));

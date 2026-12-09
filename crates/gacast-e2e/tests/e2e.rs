@@ -1446,6 +1446,16 @@ fn alice_verifies_bob_from_the_lobby_and_notices_his_identity_change(server: Ser
     bob.click("Add");
     bob.type_into("Address or link", &space_id);
     bob.click("Join");
+    // Harbor is no server's main space, so it is listed under the homeserver. Pinned, it has
+    // its entry in the sidebar.
+    bob.wait_state("bob joined the space", |s| {
+        s.spaces.iter().any(|x| x.name == "Harbor")
+    });
+    bob.click_starting_with("Rooms on ");
+    bob.wait_for_button("Harbor");
+    bob.click("Harbor");
+    bob.wait_for_button("Pin to sidebar");
+    bob.click("Pin to sidebar");
     bob.wait_for_button("Harbor");
     bob.forbid_dialogs = true;
     bob.wait_for("bob's invite as a notice", |d| {

@@ -501,11 +501,11 @@ pub(crate) async fn setup_recovery(client: &Client, sink: &Arc<dyn EventSink>) -
             while !enc.backups().are_enabled().await && tokio::time::Instant::now() < deadline {
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             }
-            enc.recovery().enable().await?
+            Zeroizing::new(enc.recovery().enable().await?)
         }
-        r => r?,
+        r => Zeroizing::new(r?),
     };
-    sink.send(Event::RecoveryKey(Zeroizing::new(key)));
+    sink.send(Event::RecoveryKey(key));
     Ok(())
 }
 

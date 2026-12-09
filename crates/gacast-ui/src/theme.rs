@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use schnellui::ThemeMode;
 use schnellui::scene::Color;
 use schnellui::widgets::{
-    ComponentInteractions, InteractionStates, InteractionStyle, Shape, Theme,
+    ComponentInteractions, InteractionStates, InteractionStyle, Shape, SpotlightStyle, Theme,
 };
 
 /// Ultramarine on a dark page, lightened only as far as it must be: it is link text on the
@@ -1439,6 +1439,8 @@ pub const fn light() -> Theme {
         media: Color::rgb(0xC6, 0xCA, 0xD8),
         page: Color::rgb(0xF3, 0xF4, 0xF9),
         shape: SHAPE,
+        // Scrim, ring and callout follow the colours above.
+        spotlight: SpotlightStyle::AUTO,
     }
 }
 
@@ -1472,6 +1474,8 @@ pub const fn dark() -> Theme {
         media: Color::rgb(0x3A, 0x40, 0x60),
         page: Color::rgb(0x17, 0x1C, 0x36),
         shape: SHAPE,
+        // Scrim, ring and callout follow the colours above.
+        spotlight: SpotlightStyle::AUTO,
     }
 }
 
@@ -1512,6 +1516,8 @@ pub const fn high_contrast() -> Theme {
         media: Color::rgb(0x2A, 0x2D, 0x3C),
         page: Color::rgb(0x00, 0x00, 0x00),
         shape: SHAPE,
+        // Scrim, ring and callout follow the colours above.
+        spotlight: SpotlightStyle::AUTO,
     }
 }
 
@@ -1540,6 +1546,8 @@ pub const fn night() -> Theme {
         media: Color::rgb(0x3A, 0x32, 0x28),
         page: Color::rgb(0x1C, 0x17, 0x12),
         shape: SHAPE,
+        // Scrim, ring and callout follow the colours above.
+        spotlight: SpotlightStyle::AUTO,
     }
 }
 
