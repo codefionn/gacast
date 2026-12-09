@@ -20,7 +20,7 @@ This document is the constitution of **gacast**. It is written for the humans an
 
 ## 1. Identity
 
-gacast is a native desktop Matrix client written in Rust. It does chat, voice, video and screen sharing on Windows, Linux and macOS. It draws its UI with [schnellui](../schnellui) and runs extensions in [oximond](../oximond), a Lua runtime, inside a sandbox that only exposes what the user turned on.
+gacast is a native desktop Matrix client written in Rust. It does chat, voice, video and screen sharing on Windows, Linux and macOS. It draws its UI with [schnellui](https://github.com/codefionn/schnellui) and runs extensions in [oximond](https://github.com/codefionn/oximond), a Lua runtime, inside a sandbox that only exposes what the user turned on.
 
 It should feel like the chat apps people already like using: a left rail of servers, quick switching, calls one click away. Underneath it is plain Matrix. Every byte it sends is a spec'd Matrix event or a spec'd MatrixRTC media stream.
 

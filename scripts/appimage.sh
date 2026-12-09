@@ -57,10 +57,6 @@ else
   base=${BASE_IMAGE:-ubuntu:24.04}
   rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
   image=gacast-appimage-build:$rust-$(echo "$base" | tr -c 'a-zA-Z0-9.\n' -)
-  parent=$(dirname "$root")
-  for sibling in schnellui oximond; do
-    [ -d "$parent/$sibling" ] || { echo "Missing $parent/$sibling (see SOUL.md)." >&2; exit 1; }
-  done
 
   "$engine" build -t "$image" \
     --build-arg BASE_IMAGE="$base" --build-arg RUST_VERSION="$rust" \
@@ -75,8 +71,6 @@ else
   mkdir -p "$out/cargo-home"
   "$engine" run --rm "${user[@]}" \
     -v "$root:/src/gacast" \
-    -v "$parent/schnellui:/src/schnellui:ro" \
-    -v "$parent/oximond:/src/oximond:ro" \
     -v "$out/cargo-home:/cargo-home" \
     -e HOME=/tmp -e CARGO_HOME=/cargo-home \
     -e CARGO_TARGET_DIR=/src/gacast/target/appimage/build \

@@ -10,13 +10,20 @@ license = "MIT OR Apache-2.0"
 rust-version = "1.97"
 repository = "https://github.com/codefionn/gacast"
 
-# Sibling checkouts of schnellui and oximond (see SOUL.md). Crates take them with
-# `workspace = true`. Flow worktrees reach them through symlinks next to the worktree.
+# schnellui and oximond come from git, pinned to a commit in Cargo.lock. `cargo update -p
+# schnellui` (or `-p oximond`) moves one to its newest main. To build against local
+# checkouts instead, patch them in your own .cargo/config.toml:
+#   [patch."https://github.com/codefionn/schnellui"]
+#   schnellui = { path = "../schnellui/crates/schnellui" }
+#   schnellui-icons-md = { path = "../schnellui/crates/schnellui-icons-md" }
+#   [patch."https://github.com/codefionn/oximond"]
+#   oximond = { path = "../oximond/crates/oximond" }
+# Crates take them with `workspace = true`.
 [workspace.dependencies]
-schnellui = { path = "../schnellui/crates/schnellui" }
-schnellui-icons-md = { path = "../schnellui/crates/schnellui-icons-md" }
+schnellui = { git = "https://github.com/codefionn/schnellui", branch = "main" }
+schnellui-icons-md = { git = "https://github.com/codefionn/schnellui", branch = "main" }
 # The Lua runtime that runs extensions (gacast-ext).
-oximond = { path = "../oximond/crates/oximond" }
+oximond = { git = "https://github.com/codefionn/oximond", branch = "main" }
 # QR codes for MSC4108 sign-in. No image backend: gacast-ui draws the modules itself.
 qrcode = { version = "0.14.1", default-features = false }
 
@@ -38,7 +45,7 @@ opt-level = 1
 [profile.dev.package.gacast-denoise]
 opt-level = 3
 
-# Release builds trade link time for size (see ../schnellui/docs/binary-size.md). Debug info
+# Release builds trade link time for size (see schnellui's docs/binary-size.md). Debug info
 # goes, symbol names stay so backtraces still name functions.
 [profile.release]
 lto = "thin"

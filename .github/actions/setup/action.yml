@@ -1,6 +1,6 @@
 # The setup every ci.yml job shares: toolchain, patched crates, the build cache and the
-# native libraries. The caller checks out gacast, schnellui and oximond next to each other
-# first, since this file lives in the gacast checkout.
+# native libraries. The caller checks out gacast first, since this file lives in the gacast
+# checkout. Cargo fetches schnellui and oximond from git.
 name: setup
 description: Toolchain, patched crates, cache and native dependencies for a gacast build
 inputs:

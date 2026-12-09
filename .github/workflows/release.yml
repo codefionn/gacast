@@ -86,20 +86,9 @@ jobs:
       GACAST_RELEASE_KEY: ${{ vars.GACAST_RELEASE_KEY }}
       GACAST_RELEASE_REPO: ${{ github.repository }}
     steps:
-      # schnellui and oximond are path dependencies next to gacast.
       - uses: actions/checkout@v7
         with:
           path: gacast
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: codefionn/schnellui
-          path: schnellui
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: codefionn/oximond
-          path: oximond
           persist-credentials: false
       - name: Install toolchain from rust-toolchain.toml
         working-directory: gacast
@@ -141,16 +130,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: gacast
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: codefionn/schnellui
-          path: schnellui
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: codefionn/oximond
-          path: oximond
           persist-credentials: false
       - name: Install toolchain from rust-toolchain.toml
         working-directory: gacast

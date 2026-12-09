@@ -27,18 +27,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      # schnellui and oximond are path dependencies next to gacast.
       - uses: actions/checkout@v7
         with:
           path: gacast
-      - uses: actions/checkout@v7
-        with:
-          repository: codefionn/schnellui
-          path: schnellui
-      - uses: actions/checkout@v7
-        with:
-          repository: codefionn/oximond
-          path: oximond
       - uses: ./gacast/.github/actions/setup
       - name: Format
         working-directory: gacast
@@ -82,18 +73,9 @@ jobs:
           - name: rtc, testbed
             run: cargo test --no-fail-fast -p gacast-rtc -p gacast-testbed
     steps:
-      # schnellui and oximond are path dependencies next to gacast.
       - uses: actions/checkout@v7
         with:
           path: gacast
-      - uses: actions/checkout@v7
-        with:
-          repository: codefionn/schnellui
-          path: schnellui
-      - uses: actions/checkout@v7
-        with:
-          repository: codefionn/oximond
-          path: oximond
       # The cache holds the dependencies only. The container jobs share one, which the first
       # e2e share saves with the dependencies of every container suite in it (see there).
       - uses: ./gacast/.github/actions/setup
@@ -117,18 +99,9 @@ jobs:
       matrix:
         shard: [1, 2, 3]
     steps:
-      # schnellui and oximond are path dependencies next to gacast.
       - uses: actions/checkout@v7
         with:
           path: gacast
-      - uses: actions/checkout@v7
-        with:
-          repository: codefionn/schnellui
-          path: schnellui
-      - uses: actions/checkout@v7
-        with:
-          repository: codefionn/oximond
-          path: oximond
       - uses: ./gacast/.github/actions/setup
         id: setup
         with:

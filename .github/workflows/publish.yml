@@ -124,22 +124,12 @@ jobs:
       run:
         working-directory: gacast
     steps:
-      # Cargo loads the whole workspace, so the siblings and .patched/ must exist even
-      # though gacast-release uses none of them.
+      # Cargo loads the whole workspace, so .patched/ must exist even though
+      # gacast-release does not use it.
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag }}
           path: gacast
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: codefionn/schnellui
-          path: schnellui
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          repository: codefionn/oximond
-          path: oximond
           persist-credentials: false
       - name: Install toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install

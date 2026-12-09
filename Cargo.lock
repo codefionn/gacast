@@ -6446,6 +6446,7 @@ dependencies = [
 [[package]]
 name = "oximond"
 version = "0.1.0"
+source = "git+https://github.com/codefionn/oximond?branch=main#66cc6b7baa19a8a6e3dfd76b6ea2d439736ed95d"
 dependencies = [
  "bincode 2.0.1",
  "cc",
@@ -6464,6 +6465,7 @@ dependencies = [
 [[package]]
 name = "oximond-mir"
 version = "0.1.0"
+source = "git+https://github.com/codefionn/oximond?branch=main#66cc6b7baa19a8a6e3dfd76b6ea2d439736ed95d"
 
 [[package]]
 name = "parking"
@@ -8093,6 +8095,7 @@ dependencies = [
 [[package]]
 name = "schnellui"
 version = "0.1.0"
+source = "git+https://github.com/codefionn/schnellui?branch=main#83e1bc08d27da1d5568437d837ff35d5d1c149aa"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -8131,6 +8134,7 @@ dependencies = [
 [[package]]
 name = "schnellui-icons-md"
 version = "0.1.0"
+source = "git+https://github.com/codefionn/schnellui?branch=main#83e1bc08d27da1d5568437d837ff35d5d1c149aa"
 dependencies = [
  "md-icons",
  "schnellui",
@@ -8139,6 +8143,7 @@ dependencies = [
 [[package]]
 name = "schnellui-macro"
 version = "0.1.0"
+source = "git+https://github.com/codefionn/schnellui?branch=main#83e1bc08d27da1d5568437d837ff35d5d1c149aa"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -8149,6 +8154,7 @@ dependencies = [
 [[package]]
 name = "schnellui-view-parser"
 version = "0.1.0"
+source = "git+https://github.com/codefionn/schnellui?branch=main#83e1bc08d27da1d5568437d837ff35d5d1c149aa"
 dependencies = [
  "proc-macro2",
  "quote",
