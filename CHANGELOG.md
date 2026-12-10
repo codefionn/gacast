@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-10
+
 ### Added
 
 - Native desktop Matrix client with end-to-end encrypted messaging, direct messages, group rooms, threads, replies, reactions, polls, mentions, link previews, attachments, voice messages, location sharing, and pinned messages.
@@ -127,4 +129,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tighten app lock, platform integration, and log scrubbing by stopping media capture, playback, and background commands while locked, sanitizing Linux notification markup and macOS file picker arguments, blocking attachment parameters in mailto links, and redacting additional secret formats in diagnostic logs.
 - Restrict the app's data directory to the user from the start, so newly created database files are never briefly readable by other local users before their own permissions are tightened.
 
-[Unreleased]: https://github.com/codefionn/gacast/commits/main
+[Unreleased]: https://github.com/codefionn/gacast/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/codefionn/gacast/releases/tag/v0.1.0
