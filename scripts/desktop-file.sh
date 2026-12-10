@@ -20,7 +20,8 @@ case "${1:-}" in
   install)
     bin=$(realpath -m "${2:-$root/target/debug/gacast}")
     mkdir -p "$dir"
-    sed -e "s|^Exec=.*|Exec=\"$bin\" %U|" "$root/packaging/$id.desktop" >"$file.tmp"
+    # Every Exec line, the actions' too, runs the given binary.
+    sed -e "s|^Exec=gacast |Exec=\"$bin\" |" "$root/packaging/$id.desktop" >"$file.tmp"
     echo "NoDisplay=true" >>"$file.tmp"
     mv "$file.tmp" "$file"
     echo "Installed $file"

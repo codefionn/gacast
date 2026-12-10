@@ -7,10 +7,12 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gacast_core::{AppState, Command, Membership, RoomId, RoomTag};
+use gacast_core::{AppState, RoomId, RoomTag};
 use gacast_ui::Ui;
 use schnellui::platform::{TrayAction, TrayEvent, TrayIcon, TrayImage, TrayItem};
-use schnellui::{App, RedrawSignal, TrayController, WindowRequest};
+use schnellui::{App, RedrawSignal, TrayController};
+
+use crate::actions::{ShellAction, perform};
 
 /// How many favourite voice rooms the menu lists. More make it a long list to read
 /// through for a quick join.
@@ -55,8 +57,7 @@ impl TrayState {
                 .rooms
                 .iter()
                 .filter(|r| {
-                    r.is_call
-                        && r.membership == Membership::Joined
+                    crate::actions::is_voice_room_joined(r)
                         && s.room_tags.get(&r.id) == Some(&RoomTag::Favourite)
                 })
                 .take(FAVOURITE_ROOMS)
@@ -213,25 +214,12 @@ fn on_event(ui: &Ui, redraw: &RedrawSignal, rooms: &[RoomId], event: TrayEvent) 
             return;
         }
     };
-    let call = ui.with_state(|s| {
-        s.active_call
-            .as_ref()
-            .map(|c| (c.room.clone(), c.muted, c.deafened))
-    });
-    match id.as_str() {
-        OPEN => redraw.request_window(WindowRequest::Show),
-        QUIT => redraw.request_window(WindowRequest::Quit),
-        MUTE => {
-            if let Some((_, muted, _)) = call {
-                ui.dispatch(Command::SetMuted(!muted));
-            }
-        }
-        DEAFEN => {
-            if let Some((_, _, deafened)) = call {
-                ui.dispatch(Command::SetDeafened(!deafened));
-            }
-        }
-        LEAVE => ui.dispatch(Command::LeaveCall),
+    let action = match id.as_str() {
+        OPEN => ShellAction::Open,
+        QUIT => ShellAction::Quit,
+        MUTE => ShellAction::ToggleMute,
+        DEAFEN => ShellAction::ToggleDeafen,
+        LEAVE => ShellAction::LeaveCall,
         other => {
             let room = other
                 .strip_prefix(ROOM_PREFIX)
@@ -241,13 +229,15 @@ fn on_event(ui: &Ui, redraw: &RedrawSignal, rooms: &[RoomId], event: TrayEvent) 
                 return;
             };
             // The room's entry is checked while the user is in its call: choosing it leaves.
-            if call.is_some_and(|(here, ..)| here == *room) {
-                ui.dispatch(Command::LeaveCall);
+            let here = ui.with_state(|s| s.active_call.as_ref().is_some_and(|c| c.room == *room));
+            if here {
+                ShellAction::LeaveCall
             } else {
-                ui.dispatch(Command::JoinCall { room: room.clone() });
+                ShellAction::Join(room.clone())
             }
         }
-    }
+    };
+    perform(ui, redraw, &action);
 }
 
 #[cfg(test)]

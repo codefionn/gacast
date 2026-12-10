@@ -7,3 +7,19 @@ Icon=eu.codefionn.gacast
 Terminal=false
 Categories=Network;InstantMessaging;Chat;
 StartupWMClass=eu.codefionn.gacast
+Actions=toggle-mute;toggle-deafen;leave-call;
+
+[Desktop Action toggle-mute]
+Name=Mute or unmute microphone
+Name[de]=Mikrofon stumm- oder wieder einschalten
+Exec=gacast --action toggle-mute
+
+[Desktop Action toggle-deafen]
+Name=Turn call sound off or on
+Name[de]=Anrufton aus- oder einschalten
+Exec=gacast --action toggle-deafen
+
+[Desktop Action leave-call]
+Name=Leave call
+Name[de]=Anruf verlassen
+Exec=gacast --action leave-call

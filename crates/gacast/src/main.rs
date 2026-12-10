@@ -9,6 +9,7 @@ use std::{path::PathBuf, process::ExitCode};
 
 use clap::{Parser, ValueEnum};
 use gacast_app::{AppConfig, SecretStoreChoice};
+use schnellui::platform::InstanceClaim;
 use tracing_subscriber::{
     EnvFilter, Layer as _, layer::SubscriberExt as _, util::SubscriberInitExt as _,
 };
@@ -33,6 +34,50 @@ struct Cli {
     /// shows no tray icons the window opens as usual.
     #[arg(long)]
     background: bool,
+
+    /// Ask gacast to do something: open, quit, toggle-mute, toggle-deafen, leave-call or
+    /// join:<room id>. When gacast already runs, this start hands the action to it and ends;
+    /// otherwise gacast starts and joins the room once it has loaded. The taskbar jump list
+    /// and the desktop file's actions use it.
+    #[arg(long, value_name = "ACTION", value_parser = parse_action)]
+    action: Option<gacast_app::ShellAction>,
+}
+
+fn parse_action(id: &str) -> Result<gacast_app::ShellAction, String> {
+    gacast_app::ShellAction::parse(id).ok_or_else(|| {
+        "expected open, quit, toggle-mute, toggle-deafen, leave-call or join:<room id>".to_owned()
+    })
+}
+
+/// Claims the single instance channel. A restarted gacast waits up to 15 s for the process
+/// that restarted it to end and give the channel up.
+fn claim_instance(
+    name: &str,
+    restarted: bool,
+) -> Result<InstanceClaim, schnellui::platform::InstanceError> {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        match schnellui::platform::claim_instance(name) {
+            Ok(InstanceClaim::Secondary(_)) if restarted && std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            other => return other,
+        }
+    }
+}
+
+/// The name of the single instance channel for `data_dir`: one running gacast per data
+/// folder, so a test copy on another folder runs beside the everyday one.
+fn instance_name(data_dir: &std::path::Path) -> String {
+    // FNV-1a: stable across builds and platforms, unlike the std hasher.
+    let hash = data_dir
+        .as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    format!("{}.{hash:016x}", gacast_app::APP_ID)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -65,11 +110,33 @@ fn main() -> ExitCode {
     schnellui::platform::attach_parent_console();
     let cli = Cli::parse();
     let data_dir = match cli.resolve_data_dir() {
-        Ok(dir) => dir,
+        // Absolute, so a jump list task finds the same folder from any working directory.
+        Ok(dir) => std::path::absolute(&dir).unwrap_or(dir),
         Err(message) => {
             eprintln!("gacast: {message}");
             return ExitCode::FAILURE;
         }
+    };
+    // One gacast per data folder: a second start hands its action to the first and ends,
+    // before it opens the log book or the store the first one holds.
+    let restarted = std::env::var_os(gacast_app::RESTART_ENV).is_some();
+    let instance = match claim_instance(&instance_name(&data_dir), restarted) {
+        Ok(InstanceClaim::Primary(server)) => Ok(server),
+        Ok(InstanceClaim::Secondary(running)) => {
+            // An autostart while gacast already runs has nothing to say.
+            if cli.background && cli.action.is_none() {
+                return ExitCode::SUCCESS;
+            }
+            let message = gacast_app::ShellAction::message(cli.action.as_ref());
+            return match running.send(&message) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("gacast: gacast already runs on this data folder, but {e}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        Err(e) => Err(e),
     };
     // The log book in the data dir keeps a week of lines for Settings > General to copy or
     // save. Without it the app runs the same and only the terminal has the lines.
@@ -109,6 +176,14 @@ fn main() -> ExitCode {
         tracing::info!("memory hardening: {hardening}");
     }
     tracing::info!("data dir: {}", data_dir.display());
+    let instance = instance
+        .inspect_err(|e| tracing::warn!("later starts cannot reach this one: {e}"))
+        .ok();
+    let launch_args = if cli.data_dir.is_some() {
+        vec!["--data-dir".into(), data_dir.to_string_lossy().into_owned()]
+    } else {
+        Vec::new()
+    };
     let mut config = AppConfig::new(data_dir);
     config.logbook = logbook;
     // A data download goes where the user looks for downloads. Without such a folder it
@@ -137,6 +212,12 @@ fn main() -> ExitCode {
     config.background = cli.background;
     // Settings > General can turn on the start at sign-in where this is an AppImage.
     config.autostart = gacast_app::appimage_autostart();
+    // The taskbar jump list or the dock menu. A task starts gacast with --action, and the
+    // data folder when it is not the default.
+    config.jump_list = true;
+    config.launch_args = launch_args;
+    config.instance = instance;
+    config.start_action = cli.action;
     if cli.secret_store == KeyStore::Passphrase {
         config.secret_store = SecretStoreChoice::None;
     }
@@ -224,6 +305,27 @@ mod tests {
         assert!(!Cli::try_parse_from(["gacast"]).unwrap().background);
         // The autostart entry passes the same word.
         assert_eq!(gacast_platform::BACKGROUND_ARG, "--background");
+    }
+
+    #[test]
+    fn actions_are_checked_on_the_command_line() {
+        let cli = Cli::try_parse_from(["gacast", "--action", "toggle-mute"]).unwrap();
+        assert_eq!(cli.action, Some(gacast_app::ShellAction::ToggleMute));
+        let cli = Cli::try_parse_from(["gacast", "--action", "join:!a:example.org"]).unwrap();
+        assert_eq!(cli.action.unwrap().id(), "join:!a:example.org");
+        assert!(Cli::try_parse_from(["gacast", "--action", "dance"]).is_err());
+    }
+
+    #[test]
+    fn each_data_folder_has_its_own_instance() {
+        let a = instance_name(std::path::Path::new("/home/a/.local/share/gacast"));
+        assert_eq!(
+            a,
+            instance_name(std::path::Path::new("/home/a/.local/share/gacast"))
+        );
+        assert_ne!(a, instance_name(std::path::Path::new("/tmp/test-gacast")));
+        assert!(a.starts_with("eu.codefionn.gacast."));
+        assert!(a.len() <= 64);
     }
 
     #[test]

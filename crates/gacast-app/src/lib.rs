@@ -24,11 +24,13 @@ mod engine;
 #[cfg(feature = "extensions")]
 mod extensions;
 // Built without the `extensions` feature: the same calls, and nothing runs.
+mod actions;
 #[cfg(not(feature = "extensions"))]
 #[path = "extensions_off.rs"]
 mod extensions;
 mod film;
 mod guard;
+mod jump_list;
 mod logbook;
 mod player;
 mod recorder;
@@ -47,7 +49,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gacast_core::{AuthState, Command, Core, Event, QrPurpose, SetupStep};
@@ -59,6 +61,7 @@ use gacast_ui::{Language, LayoutId, Ui};
 use schnellui::{App, WindowUpdate};
 use tokio::runtime::Runtime;
 
+pub use actions::{ACTION_ARG, ShellAction};
 use bridge::{Forward, Sink, UiMsg, UiPrompt, Wake};
 use calls::VideoCmd;
 pub use calls::{AudioBackend, DefaultsChanged, SystemAudio};
@@ -89,6 +92,25 @@ pub fn register_app_id() {
         tracing::info!("portal permissions are kept under {id}");
         gacast_platform::set_portal_app_id(id);
     }
+}
+
+/// How long a start with `--action join:<room>` waits for the room to load.
+const START_JOIN_PATIENCE: Duration = Duration::from_secs(120);
+
+/// What a later start of gacast asked for. Joining a call also brings up the window, so the
+/// user sees the call they started.
+fn on_instance_message(ui: &Ui, redraw: &schnellui::RedrawSignal, message: &[String]) {
+    let Some(action) = ShellAction::from_message(message) else {
+        tracing::warn!(
+            "a later start sent {} arguments gacast does not know",
+            message.len()
+        );
+        return;
+    };
+    if matches!(action, ShellAction::Join(_)) {
+        actions::perform(ui, redraw, &ShellAction::Open);
+    }
+    actions::perform(ui, redraw, &action);
 }
 
 /// The "start when I sign in" setting of Settings > General for this process: an XDG
@@ -206,6 +228,18 @@ pub struct AppConfig {
     /// Whether the app shows a tray icon where the system has a tray. [`AppConfig::new`]
     /// turns it off, so a test never puts an icon on the desktop. The binary turns it on.
     pub tray: bool,
+    /// Whether the app fills the jump list of its taskbar button (Windows) or its dock menu
+    /// (macOS). Off in [`AppConfig::new`], on in the binary.
+    pub jump_list: bool,
+    /// What a jump list task passes before `--action <id>` when it starts gacast, such as
+    /// `--data-dir` for a data folder that is not the default.
+    pub launch_args: Vec<String>,
+    /// The single instance channel this process holds: later starts of gacast send their
+    /// action here and end. `None` runs without one.
+    pub instance: Option<schnellui::platform::InstanceServer>,
+    /// The `--action` this start was given. Joining a voice room waits until the room has
+    /// loaded, two minutes at most; actions on a call have none to act on yet.
+    pub start_action: Option<ShellAction>,
 }
 
 /// Whether the app decides at start to show the first-run setup wizard.
@@ -245,6 +279,10 @@ impl AppConfig {
             background: false,
             autostart: None,
             tray: false,
+            jump_list: false,
+            launch_args: Vec::new(),
+            instance: None,
+            start_action: None,
         }
     }
 }
@@ -426,6 +464,10 @@ pub struct AppHandle {
     watched: RefCell<Vec<gacast_core::UserId>>,
     /// The tray icon, where the system has a tray and the config asked for one.
     tray: Option<tray::TrayMenu>,
+    /// The jump list or dock menu, where the system has one and the config asked for it.
+    jump_list: Option<jump_list::JumpMenu>,
+    /// A voice room this start was asked to join, and until when to wait for it to load.
+    pending_join: RefCell<Option<(gacast_core::RoomId, Instant)>>,
     /// Shows the OS notifications that [`gacast_core::notification_for`] allows.
     notifier: Arc<dyn gacast_platform::Notifier>,
 }
@@ -454,7 +496,7 @@ fn url_opener(browser: Arc<dyn Browser>) -> impl Fn(&str) + 'static {
 /// # Panics
 ///
 /// If the OS refuses to start the runtime's threads.
-pub fn build(config: AppConfig) -> (App, AppHandle) {
+pub fn build(mut config: AppConfig) -> (App, AppHandle) {
     guard::mark_ui_thread();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -1101,11 +1143,34 @@ pub fn build(config: AppConfig) -> (App, AppHandle) {
     } else {
         None
     };
+    // The jump list of the taskbar button, or the dock menu.
+    let jump_list = if config.jump_list {
+        jump_list::JumpMenu::install(&mut app, &ui, config.launch_args.clone())
+    } else {
+        None
+    };
+    // A later start of gacast hands its action over and ends.
+    if let Some(server) = config.instance.take() {
+        let (ui, redraw) = (ui.clone(), app.redraw_signal());
+        app.serve_instance(server, move |message| {
+            on_instance_message(&ui, &redraw, &message);
+        });
+    }
+    let pending_join = match config.start_action.take() {
+        Some(ShellAction::Join(room)) => Some((room, Instant::now() + START_JOIN_PATIENCE)),
+        Some(other) => {
+            tracing::info!("nothing to do for {} at the start", other.id());
+            None
+        }
+        None => None,
+    };
 
     (
         app,
         AppHandle {
             tray,
+            jump_list,
+            pending_join: RefCell::new(pending_join),
             level_ticking,
             slider_ticking,
             ui,
@@ -1396,7 +1461,31 @@ impl AppHandle {
         if let Some(tray) = &self.tray {
             tray.refresh(&self.ui);
         }
+        if let Some(jump_list) = &self.jump_list {
+            jump_list.refresh(&self.ui);
+        }
+        self.join_when_loaded();
         update
+    }
+
+    /// Joins the voice room the start was asked to join, once it has loaded and the app is
+    /// unlocked. Gives up after [`START_JOIN_PATIENCE`].
+    fn join_when_loaded(&self) {
+        let Some((room, until)) = self.pending_join.borrow().clone() else {
+            return;
+        };
+        if Instant::now() > until {
+            tracing::info!("{room} did not load in time to join its call");
+            self.pending_join.replace(None);
+            return;
+        }
+        if self
+            .ui
+            .with_state(|s| !s.lock.locked && actions::joinable(s, &room))
+        {
+            self.pending_join.replace(None);
+            self.ui.dispatch(Command::JoinCall { room });
+        }
     }
 
     /// Tells the ticker whether a slider edit still waits to reach the whole window.
@@ -1474,12 +1563,22 @@ impl AppHandle {
             std::env::args_os().skip(1).collect(),
         );
         self.stop();
-        if let Err(e) = std::process::Command::new(&program).args(&args).spawn() {
+        // This process holds the single instance channel until it exits: the new one waits
+        // for it instead of handing itself over.
+        if let Err(e) = std::process::Command::new(&program)
+            .args(&args)
+            .env(RESTART_ENV, std::process::id().to_string())
+            .spawn()
+        {
             tracing::warn!("could not start {} again: {e}", program.display());
         }
         std::process::exit(0)
     }
 }
+
+/// Set for a process that [`AppHandle::relaunch`] started, to the id of the process that
+/// started it. The new process waits for the old one to give up the single instance channel.
+pub const RESTART_ENV: &str = "GACAST_RESTARTED_FROM";
 
 /// How long dropping the app waits for the Matrix adapter to stop its sync.
 const MATRIX_SHUTDOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -1491,11 +1590,27 @@ fn restart_command(
     exe: std::path::PathBuf,
     args: Vec<std::ffi::OsString>,
 ) -> (std::path::PathBuf, Vec<std::ffi::OsString>) {
-    // A restart is asked for in the window, so the new process opens one too.
-    let args = args
-        .into_iter()
-        .filter(|arg| arg.as_os_str() != gacast_platform::BACKGROUND_ARG)
-        .collect();
+    // A restart is asked for in the window, so the new process opens one too, and does not
+    // do the start's action a second time.
+    let mut kept = Vec::with_capacity(args.len());
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg.as_os_str() == gacast_platform::BACKGROUND_ARG {
+            continue;
+        }
+        if arg.as_os_str() == ACTION_ARG {
+            args.next();
+            continue;
+        }
+        if arg
+            .to_str()
+            .is_some_and(|a| a.starts_with(&format!("{ACTION_ARG}=")))
+        {
+            continue;
+        }
+        kept.push(arg);
+    }
+    let args = kept;
     match appimage.filter(|p| !p.is_empty()) {
         Some(image) => (image.into(), args),
         None => (exe, args),
@@ -1693,6 +1808,8 @@ mod tests {
             watched: RefCell::new(Vec::new()),
             notifier: Arc::new(gacast_platform::NoNotifier),
             tray: None,
+            jump_list: None,
+            pending_join: RefCell::new(None),
         }
     }
 
@@ -1916,6 +2033,9 @@ mod restart_tests {
     #[test]
     fn a_restart_opens_a_window_even_after_a_start_in_the_tray() {
         let args = vec![
+            OsString::from("--action"),
+            OsString::from("toggle-mute"),
+            OsString::from("--action=leave-call"),
             OsString::from("--background"),
             OsString::from("--data-dir"),
             OsString::from("/d"),

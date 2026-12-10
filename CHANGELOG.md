@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--background` starts gacast in the tray without a window, and closing the window hides it there again. Where the desktop shows no tray the window opens as usual.
 - "Start gacast when I sign in" in Settings > General for the Linux AppImage. It writes an XDG autostart entry, which KDE Plasma, GNOME, Xfce, Cinnamon, MATE and LXQt read, and follows the AppImage when it moves.
 - An option in the Windows installer to start gacast in the tray at sign-in.
+- A jump list on the Windows taskbar button and a dock menu on macOS: mute, deafen or leave the call while in one, and join one of up to five favourite voice rooms. On Linux the desktop file offers mute, deafen and leave as actions in the launcher's menu.
+- `--action` asks a running gacast to open, quit, mute, deafen, leave the call or join a voice room.
+- Starting gacast a second time on the same data folder brings up the running window instead of a second copy.
 
 ### Changed
 
