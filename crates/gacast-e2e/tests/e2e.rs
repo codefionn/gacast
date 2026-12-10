@@ -2134,6 +2134,7 @@ fn alice_and_bob_in_a_dm_with(
         |d| has_node(d, Role::Button, |n| n == "Add"),
         |d| has_node(d, Role::Button, |n| n == "Add"),
     );
+    let signed_in = Instant::now();
     let bob_id = bob.user_id();
     alice.click("Direct messages");
     alice.click("New message");
@@ -2160,6 +2161,15 @@ fn alice_and_bob_in_a_dm_with(
     bob.wait_for("bob's composer", |d| {
         has_node(d, Role::MultilineTextInput, |n| n == "Message")
     });
+    // Each message watcher started at sign-in and counts only what was sent after its start,
+    // read from the server's Date header and rounded up to the end of that second. A message
+    // sent within that second reaches neither extensions nor notifications, so the helper
+    // returns only once that second has passed for both.
+    while signed_in.elapsed() < Duration::from_millis(1100) {
+        alice.step();
+        bob.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
     (alice, bob)
 }
 
