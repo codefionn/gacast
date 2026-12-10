@@ -363,6 +363,11 @@ mod tests {
                 ("Quit gacast".into(), true, None),
             ]
         );
-        assert_eq!(icon.find_action("room.1").unwrap().label(), "Games");
+        assert_eq!(
+            icon.find_action(&format!("{ROOM_PREFIX}1"))
+                .unwrap()
+                .label(),
+            "Games"
+        );
     }
 }

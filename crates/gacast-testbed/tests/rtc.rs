@@ -73,9 +73,25 @@ async fn the_jwt_service_refuses_a_made_up_openid_token(server: ServerKind) {
         matrix_server_name: server.server_name().into(),
         expires_in: 60,
     };
-    let err = gacast_testbed::rtc::sfu_get(&common::http(), &rtc.jwt_url, "!r:x", &token, "D")
-        .await
-        .expect_err("a made up token");
+    // The service asks the homeserver about the token over federation. Once in a while that
+    // request never ends (a run on Conduit waited 600 s), so each try gets a time limit and a
+    // try that ran out is made again. Only an answer counts.
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .unwrap();
+    let mut tries = 0;
+    let err = loop {
+        tries += 1;
+        let err = gacast_testbed::rtc::sfu_get(&http, &rtc.jwt_url, "!r:x", &token, "D")
+            .await
+            .expect_err("a made up token");
+        if err.to_string().contains("sfu/get answered") || tries == 3 {
+            break err;
+        }
+        eprintln!("sfu/get try {tries} got no answer: {err}");
+    };
     assert!(err.to_string().contains("sfu/get answered"), "{err}");
     tb.shutdown().await.unwrap();
 }

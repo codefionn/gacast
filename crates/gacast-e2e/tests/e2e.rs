@@ -3518,9 +3518,12 @@ fn alice_moves_her_room_keys_by_key_export_and_import(server: ServerKind) {
     });
     alice1.send_from_composer(OLD);
     alice1.wait_for("the message", |d| has_text(d, OLD));
-    alice1.wait_state("the message encrypted", |s| {
+    // The local echo already says encrypted while the send queue holds it. Only once the server
+    // took the event is its room key in the store, and before that the export holds no key.
+    alice1.wait_state("the message encrypted and sent", |s| {
         items(s).iter().any(|i| {
             i.body.text() == Some(OLD)
+                && i.event_id.is_some()
                 && matches!(
                     i.trust,
                     MessageTrust::Encrypted | MessageTrust::Unverified(_)
