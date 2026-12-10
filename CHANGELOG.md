@@ -42,6 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ctrl+F opens the search of the open room, and Ctrl+Shift+M turns the microphone of a call off or on from anywhere in the app.
 - Ctrl+V of a picture, such as a screenshot, in a message field shows it in a dialog first; Send posts it as a PNG to the room or thread.
 - Settings > General lists the keyboard shortcuts.
+- A tray icon on Linux (StatusNotifierItem), Windows and macOS. Its menu opens the window, mutes the microphone, deafens or leaves the call, joins one of up to five favourite voice rooms, and quits gacast.
+- `--background` starts gacast in the tray without a window, and closing the window hides it there again. Where the desktop shows no tray the window opens as usual.
+- "Start gacast when I sign in" in Settings > General for the Linux AppImage. It writes an XDG autostart entry, which KDE Plasma, GNOME, Xfce, Cinnamon, MATE and LXQt read, and follows the AppImage when it moves.
+- An option in the Windows installer to start gacast in the tray at sign-in.
 
 ### Changed
 

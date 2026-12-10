@@ -34,6 +34,7 @@ mod player;
 mod recorder;
 #[cfg(feature = "testing")]
 pub mod testing;
+mod tray;
 mod update;
 mod video;
 
@@ -87,6 +88,33 @@ pub fn register_app_id() {
     if let Some(id) = schnellui::platform::portal_app_id() {
         tracing::info!("portal permissions are kept under {id}");
         gacast_platform::set_portal_app_id(id);
+    }
+}
+
+/// The "start when I sign in" setting of Settings > General for this process: an XDG
+/// autostart entry when gacast runs from an AppImage on Linux, else `None`. An entry gacast
+/// wrote for an AppImage that has moved since is pointed at the new path.
+#[must_use]
+pub fn appimage_autostart() -> Option<Rc<dyn gacast_ui::Autostart>> {
+    let entry = gacast_platform::XdgAutostart::for_appimage(APP_ID)?;
+    if let Err(e) = entry.refresh() {
+        tracing::warn!("could not update the autostart entry: {e}");
+    }
+    Some(Rc::new(XdgEntry(entry)))
+}
+
+struct XdgEntry(gacast_platform::XdgAutostart);
+
+impl gacast_ui::Autostart for XdgEntry {
+    fn enabled(&self) -> bool {
+        self.0.enabled()
+    }
+
+    fn set_enabled(&self, enabled: bool) -> Result<(), String> {
+        self.0.set_enabled(enabled).map_err(|e| {
+            tracing::warn!("could not change {}: {e}", self.0.file().display());
+            e.to_string()
+        })
     }
 }
 
@@ -168,6 +196,16 @@ pub struct AppConfig {
     /// Whether the first-run setup wizard may show. [`AppConfig::new`] turns it off, so a test
     /// with an empty data dir meets the sign-in screen. The binary sets [`SetupStart::Stored`].
     pub setup: SetupStart,
+    /// Start in the tray without a window, and hide the window to the tray when it closes.
+    /// The binary sets it from `--background`, which the autostart entry passes. Where the
+    /// system shows no tray icon the window opens as usual.
+    pub background: bool,
+    /// Writes the "start when I sign in" setting of Settings > General. `None` hides the
+    /// card. The binary sets an XDG autostart entry when it runs from an AppImage on Linux.
+    pub autostart: Option<Rc<dyn gacast_ui::Autostart>>,
+    /// Whether the app shows a tray icon where the system has a tray. [`AppConfig::new`]
+    /// turns it off, so a test never puts an icon on the desktop. The binary turns it on.
+    pub tray: bool,
 }
 
 /// Whether the app decides at start to show the first-run setup wizard.
@@ -204,6 +242,9 @@ impl AppConfig {
             system_locale: None,
             layout: Some(LayoutId::System),
             setup: SetupStart::Off,
+            background: false,
+            autostart: None,
+            tray: false,
         }
     }
 }
@@ -383,6 +424,8 @@ pub struct AppHandle {
     away: Rc<RefCell<gacast_core::AutoAway>>,
     /// The users whose presence the adapter was last told to watch.
     watched: RefCell<Vec<gacast_core::UserId>>,
+    /// The tray icon, where the system has a tray and the config asked for one.
+    tray: Option<tray::TrayMenu>,
     /// Shows the OS notifications that [`gacast_core::notification_for`] allows.
     notifier: Arc<dyn gacast_platform::Notifier>,
 }
@@ -1051,10 +1094,18 @@ pub fn build(config: AppConfig) -> (App, AppHandle) {
     });
     // With the lock on, the start waits for an unlock before it restores any account.
     runtime.spawn(async move { engine.start().await });
+    ui.set_autostart(config.autostart.clone());
+    // The tray icon, and with --background the start in it.
+    let tray = if config.tray {
+        tray::TrayMenu::install(&mut app, &ui, config.background)
+    } else {
+        None
+    };
 
     (
         app,
         AppHandle {
+            tray,
             level_ticking,
             slider_ticking,
             ui,
@@ -1341,6 +1392,10 @@ impl AppHandle {
         let update = self.ui.updates();
         // After the updates, which apply a slider edit once it has rested.
         self.sync_slider_ticker();
+        // The tray menu follows the call and the favourites. Only a change reaches the system.
+        if let Some(tray) = &self.tray {
+            tray.refresh(&self.ui);
+        }
         update
     }
 
@@ -1436,6 +1491,11 @@ fn restart_command(
     exe: std::path::PathBuf,
     args: Vec<std::ffi::OsString>,
 ) -> (std::path::PathBuf, Vec<std::ffi::OsString>) {
+    // A restart is asked for in the window, so the new process opens one too.
+    let args = args
+        .into_iter()
+        .filter(|arg| arg.as_os_str() != gacast_platform::BACKGROUND_ARG)
+        .collect();
     match appimage.filter(|p| !p.is_empty()) {
         Some(image) => (image.into(), args),
         None => (exe, args),
@@ -1632,6 +1692,7 @@ mod tests {
             away: Rc::new(RefCell::new(gacast_core::AutoAway::new(0))),
             watched: RefCell::new(Vec::new()),
             notifier: Arc::new(gacast_platform::NoNotifier),
+            tray: None,
         }
     }
 
@@ -1850,5 +1911,19 @@ mod restart_tests {
             args,
         );
         assert_eq!(program, PathBuf::from("/usr/bin/gacast"));
+    }
+
+    #[test]
+    fn a_restart_opens_a_window_even_after_a_start_in_the_tray() {
+        let args = vec![
+            OsString::from("--background"),
+            OsString::from("--data-dir"),
+            OsString::from("/d"),
+        ];
+        let (_, kept) = restart_command(None, PathBuf::from("/usr/bin/gacast"), args);
+        assert_eq!(
+            kept,
+            vec![OsString::from("--data-dir"), OsString::from("/d")]
+        );
     }
 }

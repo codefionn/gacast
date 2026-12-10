@@ -7,6 +7,7 @@
 
 mod app_id;
 mod audio;
+mod autostart;
 mod browser;
 mod capture;
 mod fs;
@@ -25,6 +26,7 @@ pub use audio::{
     AudioDefaults, AudioDefaultsWatch, audio_defaults, default_device_aliases,
     default_streams_follow,
 };
+pub use autostart::{BACKGROUND_ARG, XdgAutostart};
 #[cfg(any(test, feature = "testing"))]
 pub use browser::RecordingBrowser;
 pub use browser::{Browser, BrowserError, SystemBrowser, is_web_page, may_open};

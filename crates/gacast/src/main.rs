@@ -27,6 +27,12 @@ struct Cli {
     /// keeps throwaway test accounts out of your keyring.
     #[arg(long, env = "GACAST_SECRET_STORE", value_enum, default_value_t = KeyStore::Auto)]
     secret_store: KeyStore,
+
+    /// Start in the tray without a window, as the autostart entry does. Closing the window
+    /// later hides it to the tray again; Quit in the tray menu ends gacast. Where the desktop
+    /// shows no tray icons the window opens as usual.
+    #[arg(long)]
+    background: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -126,6 +132,11 @@ fn main() -> ExitCode {
     // The first run shows the setup wizard, and a start after quitting mid-way resumes it.
     config.setup = gacast_app::SetupStart::Stored;
     config.system_locale = gacast_platform::system_locale();
+    // The tray icon with its menu, and with --background the start in it.
+    config.tray = true;
+    config.background = cli.background;
+    // Settings > General can turn on the start at sign-in where this is an AppImage.
+    config.autostart = gacast_app::appimage_autostart();
     if cli.secret_store == KeyStore::Passphrase {
         config.secret_store = SecretStoreChoice::None;
     }
@@ -201,6 +212,18 @@ mod tests {
             let cli = Cli::try_parse_from(["gacast"]).unwrap();
             assert_eq!(cli.secret_store, KeyStore::Auto);
         }
+    }
+
+    #[test]
+    fn background_is_a_plain_switch() {
+        assert!(
+            Cli::try_parse_from(["gacast", "--background"])
+                .unwrap()
+                .background
+        );
+        assert!(!Cli::try_parse_from(["gacast"]).unwrap().background);
+        // The autostart entry passes the same word.
+        assert_eq!(gacast_platform::BACKGROUND_ARG, "--background");
     }
 
     #[test]

@@ -35,6 +35,8 @@ pub mod names {
     /// The switch of "Show link previews".
     pub const LINK_PREVIEWS: &str = "Show link previews";
     pub const VOICE_FIRST: &str = "Voice rooms above chat rooms";
+    /// The switch of the Autostart card.
+    pub const AUTOSTART: &str = "Start gacast when I sign in";
     /// The switch of "Show notifications".
     pub const NOTIFICATIONS: &str = "Show notifications";
     /// The switch of "Show message content" in notifications.
@@ -415,6 +417,41 @@ fn room_list_card(ui: &Ui, t: &Theme) -> AnyView {
         ui.t("settings.room_list.about"),
         boxed(body),
     )
+}
+
+/// The Autostart card of General: whether gacast starts in the tray when the user signs in.
+/// Shown only where the app can write that setting (an AppImage on Linux).
+fn autostart_card(ui: &Ui, t: &Theme) -> Option<AnyView> {
+    let enabled = ui.autostart_enabled()?;
+    let name = ui.t("settings.autostart.on");
+    let toggle_ui = ui.clone();
+    let switch = AnyViewRef::new(
+        ui.kept_ref(names::AUTOSTART),
+        with_label(
+            schnellui::widgets::Switch::new(enabled)
+                .on_toggle(move |v| toggle_ui.toggle_autostart(v)),
+            name.clone(),
+        ),
+    );
+    let mut body = Column::new().gap(space::m()).align(Align::Stretch).child(
+        Row::new()
+            .gap(space::m())
+            .align(Align::Center)
+            .child(switch)
+            .child(Text::new(name).size(text::body()).bold()),
+    );
+    if let Some(error) = ui.autostart_error() {
+        body = body.child(error_line(
+            t,
+            &ui.f("settings.autostart.failed", &[("error", &error)]),
+        ));
+    }
+    Some(settings_card(
+        t,
+        ui.t("settings.autostart.title"),
+        ui.t("settings.autostart.about"),
+        boxed(body),
+    ))
 }
 
 /// The keys of the everyday steps, each with what it does, so the keyboard's ways are found
@@ -1205,22 +1242,29 @@ pub(crate) fn page(ui: &Ui, tab: SettingsTab) -> AnyView {
         }
         body = match tab {
             SettingsTab::General if ui.editing() => body,
-            SettingsTab::General => body
-                .child(language_card(&ui, t))
-                .child(appearance_card(&ui, t))
-                .child(typing_card(&ui, t))
-                .child(link_previews_card(&ui, t))
-                .child(room_list_card(&ui, t))
-                .child(shortcuts_card(&ui, t))
-                .child(setup_card(&ui, t))
-                .child(logs_card(&ui, t))
-                .child({
-                    let key = ui.update_key();
-                    AnyViewRef::new(
-                        regions.settings_update.begin(key.clone()),
-                        super::settings_update(&ui, &key),
-                    )
-                }),
+            SettingsTab::General => {
+                let page = body
+                    .child(language_card(&ui, t))
+                    .child(appearance_card(&ui, t))
+                    .child(typing_card(&ui, t))
+                    .child(link_previews_card(&ui, t))
+                    .child(room_list_card(&ui, t));
+                // Only where the app can write the setting.
+                let page = match autostart_card(&ui, t) {
+                    Some(card) => page.child(card),
+                    None => page,
+                };
+                page.child(shortcuts_card(&ui, t))
+                    .child(setup_card(&ui, t))
+                    .child(logs_card(&ui, t))
+                    .child({
+                        let key = ui.update_key();
+                        AnyViewRef::new(
+                            regions.settings_update.begin(key.clone()),
+                            super::settings_update(&ui, &key),
+                        )
+                    })
+            }
             SettingsTab::Changelog => body.child(changelog::card(&ui, t)),
             SettingsTab::Licenses => body.child(licenses::card(&ui, t)),
             SettingsTab::Account => {

@@ -56,6 +56,9 @@ Name: "german"; MessagesFile: "compiler:Languages\German.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+; Starts gacast in the tray when the user signs in to Windows. A silent install (the Store, the
+; self-update) keeps the choice of the install before it.
+Name: "autostart"; Description: "{cm:AutoStartProgram,gacast}"; GroupDescription: "{cm:AutoStartProgramGroupDescription}"; Flags: unchecked
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion
@@ -65,6 +68,12 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion
 ; that a Start menu shortcut carries.
 Name: "{autoprograms}\gacast"; Filename: "{app}\gacast.exe"; AppUserModelID: "eu.codefionn.gacast"
 Name: "{autodesktop}\gacast"; Filename: "{app}\gacast.exe"; AppUserModelID: "eu.codefionn.gacast"; Tasks: desktopicon
+
+[Registry]
+; --background starts gacast in the notification area without a window.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "gacast"; ValueData: """{app}\gacast.exe"" --background"; Flags: uninsdeletevalue; Tasks: autostart
+; An install without the task takes away the entry an earlier one made.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "gacast"; Flags: deletevalue; Tasks: not autostart
 
 [Run]
 Filename: "{app}\gacast.exe"; Description: "{cm:LaunchProgram,gacast}"; Flags: nowait postinstall skipifsilent

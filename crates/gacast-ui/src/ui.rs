@@ -50,6 +50,8 @@ use crate::theme::{self, Layout, LayoutId};
 use crate::views;
 
 mod account_settings;
+mod autostart;
+pub use autostart::Autostart;
 pub(crate) mod audio;
 pub(crate) mod avatars;
 mod composer;
@@ -2315,6 +2317,10 @@ pub(crate) struct Inner {
     /// The Logs card: how far back, and what the last copy or save said.
     pub log_span: Cell<u32>,
     pub log_note: RefCell<logs::LogNote>,
+    /// What writes the Autostart setting, where this system has one.
+    pub autostart: RefCell<Option<std::rc::Rc<dyn autostart::Autostart>>>,
+    /// Why the last change of the Autostart switch failed.
+    pub autostart_error: RefCell<Option<String>>,
     /// A question about layouts waiting for the user.
     pub layout_ask: RefCell<Option<LayoutAsk>>,
     /// A slider of the layout in use moved and the window has not followed yet.
@@ -2747,6 +2753,8 @@ impl Ui {
             layout_note: RefCell::new(LayoutNote::None),
             log_span: Cell::new(logs::LOG_SPAN_DEFAULT),
             log_note: RefCell::new(logs::LogNote::None),
+            autostart: RefCell::new(None),
+            autostart_error: RefCell::new(None),
             layout_ask: RefCell::new(None),
             slider_pending: RefCell::new(None),
             focus_key: RefCell::new(None),
