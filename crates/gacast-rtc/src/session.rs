@@ -388,6 +388,7 @@ impl RtcSession {
             encryption_type: EncryptionType::Gcm,
             key_provider,
         });
+        install_crypto_provider();
         let (room, mut room_events) = Room::connect(url, jwt, options)
             .await
             .map_err(|e| Error::Connect(e.to_string()))?;
@@ -582,6 +583,7 @@ impl RtcSession {
             encryption_type: EncryptionType::Gcm,
             key_provider,
         });
+        install_crypto_provider();
         let (room, mut room_events) = Room::connect(url, jwt, options)
             .await
             .map_err(|e| Error::Connect(e.to_string()))?;
@@ -1373,6 +1375,18 @@ fn handle_room_event(
 }
 
 use livekit::prelude::Participant as Participant_;
+
+
+/// Makes aws-lc-rs the process's rustls crypto backend, once. LiveKit's signaling
+/// connection asks rustls for the process default, and with both ring and aws-lc-rs
+/// compiled in rustls panics instead of choosing. A backend installed earlier, by gacast
+/// or a library, stays.
+fn install_crypto_provider() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    });
+}
 
 #[cfg(test)]
 mod tests {

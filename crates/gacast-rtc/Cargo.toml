@@ -18,6 +18,9 @@ gacast-media = { path = "../gacast-media" }
 # connections working on systems without a CA store.
 livekit = { version = "0.10.1", features = ["rustls-tls-webpki-roots", "rustls-tls-native-roots"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# Picks the TLS crypto backend for the LiveKit connection: the dependency graph turns on both
+# ring and aws-lc-rs, and rustls then refuses to choose one by itself.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
