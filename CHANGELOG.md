@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Calls on Windows no longer lose about a third of the sound you send and hear.
+- Adding a favourite voice room no longer crashes gacast on Windows.
 
 ## [0.1.0] - 2026-12-10
 
