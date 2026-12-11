@@ -47,8 +47,18 @@ runs:
     - name: Native dependencies (Linux)
       if: runner.os == 'Linux'
       shell: bash
+      # Now and then a runner comes up with only Microsoft's repository in apt's sources
+      # (2026-12-10, image 20261207.23.1), and every Ubuntu package is then missing. Add the
+      # Ubuntu archive when FFmpeg has no candidate after an update.
       run: |
         sudo apt-get update
+        if ! apt-cache policy ffmpeg | grep -q 'Candidate: [0-9]'; then
+          codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+          echo "apt knows no Ubuntu archive: adding archive.ubuntu.com for $codename"
+          printf 'Types: deb\nURIs: http://archive.ubuntu.com/ubuntu\nSuites: %s %s-updates %s-security\nComponents: main universe restricted multiverse\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+            "$codename" "$codename" "$codename" | sudo tee /etc/apt/sources.list.d/gacast-ubuntu-archive.sources
+          sudo apt-get update
+        fi
         sudo apt-get install -y ffmpeg pkg-config clang libasound2-dev libglib2.0-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev libvulkan1 mesa-vulkan-drivers fonts-dejavu-core libpipewire-0.3-dev pipewire pipewire-bin libspa-0.2-modules gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-pipewire
         echo WGPU_BACKEND=vulkan >> "$GITHUB_ENV"
     # Videos in the timeline play through the system's FFmpeg (gacast-media's film module);

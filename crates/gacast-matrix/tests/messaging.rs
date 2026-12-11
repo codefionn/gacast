@@ -216,8 +216,14 @@ async fn encrypted_dm_message_reaches_bob_decrypted(server: ServerKind) {
     bob.dispatch(Command::Join {
         address: room.to_string(),
     });
-    bob.wait_for("bob has the dm", |l| {
-        l.core.state().rooms.iter().any(|r| r.id == room)
+    // The invite lists the room before the join is through. A timeline opened on the invite
+    // can miss what arrives after the join, so wait for the joined room, as dm_between does.
+    bob.wait_for("bob joined the dm", |l| {
+        l.core
+            .state()
+            .rooms
+            .iter()
+            .any(|r| r.id == room && !r.is_invited())
     })
     .await;
     bob.dispatch(Command::SelectRoom(room.clone()));
