@@ -2,6 +2,8 @@
 //! API through `windows-capture` for the screen. Neither asks the user: Windows only
 //! shows a yellow border around what is being captured.
 
+use std::time::Duration;
+
 use gacast_media::{FrameSlot, VideoFrame, VideoSource};
 use windows_capture::capture::{Context, GraphicsCaptureApiHandler};
 use windows_capture::frame::Frame;
@@ -63,7 +65,8 @@ impl GraphicsCaptureApiHandler for Handler {
             }
         };
         let (w, h) = (buffer.width(), buffer.height());
-        let data = buffer.as_nopadding_buffer(&mut self.scratch).to_vec();
+        // One copy, from the mapped texture (or the rows without padding) into the frame.
+        let data = buffer.as_nopadding_buffer(&mut self.scratch);
         if let Some(frame) = VideoFrame::new(w, h, data) {
             self.slot.push(frame);
         }
@@ -75,6 +78,11 @@ impl GraphicsCaptureApiHandler for Handler {
         Ok(())
     }
 }
+
+/// The shortest time between two frames of a shared screen: 30 a second, as on the other
+/// platforms. Without it Windows sends one per refresh of the monitor, 144 a second on some,
+/// and each is read back from the GPU and copied, only for the call to drop most of them.
+const FRAME_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 30);
 
 /// Stops the capture thread when dropped.
 struct Capture {
@@ -99,7 +107,7 @@ where
         CursorCaptureSettings::WithCursor,
         DrawBorderSettings::Default,
         SecondaryWindowSettings::Default,
-        MinimumUpdateIntervalSettings::Default,
+        MinimumUpdateIntervalSettings::Custom(FRAME_INTERVAL),
         DirtyRegionSettings::Default,
         ColorFormat::Rgba8,
         slot.clone(),

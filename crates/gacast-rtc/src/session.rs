@@ -267,6 +267,30 @@ fn scaled(sample: i16, gain: f32) -> i32 {
     }
 }
 
+/// How far an audio clock may fall behind before it gives up the missed frames.
+const AUDIO_MAX_LAG: Duration = Duration::from_millis(50);
+
+/// A clock for the 10 ms audio frames: one tick per frame, however coarse the timer.
+///
+/// Windows wakes timers every 15.6 ms unless a process asks for more, so a 10 ms interval
+/// that skips missed ticks fires 64 times a second, and a third of the audio is lost. This
+/// one fires a missed tick right away instead, so the count matches the wall clock. After a
+/// longer stall (the machine slept, a debugger stopped it) it starts again from now: catching
+/// up would fill the queues downstream, and that delay would stay for the rest of the call.
+fn audio_clock() -> tokio::time::Interval {
+    let mut tick = tokio::time::interval(Duration::from_millis(10));
+    tick.set_missed_tick_behavior(MissedTickBehavior::Burst);
+    tick
+}
+
+/// Waits for the next frame of [`audio_clock`].
+async fn next_frame(tick: &mut tokio::time::Interval) {
+    let due = tick.tick().await;
+    if due.elapsed() > AUDIO_MAX_LAG {
+        tick.reset();
+    }
+}
+
 fn saturate(sum: i32) -> i16 {
     sum.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
 }
@@ -409,13 +433,12 @@ impl RtcSession {
             let tx = tx.clone();
             let identity = local_identity.clone();
             async move {
-                let mut tick = tokio::time::interval(Duration::from_millis(10));
-                tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+                let mut tick = audio_clock();
                 let mut detector = SpeakingDetector::new();
                 let mut samples = [0i16; FRAME_SAMPLES];
                 let mut source = Some(source);
                 loop {
-                    tick.tick().await;
+                    next_frame(&mut tick).await;
                     if shared.closed.load(Ordering::Relaxed) {
                         break;
                     }
@@ -470,12 +493,11 @@ impl RtcSession {
             let shared = shared.clone();
             let tx = tx.clone();
             async move {
-                let mut tick = tokio::time::interval(Duration::from_millis(10));
-                tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+                let mut tick = audio_clock();
                 let mut mix = [0i32; FRAME_SAMPLES];
                 let mut out = [0i16; FRAME_SAMPLES];
                 loop {
-                    tick.tick().await;
+                    next_frame(&mut tick).await;
                     if shared.closed.load(Ordering::Relaxed) {
                         break;
                     }
@@ -1355,6 +1377,44 @@ use livekit::prelude::Participant as Participant_;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Wakes every 15.6 ms, like a Windows timer nobody asked to speed up.
+    async fn coarse_wake() {
+        tokio::time::sleep(Duration::from_micros(15_625)).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_audio_clock_keeps_one_tick_per_frame_on_a_coarse_timer() {
+        let mut tick = audio_clock();
+        let start = tokio::time::Instant::now();
+        let mut frames = 0;
+        while start.elapsed() < Duration::from_secs(1) {
+            coarse_wake().await;
+            // Every frame that came due since the last wake.
+            while tokio::time::timeout(Duration::ZERO, next_frame(&mut tick))
+                .await
+                .is_ok()
+            {
+                frames += 1;
+            }
+        }
+        assert!((99..=101).contains(&frames), "{frames} frames in a second");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_audio_clock_drops_a_long_stall_instead_of_catching_up() {
+        let mut tick = audio_clock();
+        next_frame(&mut tick).await;
+        tokio::time::advance(Duration::from_secs(2)).await;
+        let mut burst = 0;
+        while tokio::time::timeout(Duration::ZERO, next_frame(&mut tick))
+            .await
+            .is_ok()
+        {
+            burst += 1;
+        }
+        assert!(burst <= 1, "{burst} frames at once after a stall");
+    }
 
     fn track(value: i16) -> TrackBuf {
         TrackBuf {

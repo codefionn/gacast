@@ -35,4 +35,4 @@ patented-codecs = ["webrtc-sys/patented-codecs"]
 [dev-dependencies]
 gacast-testbed = { path = "../gacast-testbed" }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "test-util"] }
