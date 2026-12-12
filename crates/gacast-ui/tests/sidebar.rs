@@ -1096,3 +1096,68 @@ fn a_space_menu_opens_the_invite_and_the_settings_of_the_space() {
     assert_eq!(sink.commands(), vec![Command::CloseRoomSettings]);
     assert!(sim.find(Role::Dialog, Some("Space settings")).is_err());
 }
+
+/// A server that holds only a sub-space has no entry of its own: its sub-space has one, and
+/// the server waits in the menu of the button above Explore.
+#[test]
+fn a_server_with_only_sub_spaces_waits_behind_the_button_above_explore() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
+    let hq = fixtures::room_id("hq");
+    let dev = fixtures::space("hq-dev", "HQ Developers", None);
+    ui.apply_event(Event::SubSpacesChanged(vec![gacast_core::SubSpace {
+        space: dev.clone(),
+        parent: hq.clone(),
+    }]));
+    // A space of the own server has an entry once pinned, a sub-space as much as any.
+    let mut pins = fixtures::spaces();
+    pins.push(dev);
+    ui.apply_event(fixtures::pinned(&pins));
+    settle(&ui, &mut sim);
+    let names = button_names(&sim);
+    assert!(names.contains(&"HQ Developers".to_owned()), "{names:?}");
+    assert!(!names.contains(&"Matrix HQ".to_owned()), "{names:?}");
+    let hidden = names
+        .iter()
+        .position(|n| n == "1 hidden server")
+        .unwrap_or_else(|| panic!("no hidden servers button in {names:?}"));
+    let explore = names.iter().position(|n| n == "Explore").unwrap();
+    assert_eq!(hidden + 1, explore, "{names:?}");
+
+    click(&ui, &mut sim, Role::Button, "1 hidden server");
+    click(&ui, &mut sim, Role::MenuItem, "Matrix HQ");
+    assert!(ui.with_state(|s| s.selection == gacast_core::Selection::Space(hq.clone())));
+
+    // Kept, the server has its entry back and the button goes.
+    ui.dispatch(Command::SetRailSettings(gacast_core::RailSettings {
+        sub_spaces: true,
+        empty_servers: true,
+    }));
+    settle(&ui, &mut sim);
+    let names = button_names(&sim);
+    assert!(names.contains(&"Matrix HQ".to_owned()), "{names:?}");
+    assert!(!names.iter().any(|n| n.ends_with("hidden server")), "{names:?}");
+}
+
+/// With sub-spaces off, a sub-space has no entry and its rooms are on the homeserver's list.
+#[test]
+fn sub_spaces_turned_off_leave_the_sidebar() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
+    let wg = fixtures::space("rust-wg", "Rust Working Groups", None);
+    ui.apply_event(Event::SubSpacesChanged(vec![gacast_core::SubSpace {
+        space: wg.clone(),
+        parent: fixtures::room_id("rust"),
+    }]));
+    let mut pins = fixtures::spaces();
+    pins.push(wg);
+    ui.apply_event(fixtures::pinned(&pins));
+    settle(&ui, &mut sim);
+    assert!(button_names(&sim).contains(&"Rust Working Groups".to_owned()));
+    ui.dispatch(Command::SetRailSettings(gacast_core::RailSettings {
+        sub_spaces: false,
+        empty_servers: false,
+    }));
+    settle(&ui, &mut sim);
+    assert!(!button_names(&sim).contains(&"Rust Working Groups".to_owned()));
+}

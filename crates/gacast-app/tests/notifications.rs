@@ -1,5 +1,6 @@
 //! The OS notification switches through `gacast_app::build` against Synapse and Conduit: a
 //! switch turned off in Settings is stored with the account and read back after a restart.
+//! "Call notifications" starts on and comes back off the same way.
 //!
 //! No exclusions: every test runs on both servers. The test thread is the UI thread.
 
@@ -28,6 +29,10 @@ fn start(dir: &std::path::Path, store: &Arc<RecordingStore>) -> Session {
 
 fn show_content(app: &Session) -> bool {
     app.handle.ui().with_state(|s| s.notifications.show_content)
+}
+
+fn calls(app: &Session) -> bool {
+    app.handle.ui().with_state(|s| s.notifications.calls)
 }
 
 fn message_content_off_survives_a_restart(server: ServerKind) {
@@ -59,6 +64,7 @@ fn message_content_off_survives_a_restart(server: ServerKind) {
             app.step();
         }
         assert!(show_content(&app));
+        assert!(calls(&app), "call notifications start on");
         app.click("Profile");
         app.sim.click(Role::Tab, Some("Notifications")).unwrap();
         app.settle();
@@ -67,6 +73,11 @@ fn message_content_off_survives_a_restart(server: ServerKind) {
             .unwrap();
         app.settle();
         assert!(!show_content(&app));
+        app.sim
+            .click(Role::Switch, Some("Call notifications"))
+            .unwrap();
+        app.settle();
+        assert!(!calls(&app));
         // Runs frames until the runtime has stored the choice.
         let until = Instant::now() + Duration::from_secs(5);
         while Instant::now() < until {
@@ -78,7 +89,7 @@ fn message_content_off_survives_a_restart(server: ServerKind) {
         let mut app = start(dir.path(), &store);
         app.wait_for("the restored account", |s| s.ready() && s.has_button("Add"));
         let until = Instant::now() + Duration::from_secs(10);
-        while show_content(&app) && Instant::now() < until {
+        while (show_content(&app) || calls(&app)) && Instant::now() < until {
             app.step();
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -86,6 +97,7 @@ fn message_content_off_survives_a_restart(server: ServerKind) {
             !show_content(&app),
             "message content came back on after a restart"
         );
+        assert!(!calls(&app), "call notifications came back on after a restart");
         assert!(app.handle.ui().with_state(|s| s.notifications.enabled));
     }
     rt.block_on(tb.shutdown()).unwrap();

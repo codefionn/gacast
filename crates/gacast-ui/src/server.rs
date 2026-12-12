@@ -31,6 +31,8 @@ pub enum Symbol {
     Explore,
     /// Add.
     Add,
+    /// The servers the sidebar leaves out as empty servers.
+    Servers,
 }
 
 /// A server icon: accessible name, hover tooltip and face.

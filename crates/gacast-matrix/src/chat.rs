@@ -20,8 +20,9 @@ use matrix_sdk::{
         events::room::{
             MediaSource,
             message::{
-                EmoteMessageEventContent, MessageType, NoticeMessageEventContent,
-                RoomMessageEventContentWithoutRelation, TextMessageEventContent,
+                EmoteMessageEventContent, FormattedBody, MessageFormat, MessageType,
+                NoticeMessageEventContent, RoomMessageEventContentWithoutRelation,
+                TextMessageEventContent,
             },
         },
     },
@@ -68,11 +69,36 @@ pub(crate) async fn sdk_event(
 }
 
 /// The new content of an edit to a message of type `old`: an emote stays an emote and a
-/// notice stays a notice, anything else is text.
+/// notice stays a notice, anything else is text. A message sent as one spoiler stays one.
 fn edited_content(
     old: Option<&MessageType>,
     body: String,
 ) -> RoomMessageEventContentWithoutRelation {
+    let formatted = match old {
+        Some(MessageType::Text(t)) => t.formatted.as_ref(),
+        Some(MessageType::Emote(t)) => t.formatted.as_ref(),
+        Some(MessageType::Notice(t)) => t.formatted.as_ref(),
+        _ => None,
+    };
+    let spoiler = formatted.is_some_and(|f| {
+        f.format == MessageFormat::Html && crate::mention::is_whole_spoiler(&f.body)
+    });
+    if spoiler {
+        let html = crate::mention::spoiler_html(
+            &FormattedBody::markdown(&body)
+                .map_or_else(|| crate::mention::plain_html(&body), |f| f.body),
+        );
+        let msgtype = match old {
+            Some(MessageType::Emote(_)) => {
+                MessageType::Emote(EmoteMessageEventContent::html(body, html))
+            }
+            Some(MessageType::Notice(_)) => {
+                MessageType::Notice(NoticeMessageEventContent::html(body, html))
+            }
+            _ => MessageType::Text(TextMessageEventContent::html(body, html)),
+        };
+        return RoomMessageEventContentWithoutRelation::new(msgtype);
+    }
     let msgtype = match old {
         Some(MessageType::Emote(_)) => MessageType::Emote(EmoteMessageEventContent::markdown(body)),
         Some(MessageType::Notice(_)) => {
@@ -371,14 +397,31 @@ async fn attachment_timeline(
     Ok(tl)
 }
 
+/// The unstable MSC4193 key that marks a picture or a video as a spoiler. Cinny and the
+/// mautrix Discord bridge read it; other clients show the media as usual.
+pub(crate) const MEDIA_SPOILER: &str = "page.codeberg.everypizza.msc4193.spoiler";
+
+/// The extra content of a media event: the spoiler mark for a picture or a video when the
+/// user asked for one. MSC4193 covers no other file, so those go as they are.
+pub(crate) fn spoiler_extra(
+    spoiler: bool,
+    info: &AttachmentInfo,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let media = matches!(info, AttachmentInfo::Image(_) | AttachmentInfo::Video(_));
+    (spoiler && media).then(|| {
+        serde_json::Map::from_iter([(MEDIA_SPOILER.to_owned(), serde_json::Value::Bool(true))])
+    })
+}
+
 /// Reads the file at `path` and queues it for `room`, or for its open thread `thread`. The
 /// send queue uploads it (encrypted in an encrypted room), and the timeline shows it as
-/// sending from the start.
+/// sending from the start. With `spoiler` a picture or a video is marked as a spoiler.
 pub(crate) async fn send_file(
     inner: &Inner,
     room: RoomId,
     path: PathBuf,
     thread: Option<gacast_core::EventId>,
+    spoiler: bool,
 ) {
     let r = async {
         let tl = attachment_timeline(inner, &room, thread.as_ref()).await?;
@@ -393,6 +436,7 @@ pub(crate) async fn send_file(
             .await
             .map_err(Error::external)??;
         let config = AttachmentConfig {
+            extra_content: spoiler_extra(spoiler, &info),
             info: Some(info),
             thumbnail,
             ..AttachmentConfig::default()
@@ -422,12 +466,13 @@ pub(crate) struct Pasted {
 }
 
 /// Queues a pasted picture for `room` as `m.image`: a PNG made from its pixels on a blocking
-/// thread, with its size, as a picture file goes.
+/// thread, with its size, as a picture file goes, marked as a spoiler with `spoiler`.
 pub(crate) async fn send_picture(
     inner: &Inner,
     room: RoomId,
     picture: Pasted,
     thread: Option<gacast_core::EventId>,
+    spoiler: bool,
 ) {
     let r = async {
         let tl = attachment_timeline(inner, &room, thread.as_ref()).await?;
@@ -453,6 +498,7 @@ pub(crate) async fn send_picture(
             is_animated: None,
         });
         let config = AttachmentConfig {
+            extra_content: spoiler_extra(spoiler, &info),
             info: Some(info),
             ..AttachmentConfig::default()
         };
@@ -926,6 +972,45 @@ mod tests {
         assert_eq!(kind(Some(&emote)), "m.emote");
         assert_eq!(kind(Some(&notice)), "m.notice");
         assert_eq!(kind(None), "m.text");
+    }
+
+    #[test]
+    fn an_edit_of_a_spoiler_stays_a_spoiler() {
+        let html = |c: RoomMessageEventContentWithoutRelation| match c.msgtype {
+            MessageType::Text(t) => t.formatted.map(|f| f.body),
+            other => panic!("not text: {other:?}"),
+        };
+        let spoiler = MessageType::Text(TextMessageEventContent::html(
+            "old",
+            crate::mention::spoiler_html("old"),
+        ));
+        assert_eq!(
+            html(edited_content(Some(&spoiler), "new\nwords".into())).as_deref(),
+            Some("<span data-mx-spoiler>new<br>words</span>")
+        );
+        // A message with a spoiler in it is no spoiler as a whole: its edit is plain Markdown.
+        let partly = MessageType::Text(TextMessageEventContent::html(
+            "a b",
+            "a <span data-mx-spoiler>b</span>",
+        ));
+        assert_eq!(html(edited_content(Some(&partly), "new".into())), None);
+    }
+
+    #[test]
+    fn only_pictures_and_videos_carry_the_spoiler_mark() {
+        let image = AttachmentInfo::Image(BaseImageInfo::default());
+        let video = AttachmentInfo::Video(BaseVideoInfo::default());
+        let file = AttachmentInfo::File(BaseFileInfo::default());
+        let audio = AttachmentInfo::Audio(BaseAudioInfo::default());
+        let marked = spoiler_extra(true, &image).expect("marked");
+        assert_eq!(
+            marked.get(MEDIA_SPOILER),
+            Some(&serde_json::Value::Bool(true))
+        );
+        assert!(spoiler_extra(true, &video).is_some());
+        assert!(spoiler_extra(true, &file).is_none());
+        assert!(spoiler_extra(true, &audio).is_none());
+        assert!(spoiler_extra(false, &image).is_none());
     }
 
     #[test]

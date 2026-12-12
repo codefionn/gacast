@@ -17,6 +17,7 @@
 
 mod bridge;
 mod calls;
+mod chimes;
 mod countdown;
 mod denoise;
 mod echo;
@@ -67,7 +68,7 @@ use calls::VideoCmd;
 pub use calls::{AudioBackend, DefaultsChanged, SystemAudio};
 use engine::Engine;
 pub use guard::{assert_off_ui_thread, is_ui_thread};
-pub use logbook::LogBook;
+pub use logbook::{LogBook, log_panics};
 pub use update::{SETTING_UPDATE_AUTO, SETTING_UPDATE_CHECK};
 pub use video::{PlatformVideo, VideoBackend, VideoFrames, VideoKind};
 
@@ -181,6 +182,8 @@ pub struct AppConfig {
     pub window: WindowSize,
     /// Opens the pages of browser sign-in flows.
     pub browser: Arc<dyn Browser>,
+    /// Shows a saved attachment in its folder. Tests plug in `RecordingFileManager`.
+    pub file_manager: Arc<dyn gacast_platform::FileManager>,
     /// The microphone and speakers of calls. Tests plug in synthetic ones.
     pub audio: Arc<dyn AudioBackend>,
     /// The cameras and screens of calls and the QR scanner. Tests plug in synthetic ones.
@@ -264,6 +267,7 @@ impl AppConfig {
             secret_store: SecretStoreChoice::Probe,
             window: WindowSize::default(),
             browser: Arc::new(SystemBrowser),
+            file_manager: Arc::new(gacast_platform::SystemFileManager),
             audio: Arc::new(SystemAudio),
             video: Arc::new(PlatformVideo::system()),
             verifier: Arc::new(NoVerifier),
@@ -470,6 +474,8 @@ pub struct AppHandle {
     pending_join: RefCell<Option<(gacast_core::RoomId, Instant)>>,
     /// Shows the OS notifications that [`gacast_core::notification_for`] allows.
     notifier: Arc<dyn gacast_platform::Notifier>,
+    /// The user's call as the last drain left it, for [`gacast_core::call_sound`].
+    last_call: RefCell<Option<gacast_core::ActiveCall>>,
 }
 
 /// What a click on a link in the UI does: hands the address to `browser` on a thread of its
@@ -483,6 +489,20 @@ fn url_opener(browser: Arc<dyn Browser>) -> impl Fn(&str) + 'static {
         std::thread::spawn(move || {
             if let Err(e) = browser.open(&url) {
                 tracing::warn!("could not open the browser: {e}");
+            }
+        });
+    }
+}
+
+/// What Show in folder beside a saved file does: hands the path to `files` on a thread of its
+/// own, since a file manager can take a while to start, and sends a failure back to the UI.
+fn folder_opener(files: Arc<dyn gacast_platform::FileManager>, wake: Wake) -> impl Fn(&str) {
+    move |path| {
+        let (path, files, wake) = (PathBuf::from(path), files.clone(), wake.clone());
+        std::thread::spawn(move || {
+            if let Err(e) = files.show(&path) {
+                tracing::warn!("could not show {} in its folder: {e}", path.display());
+                wake.send(UiMsg::ShowFailed(e.message().clone()));
             }
         });
     }
@@ -617,6 +637,7 @@ pub fn build(mut config: AppConfig) -> (App, AppHandle) {
         },
     ));
     let wake = Wake::new(event_tx, redraw);
+    ui.set_folder_opener(folder_opener(config.file_manager.clone(), wake.clone()));
     // A click on a notification brings the window forward and opens its room. Neither the
     // notification daemon nor a toast raises the app by itself. The UI thread opens the room
     // like any other command.
@@ -764,6 +785,32 @@ pub fn build(mut config: AppConfig) -> (App, AppHandle) {
                             .save_setting(engine::SETTING_ROOM_GROUPS, groups.encode())
                             .await;
                     }
+                    // Each is stored only while it differs from its default.
+                    Command::SetRailSettings(rail) => {
+                        let default = gacast_core::RailSettings::default();
+                        engine
+                            .save_setting(
+                                engine::SETTING_RAIL_SUB_SPACES,
+                                (rail.sub_spaces != default.sub_spaces)
+                                    .then(|| rail.sub_spaces.to_string()),
+                            )
+                            .await;
+                        engine
+                            .save_setting(
+                                engine::SETTING_RAIL_EMPTY_SERVERS,
+                                (rail.empty_servers != default.empty_servers)
+                                    .then(|| rail.empty_servers.to_string()),
+                            )
+                            .await;
+                    }
+                    Command::SetPeerVerification(on) => {
+                        engine
+                            .save_setting(
+                                engine::SETTING_PEER_VERIFICATION,
+                                on.then(|| on.to_string()),
+                            )
+                            .await;
+                    }
                     Command::SetNotifications(on) => {
                         engine
                             .save_setting(engine::SETTING_NOTIFICATIONS, Some(on.to_string()))
@@ -774,6 +821,15 @@ pub fn build(mut config: AppConfig) -> (App, AppHandle) {
                             .save_setting(
                                 engine::SETTING_NOTIFICATION_CONTENT,
                                 Some(on.to_string()),
+                            )
+                            .await;
+                    }
+                    // On is the default and is not stored.
+                    Command::SetCallNotifications(on) => {
+                        engine
+                            .save_setting(
+                                engine::SETTING_CALL_NOTIFICATIONS,
+                                (!on).then(|| on.to_string()),
                             )
                             .await;
                     }
@@ -1053,6 +1109,10 @@ pub fn build(mut config: AppConfig) -> (App, AppHandle) {
                         let engine = engine.clone();
                         tokio::spawn(async move { engine.export_logs(minutes, to_file).await });
                     }
+                    Command::LoadLogs { minutes } => {
+                        let engine = engine.clone();
+                        tokio::spawn(async move { engine.load_logs(minutes).await });
+                    }
                     Command::ExportRoomKeys { .. } => {
                         let engine = engine.clone();
                         tokio::spawn(async move { engine.export_room_keys(command).await });
@@ -1061,9 +1121,12 @@ pub fn build(mut config: AppConfig) -> (App, AppHandle) {
                         room,
                         title,
                         thread,
+                        spoiler,
                     } => {
                         let engine = engine.clone();
-                        tokio::spawn(async move { engine.attach_file(room, title, thread).await });
+                        tokio::spawn(async move {
+                            engine.attach_file(room, title, thread, spoiler).await;
+                        });
                     }
                     Command::PickRoomAvatar { room, title } => {
                         let engine = engine.clone();
@@ -1187,6 +1250,7 @@ pub fn build(mut config: AppConfig) -> (App, AppHandle) {
             away,
             watched: RefCell::new(Vec::new()),
             notifier,
+            last_call: RefCell::new(None),
         },
     )
 }
@@ -1232,6 +1296,7 @@ impl AppHandle {
             match msg {
                 UiMsg::Event(event) => self.apply(event),
                 UiMsg::Scanned(code) => self.scanned(code),
+                UiMsg::ShowFailed(why) => self.ui.show_in_folder_failed(why),
                 UiMsg::Command(command) => {
                     if !self.ui.with_state(|s| s.lock.locked) || allowed_while_locked(&command) {
                         self.ui.dispatch(command);
@@ -1244,6 +1309,7 @@ impl AppHandle {
                 }
             }
         }
+        self.sound_call_changes();
         self.list_cameras_for_profile();
         self.lock_when_idle();
         self.away_when_idle();
@@ -1406,6 +1472,10 @@ impl AppHandle {
         if let Event::NotifyCandidate(candidate) = &event {
             self.notify(candidate);
         }
+        // Before core applies it: core remembers the room, so the call rings once.
+        if let Event::CallStarted { room, caller } = &event {
+            self.ring(room, caller);
+        }
         let signed_out = matches!(event, Event::SignedOut(_));
         self.ui.apply_event(event);
         if signed_out {
@@ -1423,8 +1493,7 @@ impl AppHandle {
         }
     }
 
-    /// Shows the notification for `candidate`, if core's rules allow one. The notifier talks to
-    /// a system service, so it runs on a blocking thread of the runtime.
+    /// Shows the notification for `candidate`, if core's rules allow one.
     fn notify(&self, candidate: &gacast_core::NotifyCandidate) {
         let focused = self.ui.window_focused();
         let Some(n) = self
@@ -1438,6 +1507,58 @@ impl AppHandle {
             title: gacast_ui::i18n::render(&self.ui.locale(), &n.title),
             body: n.body,
         };
+        self.show_notification(shown);
+    }
+
+    /// Rings for the call `caller` started in `room` and shows its notification, as far as
+    /// core's rules allow.
+    fn ring(&self, room: &gacast_core::RoomId, caller: &gacast_core::CallMember) {
+        let focused = self.ui.window_focused();
+        let Some((alert, output)) = self.ui.with_state(|s| {
+            gacast_core::call_alert_for(s, room, caller, focused)
+                .map(|alert| (alert, s.audio.output.clone()))
+        }) else {
+            return;
+        };
+        self.chime(gacast_core::CallSound::Ring, output);
+        if let Some(title) = alert.title {
+            self.show_notification(gacast_platform::DesktopNotification {
+                room: alert.room,
+                title: gacast_ui::i18n::render(&self.ui.locale(), &title),
+                body: None,
+            });
+        }
+    }
+
+    /// Plays the sound a change of the user's call is due: someone came or went, or the user
+    /// left. Compares with the call the last drain saw.
+    fn sound_call_changes(&self) {
+        let (sound, output) = {
+            let mut last = self.last_call.borrow_mut();
+            let Some((now, output)) = self.ui.with_state(|s| {
+                (s.active_call != *last).then(|| (s.active_call.clone(), s.audio.output.clone()))
+            }) else {
+                return;
+            };
+            let sound = gacast_core::call_sound(last.as_ref(), now.as_ref());
+            *last = now;
+            (sound, output)
+        };
+        if let Some(sound) = sound {
+            self.chime(sound, output);
+        }
+    }
+
+    /// Plays `sound` once through the speakers `output`.
+    fn chime(&self, sound: gacast_core::CallSound, output: Option<String>) {
+        if let Some(engine) = &self.engine {
+            engine.player.chime(sound, output);
+        }
+    }
+
+    /// Shows `shown`. The notifier talks to a system service, so it runs on a blocking thread
+    /// of the runtime.
+    fn show_notification(&self, shown: gacast_platform::DesktopNotification) {
         let notifier = self.notifier.clone();
         let Some(runtime) = self.runtime.as_ref() else {
             return;
@@ -1739,6 +1860,32 @@ mod tests {
         );
     }
 
+    /// Show in folder hands the saved path to the file manager, and its failure goes back to
+    /// the UI thread.
+    #[test]
+    fn show_in_folder_reaches_the_file_manager_and_a_failure_the_ui() {
+        let files = Arc::new(gacast_platform::RecordingFileManager::with_answer(|_| {
+            Err(gacast_platform::FileManagerError::new(
+                gacast_core::Message::new("folder.gone"),
+            ))
+        }));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let open = folder_opener(
+            files.clone(),
+            Wake::new(tx, schnellui::RedrawSignal::default()),
+        );
+        open("/home/alice/Downloads/release-notes.pdf");
+        match rx.recv_timeout(std::time::Duration::from_secs(5)) {
+            Ok(UiMsg::ShowFailed(why)) => assert_eq!(why.id(), "folder.gone"),
+            Ok(_) => panic!("another message than the failure"),
+            Err(e) => panic!("no failure came back: {e}"),
+        }
+        assert_eq!(
+            files.shown(),
+            vec![PathBuf::from("/home/alice/Downloads/release-notes.pdf")]
+        );
+    }
+
     /// A bootstrap store in memory whose writes fail, like a full or read-only disk.
     struct ReadOnlyLook {
         settings: std::collections::HashMap<&'static str, &'static str>,
@@ -1810,6 +1957,7 @@ mod tests {
             tray: None,
             jump_list: None,
             pending_join: RefCell::new(None),
+            last_call: RefCell::new(None),
         }
     }
 

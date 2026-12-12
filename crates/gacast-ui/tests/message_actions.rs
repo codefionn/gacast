@@ -296,6 +296,48 @@ fn save_writes_the_attachment_and_names_the_path() {
     assert!(mentions(&sim, "/home/alice/Downloads/release-notes.pdf"));
 }
 
+/// Show in folder beside the saved path hands the path to the app's file manager, and why it
+/// could not show the file stands under the path.
+#[test]
+fn show_in_folder_asks_for_the_saved_file_and_tells_a_failure() {
+    let _guard = serial();
+    let items = fixtures::attachment_messages();
+    let (file, _) = ends(&items);
+    let (ui, mut sim, _sink) = open_help(items);
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    ui.set_folder_opener({
+        let asked = asked.clone();
+        move |path| asked.borrow_mut().push(path.to_owned())
+    });
+    // Nothing to show before the file is saved.
+    assert!(
+        !button_names(&sim)
+            .iter()
+            .any(|n| n == names::SHOW_IN_FOLDER)
+    );
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &names::save("release-notes.pdf"),
+    );
+    let path = "/home/alice/Downloads/release-notes.pdf";
+    ui.apply_event(Event::AttachmentSaved {
+        room: help(),
+        item: file,
+        result: Ok(path.to_owned()),
+    });
+    settle(&ui, &mut sim);
+    click(&ui, &mut sim, Role::Button, names::SHOW_IN_FOLDER);
+    assert_eq!(*asked.borrow(), vec![path.to_owned()]);
+    ui.show_in_folder_failed(Message::new("folder.gone"));
+    settle(&ui, &mut sim);
+    assert!(mentions(
+        &sim,
+        "Could not open the folder: the file is no longer there"
+    ));
+}
+
 #[test]
 fn an_own_file_on_its_way_has_no_save_button() {
     let _guard = serial();
@@ -649,6 +691,7 @@ fn reply_in_thread_opens_the_messages_thread_in_the_panel() {
             root,
             body: "in the thread".into(),
             mentions: Vec::new(),
+            spoiler: false,
         })
     );
     assert_eq!(ui.thread_draft(), "");
@@ -928,6 +971,7 @@ fn the_thread_composer_offers_mentions_and_sends_the_pill() {
                 end: 6,
                 target: gacast_core::MentionTarget::User(fixtures::user_id("bob")),
             }],
+            spoiler: false,
         })
     );
     assert_eq!(ui.thread_draft(), "");
@@ -1395,6 +1439,71 @@ fn a_picture_opens_bigger_and_close_or_escape_shuts_it() {
 }
 
 #[test]
+fn a_spoiler_picture_or_video_stays_covered_until_clicked() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = open_help(fixtures::spoiler_media_messages());
+    for media in [fixtures::picture_media(), fixtures::video_poster_media()] {
+        ui.apply_event(Event::MediaLoaded {
+            media,
+            result: Ok(fixtures::picture_pixels()),
+        });
+    }
+    settle(&ui, &mut sim);
+    let picture = "Picture sync-flow.png";
+    let play = gacast_ui::names::film::PLAY_VIDEO;
+    // Covered: no pixels, no Play, no Make bigger, and the viewer does not open for it.
+    assert_eq!(images(&sim, picture), 0);
+    assert_eq!(count(&sim, play), 0);
+    assert_eq!(count(&sim, &names::enlarge("sync-flow.png")), 0);
+    assert_eq!(count(&sim, &names::enlarge("harbour-walk.mp4")), 0);
+    ui.enlarge_media(&TimelineId::new("spoiler-picture"));
+    settle(&ui, &mut sim);
+    assert!(!dialog_shows(&sim, "sync-flow.png"));
+    // Saving it is no peek: Save stays.
+    assert_eq!(count(&sim, &names::save("sync-flow.png")), 1);
+
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &names::show_spoiler("sync-flow.png"),
+    );
+    assert_eq!(images(&sim, picture), 1);
+    assert_eq!(count(&sim, &names::show_spoiler("sync-flow.png")), 0);
+    // Only the picture: the video beside it stays covered.
+    assert_eq!(count(&sim, &names::show_spoiler("harbour-walk.mp4")), 1);
+    assert_eq!(count(&sim, play), 0);
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &names::enlarge("sync-flow.png"),
+    );
+    assert!(dialog_shows(&sim, "sync-flow.png"));
+    sim.key(schnellui::UiKey::Escape);
+    settle(&ui, &mut sim);
+
+    // Covered again, as a shown text spoiler is by a click.
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &names::cover_spoiler("sync-flow.png"),
+    );
+    assert_eq!(images(&sim, picture), 0);
+    assert_eq!(count(&sim, &names::show_spoiler("sync-flow.png")), 1);
+
+    click(
+        &ui,
+        &mut sim,
+        Role::Button,
+        &names::show_spoiler("harbour-walk.mp4"),
+    );
+    assert_eq!(count(&sim, play), 1);
+    assert_eq!(count(&sim, &names::enlarge("harbour-walk.mp4")), 1);
+}
+
+#[test]
 fn the_viewer_draws_a_small_picture_at_its_own_size_in_the_middle() {
     let _guard = serial();
     let (ui, mut sim, _sink) = picture_loaded();
@@ -1547,4 +1656,175 @@ fn a_video_plays_in_the_viewer_and_on_in_its_row() {
     );
     assert_eq!(count(&sim, gacast_ui::names::audio::PAUSE), 1);
     assert!(!dialog_shows(&sim, "harbour-walk.mp4"));
+}
+
+/// One frame of the window as its host runs it: the updates, then the frame that builds what
+/// they changed. No more: the host sleeps until something wakes it.
+fn one_frame(ui: &Ui, sim: &mut Simulator) {
+    ui.sync(sim.app_mut());
+    sim.frame();
+}
+
+fn loads_of(sink: &RecordingSink, media: &gacast_core::MediaId) -> usize {
+    sink.commands()
+        .iter()
+        .filter(|c| matches!(c, Command::LoadMedia { media: m, .. } if m == media))
+        .count()
+}
+
+/// A picture that arrives in a new row, ours or anyone's, is asked for with the frame its
+/// row wakes the window for. It waited for the next input before: the window sleeps between
+/// events, and the row asked only with the frame after the one that built it.
+#[test]
+fn a_new_picture_row_wakes_the_window_to_load_its_picture() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let _guard = serial();
+    let (ui, mut sim, sink) = open_help(fixtures::conversation());
+    let wakes = Rc::new(Cell::new(0));
+    ui.set_frame_wake({
+        let wakes = wakes.clone();
+        move || wakes.set(wakes.get() + 1)
+    });
+    let picture = fixtures::attachment_messages()
+        .into_iter()
+        .find(|i| matches!(i.body, gacast_core::TimelineBody::Image(_)))
+        .expect("a picture message");
+    ui.apply_event(Event::TimelineChanged {
+        room: help(),
+        diff: ListDiff::PushBack(picture),
+    });
+    one_frame(&ui, &mut sim);
+    assert!(wakes.get() > 0, "the new row woke the window");
+    // The frame the row woke the window for asks for the picture.
+    one_frame(&ui, &mut sim);
+    assert_eq!(loads_of(&sink, &fixtures::picture_media()), 1);
+    // Once asked for, the row wakes nothing more.
+    let woken = wakes.get();
+    one_frame(&ui, &mut sim);
+    one_frame(&ui, &mut sim);
+    assert_eq!(wakes.get(), woken);
+}
+
+/// Our own picture whose upload finished: the message names the uploaded file now, and the
+/// row shows the pixels it showed from this device's copy, with no fetch.
+#[test]
+fn an_own_picture_shows_on_when_its_upload_finishes() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = open_help(fixtures::conversation());
+    let local = gacast_core::MediaId::new("mxc://send-queue.localhost/fixture-sync-flow.png");
+    let mut ours = fixtures::attachment_messages()
+        .into_iter()
+        .find(|i| matches!(i.body, gacast_core::TimelineBody::Image(_)))
+        .expect("a picture message");
+    ours.own = true;
+    let with_media = |item: &TimelineItem, media: &gacast_core::MediaId| {
+        let mut item = item.clone();
+        if let gacast_core::TimelineBody::Image(a) = &mut item.body {
+            a.media = Some(media.clone());
+        }
+        item
+    };
+    let at = fixtures::conversation().len();
+    ui.apply_event(Event::TimelineChanged {
+        room: help(),
+        diff: ListDiff::PushBack(with_media(&ours, &local)),
+    });
+    settle(&ui, &mut sim);
+    assert_eq!(loads_of(&sink, &local), 1);
+    ui.apply_event(Event::MediaLoaded {
+        media: local,
+        result: Ok(fixtures::picture_pixels()),
+    });
+    settle(&ui, &mut sim);
+    assert!(mentions(&sim, "Picture sync-flow.png"));
+    ui.apply_event(Event::TimelineChanged {
+        room: help(),
+        diff: ListDiff::Set {
+            index: at,
+            value: with_media(&ours, &fixtures::picture_media()),
+        },
+    });
+    settle(&ui, &mut sim);
+    assert!(!mentions(&sim, names::PICTURE_LOADING));
+    assert!(mentions(&sim, "Picture sync-flow.png"));
+    assert_eq!(loads_of(&sink, &fixtures::picture_media()), 0);
+}
+
+/// The English lines of the top of the timeline.
+const LOADING_OLDER: &str = "Loading older messages…";
+const OLDER_RETRY: &str = "Load older messages";
+const ROOM_START: &str = "This is the beginning of the room.";
+
+fn older_asks(sink: &RecordingSink) -> usize {
+    sink.commands()
+        .iter()
+        .filter(|c| matches!(c, Command::LoadOlder { room } if *room == help()))
+        .count()
+}
+
+/// Opens help with two messages and runs frames without answering the pages it asks for.
+fn open_help_paging() -> (Ui, Simulator, RecordingSink) {
+    let (ui, mut sim, sink) = start(fixtures::signed_in_with_spaces());
+    click(&ui, &mut sim, Role::Button, "Rust Lang");
+    click(&ui, &mut sim, Role::Button, "help");
+    ui.apply_event(Event::TimelineChanged {
+        room: help(),
+        diff: ListDiff::Reset(vec![
+            fixtures::message("bob", "Bob", "Did the sync fix land?", 8),
+            fixtures::message("carol", "Carol", "Yes, this morning.", 14),
+        ]),
+    });
+    for _ in 0..4 {
+        one_frame(&ui, &mut sim);
+    }
+    (ui, sim, sink)
+}
+
+/// The first loaded message in view pages the history in, a page at a time, and the room's
+/// start shows only once the server says nothing is older.
+#[test]
+fn the_first_message_in_view_loads_older_ones_until_the_room_starts() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = open_help_paging();
+    assert_eq!(older_asks(&sink), 1);
+    assert!(mentions(&sim, LOADING_OLDER));
+    assert!(!mentions(&sim, ROOM_START));
+    // A page came in that showed nothing new: still at the top, the list asks for the next.
+    ui.apply_event(Event::HistoryPaging {
+        room: help(),
+        paging: gacast_core::HistoryPaging::Idle,
+    });
+    for _ in 0..3 {
+        one_frame(&ui, &mut sim);
+    }
+    assert_eq!(older_asks(&sink), 2);
+    ui.apply_event(Event::HistoryPaging {
+        room: help(),
+        paging: gacast_core::HistoryPaging::Start,
+    });
+    for _ in 0..3 {
+        one_frame(&ui, &mut sim);
+    }
+    assert!(mentions(&sim, ROOM_START));
+    assert!(!mentions(&sim, LOADING_OLDER));
+    assert_eq!(older_asks(&sink), 2, "nothing is older than the start");
+}
+
+#[test]
+fn a_failed_page_of_older_messages_can_be_asked_for_again() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = open_help_paging();
+    ui.apply_event(Event::HistoryPaging {
+        room: help(),
+        paging: gacast_core::HistoryPaging::Failed(Message::new("err.rate_limited")),
+    });
+    for _ in 0..3 {
+        one_frame(&ui, &mut sim);
+    }
+    assert!(!mentions(&sim, ROOM_START));
+    // The failure stays: the timeline does not ask again by itself.
+    assert_eq!(older_asks(&sink), 1);
+    click(&ui, &mut sim, Role::Button, OLDER_RETRY);
+    assert_eq!(older_asks(&sink), 2);
 }

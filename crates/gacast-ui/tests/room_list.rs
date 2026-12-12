@@ -68,6 +68,7 @@ fn file(name: &str) -> Box<Attachment> {
         width: None,
         height: None,
         media: None,
+        spoiler: false,
     })
 }
 

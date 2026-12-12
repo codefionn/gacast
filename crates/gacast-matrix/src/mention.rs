@@ -22,7 +22,12 @@ use crate::{
 
 /// The message content for `body` with its pills: `body` stays the plain text with the
 /// names, the formatted body links each pill, and `m.mentions` names the users and `@room`.
-pub(crate) fn content(body: &str, mentions: &[Mention]) -> RoomMessageEventContentWithoutRelation {
+/// With `spoiler` the whole formatted body is one spoiler (see [`spoiler_html`]).
+pub(crate) fn content(
+    body: &str,
+    mentions: &[Mention],
+    spoiler: bool,
+) -> RoomMessageEventContentWithoutRelation {
     let mut sorted: Vec<&Mention> = mentions.iter().collect();
     sorted.sort_by_key(|m| m.start);
     let mut markdown = String::new();
@@ -60,10 +65,14 @@ pub(crate) fn content(body: &str, mentions: &[Mention]) -> RoomMessageEventConte
     }
     markdown.push_str(body.get(at..).unwrap_or_default());
     // Markdown gives no HTML for plain text with line breaks; then send no formatted body,
-    // so clients keep the line breaks of the plain body.
-    let msgtype = match FormattedBody::markdown(&markdown) {
-        Some(f) => MessageType::text_html(body, f.body),
-        None => MessageType::text_plain(body),
+    // so clients keep the line breaks of the plain body. A spoiler needs the formatted body.
+    let msgtype = match (FormattedBody::markdown(&markdown), spoiler) {
+        (Some(f), false) => MessageType::text_html(body, f.body),
+        (None, false) => MessageType::text_plain(body),
+        (html, true) => MessageType::text_html(
+            body,
+            spoiler_html(&html.map_or_else(|| plain_html(body), |f| f.body)),
+        ),
     };
     let content = RoomMessageEventContentWithoutRelation::new(msgtype)
         .add_mentions(Mentions::with_user_ids(users));
@@ -72,6 +81,55 @@ pub(crate) fn content(body: &str, mentions: &[Mention]) -> RoomMessageEventConte
     } else {
         content
     }
+}
+
+/// `html` hidden as one spoiler: the span of the spec's spoiler messages around all of it.
+/// The plain `body` keeps the words, as other clients send it, so a copy, a quote and an edit
+/// still start from them.
+pub(crate) fn spoiler_html(html: &str) -> String {
+    format!("<span data-mx-spoiler>{html}</span>")
+}
+
+/// `body` as HTML with nothing but its line breaks: for a spoiler of words with no Markdown.
+pub(crate) fn plain_html(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    for c in body.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\n' => out.push_str("<br>"),
+            '\r' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// `html` is one spoiler from its first character to its last, as [`spoiler_html`] makes
+/// it: an edit of such a message stays a spoiler.
+pub(crate) fn is_whole_spoiler(html: &str) -> bool {
+    let html = html.trim();
+    if !(html.starts_with("<span data-mx-spoiler") && html.ends_with("</span>")) {
+        return false;
+    }
+    // The span that opens the message must be the one that closes it.
+    let mut depth = 0usize;
+    let mut at = 0;
+    while let Some(i) = html[at..].find('<') {
+        let rest = &html[at + i..];
+        if rest.starts_with("</span") {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return at + i + "</span>".len() == html.len();
+            }
+        } else if rest.starts_with("<span") {
+            depth += 1;
+        }
+        at += i + 1;
+    }
+    false
 }
 
 fn room_uri(address: &str) -> Option<String> {
@@ -103,9 +161,10 @@ pub(crate) async fn send(
     body: &str,
     mentions: &[Mention],
     reply_to: Option<&EventId>,
+    spoiler: bool,
 ) -> Result<()> {
     let (tl, local) = open_timeline(inner, room).await?;
-    let content = content(body, mentions);
+    let content = content(body, mentions, spoiler);
     let sent = match reply_to {
         Some(to) => {
             let to = ruma::EventId::parse(to.as_str()).map_err(Error::external)?;
@@ -171,7 +230,7 @@ mod tests {
             end: 5,
             target: MentionTarget::Everyone,
         }];
-        let c = content(body, &mentions);
+        let c = content(body, &mentions, false);
         let MessageType::Text(text) = &c.msgtype else {
             panic!("text")
         };
@@ -206,7 +265,7 @@ mod tests {
                 target: MentionTarget::Everyone,
             },
         ];
-        let c = content(body, &mentions);
+        let c = content(body, &mentions, false);
         let MessageType::Text(text) = &c.msgtype else {
             panic!("text")
         };
@@ -240,8 +299,72 @@ mod tests {
 
     #[test]
     fn no_everyone_without_the_pill() {
-        let c = content("plain", &[]);
+        let c = content("plain", &[], false);
         assert!(!c.mentions.expect("m.mentions").room);
+    }
+
+    /// The formatted body of a text content.
+    fn html_of(c: &RoomMessageEventContentWithoutRelation) -> (String, String) {
+        let MessageType::Text(text) = &c.msgtype else {
+            panic!("text")
+        };
+        let html = text.formatted.as_ref().expect("formatted").body.clone();
+        (text.body.clone(), html)
+    }
+
+    #[test]
+    fn a_spoiler_hides_the_whole_message_and_keeps_the_plain_words() {
+        let (body, html) = html_of(&content("Bruce & co\nwere dead all along", &[], true));
+        assert_eq!(body, "Bruce & co\nwere dead all along");
+        assert_eq!(
+            html,
+            "<span data-mx-spoiler>Bruce &amp; co<br>were dead all along</span>"
+        );
+        // gacast hides it as one spoiler, every word of it.
+        let spans: Vec<_> = crate::html::parse(&html)
+            .iter()
+            .flat_map(|b| b.spans().to_vec())
+            .collect();
+        assert!(!spans.is_empty());
+        assert!(spans.iter().all(|s| s.spoiler == Some(0)), "{spans:?}");
+    }
+
+    #[test]
+    fn a_spoiler_keeps_its_markdown_and_its_pills() {
+        let body = "**Alice** did it";
+        let mentions = vec![Mention {
+            start: 2,
+            end: 7,
+            target: user("@alice:x"),
+        }];
+        let c = content(body, &mentions, true);
+        let (_, html) = html_of(&c);
+        assert!(is_whole_spoiler(&html), "{html}");
+        assert!(html.contains("<strong>"), "{html}");
+        assert!(html.contains("matrix.to/#/@alice:x"), "{html}");
+        assert!(c.mentions.expect("m.mentions").user_ids.len() == 1);
+    }
+
+    #[test]
+    fn no_spoiler_by_default() {
+        let c = content("hello", &[], false);
+        let MessageType::Text(text) = &c.msgtype else {
+            panic!("text")
+        };
+        assert!(text.formatted.is_none());
+    }
+
+    #[test]
+    fn only_a_spoiler_round_the_whole_message_counts_as_whole() {
+        assert!(is_whole_spoiler(
+            "<span data-mx-spoiler>a <span>b</span></span>"
+        ));
+        assert!(is_whole_spoiler(&spoiler_html("x")));
+        assert!(!is_whole_spoiler(
+            "<span data-mx-spoiler>a</span> b <span data-mx-spoiler>c</span>"
+        ));
+        assert!(!is_whole_spoiler("<b>a</b>"));
+        assert!(!is_whole_spoiler("<span data-mx-spoiler>a</span> b"));
     }
 
     #[test]

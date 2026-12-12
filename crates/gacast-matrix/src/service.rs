@@ -858,9 +858,11 @@ async fn handle_command(inner: Arc<Inner>, cmd: Command) {
             body,
             mentions,
             reply_to,
+            spoiler,
         } => {
             if let Err(e) =
-                crate::mention::send(&inner, &room, &body, &mentions, reply_to.as_ref()).await
+                crate::mention::send(&inner, &room, &body, &mentions, reply_to.as_ref(), spoiler)
+                    .await
             {
                 tracing::warn!("send failed: {e}");
             }
@@ -893,8 +895,11 @@ async fn handle_command(inner: Arc<Inner>, cmd: Command) {
             root,
             body,
             mentions,
+            spoiler,
         } => {
-            if let Err(e) = crate::threads::send(&inner, &room, &root, &body, &mentions).await {
+            if let Err(e) =
+                crate::threads::send(&inner, &room, &root, &body, &mentions, spoiler).await
+            {
                 tracing::warn!("thread send failed: {e}");
             }
         }
@@ -1136,11 +1141,21 @@ async fn handle_command(inner: Arc<Inner>, cmd: Command) {
         Command::JumpToEvent { room, event } => {
             spawn_boxed(async move { crate::jump::jump(&inner, room, event).await });
         }
+        Command::LoadOlder { room } => {
+            spawn_boxed(async move { crate::jump::load_older(&inner, room).await });
+        }
         Command::DeleteMessage { room, item } => {
             crate::chat::delete(&inner, room, item).await;
         }
-        Command::SendFile { room, path, thread } => {
-            spawn_boxed(async move { crate::chat::send_file(&inner, room, path, thread).await });
+        Command::SendFile {
+            room,
+            path,
+            thread,
+            spoiler,
+        } => {
+            spawn_boxed(async move {
+                crate::chat::send_file(&inner, room, path, thread, spoiler).await;
+            });
         }
         Command::SendPicture {
             room,
@@ -1149,6 +1164,7 @@ async fn handle_command(inner: Arc<Inner>, cmd: Command) {
             height,
             rgba,
             thread,
+            spoiler,
         } => {
             spawn_boxed(async move {
                 let picture = crate::chat::Pasted {
@@ -1157,7 +1173,7 @@ async fn handle_command(inner: Arc<Inner>, cmd: Command) {
                     height,
                     rgba,
                 };
-                crate::chat::send_picture(&inner, room, picture, thread).await;
+                crate::chat::send_picture(&inner, room, picture, thread, spoiler).await;
             });
         }
         Command::LoadAvatar { mxc } => {
@@ -1744,9 +1760,13 @@ async fn handle_command(inner: Arc<Inner>, cmd: Command) {
         | Command::SetLinkPreviews(_)
         // The app saves it; the room list is the UI's.
         | Command::SetRoomGroups(_)
+        // The app saves these; core and the UI apply them.
+        | Command::SetRailSettings(_)
+        | Command::SetPeerVerification(_)
         // The app saves these settings and decides about OS notifications itself.
         | Command::SetNotifications(_)
         | Command::SetNotificationContent(_)
+        | Command::SetCallNotifications(_)
         // Core always names the event; without one there is nothing to read.
         | Command::MarkRead { up_to: None, .. }
         | Command::MarkThreadRead { up_to: None, .. }
@@ -1774,6 +1794,7 @@ async fn handle_command(inner: Arc<Inner>, cmd: Command) {
         | Command::SetLayouts(_)
         | Command::ExportLayout { .. }
         | Command::ExportLogs { .. }
+        | Command::LoadLogs { .. }
         | Command::ImportLayout { .. }
         // Updates of gacast itself are the app's: it checks, installs and stores the switches.
         | Command::CheckForUpdates
@@ -2397,7 +2418,7 @@ async fn retry_send(inner: &Inner, room: &RoomId, id: &TimelineId) -> Result<()>
     // local echoes: the main timeline hides threaded events.
     if let Some((root, thread, thread_local)) = current_thread(inner, room).await {
         if let Some(body) = take_failed(&thread_local, id).await {
-            return crate::threads::send(inner, room, &root, &body, &[]).await;
+            return crate::threads::send(inner, room, &root, &body, &[], false).await;
         }
         if let Some(handle) = send_handle(&thread, id).await {
             return unwedge(&thread, handle).await;

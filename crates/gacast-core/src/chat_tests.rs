@@ -52,6 +52,7 @@ fn picture(mxc: &str) -> TimelineBody {
         width: Some(2),
         height: Some(2),
         media: Some(MediaId::new(mxc)),
+        spoiler: false,
     }))
 }
 
@@ -380,6 +381,7 @@ fn sending_a_file_is_pending_until_it_is_queued() {
         room: rid(room),
         path: "/tmp/a.png".into(),
         thread: None,
+        spoiler: false,
     };
     assert!(c.dispatch(send("!other:x")).is_none());
     assert!(c.dispatch(send("!r:x")).is_some());
@@ -398,6 +400,7 @@ fn sending_a_file_is_pending_until_it_is_queued() {
         room: rid(room),
         title: "Send a file".into(),
         thread: None,
+        spoiler: false,
     };
     assert!(c.dispatch(attach("!other:x")).is_none());
     assert!(c.dispatch(attach("!r:x")).is_some());
@@ -411,12 +414,14 @@ fn a_file_for_a_thread_keeps_its_root_on_the_way_to_the_adapter() {
         room: rid("!r:x"),
         title: "Send a file".into(),
         thread: root.clone(),
+        spoiler: true,
     };
     assert_eq!(c.dispatch(attach.clone()), Some(attach));
     let send = Command::SendFile {
         room: rid("!r:x"),
         path: "/tmp/a.png".into(),
         thread: root,
+        spoiler: true,
     };
     assert_eq!(c.dispatch(send.clone()), Some(send));
     assert!(c.state().pending.contains(&PendingOp::SendFile));
@@ -646,6 +651,7 @@ fn a_mention_send_keeps_its_pills_and_needs_the_open_room() {
         body: body.into(),
         mentions,
         reply_to: None,
+        spoiler: false,
     };
     let cmd = send("!r:x", "hi Bob", vec![pill(3, 6, bob.clone())]);
     assert_eq!(c.dispatch(cmd.clone()), Some(cmd));
@@ -665,6 +671,7 @@ fn a_mention_of_the_room_needs_the_power_to_notify_it() {
         body: "@room look".into(),
         mentions: vec![pill(0, 5, crate::MentionTarget::Everyone)],
         reply_to: None,
+        spoiler: false,
     };
     let mut c = open_room_notifying(false);
     match c.dispatch(send()) {
@@ -683,9 +690,31 @@ fn a_mention_reply_needs_a_message_the_server_has() {
         body: "sure".into(),
         mentions: vec![],
         reply_to: Some(EventId::new(to).unwrap()),
+        spoiler: false,
     };
     assert!(c.dispatch(reply("$theirs:x")).is_some());
     assert!(c.dispatch(reply("$gone:x")).is_none());
+}
+
+#[test]
+fn a_spoiler_keeps_its_mark_when_core_drops_an_at_room_pill() {
+    let send = || Command::SendMentions {
+        room: rid("!r:x"),
+        body: "@room the end".into(),
+        mentions: vec![pill(0, 5, crate::MentionTarget::Everyone)],
+        reply_to: None,
+        spoiler: true,
+    };
+    let mut c = open_room_notifying(false);
+    match c.dispatch(send()) {
+        Some(Command::SendMentions {
+            mentions, spoiler, ..
+        }) => {
+            assert!(mentions.is_empty());
+            assert!(spoiler, "the spoiler mark goes on to the adapter");
+        }
+        other => panic!("expected the send, got {other:?}"),
+    }
 }
 
 #[test]
@@ -1080,6 +1109,7 @@ fn a_thread_reply_goes_only_into_the_open_thread() {
         root: eid(root),
         body: body.into(),
         mentions: Vec::new(),
+        spoiler: false,
     };
     assert_eq!(c.dispatch(send("$mine:x", "hi")), None);
     // Before the first ThreadTimelineChanged the adapter has no timeline to send into, so
@@ -1196,4 +1226,112 @@ fn a_picture_of_a_person_or_a_room_is_asked_for_once() {
         })
         .is_empty()
     );
+}
+
+#[test]
+fn an_own_picture_keeps_its_pixels_when_its_echo_names_the_uploaded_file() {
+    let mut c = open_room();
+    // Our picture's local echo names the copy on this device, which loads at once.
+    let local = MediaId::new("mxc://send-queue.localhost/cat");
+    c.apply(Event::TimelineChanged {
+        room: rid("!r:x"),
+        diff: ListDiff::PushBack(item("sent-pic", true, false, picture(local.as_str()))),
+    });
+    c.dispatch(Command::LoadMedia {
+        room: rid("!r:x"),
+        media: local.clone(),
+    });
+    let pixels = Thumbnail {
+        rgba: vec![9, 9, 9, 255],
+        width: 1,
+        height: 1,
+    };
+    c.apply(Event::MediaLoaded {
+        media: local,
+        result: Ok(pixels.clone()),
+    });
+    // The upload is done: the same message names the file on the server.
+    let uploaded = MediaId::new("mxc://x/uploaded-cat");
+    c.apply(Event::TimelineChanged {
+        room: rid("!r:x"),
+        diff: ListDiff::Set {
+            index: 4,
+            value: item("sent-pic", true, true, picture(uploaded.as_str())),
+        },
+    });
+    assert_eq!(
+        c.state().media.get(&uploaded),
+        Some(&MediaState::Ready(pixels)),
+        "the picture shows on, with no fetch of the upload"
+    );
+    // Another message's new picture is not taken for it.
+    c.apply(Event::TimelineChanged {
+        room: rid("!r:x"),
+        diff: ListDiff::Set {
+            index: 3,
+            value: item("pic", false, true, picture("mxc://x/dog")),
+        },
+    });
+    assert!(!c.state().media.contains_key(&MediaId::new("mxc://x/dog")));
+}
+
+#[test]
+fn older_messages_load_a_page_at_a_time_until_the_room_starts() {
+    use crate::HistoryPaging;
+    let mut c = open_room();
+    let older = Command::LoadOlder { room: rid("!r:x") };
+    assert_eq!(c.state().history, HistoryPaging::Idle);
+    assert!(c.dispatch(older.clone()).is_some());
+    assert_eq!(c.state().history, HistoryPaging::Loading);
+    assert!(c.dispatch(older.clone()).is_none(), "a page is on its way");
+    // Another room's answer changes nothing.
+    assert!(
+        c.apply(Event::HistoryPaging {
+            room: rid("!next:x"),
+            paging: HistoryPaging::Start,
+        })
+        .is_empty()
+    );
+    let page = c.apply(Event::HistoryPaging {
+        room: rid("!r:x"),
+        paging: HistoryPaging::Idle,
+    });
+    assert_eq!(page, [Change::HistoryPaging]);
+    assert!(c.dispatch(older.clone()).is_some(), "the next page");
+    c.apply(Event::HistoryPaging {
+        room: rid("!r:x"),
+        paging: HistoryPaging::Start,
+    });
+    assert!(
+        c.dispatch(older).is_none(),
+        "nothing is older than the room's first event"
+    );
+    // A room opened afresh pages in its own history.
+    c.dispatch(Command::SelectRoom(rid("!next:x")));
+    assert_eq!(c.state().history, HistoryPaging::Idle);
+}
+
+#[test]
+fn a_failed_page_of_older_messages_waits_for_a_retry() {
+    use crate::HistoryPaging;
+    let mut c = open_room();
+    let older = Command::LoadOlder { room: rid("!r:x") };
+    c.dispatch(older.clone());
+    let failed = HistoryPaging::Failed(Message::new("err.rate_limited"));
+    c.apply(Event::HistoryPaging {
+        room: rid("!r:x"),
+        paging: failed.clone(),
+    });
+    // The SDK goes back to idle after the failure: the failure stays, so the timeline does
+    // not ask again by itself.
+    assert!(
+        c.apply(Event::HistoryPaging {
+            room: rid("!r:x"),
+            paging: HistoryPaging::Idle,
+        })
+        .is_empty()
+    );
+    assert_eq!(c.state().history, failed);
+    assert!(c.dispatch(older).is_some(), "the retry");
+    assert_eq!(c.state().history, HistoryPaging::Loading);
 }

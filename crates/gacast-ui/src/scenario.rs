@@ -169,6 +169,11 @@ pub enum Scenario {
     /// A screenshot pasted into the composer of help: the Send picture dialog asks first,
     /// with the picture small and the room it goes to.
     RoomPastePicture,
+    /// The same dialog after Mark as spoiler in the composer: its box starts ticked.
+    RoomPastePictureSpoiler,
+    /// The composer of help with Mark as spoiler on and a draft: the toggle is lit and a bar
+    /// above the field says the next message goes hidden.
+    ComposerSpoiler,
     /// The composer after Up in it while empty: the newest own message is being changed.
     ComposerEditLast,
     /// The loaded picture of the attachments made bigger, in the viewer over the room.
@@ -284,6 +289,9 @@ pub enum Scenario {
     NoticeUpdateInstalled,
     /// The rail with two unread notices on the home entry, and the DM list open.
     RailBadge,
+    /// The rail with a server that holds only a sub-space: the sub-space has the entry, and
+    /// the server waits in the open menu of the button above Explore.
+    RailHiddenServers,
     /// The Add dialog: Create a space opens the New room dialog, and Join takes an address.
     AddSpace,
     /// The public room directory.
@@ -412,6 +420,15 @@ pub enum Scenario {
     ThreadPanelCompact,
     /// The thread list the same way: its title names the room.
     ThreadListCompact,
+    /// The thread panel beside the room with Mark as spoiler on: the "+" menu holds the
+    /// toggle in the narrow panel, and the spoiler bar above the field says it is on.
+    ThreadSpoiler,
+    /// A picture and a video their senders marked as spoilers: both covered, with the hint of
+    /// a text spoiler and no Make bigger.
+    RoomMediaSpoiler,
+    /// The same with the picture clicked: it shows, with a button that covers it again, and
+    /// the video stays covered.
+    RoomMediaSpoilerShown,
     /// The unencrypted general room with its search in the dock: the hits for "sync" with the
     /// matching words marked, and More messages for the server's next page.
     RoomSearchResults,
@@ -502,6 +519,16 @@ pub enum Scenario {
     /// The video call in a narrow window: the people stand under the shared screen, and the
     /// card keeps to about half of the window, so the chat has its messages.
     CallVideoNarrow,
+    /// The call beside the chat in a wide window with Search open: the panel narrows the
+    /// call's column, the tiles keep to it, and the panel stays inside the window.
+    CallSearch,
+    /// The same at 1600 by 900, where the panel leaves the chat no room beside the call: the
+    /// call stands over the chat.
+    CallSearchNarrow,
+    /// The help room scrolled to its first loaded message while the page before it loads.
+    RoomHistoryLoading,
+    /// The same after the page failed: why, and the button that asks again.
+    RoomHistoryFailed,
     /// Settings, Audio and calls: the camera picker with its preview on.
     VideoSettings,
     /// Verification: our QR code, large.
@@ -553,6 +580,14 @@ pub enum Scenario {
     SettingsAccountEmailFailed,
     /// Settings, General: the Language card with its three choices.
     SettingsGeneral,
+    /// Show logs on the Logs card: the viewer with a span of lines of every level.
+    SettingsLogs,
+    /// The viewer narrowed to warnings and errors that mention the call.
+    SettingsLogsFiltered,
+    /// The viewer while the app reads the lines.
+    SettingsLogsLoading,
+    /// The viewer with a filter that leaves no line, and Clear filter.
+    SettingsLogsNoMatch,
     /// Settings, General, scrolled to the Updates card: the version, a newer release that the
     /// app installs with Install, Check now, automatic checks on and automatic installs off.
     SettingsUpdates,
@@ -723,6 +758,8 @@ impl Scenario {
             | Scenario::LayoutEditor => (WIDE_WIDTH, WIDE_HEIGHT),
             Scenario::LayoutEditorNarrow => (NARROW_WIDTH, HEIGHT),
             Scenario::CallNarrow | Scenario::CallVideoNarrow => (CALL_NARROW_WIDTH, HEIGHT),
+            Scenario::CallSearch => CALL_SEARCH_SIZE,
+            Scenario::CallSearchNarrow => (WIDE_WIDTH, WIDE_HEIGHT),
             _ => (WIDTH, HEIGHT),
         }
     }
@@ -791,6 +828,8 @@ impl Scenario {
             Scenario::RoomReply => "room-reply",
             Scenario::RoomAttachments => "room-attachments",
             Scenario::RoomPastePicture => "room-paste-picture",
+            Scenario::RoomPastePictureSpoiler => "room-paste-picture-spoiler",
+            Scenario::ComposerSpoiler => "composer-spoiler",
             Scenario::ComposerEditLast => "composer-edit-last",
             Scenario::RoomPictureEnlarged => "room-picture-enlarged",
             Scenario::RoomAudioIdle => "room-audio-idle",
@@ -841,6 +880,7 @@ impl Scenario {
             Scenario::NoticeUpdateByHand => "notice-update-by-hand",
             Scenario::NoticeUpdateInstalled => "notice-update-installed",
             Scenario::RailBadge => "rail-badge",
+            Scenario::RailHiddenServers => "rail-hidden-servers",
             Scenario::AddSpace => "add-space",
             Scenario::Explore => "explore",
             Scenario::RoomListFilter => "room-list-filter",
@@ -896,6 +936,9 @@ impl Scenario {
             Scenario::ThreadMention => "thread-mention",
             Scenario::ThreadPanelCompact => "thread-panel-compact",
             Scenario::ThreadListCompact => "thread-list-compact",
+            Scenario::ThreadSpoiler => "thread-spoiler",
+            Scenario::RoomMediaSpoiler => "room-media-spoiler",
+            Scenario::RoomMediaSpoilerShown => "room-media-spoiler-shown",
             Scenario::RoomSearchResults => "room-search-results",
             Scenario::RoomSearchEmpty => "room-search-empty",
             Scenario::RoomSearchLoading => "room-search-loading",
@@ -934,6 +977,10 @@ impl Scenario {
             Scenario::CallVolumeMenu => "call-volume-menu",
             Scenario::CallNarrow => "call-narrow",
             Scenario::CallVideoNarrow => "call-video-narrow",
+            Scenario::CallSearch => "call-search",
+            Scenario::CallSearchNarrow => "call-search-narrow",
+            Scenario::RoomHistoryLoading => "room-history-loading",
+            Scenario::RoomHistoryFailed => "room-history-failed",
             Scenario::VideoSettings => "video-settings",
             Scenario::VerifyQrShow => "verify-qr-show",
             Scenario::VerifyQrScan => "verify-qr-scan",
@@ -958,6 +1005,10 @@ impl Scenario {
             Scenario::SettingsAccountEmailSent => "settings-account-email-sent",
             Scenario::SettingsAccountEmailFailed => "settings-account-email-failed",
             Scenario::SettingsGeneral => "settings-general",
+            Scenario::SettingsLogs => "settings-logs",
+            Scenario::SettingsLogsFiltered => "settings-logs-filtered",
+            Scenario::SettingsLogsLoading => "settings-logs-loading",
+            Scenario::SettingsLogsNoMatch => "settings-logs-no-match",
             Scenario::SettingsUpdates => "settings-updates",
             Scenario::SettingsUpdatesUnsupported => "settings-updates-unsupported",
             Scenario::SettingsAppearance => "settings-appearance",
@@ -1074,6 +1125,10 @@ pub struct Built {
 /// call card is a little over 340 px wide.
 pub const CALL_NARROW_WIDTH: u32 = 760;
 
+/// Window size of `call-search`: a large screen, where the chat stays beside the call with
+/// the search panel open.
+pub const CALL_SEARCH_SIZE: (u32, u32) = (2400, 1300);
+
 /// How long the call of the call scenarios has run: 12 minutes and 34 seconds.
 const CALL_RAN_MS: u64 = 754_000;
 /// The same as the call's clock shows it.
@@ -1088,6 +1143,22 @@ pub fn settle(ui: &Ui, app: &mut App) {
     for _ in 0..4 {
         ui.sync(app);
         app.frame();
+        history_starts(ui);
+    }
+}
+
+/// The scenarios' rooms hold their whole history: a page of older messages the timeline asks
+/// for is answered with the room's start, as the server answers at a room's first event.
+pub fn history_starts(ui: &Ui) {
+    let room = ui.with_state(|s| match (&s.timeline, &s.history) {
+        (Some((room, _)), gacast_core::HistoryPaging::Loading) => Some(room.clone()),
+        _ => None,
+    });
+    if let Some(room) = room {
+        ui.apply_event(Event::HistoryPaging {
+            room,
+            paging: gacast_core::HistoryPaging::Start,
+        });
     }
 }
 
@@ -1531,6 +1602,26 @@ fn build_video_enlarged() -> Result<Built, String> {
     click(&built.ui, &mut built.app, Role::Button, &enlarge)?;
     built.app.pointer_focus(None);
     settle(&built.ui, &mut built.app);
+    Ok(built)
+}
+
+/// A spoiler picture and a spoiler video with their pixels there; `shown` clicks the
+/// picture's cover.
+fn build_media_spoiler(shown: bool) -> Result<Built, String> {
+    let mut built = open_help(fixtures::spoiler_media_messages())?;
+    for media in [fixtures::picture_media(), fixtures::video_poster_media()] {
+        built.ui.apply_event(Event::MediaLoaded {
+            media,
+            result: Ok(fixtures::picture_pixels()),
+        });
+    }
+    settle(&built.ui, &mut built.app);
+    if shown {
+        let cover = names::message::show_spoiler("sync-flow.png");
+        click(&built.ui, &mut built.app, Role::Button, &cover)?;
+        built.app.pointer_focus(None);
+        settle(&built.ui, &mut built.app);
+    }
     Ok(built)
 }
 
@@ -2079,6 +2170,7 @@ fn check_attachments(tree: &a11y::A11yTreeDump) -> Result<(), String> {
     need_text(tree, "release-notes.pdf")?;
     need_text(tree, "1.4 MB")?;
     need_text(tree, SAVED_PATH)?;
+    need(tree, "button", names::message::SHOW_IN_FOLDER)?;
     need(tree, "image", "Picture sync-flow.png")?;
     need_text(tree, "The new sync flow, as we drew it on Monday.")?;
     need(tree, "button", &names::message::save("sync-flow.png"))?;
@@ -2086,6 +2178,44 @@ fn check_attachments(tree: &a11y::A11yTreeDump) -> Result<(), String> {
     need_text(tree, "Uploading")?;
     if has_text(tree, names::message::PICTURE_LOADING) {
         return Err("the picture still loads".to_owned());
+    }
+    Ok(())
+}
+
+fn check_media_spoiler(tree: &a11y::A11yTreeDump, shown: bool) -> Result<(), String> {
+    // The video stays covered either way: no Play, no Make bigger.
+    need(
+        tree,
+        "button",
+        &names::message::show_spoiler("harbour-walk.mp4"),
+    )?;
+    if has(tree, "button", names::film::PLAY_VIDEO)
+        || has(tree, "button", &names::message::enlarge("harbour-walk.mp4"))
+    {
+        return Err("the covered video can be played or made bigger".to_owned());
+    }
+    need(tree, "button", &names::message::save("harbour-walk.mp4"))?;
+    need(tree, "button", &names::message::save("sync-flow.png"))?;
+    let picture = has(tree, "image", "Picture sync-flow.png");
+    if shown {
+        if !picture {
+            return Err("the revealed picture does not show".to_owned());
+        }
+        need(
+            tree,
+            "button",
+            &names::message::cover_spoiler("sync-flow.png"),
+        )?;
+        need(tree, "button", &names::message::enlarge("sync-flow.png"))?;
+    } else {
+        if picture || has(tree, "button", &names::message::enlarge("sync-flow.png")) {
+            return Err("the covered picture shows".to_owned());
+        }
+        need(
+            tree,
+            "button",
+            &names::message::show_spoiler("sync-flow.png"),
+        )?;
     }
     Ok(())
 }
@@ -2353,6 +2483,27 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
         }
         // With the header the core sends, as every picture of the room has it.
         Scenario::RoomTimeline => open_help(fixtures::conversation()),
+        Scenario::RoomHistoryLoading | Scenario::RoomHistoryFailed => {
+            let mut built = open_help(vec![
+                fixtures::message("bob", "Bob", "Did the sync fix land?", 8),
+                fixtures::message("carol", "Carol", "Yes, this morning.", 14),
+            ])?;
+            let paging = if scenario == Scenario::RoomHistoryLoading {
+                gacast_core::HistoryPaging::Loading
+            } else {
+                gacast_core::HistoryPaging::Failed(gacast_core::Message::new("err.rate_limited"))
+            };
+            built.ui.apply_event(Event::HistoryPaging {
+                room: fixtures::room_id("help"),
+                paging,
+            });
+            // Not `settle`, which answers a loading page with the room's start.
+            for _ in 0..4 {
+                built.ui.sync(&mut built.app);
+                built.app.frame();
+            }
+            Ok(built)
+        }
         Scenario::RoomComposer => {
             let mut built = open_help(fixtures::conversation())?;
             type_into_composer(&built.ui, &mut built.app, DRAFT)?;
@@ -2568,6 +2719,31 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
             settle(&built.ui, &mut built.app);
             Ok(built)
         }
+        Scenario::RoomPastePictureSpoiler => {
+            let mut built = open_help(fixtures::conversation())?;
+            built.ui.toggle_spoiler();
+            settle(&built.ui, &mut built.app);
+            let clipboard = crate::clipboard::MemoryClipboard::new();
+            let shot = fixtures::thumbnail([0x2E, 0x6B, 0xD8], [0xE8, 0x8E, 0x3E]);
+            clipboard.set_picture(crate::clipboard::ClipboardPicture {
+                width: shot.width,
+                height: shot.height,
+                rgba: shot.rgba,
+            });
+            built.ui.set_clipboard(clipboard);
+            if !built.ui.paste_picture(false) {
+                return Err("the pasted picture asked nothing".to_owned());
+            }
+            settle(&built.ui, &mut built.app);
+            Ok(built)
+        }
+        Scenario::ComposerSpoiler => {
+            let mut built = open_help(fixtures::conversation())?;
+            built.ui.toggle_spoiler();
+            settle(&built.ui, &mut built.app);
+            type_into_composer(&built.ui, &mut built.app, DRAFT)?;
+            Ok(built)
+        }
         Scenario::ComposerEditLast => {
             let mut built = open_help(fixtures::reaction_messages())?;
             if !built.ui.edit_last_own() {
@@ -2702,6 +2878,20 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
         }
         Scenario::RailBadge => {
             let (ui, app, sink) = fresh(fixtures::signed_in_with_two_notices());
+            Ok(Built { ui, app, sink })
+        }
+        Scenario::RailHiddenServers => {
+            let (ui, mut app, sink) = fresh(fixtures::signed_in_with_spaces());
+            let dev = fixtures::space("hq-dev", "HQ Developers", None);
+            ui.apply_event(Event::SubSpacesChanged(vec![gacast_core::SubSpace {
+                space: dev.clone(),
+                parent: fixtures::room_id("hq"),
+            }]));
+            let mut pins = fixtures::spaces();
+            pins.push(dev);
+            ui.apply_event(fixtures::pinned(&pins));
+            settle(&ui, &mut app);
+            click(&ui, &mut app, Role::Button, "1 hidden server")?;
             Ok(Built { ui, app, sink })
         }
         Scenario::AddSpace => {
@@ -2883,6 +3073,14 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
         | Scenario::ThreadMention => thread_scenario(scenario),
         Scenario::ThreadPanelCompact => compact(scenario, thread_scenario(Scenario::ThreadPanel)),
         Scenario::ThreadListCompact => compact(scenario, thread_scenario(Scenario::ThreadList)),
+        Scenario::ThreadSpoiler => {
+            let mut built = thread_scenario(Scenario::ThreadPanel)?;
+            built.ui.toggle_thread_spoiler();
+            settle(&built.ui, &mut built.app);
+            Ok(built)
+        }
+        Scenario::RoomMediaSpoiler => build_media_spoiler(false),
+        Scenario::RoomMediaSpoilerShown => build_media_spoiler(true),
         Scenario::RoomSearchCompact => {
             compact(scenario, search_scenario(Scenario::RoomSearchResults))
         }
@@ -3222,6 +3420,18 @@ fn build_rest(scenario: Scenario) -> Result<Built, String> {
             bob_chat(&ui, &mut app);
             Ok(Built { ui, app, sink })
         }
+        Scenario::CallSearch | Scenario::CallSearchNarrow => {
+            let (w, h) = scenario.size();
+            let (ui, mut app, sink) = fresh(fixtures::signed_in_in_call());
+            ui.set_window_size(w as f32, h as f32);
+            app.resize(w as f32, h as f32);
+            settle(&ui, &mut app);
+            click(&ui, &mut app, Role::Button, "Bob")?;
+            bob_chat(&ui, &mut app);
+            click(&ui, &mut app, Role::Button, names::search::BUTTON)?;
+            settle(&ui, &mut app);
+            Ok(Built { ui, app, sink })
+        }
         Scenario::ScreenPicker => {
             let (ui, mut app, sink) = fresh(fixtures::signed_in_in_call());
             click(&ui, &mut app, Role::Button, "Bob")?;
@@ -3356,6 +3566,10 @@ fn build_rest(scenario: Scenario) -> Result<Built, String> {
         Scenario::SettingsGeneral => {
             open_settings(fixtures::signed_in_with_spaces(), SettingsTab::General)
         }
+        Scenario::SettingsLogs
+        | Scenario::SettingsLogsFiltered
+        | Scenario::SettingsLogsLoading
+        | Scenario::SettingsLogsNoMatch => logs_scenario(scenario),
         Scenario::SettingsUpdates
         | Scenario::SettingsUpdatesUnsupported
         | Scenario::NoticeUpdateAvailable
@@ -6126,7 +6340,7 @@ fn build_read_state(scenario: Scenario) -> Result<Built, String> {
     }
 }
 
-/// Settings, General scrolled to the Notifications card, with both switches on or both off.
+/// Settings, General scrolled to the Notifications card, with all its switches on or all off.
 #[inline(never)]
 fn build_notifications(scenario: Scenario) -> Result<Built, String> {
     let mut built = open_settings(
@@ -6138,6 +6352,7 @@ fn build_notifications(scenario: Scenario) -> Result<Built, String> {
             gacast_core::NotifySettings {
                 enabled: false,
                 show_content: false,
+                calls: false,
             },
         ));
         // The page reads the switches when it is built: open it again.
@@ -6159,17 +6374,19 @@ fn build_notifications(scenario: Scenario) -> Result<Built, String> {
         &[
             (Role::Switch, names::settings::NOTIFICATIONS),
             (Role::Switch, names::settings::NOTIFICATION_CONTENT),
+            (Role::Switch, names::settings::CALL_NOTIFICATIONS),
         ],
     )?;
     Ok(built)
 }
 
-/// The two switches of the Notifications card show what the scenario set.
+/// The switches of the Notifications card show what the scenario set.
 fn check_notifications(scenario: Scenario, tree: &a11y::A11yTreeDump) -> Result<(), String> {
     let on = scenario == Scenario::SettingsOsNotifications;
     for name in [
         names::settings::NOTIFICATIONS,
         names::settings::NOTIFICATION_CONTENT,
+        names::settings::CALL_NOTIFICATIONS,
     ] {
         let switch = find_by_role_name(tree, "switch", Some(name))
             .ok_or_else(|| format!("no {name} switch"))?;
@@ -6467,6 +6684,59 @@ fn marks(tree: &a11y::A11yTreeDump, mark: &str) -> usize {
     tree.root.as_ref().map_or(0, |r| walk(r, mark))
 }
 
+/// The call with Search open: the panel ends inside the window, and every tile stays in the
+/// call's column, clear of the room list, of the chat and of the panel. Beside the chat at
+/// 2400 the tiles were sized for a column without the panel, ran over the list and the chat,
+/// and pushed the panel past the window's edge.
+fn check_call_search(scenario: Scenario, built: &Built) -> Result<(), String> {
+    let window = scenario.size().0 as f32;
+    let panel = rect_of(&built.app, Role::Group, Some("Search"))?;
+    if panel.x + panel.width > window + 1.0 {
+        return Err(format!(
+            "the search panel {panel:?} runs past the window's edge"
+        ));
+    }
+    let composer = rect_of(
+        &built.app,
+        Role::MultilineTextInput,
+        Some(names::composer::INPUT),
+    )?;
+    if composer.x + composer.width > panel.x + 1.0 {
+        return Err(format!(
+            "the composer {composer:?} runs under the panel {panel:?}"
+        ));
+    }
+    let beside = scenario == Scenario::CallSearch;
+    let layout = built.ui.room_layout();
+    let wanted = if beside {
+        crate::ui::RoomLayout::Beside
+    } else {
+        crate::ui::RoomLayout::Stacked
+    };
+    if layout != wanted {
+        return Err(format!("the call lays out {layout:?}, not {wanted:?}"));
+    }
+    let pane_start = panel.x - built.ui.main_pane_width();
+    for name in ["Bob", "Carol"] {
+        let tile = rect_of(&built.app, Role::Button, Some(&video::focus(name)))?;
+        if tile.x < pane_start - 1.0 {
+            return Err(format!(
+                "{name}'s tile {tile:?} starts left of the pane at {pane_start}"
+            ));
+        }
+        let end = if beside { composer.x } else { panel.x };
+        if tile.x + tile.width > end + 1.0 {
+            return Err(format!("{name}'s tile {tile:?} runs past {end}"));
+        }
+        if !beside && tile.y + tile.height > composer.y {
+            return Err(format!(
+                "{name}'s tile {tile:?} runs over the composer {composer:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The layout rect of the first visible widget with this role and name.
 fn rect_of(app: &App, role: Role, name: Option<&str>) -> Result<Rect, String> {
     let id = app
@@ -6739,6 +7009,101 @@ fn need_qr_image(tree: &a11y::A11yTreeDump) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// What the log viewer shows in its scenarios: a few minutes of a call that went wrong.
+fn log_fixture() -> gacast_core::LogLines {
+    use gacast_core::{LogEntry, LogLevel};
+    let line = |at: &str, level: LogLevel, target: &str, text: &str| LogEntry {
+        stamp: format!("2026-12-11T20:{at}Z"),
+        level,
+        target: target.to_owned(),
+        text: text.to_owned(),
+    };
+    gacast_core::LogLines {
+        head: "gacast 0.1.0 os=linux arch=x86_64 from=2026-12-11T19:21:00.000Z \
+               to=2026-12-11T20:21:00.000Z sealed=yes"
+            .to_owned(),
+        cut: false,
+        lines: vec![
+            line("14:05.120", LogLevel::Info, "gacast", "gacast 0.1.0 on linux x86_64"),
+            line("14:05.141", LogLevel::Warn, "gacast", "memory hardening incomplete"),
+            line("14:06.032", LogLevel::Info, "gacast_app::denoise", "noise suppression runs on the GPU"),
+            line("14:25.772", LogLevel::Info, "gacast_app::calls", "joining the call of !help:example.org"),
+            line("14:26.076", LogLevel::Debug, "gacast_matrix::rtc", "asked for the call server"),
+            line("14:26.561", LogLevel::Info, "gacast_app::calls", "connected to LiveKit as @alice:example.org:ALICE"),
+            line("14:26.613", LogLevel::Error, "matrix_sdk::http_client", "Error while sending request: 403 Sending delayed events is disabled"),
+            line("14:26.642", LogLevel::Warn, "gacast_rtc::session", "E2EE state for @bob:example.org:BOB: MissingKey"),
+            line("14:27.315", LogLevel::Info, "gacast_app::calls", "listening on the call server https://rtc.example.org too"),
+            line("14:44.244", LogLevel::Warn, "matrix_sdk_crypto::machine", "Received an unexpected encrypted to-device event"),
+            line("14:46.232", LogLevel::Debug, "gacast_app::calls", "the mix has 2 voices"),
+            line("15:02.010", LogLevel::Error, "gacast::panic", "panic on thread main at crates/gacast-app/src/calls.rs:812:9: the call left twice"),
+        ],
+    }
+}
+
+/// Settings, General with the log viewer open, in the state `scenario` names.
+fn logs_scenario(scenario: Scenario) -> Result<Built, String> {
+    let mut built = open_settings(fixtures::signed_in_with_spaces(), SettingsTab::General)?;
+    click(
+        &built.ui,
+        &mut built.app,
+        Role::Button,
+        names::logs::SHOW,
+    )?;
+    if scenario != Scenario::SettingsLogsLoading {
+        built
+            .ui
+            .apply_event(Event::LogsLoaded(Ok(log_fixture())));
+        settle(&built.ui, &mut built.app);
+    }
+    match scenario {
+        Scenario::SettingsLogsFiltered => {
+            built.ui.set_log_level(gacast_core::LogLevel::Warn);
+            settle(&built.ui, &mut built.app);
+            type_into(&built.ui, &mut built.app, names::logs::FILTER, "e2ee")?;
+        }
+        Scenario::SettingsLogsNoMatch => {
+            type_into(&built.ui, &mut built.app, names::logs::FILTER, "nothing like this")?;
+        }
+        _ => {}
+    }
+    settle(&built.ui, &mut built.app);
+    Ok(built)
+}
+
+fn check_logs(scenario: Scenario, tree: &a11y::A11yTreeDump, built: &Built) -> Result<(), String> {
+    need_text(tree, names::logs::TITLE)?;
+    need(tree, "text_input", names::logs::FILTER)?;
+    need(tree, "button", names::logs::COPY)?;
+    let commands = built.sink.commands();
+    if !commands
+        .iter()
+        .any(|c| *c == Command::LoadLogs { minutes: 60 })
+    {
+        return Err(format!("Show logs did not ask for the last hour: {commands:?}"));
+    }
+    match scenario {
+        Scenario::SettingsLogs => {
+            need_text(tree, "12 of 12 lines.")?;
+            need_text(tree, "connected to LiveKit as @alice:example.org:ALICE")?;
+            need_text(tree, "ERROR gacast::panic: panic on thread main")?;
+            need_text(tree, "DEBUG gacast_matrix::rtc")
+        }
+        Scenario::SettingsLogsFiltered => {
+            need_text(tree, "1 of 12 lines.")?;
+            need_text(tree, "MissingKey")?;
+            if has_text(tree, "connected to LiveKit") {
+                return Err("an info line shows under Warnings and errors".to_owned());
+            }
+            Ok(())
+        }
+        Scenario::SettingsLogsLoading => need_text(tree, names::logs::LOADING),
+        _ => {
+            need_text(tree, names::logs::NO_MATCH)?;
+            need(tree, "button", names::logs::CLEAR)
+        }
+    }
 }
 
 /// Settings: the tabs in order with `selected` on, General first, and the page's title.
@@ -8140,9 +8505,31 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         }
         Scenario::RoomReply => check_reply(&tree),
         Scenario::RoomAttachments => check_attachments(&tree),
+        Scenario::RoomPastePictureSpoiler => {
+            need(&tree, "dialog", names::paste::TITLE)?;
+            if !has_state(&tree, "checkbox", names::paste::SPOILER, "checked") {
+                return Err("Mark as spoiler is not ticked".to_owned());
+            }
+            if !built.ui.paste_spoiler() {
+                return Err("the picture would go without the spoiler mark".to_owned());
+            }
+            Ok(())
+        }
+        Scenario::ComposerSpoiler => {
+            need(&tree, "button", names::composer::SPOILER_ON)?;
+            need(&tree, "button", names::composer::SPOILER_CANCEL)?;
+            need_text(&tree, "Spoiler")?;
+            if has(&tree, "button", names::composer::SPOILER) {
+                return Err("the toggle still offers to mark the message".to_owned());
+            }
+            Ok(())
+        }
         Scenario::RoomPastePicture => {
             need(&tree, "dialog", names::paste::TITLE)?;
             need(&tree, "button", names::paste::SEND)?;
+            if has_state(&tree, "checkbox", names::paste::SPOILER, "checked") {
+                return Err("Mark as spoiler is ticked by default".to_owned());
+            }
             if built
                 .sink
                 .commands()
@@ -8562,6 +8949,11 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
                 need_text(&tree, "Did the new Synapse image come up")?;
             }
             no_dialog(&tree)
+        }
+        Scenario::RailHiddenServers => {
+            need(&tree, "button", "HQ Developers")?;
+            no_node(&tree, "button", "Matrix HQ")?;
+            need(&tree, "menu_item", "Matrix HQ")
         }
         Scenario::RailBadge => {
             // Two notices: the home entry is named with the count and its badge reads 2.
@@ -9544,6 +9936,26 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need_text(&tree, &built.ui.t("call.partly_encrypted"))?;
             Ok(())
         }
+        Scenario::CallSearch | Scenario::CallSearchNarrow => check_call_search(scenario, built),
+        Scenario::RoomHistoryLoading | Scenario::RoomHistoryFailed => {
+            // The room's start shows only once its first event is in.
+            if find_by_role_name(&tree, "label", Some(crate::views::timeline::names::START))
+                .is_some()
+            {
+                return Err("the room's start shows while older messages may exist".to_owned());
+            }
+            let asked = Command::LoadOlder {
+                room: fixtures::room_id("help"),
+            };
+            if !built.sink.commands().contains(&asked) {
+                return Err("the first message in view asked for no older ones".to_owned());
+            }
+            if scenario == Scenario::RoomHistoryLoading {
+                need_text(&tree, crate::views::timeline::names::LOADING_OLDER)
+            } else {
+                need(&tree, "button", crate::views::timeline::names::OLDER_RETRY)
+            }
+        }
         Scenario::CallVideoNarrow => {
             let screen = rect_of(&built.app, Role::Image, Some(&video::screen_tile("Bob")))?;
             // People's tiles would be narrower than a face reads: they are name chips under
@@ -9850,6 +10262,10 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
             need(&tree, "button", names::account::SEND_LINK)
         }
         Scenario::SettingsGeneral => check_general(&tree, built),
+        Scenario::SettingsLogs
+        | Scenario::SettingsLogsFiltered
+        | Scenario::SettingsLogsLoading
+        | Scenario::SettingsLogsNoMatch => check_logs(scenario, &tree, built),
         Scenario::SettingsUpdates | Scenario::SettingsUpdatesUnsupported => {
             check_tabs(&tree, built, SettingsTab::General)?;
             need_text(&tree, "Updates")?;
@@ -9993,6 +10409,17 @@ pub fn check(scenario: Scenario, built: &Built) -> Result<(), String> {
         Scenario::ThreadPanelCompact
         | Scenario::ThreadListCompact
         | Scenario::RoomSearchCompact => check_alone_title(scenario, built, &tree),
+        Scenario::ThreadSpoiler => {
+            need(&tree, "button", names::composer::SPOILER_CANCEL)?;
+            need(&tree, "button", "Add to the message")?;
+            if !built.ui.thread_spoiler() {
+                return Err("the thread's next reply would go without the mark".to_owned());
+            }
+            Ok(())
+        }
+        Scenario::RoomMediaSpoiler | Scenario::RoomMediaSpoilerShown => {
+            check_media_spoiler(&tree, scenario == Scenario::RoomMediaSpoilerShown)
+        }
         Scenario::RoomSearchResults
         | Scenario::RoomSearchEmpty
         | Scenario::RoomSearchLoading

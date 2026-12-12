@@ -327,6 +327,7 @@ fn md_icon(symbol: Symbol) -> MdIcon {
         Symbol::Chat => MdIcon::outlined("chat_bubble", outlined::ICON_CHAT_BUBBLE),
         Symbol::Explore => MdIcon::outlined("explore", outlined::ICON_EXPLORE),
         Symbol::Add => MdIcon::outlined("add", outlined::ICON_ADD),
+        Symbol::Servers => MdIcon::outlined("more_horiz", outlined::ICON_MORE_HORIZ),
     }
 }
 
@@ -341,6 +342,68 @@ fn symbol_face(
     keep: Option<ComponentRef>,
     on_click: impl FnMut() + 'static,
 ) -> AnyView {
+    let button = click_button(app, t, icon, Outline::Circle, selected, None, on_click);
+    symbol_plate(t, symbol, selected, keep, button)
+}
+
+/// A round Material icon like [`symbol_face`] whose click opens `menu` instead.
+fn symbol_menu_face(
+    app: &Theme,
+    t: &Theme,
+    icon: &ServerIcon,
+    symbol: Symbol,
+    selected: bool,
+    menu: schnellui::widgets::ContextMenu,
+) -> AnyView {
+    let menu = menu
+        .text_size(text::control())
+        .row_height(crate::theme::menu_row());
+    let button = ThemeProvider::new(
+        click_theme(app, t, Outline::Circle),
+        crate::views::common::button(icon.name.clone())
+            .icon_only()
+            .tooltip(icon.tooltip.clone())
+            .tooltip_side(TooltipSide::After)
+            .tooltip_gap(space::s())
+            .appearance(ButtonAppearance::Ghost)
+            .width(size::icon())
+            .height(size::icon())
+            .selected(selected)
+            .menu(menu),
+    );
+    let face = symbol_plate(t, symbol, selected, None, button);
+    // The same strip at its left as every entry, with the bar while a hidden server is open.
+    let indicator = if selected { t.accent } else { t.surface_muted };
+    boxed(
+        Row::new()
+            .gap(space::xs())
+            .align(Align::Center)
+            .child(
+                Column::new()
+                    .size(space::xs(), size::icon())
+                    .justify(Justify::Center)
+                    .child(
+                        Panel::new()
+                            .width(space::xs())
+                            .height(crate::theme::rail_bar())
+                            .padding(space::none())
+                            .radius(space::xs())
+                            .no_outline()
+                            .surface(indicator),
+                    ),
+            )
+            .child(face),
+    )
+}
+
+/// The disc of a symbol entry with its glyph, under `button`, which takes the clicks.
+fn symbol_plate(
+    t: &Theme,
+    symbol: Symbol,
+    selected: bool,
+    keep: Option<ComponentRef>,
+    button: ThemeProvider,
+) -> AnyView {
     // Home looks like every other entry; open, it has the accent plate and the bar every
     // open entry has.
     let (disc, ink) = if selected {
@@ -348,7 +411,6 @@ fn symbol_face(
     } else {
         (t.surface, t.text)
     };
-    let button = click_button(app, t, icon, Outline::Circle, selected, None, on_click);
     let plate = edged(
         t,
         selected,
@@ -699,7 +761,7 @@ pub(crate) fn sidebar_head(ui: &Ui, key: &HeadKey) -> AnyView {
     }))
 }
 
-/// Explore, Add and the profile icon.
+/// The hidden servers while there are some, Explore, Add and the profile icon.
 pub(crate) fn sidebar_tail(ui: &Ui, key: &TailKey) -> AnyView {
     let ui = ui.clone();
     let key = key.clone();
@@ -732,10 +794,38 @@ pub(crate) fn sidebar_tail(ui: &Ui, key: &TailKey) -> AnyView {
                 seed: key.account.clone(),
             };
         }
+        // The servers left out as empty servers, in a menu above Explore. Only while there
+        // are some.
+        let hidden: AnyView = if key.hidden.is_empty() {
+            super::common::nothing()
+        } else {
+            use schnellui::widgets::{ContextMenu, ContextMenuItem};
+            let name = ui.n("rail.hidden_servers", key.hidden.len() as u64, &[]);
+            let mut menu =
+                ContextMenu::new().item(ContextMenuItem::heading(ui.t("rail.hidden_heading")));
+            for (id, server) in &key.hidden {
+                let (pick_ui, id) = (ui.clone(), id.clone());
+                let open = key.hidden_open.as_ref() == Some(&id);
+                menu = menu.item(
+                    ContextMenuItem::new(server.clone())
+                        .selected(open)
+                        .on_select(move || pick_ui.dispatch(Command::SelectSpace(id.clone()))),
+                );
+            }
+            symbol_menu_face(
+                app,
+                t,
+                &symbol(&name, name.clone(), Symbol::Servers),
+                Symbol::Servers,
+                key.hidden_open.is_some(),
+                menu,
+            )
+        };
         boxed(
             Column::new()
                 .gap(space::s())
                 .align(Align::Start)
+                .child(hidden)
                 .child(rail_button(
                     app,
                     t,
@@ -961,7 +1051,12 @@ fn server_menu(ui: &Ui, space: &gacast_core::Space, name: &str) -> schnellui::wi
         pinned,
         mode: ui.with_state(|s| gacast_core::space_mode(s, &space.id)),
     };
-    let moves = vec![step("spaces.move_up", -1), step("spaces.move_down", 1)];
+    // A sub-space goes where its parent goes: it has no place of its own to move to.
+    let moves = if ui.with_state(|s| gacast_core::is_sub_space(s, &space.id)) {
+        Vec::new()
+    } else {
+        vec![step("spaces.move_up", -1), step("spaces.move_down", 1)]
+    };
     for item in super::rooms::space_items(ui, &space.id, name, about, moves) {
         menu = menu.item(item);
     }

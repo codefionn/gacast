@@ -356,6 +356,9 @@ pub struct Attachment {
     pub height: Option<u32>,
     /// `None` while the user's own file is still uploading.
     pub media: Option<MediaId>,
+    /// The sender marked the picture or the video as a spoiler (MSC4193): it stays covered
+    /// until the user reveals it. Always false for other files.
+    pub spoiler: bool,
 }
 
 /// A sound clip in a message: the file and what the sender said about it.
@@ -784,6 +787,20 @@ pub enum ThreadsPaging {
     End,
     /// The last page failed. Asking again retries it.
     Failed,
+}
+
+/// Where paging back through the open room's history stands.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum HistoryPaging {
+    /// No page is loading, and the server may have older messages.
+    #[default]
+    Idle,
+    /// A page of older messages is on its way.
+    Loading,
+    /// The room's first event is loaded: there is nothing older.
+    Start,
+    /// The last page failed, and why. Asking again retries it.
+    Failed(Message),
 }
 
 /// One thread of a room in the thread list.

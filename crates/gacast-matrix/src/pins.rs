@@ -117,7 +117,11 @@ async fn load(room: &Room, id: &OwnedEventId) -> Option<PinnedMessage> {
             out.sender = Some(name.unwrap_or_else(|| msg.sender.to_string()));
             out.sender_id = gacast_core::UserId::new(msg.sender.to_string()).ok();
             out.timestamp_ms = Some(u64::from(msg.origin_server_ts.get()));
-            out.body = Some(timeline::message_body(&msg.content.msgtype));
+            let mut body = timeline::message_body(&msg.content.msgtype);
+            if timeline::raw_spoiler(ev.raw()) {
+                timeline::mark_spoiler(&mut body);
+            }
+            out.body = Some(body);
             out.thread_root = crate::search::thread_root(msg.content.relates_to.as_ref());
         }
         Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomEncrypted(_))) => {

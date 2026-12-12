@@ -4,7 +4,7 @@
 //!
 //! The main timeline hides thread replies, so core asks for a thread reply's root instead.
 
-use gacast_core::{Event, EventId, RoomId};
+use gacast_core::{Event, EventId, HistoryPaging, RoomId};
 use matrix_sdk::ruma::OwnedEventId;
 
 use crate::{
@@ -17,6 +17,33 @@ const PAGE: u16 = 50;
 
 /// The most back-paginations one jump makes before it gives up.
 const MAX_PAGES: usize = 40;
+
+/// Messages asked for per page while the user scrolls up the open room.
+const OLDER_PAGE: u16 = 30;
+
+/// Loads one page of messages older than the open room `room` shows, from the server once the
+/// device has none, and answers with [`Event::HistoryPaging`]: at the room's first event, or
+/// not, or why the page failed. A page of events gacast hides, or of messages it cannot
+/// decrypt, is a page all the same: the room's start is what the server says it is.
+pub(crate) async fn load_older(inner: &Inner, room: RoomId) {
+    let paging = match older_page(inner, &room).await {
+        Ok(true) => HistoryPaging::Start,
+        Ok(false) => HistoryPaging::Idle,
+        Err(e) => {
+            tracing::info!("loading older messages of {room} failed: {e}");
+            HistoryPaging::Failed(e.user_message())
+        }
+    };
+    inner.sink.send(Event::HistoryPaging { room, paging });
+}
+
+async fn older_page(inner: &Inner, room: &RoomId) -> Result<bool> {
+    let (timeline, _) = open_timeline(inner, room).await?;
+    timeline
+        .paginate_backwards(OLDER_PAGE)
+        .await
+        .map_err(Error::external)
+}
 
 /// Loads older messages of the open room `room` until `event` is among them, and answers
 /// with [`Event::JumpLoaded`].

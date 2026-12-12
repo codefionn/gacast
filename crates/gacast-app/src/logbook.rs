@@ -164,9 +164,9 @@ impl LogBook {
         }
     }
 
-    /// The lines of the last `minutes` as text, with a head that says what wrote them.
-    /// `None` when there is no line in that time.
-    pub fn text(&self, minutes: u32) -> Result<Option<String>, StoreError> {
+    /// The lines of the last `minutes` from both logs, oldest first, and the start and the
+    /// end of that time and whether the sealed log was read.
+    fn read(&self, minutes: u32) -> Result<(Vec<LogLine>, i64, i64, bool), StoreError> {
         self.flush();
         let now = now_ms();
         let since = now - i64::from(minutes) * 60_000;
@@ -181,22 +181,22 @@ impl LogBook {
                 lines.extend(db.since(since)?);
                 // Both are in the order of writing: the sort keeps that within a millisecond.
                 lines.sort_by_key(|line| line.at_ms);
-                "yes"
+                true
             }
-            None => "no",
+            None => false,
         };
+        Ok((lines, since, now, sealed))
+    }
+
+    /// The lines of the last `minutes` as text, with a head that says what wrote them.
+    /// `None` when there is no line in that time.
+    pub fn text(&self, minutes: u32) -> Result<Option<String>, StoreError> {
+        let (lines, since, now, sealed) = self.read(minutes)?;
         if lines.is_empty() {
             return Ok(None);
         }
-        let mut out = format!(
-            "gacast {} os={} arch={} lines={} from={} to={} sealed={sealed}\n",
-            env!("CARGO_PKG_VERSION"),
-            std::env::consts::OS,
-            std::env::consts::ARCH,
-            lines.len(),
-            stamp(since),
-            stamp(now),
-        );
+        let mut out = head(Some(lines.len()), since, now, sealed);
+        out.push('\n');
         for line in &lines {
             let entry = format!(
                 "{} {:>5} {}: {}\n",
@@ -213,6 +213,92 @@ impl LogBook {
         }
         Ok(Some(out))
     }
+
+    /// The newest `most` lines of the last `minutes`, oldest first, for the log viewer.
+    /// `None` when there is no line in that time.
+    pub fn entries(
+        &self,
+        minutes: u32,
+        most: usize,
+    ) -> Result<Option<gacast_core::LogLines>, StoreError> {
+        let (lines, since, now, sealed) = self.read(minutes)?;
+        if lines.is_empty() {
+            return Ok(None);
+        }
+        let skip = lines.len().saturating_sub(most);
+        Ok(Some(gacast_core::LogLines {
+            head: head(None, since, now, sealed),
+            cut: skip > 0,
+            lines: lines
+                .into_iter()
+                .skip(skip)
+                .map(|line| gacast_core::LogEntry {
+                    stamp: stamp(line.at_ms),
+                    level: gacast_core::LogLevel::parse(&line.level),
+                    target: line.target,
+                    text: line.text,
+                })
+                .collect(),
+        }))
+    }
+}
+
+/// Writes every panic to the book before the default hook prints it, with a backtrace, so
+/// a crash shows in Settings > General even when no terminal saw it. The book is written
+/// before the process may end: the hook waits for the line to be in the database, except on
+/// the book's own thread, which would wait for itself.
+pub fn log_panics(book: Option<Arc<LogBook>>) {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let location = info.location().map(ToString::to_string);
+        let text = panic_text(thread.name(), info.payload(), location.as_deref());
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        tracing::error!(target: "gacast::panic", "{text}");
+        tracing::error!(target: "gacast::panic", "backtrace: {backtrace}");
+        if let Some(book) = &book
+            && !WRITING.with(Cell::get)
+        {
+            book.flush();
+        }
+        default(info);
+    }));
+}
+
+/// What a panic says, in one line: the thread, where, and its message.
+fn panic_text(
+    thread: Option<&str>,
+    payload: &(dyn std::any::Any + Send),
+    location: Option<&str>,
+) -> String {
+    let message = payload
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "(no message)".to_owned());
+    let thread = thread.map_or_else(
+        || "an unnamed thread".to_owned(),
+        |name| format!("thread {name}"),
+    );
+    match location {
+        Some(at) => format!("panic on {thread} at {at}: {message}"),
+        None => format!("panic on {thread}: {message}"),
+    }
+}
+
+/// The first line of a copy of the log: what wrote it, how many lines follow when that is
+/// known here, and the time it covers.
+fn head(lines: Option<usize>, since: i64, now: i64, sealed: bool) -> String {
+    format!(
+        "gacast {} os={} arch={} {}from={} to={} sealed={}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        lines.map_or_else(String::new, |n| format!("lines={n} ")),
+        stamp(since),
+        stamp(now),
+        if sealed { "yes" } else { "no" },
+    )
 }
 
 fn write_loop(db: &Mutex<LogDb>, sealed: &Mutex<Option<LogDb>>, waiting: &Receiver<Note>) {
@@ -524,6 +610,56 @@ mod tests {
     use tracing_subscriber::layer::SubscriberExt as _;
 
     use super::*;
+
+    #[test]
+    fn the_viewer_gets_the_newest_lines_with_their_levels() {
+        let dir = tempfile::tempdir().unwrap();
+        let book = LogBook::open(dir.path()).unwrap();
+        assert_eq!(book.entries(15, 10).unwrap(), None);
+        let subscriber = tracing_subscriber::registry().with(book.layer());
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::error!(target: "gacast_app::calls", "first");
+            tracing::warn!(target: "matrix_sdk::sync", "second");
+            tracing::info!(target: "gacast_app", "third");
+        });
+        let all = book.entries(15, 10).unwrap().expect("lines");
+        assert!(!all.cut);
+        assert!(all.head.starts_with("gacast ") && all.head.ends_with("sealed=no"));
+        let levels: Vec<_> = all.lines.iter().map(|l| l.level).collect();
+        assert_eq!(
+            levels,
+            [
+                gacast_core::LogLevel::Error,
+                gacast_core::LogLevel::Warn,
+                gacast_core::LogLevel::Info
+            ]
+        );
+        assert!(all.lines[0].line().ends_with("ERROR gacast_app::calls: first"));
+        // Past the most the viewer takes, the oldest go and the answer says so.
+        let newest = book.entries(15, 2).unwrap().expect("lines");
+        assert!(newest.cut);
+        let texts: Vec<_> = newest.lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["second", "third"]);
+    }
+
+    #[test]
+    fn a_panic_is_one_line_with_where_it_happened() {
+        let payload: Box<dyn std::any::Any + Send> = Box::new("index out of bounds");
+        assert_eq!(
+            panic_text(Some("gacast-log"), payload.as_ref(), Some("src/a.rs:3:9")),
+            "panic on thread gacast-log at src/a.rs:3:9: index out of bounds"
+        );
+        let payload: Box<dyn std::any::Any + Send> = Box::new(String::from("boom"));
+        assert_eq!(
+            panic_text(None, payload.as_ref(), None),
+            "panic on an unnamed thread: boom"
+        );
+        let payload: Box<dyn std::any::Any + Send> = Box::new(7_u8);
+        assert_eq!(
+            panic_text(Some("main"), payload.as_ref(), None),
+            "panic on thread main: (no message)"
+        );
+    }
 
     #[test]
     fn a_stamp_is_the_utc_date_and_time() {

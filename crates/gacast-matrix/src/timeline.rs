@@ -62,6 +62,46 @@ pub(crate) fn media_of(msgtype: &MessageType) -> Option<(&MediaSource, &str)> {
     }
 }
 
+/// The keys that mark a picture or a video as a spoiler (MSC4193): the unstable flag gacast
+/// and Cinny send, the unstable reason beside it, and the `m.spoiler` object with a `reason`
+/// the proposal names for when it is stable.
+const SPOILER_KEYS: [&str; 3] = [
+    crate::chat::MEDIA_SPOILER,
+    "page.codeberg.everypizza.msc4193.spoiler.reason",
+    "m.spoiler",
+];
+
+/// Whether the content of an event marks its media as a spoiler. A flag of `true`, an object
+/// (`{"reason": …}`) or a reason in words marks it; `false` and anything else do not.
+pub(crate) fn content_spoiler(content: &serde_json::Map<String, serde_json::Value>) -> bool {
+    use serde_json::Value;
+    SPOILER_KEYS.iter().any(|key| match content.get(*key) {
+        Some(Value::Bool(on)) => *on,
+        Some(Value::Object(_) | Value::String(_)) => true,
+        _ => false,
+    })
+}
+
+/// Whether the raw event marks its media as a spoiler. The typed content drops fields it
+/// does not know, so the flag is read from the JSON.
+pub(crate) fn raw_spoiler(
+    raw: &matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::AnySyncTimelineEvent>,
+) -> bool {
+    raw.get_field::<serde_json::Map<String, serde_json::Value>>("content")
+        .ok()
+        .flatten()
+        .is_some_and(|content| content_spoiler(&content))
+}
+
+/// Marks a picture or a video as a spoiler. Other bodies have none.
+pub(crate) fn mark_spoiler(body: &mut TimelineBody) {
+    match body {
+        TimelineBody::Image(file) => file.spoiler = true,
+        TimelineBody::Video(video) => video.file.spoiler = true,
+        _ => {}
+    }
+}
+
 /// How core shows a sticker: a picture named by its body.
 pub(crate) fn sticker_body(
     content: &matrix_sdk::ruma::events::sticker::StickerEventContent,
@@ -75,6 +115,7 @@ pub(crate) fn sticker_body(
         width: dimension(info.width),
         height: dimension(info.height),
         media: Some(media_id(&MediaSource::from(content.source.clone()))),
+        spoiler: false,
     }))
 }
 
@@ -114,6 +155,7 @@ pub(crate) fn message_body(msgtype: &MessageType) -> TimelineBody {
                 width: dimension(info.and_then(|i| i.width)),
                 height: dimension(info.and_then(|i| i.height)),
                 media: Some(media_id(&c.source)),
+                spoiler: false,
             }))
         }
         MessageType::File(c) => {
@@ -126,6 +168,7 @@ pub(crate) fn message_body(msgtype: &MessageType) -> TimelineBody {
                 width: None,
                 height: None,
                 media: Some(media_id(&c.source)),
+                spoiler: false,
             }))
         }
         MessageType::Audio(c) => {
@@ -138,6 +181,7 @@ pub(crate) fn message_body(msgtype: &MessageType) -> TimelineBody {
                 width: None,
                 height: None,
                 media: Some(media_id(&c.source)),
+                spoiler: false,
             };
             // MSC3245 voice messages carry the length and the waveform in the MSC1767 block.
             let details = c.audio.as_ref();
@@ -175,6 +219,7 @@ pub(crate) fn message_body(msgtype: &MessageType) -> TimelineBody {
                     width: dimension(info.and_then(|i| i.width)),
                     height: dimension(info.and_then(|i| i.height)),
                     media: Some(media_id(&c.source)),
+                    spoiler: false,
                 },
                 duration_ms: info
                     .and_then(|i| i.duration)
@@ -439,6 +484,10 @@ pub(crate) fn to_core(
     let mut body = body;
     if room_mentioned && let TimelineBody::Rich(rich) = &mut body {
         crate::html::mark_everyone(rich);
+    }
+    // A local echo has no JSON yet: it shows covered once the server has it.
+    if ev.original_json().is_some_and(raw_spoiler) {
+        mark_spoiler(&mut body);
     }
     Some(TimelineItem {
         id: TimelineId::new(item.unique_id().0.clone()),
@@ -1295,9 +1344,47 @@ pub(crate) async fn run(
             }
         }
     };
+    // Where paging back through the room stands, whoever pages: the first page, the user's
+    // scroll to the top, a jump. Core shows the room's start only once the SDK says it is in;
+    // before, the first page's top read "Beginning of message history" with years left on
+    // the server. A thread's timeline has no such line.
+    let paging = async {
+        let status = match &thread {
+            None => timeline.live_back_pagination_status().await,
+            Some(_) => None,
+        };
+        if let Some((now, mut statuses)) = status {
+            let send = |status| {
+                sink.send(Event::HistoryPaging {
+                    room: room.clone(),
+                    paging: history_paging(status),
+                });
+            };
+            send(now);
+            while let Some(status) = statuses.next().await {
+                send(status);
+            }
+        }
+        std::future::pending::<()>().await;
+    };
     tokio::select! {
         () = backfill => {}
         () = forward => {}
+        () = paging => {}
+    }
+}
+
+/// Core's word for where the SDK's back-pagination stands.
+fn history_paging(status: matrix_sdk::event_cache::PaginationStatus) -> gacast_core::HistoryPaging {
+    use matrix_sdk::event_cache::PaginationStatus;
+    match status {
+        PaginationStatus::Paginating => gacast_core::HistoryPaging::Loading,
+        PaginationStatus::Idle {
+            hit_timeline_start: true,
+        } => gacast_core::HistoryPaging::Start,
+        PaginationStatus::Idle {
+            hit_timeline_start: false,
+        } => gacast_core::HistoryPaging::Idle,
     }
 }
 
@@ -1361,6 +1448,59 @@ pub(crate) async fn run_header(room: RoomId, sdk_room: matrix_sdk::Room, sink: A
 mod tests {
     use super::*;
     use TimelineEventShieldStateCode as C;
+
+    #[test]
+    fn msc4193_marks_a_picture_or_a_video_as_a_spoiler() {
+        let marks = |content: serde_json::Value| {
+            let serde_json::Value::Object(content) = content else {
+                panic!("an object")
+            };
+            content_spoiler(&content)
+        };
+        assert!(marks(serde_json::json!({
+            "page.codeberg.everypizza.msc4193.spoiler": true
+        })));
+        assert!(marks(serde_json::json!({
+            "page.codeberg.everypizza.msc4193.spoiler.reason": "the ending"
+        })));
+        assert!(marks(
+            serde_json::json!({ "m.spoiler": { "reason": "the ending" } })
+        ));
+        assert!(marks(serde_json::json!({ "m.spoiler": {} })));
+        assert!(!marks(serde_json::json!({
+            "page.codeberg.everypizza.msc4193.spoiler": false
+        })));
+        assert!(!marks(
+            serde_json::json!({ "body": "a.png", "msgtype": "m.image" })
+        ));
+
+        let raw = matrix_sdk::ruma::serde::Raw::<matrix_sdk::ruma::events::AnySyncTimelineEvent>::from_json_string(
+            serde_json::json!({
+                "type": "m.room.message",
+                "event_id": "$a:x",
+                "sender": "@bob:x",
+                "origin_server_ts": 1,
+                "content": {
+                    "msgtype": "m.image",
+                    "body": "a.png",
+                    "url": "mxc://x/a",
+                    "page.codeberg.everypizza.msc4193.spoiler": true
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(raw_spoiler(&raw));
+        let mut body = message_body(&MessageType::Image(
+            matrix_sdk::ruma::events::room::message::ImageMessageEventContent::plain(
+                "a.png".to_owned(),
+                "mxc://x/a".into(),
+            ),
+        ));
+        assert!(matches!(&body, TimelineBody::Image(a) if !a.spoiler));
+        mark_spoiler(&mut body);
+        assert!(matches!(&body, TimelineBody::Image(a) if a.spoiler));
+    }
 
     #[test]
     fn a_cleared_timeline_pages_its_history_in_again() {

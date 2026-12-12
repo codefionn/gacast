@@ -12,6 +12,8 @@ fn signed_in() -> Core {
         protection: Protection::Passphrase,
         sign_in: crate::SignIn::Password,
     }));
+    // These tests are about verifying with other people, which is off by default.
+    c.apply(Event::PeerVerificationLoaded(true));
     c
 }
 
@@ -308,4 +310,65 @@ fn cancel_while_sending_cancels_the_flow_that_arrives() {
     assert!(c.take_forwards().is_empty());
     open(&mut c, flow(false, VerificationPhase::Requested));
     assert_eq!(c.take_forwards(), vec![Command::CancelVerification]);
+}
+
+#[test]
+fn with_peer_verification_off_another_persons_request_is_cancelled_unseen() {
+    let mut c = Core::new();
+    c.apply(Event::SignedIn(Account {
+        id: AccountId::new("@a:x").unwrap(),
+        homeserver: "http://h".into(),
+        display_name: None,
+        protection: Protection::Passphrase,
+        sign_in: crate::SignIn::Password,
+    }));
+    // Before the saved setting arrives the request is held: no notice, nothing cancelled.
+    open(&mut c, flow(true, VerificationPhase::Requested));
+    assert!(c.take_forwards().is_empty());
+    assert_eq!(c.state.active_notices().count(), 0);
+    // The setting says off: the request is cancelled and leaves nothing behind.
+    c.apply(Event::PeerVerificationLoaded(false));
+    assert_eq!(c.take_forwards(), [Command::CancelVerification]);
+    assert_eq!(c.state.trust.verification, None);
+    // A new one is cancelled as it comes in.
+    let mut next = flow(true, VerificationPhase::Requested);
+    next.id = "flow2".into();
+    open(&mut c, next);
+    assert_eq!(c.take_forwards(), [Command::CancelVerification]);
+    assert_eq!(c.state.active_notices().count(), 0);
+    assert_eq!(c.state.side_panel, None);
+    // Nor can the user start one.
+    let ask = Command::RequestUserVerification {
+        user: UserId::new("@b:x").unwrap(),
+    };
+    assert_eq!(c.dispatch(ask.clone()), None);
+    // Turned on, both work again.
+    assert_eq!(
+        c.dispatch(Command::SetPeerVerification(true)),
+        Some(Command::SetPeerVerification(true))
+    );
+    assert!(c.dispatch(ask).is_some());
+}
+
+#[test]
+fn with_peer_verification_off_the_own_sessions_still_verify_each_other() {
+    let mut c = Core::new();
+    c.apply(Event::SignedIn(Account {
+        id: AccountId::new("@a:x").unwrap(),
+        homeserver: "http://h".into(),
+        display_name: None,
+        protection: Protection::Passphrase,
+        sign_in: crate::SignIn::Password,
+    }));
+    c.apply(Event::PeerVerificationLoaded(false));
+    let mut own = flow(true, VerificationPhase::Requested);
+    own.self_verification = true;
+    own.other_user = UserId::new("@a:x").unwrap();
+    open(&mut c, own);
+    assert!(c.take_forwards().is_empty());
+    assert_eq!(c.state.active_notices().count(), 1);
+    assert_eq!(
+        c.dispatch(Command::AcceptVerification),
+        Some(Command::AcceptVerification)
+    );
 }

@@ -21,6 +21,8 @@ pub(crate) struct Pasting {
     thread: Option<EventId>,
     picture: ClipboardPicture,
     serial: u64,
+    /// Mark as spoiler is ticked. It starts as the composer's toggle stands.
+    spoiler: bool,
 }
 
 /// What the Send picture dialog is built from: which paste, and the picture's size.
@@ -84,18 +86,25 @@ impl Ui {
         }
         let serial = self.inner.paste_serial.get() + 1;
         self.inner.paste_serial.set(serial);
+        let spoiler = if thread.is_some() {
+            self.inner.thread_spoiler.get()
+        } else {
+            self.inner.composer_spoiler.get()
+        };
         *self.inner.pasting.borrow_mut() = Some(Pasting {
             room,
             thread,
             picture,
             serial,
+            spoiler,
         });
         self.inner.room_focus.set(Some(PASTE_SEND));
         true
     }
 
     /// Send in the Send picture dialog: the picture goes, and the dialog closes. The room shows
-    /// it on its way as a file sent from the disk does.
+    /// it on its way as a file sent from the disk does. It is a send, so the composer's spoiler
+    /// toggle goes off as after any other.
     pub fn send_pasted(&self) {
         let Some(pasting) = self.inner.pasting.borrow_mut().take() else {
             return;
@@ -104,8 +113,14 @@ impl Ui {
             room,
             thread,
             picture,
+            spoiler,
             ..
         } = pasting;
+        if thread.is_some() {
+            self.inner.thread_spoiler.set(false);
+        } else {
+            self.inner.composer_spoiler.set(false);
+        }
         self.dispatch(Command::SendPicture {
             room,
             name: PASTE_NAME.to_owned(),
@@ -113,7 +128,24 @@ impl Ui {
             height: picture.height,
             rgba: picture.rgba,
             thread,
+            spoiler,
         });
+    }
+
+    /// Mark as spoiler in the Send picture dialog, ticked or not.
+    pub fn set_paste_spoiler(&self, on: bool) {
+        if let Some(p) = self.inner.pasting.borrow_mut().as_mut() {
+            p.spoiler = on;
+        }
+    }
+
+    /// Whether the picture of the Send picture dialog goes as a spoiler.
+    pub fn paste_spoiler(&self) -> bool {
+        self.inner
+            .pasting
+            .borrow()
+            .as_ref()
+            .is_some_and(|p| p.spoiler)
     }
 
     /// Cancel in the Send picture dialog: nothing goes.

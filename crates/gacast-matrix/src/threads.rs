@@ -107,7 +107,8 @@ pub(crate) async fn open(inner: &Arc<Inner>, room: RoomId, root: EventId) -> Res
     Ok(())
 }
 
-/// Sends `body` with its pills into the open thread `root`. The thread-focused timeline adds
+/// Sends `body` with its pills into the open thread `root`, as one spoiler with `spoiler`.
+/// The thread-focused timeline adds
 /// the `m.thread` relation with the in-reply-to fallback to its latest event. A send the
 /// queue refuses shows as a failed own message in the thread.
 pub(crate) async fn send(
@@ -116,9 +117,10 @@ pub(crate) async fn send(
     root: &EventId,
     body: &str,
     mentions: &[Mention],
+    spoiler: bool,
 ) -> Result<()> {
     let (tl, local) = open_thread(inner, room, root).await?;
-    let content = crate::mention::content(body, mentions);
+    let content = crate::mention::content(body, mentions, spoiler);
     if let Err(e) = tl.send(content.with_relation(None).into()).await {
         let _ = local.send(timeline::Local::Fail {
             body: body.to_owned(),

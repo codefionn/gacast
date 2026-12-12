@@ -5822,6 +5822,34 @@ pub fn viewer_body(width: f32) -> f32 {
     (width - 2.0 * space::l()).max(0.0)
 }
 
+/// The widest the log viewer gets: lines of the log are long, and wider than this a line
+/// is hard to follow from its time to its end.
+pub const LOG_DIALOG_MOST: f32 = 1040.0;
+/// The tallest the log viewer's list gets.
+pub const LOG_LIST_MOST: f32 = 560.0;
+
+/// Width of the log viewer in a window `window` (width, height): as wide as the window lets
+/// it, less its edges, up to [`LOG_DIALOG_MOST`], and never narrower than other dialogs.
+#[must_use]
+pub fn log_dialog((width, height): (f32, f32)) -> f32 {
+    if width <= 0.0 {
+        return size::dialog();
+    }
+    (width - 2.0 * dialog_edge_for(height))
+        .min(LOG_DIALOG_MOST)
+        .max(size::dialog().min(width))
+        .max(0.0)
+}
+
+/// Height of the log viewer's list in a window `window_h` tall: what the window leaves under
+/// the title, the filter and the buttons, at least a short dialog list.
+#[must_use]
+pub fn log_list(window_h: f32) -> f32 {
+    let row = size::field();
+    let room = dialog_window(window_h) - 2.0 * DIALOG_EDGE - 7.0 * row;
+    room.clamp(size::dialog_list(), LOG_LIST_MOST.max(size::dialog_list()))
+}
+
 /// Width of the viewer dialog around a picture or a video `media_w` wide in a window
 /// `window`: no narrower than any other dialog, so the name over a tall picture has room,
 /// and no wider than the window less its edges.

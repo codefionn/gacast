@@ -1,4 +1,4 @@
-//! The OS notifications card of Settings, Notifications: both switches start on and send their setting.
+//! The OS notifications card of Settings, Notifications: the switches start on and send their setting.
 
 mod common;
 
@@ -38,4 +38,19 @@ fn both_switches_start_on_and_send_their_setting() {
     assert_eq!(sink.commands(), vec![Command::SetNotifications(false)]);
     assert!(!on(&sim, settings::NOTIFICATIONS));
     assert!(!ui.with_state(|s| s.notifications.enabled));
+}
+
+#[test]
+fn call_notifications_start_on_and_stay_live_without_notifications() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = start(fixtures::signed_in_with_spaces());
+    open_tab(&ui, &mut sim, SettingsTab::Notifications);
+    assert!(on(&sim, settings::CALL_NOTIFICATIONS));
+    // The ring plays without OS notifications, so the switch still works with them off.
+    click(&ui, &mut sim, Role::Switch, settings::NOTIFICATIONS);
+    sink.clear();
+    click(&ui, &mut sim, Role::Switch, settings::CALL_NOTIFICATIONS);
+    assert_eq!(sink.commands(), vec![Command::SetCallNotifications(false)]);
+    assert!(!on(&sim, settings::CALL_NOTIFICATIONS));
+    assert!(!ui.with_state(|s| s.notifications.calls));
 }

@@ -105,6 +105,7 @@ async fn an_ogg_opus_clip_is_sent_encrypted_and_decoded_by_the_receiver(server: 
         room: room.clone(),
         path: clip,
         thread: None,
+        spoiler: false,
     });
     wait_op(&alice, PendingOp::SendFile).await;
     bob.wait_for("bob got the clip", |l| {
@@ -207,6 +208,7 @@ async fn an_ogg_opus_clip_is_sent_encrypted_and_decoded_by_the_receiver(server: 
         room: room.clone(),
         path: broken,
         thread: None,
+        spoiler: false,
     });
     bob.wait_for("bob got the broken clip", |l| {
         audio_named(l, "broken.ogg").is_some()

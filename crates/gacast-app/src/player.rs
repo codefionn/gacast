@@ -324,6 +324,12 @@ impl Player {
         self.video_level.set(if muted { 0 } else { 100 });
     }
 
+    /// Plays a call's `sound` once through the speakers `output` at the speakers' level,
+    /// beside whatever clip plays.
+    pub(crate) fn chime(&self, sound: gacast_core::CallSound, output: Option<String>) {
+        crate::chimes::play(self.backend.clone(), self.level.clone(), sound, output);
+    }
+
     /// Moves the clip that plays, or is paused, over to the speakers `output`, or the default
     /// ones for `None`. Without one nothing happens: the next clip opens the chosen speakers.
     pub(crate) fn set_output(&self, output: Option<&str>) {

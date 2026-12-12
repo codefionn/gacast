@@ -64,9 +64,17 @@ pub(crate) const SETTING_PINNED_SPACES: &str = "pinned_spaces";
 pub(crate) const SETTING_LINK_PREVIEWS: &str = "link_previews";
 /// The order and folds of the room list's groups, as `RoomGroups::encode` writes them.
 pub(crate) const SETTING_ROOM_GROUPS: &str = "room_groups";
+/// Whether the sidebar lists joined sub-spaces. Stored only when off.
+pub(crate) const SETTING_RAIL_SUB_SPACES: &str = "rail_sub_spaces";
+/// Whether the sidebar keeps servers that hold only sub-spaces. Stored only when on.
+pub(crate) const SETTING_RAIL_EMPTY_SERVERS: &str = "rail_empty_servers";
+/// Whether verification with other people is on. Stored only when on.
+pub(crate) const SETTING_PEER_VERIFICATION: &str = "peer_verification";
 pub(crate) const SETTING_PRESENCE: &str = "presence";
 pub(crate) const SETTING_NOTIFICATIONS: &str = "notifications";
 pub(crate) const SETTING_NOTIFICATION_CONTENT: &str = "notification_content";
+/// "Call notifications". On by default, so only "false" is stored.
+pub(crate) const SETTING_CALL_NOTIFICATIONS: &str = "call_notifications";
 
 /// Wrong passphrases allowed per unlock before the restore gives up.
 const UNLOCK_TRIES: usize = 3;
@@ -1047,7 +1055,7 @@ impl Engine {
             let dir = engine.data_dir.join(account_dir_name(id.as_str()));
             let files = engine.account_files.clone();
             let stored = match key {
-                Some(key) => blocking(move || -> Option<[Option<String>; 18]> {
+                Some(key) => blocking(move || -> Option<[Option<String>; 22]> {
                     assert_off_ui_thread("GlueSQL");
                     let _held = lock(&files);
                     // A sign-out deletes the directory under this lock; do not make it again.
@@ -1074,6 +1082,10 @@ impl Engine {
                         db.get_setting(SETTING_OUTPUT_LEVEL).ok().flatten(),
                         db.get_setting(SETTING_PINNED_SPACES).ok().flatten(),
                         db.get_setting(SETTING_ROOM_GROUPS).ok().flatten(),
+                        db.get_setting(SETTING_RAIL_SUB_SPACES).ok().flatten(),
+                        db.get_setting(SETTING_RAIL_EMPTY_SERVERS).ok().flatten(),
+                        db.get_setting(SETTING_PEER_VERIFICATION).ok().flatten(),
+                        db.get_setting(SETTING_CALL_NOTIFICATIONS).ok().flatten(),
                     ])
                 })
                 .await
@@ -1100,6 +1112,10 @@ impl Engine {
                 output_level,
                 pinned_spaces,
                 room_groups,
+                rail_sub_spaces,
+                rail_empty_servers,
+                peer_verification,
+                call_notifications,
             ] = stored.unwrap_or_default();
             let voice_gate = crate::calls::decode_gate(gate.as_deref());
             // Absent or unreadable means 100 %. One out of range is clamped.
@@ -1132,6 +1148,17 @@ impl Engine {
                             .filter_map(|id| gacast_core::RoomId::new(id).ok())
                             .collect(),
                     )));
+                    // The sidebar and incoming requests from other people follow these from
+                    // the first sync on.
+                    let _ = engine.queue.send(Item::Event(Event::RailSettingsLoaded(
+                        gacast_core::RailSettings {
+                            sub_spaces: on(rail_sub_spaces),
+                            empty_servers: rail_empty_servers.as_deref() == Some("true"),
+                        },
+                    )));
+                    let _ = engine.queue.send(Item::Event(Event::PeerVerificationLoaded(
+                        peer_verification.as_deref() == Some("true"),
+                    )));
                     // Notifications for the first sync must already obey the stored switches.
                     let _ = engine
                         .queue
@@ -1139,6 +1166,7 @@ impl Engine {
                             gacast_core::NotifySettings {
                                 enabled: on(notifications),
                                 show_content: on(notification_content),
+                                calls: on(call_notifications),
                             },
                         )));
                 }
@@ -1998,7 +2026,12 @@ mod tests {
         fn next(&self) -> Event {
             match self.ui.recv_timeout(Duration::from_secs(10)) {
                 Ok(UiMsg::Event(e)) => e,
-                Ok(UiMsg::Prompt { .. } | UiMsg::Scanned(_) | UiMsg::Command(_)) => {
+                Ok(
+                    UiMsg::Prompt { .. }
+                    | UiMsg::Scanned(_)
+                    | UiMsg::Command(_)
+                    | UiMsg::ShowFailed(_),
+                ) => {
                     panic!("unexpected message")
                 }
                 Err(e) => panic!("no event for the UI: {e}"),

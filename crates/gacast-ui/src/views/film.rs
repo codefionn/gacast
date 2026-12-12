@@ -16,7 +16,7 @@ use schnellui_icons_md::{MdIcon, outlined};
 
 use super::audio::{play_button, timing};
 use super::common::boxed;
-use super::message::{caption, enlarge_button, glyph_button, note, save_button, save_note};
+use super::message::{caption, glyph_button, media_buttons, note, save_button, save_note};
 use crate::pictures::{PictureSpot, disc, live_image};
 use crate::theme::{GROW, SHRINK, size, space, text};
 use crate::ui::Ui;
@@ -117,7 +117,12 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
         place(video.file.width, video.file.height)
     };
     let muted = t.text_muted;
-    let inside = player(ui, t, item, video, media, (width, height));
+    // A spoiler stays under its cover until clicked; its Play is under the cover too.
+    let inside: AnyView = if ui.media_covered(&item.id, &video.file) {
+        super::message::media_cover(ui, t, item, &video.file, (width, height))
+    } else {
+        boxed(player(ui, t, item, video, media, (width, height)))
+    };
     let detail = match video.file.size {
         Some(bytes) => ui.f(
             "message.detail",
@@ -147,7 +152,7 @@ pub(super) fn film(ui: &Ui, t: &Theme, item: &TimelineItem, video: &VideoAttachm
                         .reactive_attr(Attribute::Color, move || muted),
                 ),
         )
-        .child(enlarge_button(ui, t, item, &video.file));
+        .child(media_buttons(ui, t, item, &video.file));
     let mut column = Column::new()
         .gap(space::xs())
         .align(Align::Start)

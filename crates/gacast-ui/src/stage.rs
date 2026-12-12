@@ -41,23 +41,28 @@ pub struct Stage {
     pub chips: bool,
 }
 
-/// Whether a window this wide puts the chat beside the call.
+/// Whether a window this wide puts the chat beside the call. A side panel beside the room
+/// takes its width off first: see `Ui::room_layout`.
 #[must_use]
 pub fn beside(window_width: f32) -> bool {
     window_width >= size::CALL_WIDE
 }
 
-/// Width of the call's column beside the chat in a window of `window` while the chat has
+/// Width of the room's pane in a window `window_width` wide with the room list beside it and
+/// no side panel: the window less the rail and the list.
+#[must_use]
+pub fn bare_pane(window_width: f32) -> f32 {
+    window_width - size::sidebar() - size::room_list()
+}
+
+/// Width of the call's column beside the chat in a room pane `pane` wide while the chat has
 /// `size::chat_side()`: the pane less its padding, the chat, the rule between the two and
-/// the gaps beside the rule.
-fn beside_column(window: (f32, f32)) -> f32 {
-    window.0
-        - size::sidebar()
-        - size::room_list()
-        - 2.0 * space::l()
-        - 2.0 * space::l()
-        - size::RULE
-        - size::chat_side()
+/// the gaps beside the rule. The pane is what the window leaves the room: an open side panel
+/// narrows it. Taken from the window, the column of a call with Search open at 2400 was the
+/// panel's 560 pixels wider than it is, and its tiles ran over the room list and the chat and
+/// pushed the panel out of the window.
+fn beside_column(pane: f32) -> f32 {
+    pane - 2.0 * space::l() - 2.0 * space::l() - size::RULE - size::chat_side()
 }
 
 /// Share of `size::chat_side()` the chat beside a call keeps at least when the call's tiles
@@ -92,15 +97,16 @@ fn used_height(s: &Stage, tiles: usize, large: bool) -> f32 {
     }
 }
 
-/// How a window of `window` splits between the call and the chat beside it, for `tiles`
+/// How a window of `window`, whose room pane is `pane` wide, splits between the call and the
+/// chat beside it, for `tiles`
 /// people under a `large` tile or not. A column whose tiles are as wide as it is and leave
 /// height under them takes width from the chat, a step at a time while the tiles grow and
 /// still fit the height, down to `CHAT_LEAST` of the chat's width. A card of the column's
 /// height with its tiles capped by the width left a band of 100 to 180 pixels empty under
 /// them at 1600 by 900 and 1920 by 1080.
 #[must_use]
-pub fn beside_split(window: (f32, f32), tiles: usize, large: bool) -> Split {
-    let base = stage_box(window);
+pub fn beside_split(window: (f32, f32), pane: f32, tiles: usize, large: bool) -> Split {
+    let base = stage_box(window, pane);
     let height = base.1 as f32;
     let give = size::chat_side() - chat_least();
     let mut last = layout(base, tiles, large);
@@ -126,7 +132,7 @@ pub fn beside_split(window: (f32, f32), tiles: usize, large: bool) -> Split {
     }
     Split {
         stage: (base.0 + taken as u32, base.1),
-        card: (beside_column(window) + taken).max(0.0).floor() as u32,
+        card: (beside_column(pane) + taken).max(0.0).floor() as u32,
         chat: (size::chat_side() - taken).floor() as u32,
     }
 }
@@ -138,11 +144,12 @@ pub fn beside_card(window: (f32, f32)) -> u32 {
     (window.1 - stacked_above() - space::l()).max(0.0).floor() as u32
 }
 
-/// The box the tiles of the call card get in a window of `window`, in whole steps.
+/// The box the tiles of the call card beside the chat get in a window of `window` whose room
+/// pane is `pane` wide, in whole steps.
 #[must_use]
-pub fn stage_box(window: (f32, f32)) -> (u32, u32) {
+pub fn stage_box(window: (f32, f32), pane: f32) -> (u32, u32) {
     // The column less the card's padding.
-    let width = beside_column(window) - 2.0 * space::l();
+    let width = beside_column(pane) - 2.0 * space::l();
     // The card's height less its padding, its title line with the gap under it, and the
     // call's controls under the tiles with the gap over them. The controls stand under the
     // tiles, where the eye is: in the dock alone they were far off at the window's left
@@ -1043,7 +1050,7 @@ mod tests {
         for window in [(1360.0, 800.0), (1600.0, 900.0), (1920.0, 1080.0)] {
             for tiles in 1..=6 {
                 for large in [false, true] {
-                    let split = beside_split(window, tiles, large);
+                    let split = beside_split(window, bare_pane(window.0), tiles, large);
                     let s = layout(split.stage, tiles, large);
                     let what = format!("{window:?} {tiles} {large}: {split:?} {s:?}");
                     assert!(split.chat as f32 >= chat_least(), "{what}");
@@ -1063,7 +1070,10 @@ mod tests {
         }
         // A shared screen as wide as the call's column left a band under the people at
         // 1600 by 900: the column grows into it.
-        assert!((beside_split((1600.0, 900.0), 3, true).chat as f32) < size::chat_side());
+        assert!(
+            (beside_split((1600.0, 900.0), bare_pane(1600.0), 3, true).chat as f32)
+                < size::chat_side()
+        );
     }
 
     #[test]
@@ -1081,9 +1091,31 @@ mod tests {
     }
 
     #[test]
+    fn beside_the_chat_the_tiles_keep_to_a_pane_a_side_panel_narrowed() {
+        for window in [(1920.0, 1080.0), (2400.0, 1300.0), (2560.0, 1440.0)] {
+            let pane = bare_pane(window.0) - crate::theme::dock_for(window.0);
+            for tiles in 1..=6 {
+                for large in [false, true] {
+                    let split = beside_split(window, pane, tiles, large);
+                    let s = layout(split.stage, tiles, large);
+                    let what = format!("{window:?} {tiles} {large}: {split:?} {s:?}");
+                    // The card, the rule, the chat and the gaps fit the pane.
+                    let row = split.card as f32 + 2.0 * space::l() + size::RULE + split.chat as f32;
+                    assert!(row <= pane - 2.0 * space::l() + 1.0, "{what}");
+                    // The tiles' box is the card's, less its padding.
+                    assert!(
+                        split.stage.0 as f32 <= split.card as f32 - 2.0 * space::l(),
+                        "{what}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn theater_gives_the_call_more_than_the_wide_window_and_the_chat_its_share() {
         let window = (1600.0, 900.0);
-        let wide = stage_box(window);
+        let wide = stage_box(window, bare_pane(window.0));
         let theater = theater_box(window, 0.0, true);
         let alone = theater_box(window, 0.0, false);
         assert!(theater.0 > wide.0, "{theater:?} {wide:?}");
@@ -1124,7 +1156,7 @@ mod tests {
         }
         // A window wide enough gives the large tile more than the wide layout does.
         let window = (1920.0, 1080.0);
-        let wide = layout(stage_box(window), 3, true);
+        let wide = layout(stage_box(window, bare_pane(window.0)), 3, true);
         let alone = theater(theater_box(window, 0.0, false), 3, true);
         assert!(alone.screen.0 > wide.screen.0, "{alone:?} {wide:?}");
     }
@@ -1138,13 +1170,19 @@ mod tests {
 
     #[test]
     fn the_box_moves_in_steps() {
-        assert_eq!(stage_box((1693.0, 880.0)), stage_box((1696.0, 890.0)));
-        assert_ne!(stage_box((1693.0, 900.0)), stage_box((1773.0, 900.0)));
+        assert_eq!(
+            stage_box((1693.0, 880.0), bare_pane(1693.0)),
+            stage_box((1696.0, 890.0), bare_pane(1696.0))
+        );
+        assert_ne!(
+            stage_box((1693.0, 900.0), bare_pane(1693.0)),
+            stage_box((1773.0, 900.0), bare_pane(1773.0))
+        );
     }
 
     #[test]
     fn tiles_fit_their_box_and_beat_the_stacked_size() {
-        let stage = stage_box((1920.0, 1080.0));
+        let stage = stage_box((1920.0, 1080.0), bare_pane(1920.0));
         for tiles in 1..=9 {
             let s = layout(stage, tiles, false);
             let rows = tiles.div_ceil(s.per_row) as f32;
@@ -1159,7 +1197,7 @@ mod tests {
 
     #[test]
     fn a_shared_screen_takes_the_room_and_leaves_a_row_of_thumbnails() {
-        let stage = stage_box((1920.0, 1080.0));
+        let stage = stage_box((1920.0, 1080.0), bare_pane(1920.0));
         let s = layout(stage, 4, true);
         assert!(s.screen.0 > 2.0 * size::screen_w(), "{s:?}");
         assert!(s.screen.0 <= stage.0 as f32);

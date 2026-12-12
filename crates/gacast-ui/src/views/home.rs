@@ -441,9 +441,10 @@ fn notice_card(ui: &Ui, t: &Theme, n: &HomeNotice) -> AnyView {
                 lines.push(ui.t("notice.identity.body_verified"));
                 let (ui_b, user_b) = (ui.clone(), user.clone());
                 // Verify again is the safe answer, so it is first and filled. Withdrawing
-                // takes the verification away and stays outlined.
-                actions = actions
-                    .child(
+                // takes the verification away and stays outlined. With verification with
+                // other people off, only Withdraw is left.
+                if ui.with_state(|s| s.peer_verification) {
+                    actions = actions.child(
                         action(
                             ui.f("home.verify_again_named", &[("user", &user.as_str())]),
                             ui.t("home.verify_again"),
@@ -454,7 +455,9 @@ fn notice_card(ui: &Ui, t: &Theme, n: &HomeNotice) -> AnyView {
                                 user: user_b.clone(),
                             });
                         }),
-                    )
+                    );
+                }
+                actions = actions
                     // A wider gap than the row's own sets the action that takes something
                     // away apart from Verify again, as Sign out stands apart in Accounts: a
                     // slip off one must not land on the other.

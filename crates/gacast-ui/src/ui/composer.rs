@@ -46,6 +46,8 @@ pub(crate) struct ComposerKey {
     pub recording: Option<gacast_core::VoiceRecording>,
     /// Why the last voice message was not sent.
     pub voice_error: Option<gacast_core::Message>,
+    /// The next message or file goes as a spoiler.
+    pub spoiler: bool,
 }
 
 /// What the picker's grid is built from: the search words, the cell the arrow keys are on,
@@ -75,6 +77,7 @@ impl Ui {
             recording: self.open_recording(),
             voice_error: self
                 .with_state(|s| s.errors.get(&gacast_core::PendingOp::SendVoice).cloned()),
+            spoiler: inner.composer_spoiler.get(),
         }
     }
 
@@ -377,6 +380,9 @@ impl Ui {
         self.close_emoji();
         self.close_mention();
         inner.mention_pills.borrow_mut().clear();
+        // A spoiler mark is for a message in the room it was set in.
+        inner.composer_spoiler.set(false);
+        inner.thread_spoiler.set(false);
     }
 
     /// The room whose timeline is open, when the composer can send to it.
@@ -427,12 +433,15 @@ impl Ui {
         self.close_mention();
         let pills = std::mem::take(&mut *inner.mention_pills.borrow_mut());
         let mentions = gacast_core::locate_mentions(&body, &pills);
-        if !mentions.is_empty() {
+        // The spoiler mark is for this one message.
+        let spoiler = inner.composer_spoiler.replace(false);
+        if !mentions.is_empty() || spoiler {
             self.dispatch(Command::SendMentions {
                 room,
                 body,
                 mentions,
                 reply_to: to,
+                spoiler,
             });
             return;
         }
@@ -448,10 +457,12 @@ impl Ui {
         let Some(room) = self.sendable_room() else {
             return;
         };
+        let spoiler = self.inner.composer_spoiler.replace(false);
         self.dispatch(Command::AttachFile {
             room,
             title: self.t("composer.attach_title"),
             thread: None,
+            spoiler,
         });
     }
 
@@ -461,10 +472,12 @@ impl Ui {
         let Some((room, root)) = self.sendable_thread() else {
             return;
         };
+        let spoiler = self.inner.thread_spoiler.replace(false);
         self.dispatch(Command::AttachFile {
             room,
             title: self.t("composer.attach_title"),
             thread: Some(root),
+            spoiler,
         });
     }
 
@@ -548,6 +561,29 @@ impl Ui {
 
     /// Whether the picker shows above the field.
     #[must_use]
+    /// The room's composer sends its next message or file as a spoiler.
+    pub fn composer_spoiler(&self) -> bool {
+        self.inner.composer_spoiler.get()
+    }
+
+    /// Mark as spoiler in the room's composer: the next message, picture or video it sends
+    /// is hidden until someone clicks it, or no longer.
+    pub fn toggle_spoiler(&self) {
+        let spoiler = &self.inner.composer_spoiler;
+        spoiler.set(!spoiler.get());
+    }
+
+    /// The thread's composer sends its next reply or file as a spoiler.
+    pub fn thread_spoiler(&self) -> bool {
+        self.inner.thread_spoiler.get()
+    }
+
+    /// Mark as spoiler in the thread's composer, as [`Ui::toggle_spoiler`] in the room's.
+    pub fn toggle_thread_spoiler(&self) {
+        let spoiler = &self.inner.thread_spoiler;
+        spoiler.set(!spoiler.get());
+    }
+
     pub fn emoji_open(&self) -> bool {
         self.inner.emoji_open.get()
     }

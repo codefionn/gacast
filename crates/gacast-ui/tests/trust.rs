@@ -636,7 +636,7 @@ fn identity_warning_banner_offers_only_the_answer_that_works() {
     );
     let answered: Vec<_> = sink.commands()[1..]
         .iter()
-        .filter(|c| !matches!(c, Command::MarkRead { .. }))
+        .filter(|c| !matches!(c, Command::MarkRead { .. } | Command::LoadOlder { .. }))
         .cloned()
         .collect();
     assert_eq!(

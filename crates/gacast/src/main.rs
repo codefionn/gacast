@@ -154,6 +154,9 @@ fn main() -> ExitCode {
         ))
         .with(logbook.as_ref().map(|book| book.layer()))
         .init();
+    // A panic goes to the book too: the default hook prints it to a terminal the user may
+    // never see.
+    gacast_app::log_panics(logbook.clone());
     tracing::info!(
         "gacast {} on {} {}",
         env!("CARGO_PKG_VERSION"),

@@ -96,12 +96,13 @@ impl Engine {
 
     /// Opens the system's open-file dialog for any file and sends the one the user picks to
     /// `room`. A closed dialog says nothing. A dialog that cannot open shows as the error of
-    /// the send.
+    /// the send. `spoiler` goes on with the file.
     pub(crate) async fn attach_file(
         self: &Arc<Self>,
         room: gacast_core::RoomId,
         title: String,
         thread: Option<gacast_core::EventId>,
+        spoiler: bool,
     ) {
         let picker = self.file_picker.clone();
         let request = gacast_platform::PickRequest {
@@ -123,6 +124,7 @@ impl Engine {
                         room,
                         path,
                         thread,
+                        spoiler,
                     }));
             }
             Ok(Ok(None)) => {}

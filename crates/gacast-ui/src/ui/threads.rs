@@ -140,11 +140,13 @@ impl Ui {
         };
         self.close_mention();
         let mentions = gacast_core::locate_mentions(&body, &pills);
+        let spoiler = self.inner.thread_spoiler.replace(false);
         self.dispatch(Command::SendThreadReply {
             room,
             root,
             body,
             mentions,
+            spoiler,
         });
     }
 

@@ -187,6 +187,9 @@ const LOWERCASE_NOT_USER_TEXT: &[(&str, &str)] = &[
     ("gacast-core/src/id.rs", "id must start with"),
     // Part of a log line.
     ("gacast-matrix/src/service.rs", "it came back"),
+    // The log book's line about a panic.
+    ("gacast-app/src/logbook.rs", "an unnamed thread"),
+    ("gacast-app/src/logbook.rs", "panic on {thread}"),
     // Notifier errors: logged, never shown.
     ("gacast-platform/src/notify.rs", "notifications are off"),
     (

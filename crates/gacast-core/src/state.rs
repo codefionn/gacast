@@ -233,8 +233,23 @@ pub struct AppState {
     /// Commands core wants the app to send on, besides the one `dispatch`
     /// returns. Drained by [`Core::take_forwards`].
     pub(crate) forwards: Vec<Command>,
-    /// Top-level joined spaces, in the user's order (`m.space_order`).
+    /// The joined spaces core works with: `top_spaces`, each followed by its joined
+    /// sub-spaces while `rail.sub_spaces` is on. See [`crate::rail`].
     pub spaces: Vec<Space>,
+    /// Top-level joined spaces, in the user's order (`m.space_order`), as the adapter lists
+    /// them.
+    pub top_spaces: Vec<Space>,
+    /// The joined sub-spaces of the top-level spaces, as the adapter lists them.
+    pub sub_spaces: Vec<crate::SubSpace>,
+    /// Whether the sidebar lists sub-spaces and empty servers. Saved for the account.
+    pub rail: crate::RailSettings,
+    /// Whether other people can verify with the user and the user with them. Off by default:
+    /// Verify buttons for other people are hidden and their requests are cancelled. The own
+    /// sessions verify each other either way. Saved for the account.
+    pub peer_verification: bool,
+    /// The saved `peer_verification` arrived since the account signed in. Until then a
+    /// request from another person is held, not cancelled.
+    pub(crate) peer_verification_loaded: bool,
     /// The spaces the user pinned to the sidebar, saved for the account. See [`crate::on_rail`].
     pub pinned_spaces: std::collections::BTreeSet<RoomId>,
     /// The saved pins arrived ([`Event::PinnedSpaces`]) since the account signed in.
@@ -262,6 +277,9 @@ pub struct AppState {
     pub threads: Option<(RoomId, Vec<crate::model::ThreadRow>)>,
     /// Paging through `threads`: whether more can load, one is loading, or the end is in.
     pub threads_paging: crate::model::ThreadsPaging,
+    /// Paging back through the open room's history: whether older messages can load, a page
+    /// is on its way, the room's first event is in, or the last page failed.
+    pub history: crate::model::HistoryPaging,
     /// Header of the open room, for the same room as `timeline`.
     pub header: Option<(RoomId, RoomHeader)>,
     /// Who else is typing, per room, as the adapter last reported it.
@@ -284,6 +302,9 @@ pub struct AppState {
     pub call_volumes: BTreeMap<(UserId, CallAudio), Volume>,
     /// The switches of the Notifications card. Both on by default.
     pub notifications: crate::NotifySettings,
+    /// Rooms whose running call rang already, so it rings once. A room leaves when its call
+    /// ends. See [`crate::call_alert_for`].
+    pub call_alerts: BTreeSet<RoomId>,
     /// Link previews by URL, kept for the session. Only unencrypted rooms ask for them.
     pub previews: BTreeMap<String, crate::PreviewState>,
     pub explore: ExploreState,
@@ -592,6 +613,11 @@ impl Default for AppState {
             server_restricted: true,
             forwards: Vec::new(),
             spaces: Vec::new(),
+            top_spaces: Vec::new(),
+            sub_spaces: Vec::new(),
+            rail: crate::RailSettings::default(),
+            peer_verification: false,
+            peer_verification_loaded: false,
             pinned_spaces: std::collections::BTreeSet::new(),
             pinned_spaces_loaded: false,
             pin_edits: Vec::new(),
@@ -605,6 +631,7 @@ impl Default for AppState {
             thread: None,
             threads: None,
             threads_paging: crate::model::ThreadsPaging::default(),
+            history: crate::model::HistoryPaging::default(),
             typing: BTreeMap::new(),
             send_typing: true,
             presence: BTreeMap::new(),
@@ -614,6 +641,7 @@ impl Default for AppState {
             room_groups: crate::RoomGroups::default(),
             call_volumes: BTreeMap::new(),
             notifications: crate::NotifySettings::default(),
+            call_alerts: BTreeSet::new(),
             previews: BTreeMap::new(),
             header: None,
             explore: ExploreState::default(),
@@ -862,10 +890,17 @@ pub enum Command {
     /// Sets the order of the room list's groups and which of them are folded. The app stores
     /// it.
     SetRoomGroups(crate::RoomGroups),
+    /// Sets whether the sidebar lists sub-spaces and empty servers. The app stores it.
+    SetRailSettings(crate::RailSettings),
+    /// Turns verification with other people on or off. The app stores it.
+    SetPeerVerification(bool),
     /// Turns OS notifications on or off. The app stores it; the adapter gets nothing.
     SetNotifications(bool),
     /// Turns "Show message content" in OS notifications on or off. The app stores it.
     SetNotificationContent(bool),
+    /// Turns "Call notifications" (the ring and the OS notification of a call someone else
+    /// starts) on or off. The app stores it.
+    SetCallNotifications(bool),
     /// Asks the homeserver for a preview of `url`, a link in a message of the open room.
     /// Core drops it when the setting is off or the room is encrypted. The answer is
     /// [`Event::PreviewLoaded`].
@@ -887,12 +922,14 @@ pub enum Command {
     },
     /// Sends `body` (Markdown allowed) with pills to the open room, as an answer to `reply_to`
     /// when it is set. Each mention is a byte range of `body` that names its target. Core
-    /// drops an `@room` pill unless the user may notify the room.
+    /// drops an `@room` pill unless the user may notify the room. With `spoiler` the whole
+    /// message goes as one spoiler (`<span data-mx-spoiler>`), which hides it until clicked.
     SendMentions {
         room: RoomId,
         body: String,
         mentions: Vec<crate::Mention>,
         reply_to: Option<EventId>,
+        spoiler: bool,
     },
     /// Loads the members of the open room `room` for the composer's `@` suggestions, without
     /// opening the member panel. The adapter answers with `Event::MembersChanged`.
@@ -1233,19 +1270,24 @@ pub enum Command {
         title: String,
         /// The root of the open thread the file goes into; `None` for the room.
         thread: Option<EventId>,
+        /// Passed on to [`Command::SendFile`].
+        spoiler: bool,
     },
     /// Sends the file at `path` to the open room: a picture as `m.image`, anything else as
     /// `m.file`. Encrypted rooms get encrypted media. With `thread` it goes into that open
-    /// thread of the room, with the `m.thread` relation.
+    /// thread of the room, with the `m.thread` relation. With `spoiler` a picture or a video
+    /// carries the MSC4193 spoiler flag, so clients hide it until clicked; other files have
+    /// no spoiler and go as they are.
     SendFile {
         room: RoomId,
         path: std::path::PathBuf,
         thread: Option<EventId>,
+        spoiler: bool,
     },
     /// Sends a picture pasted from the clipboard to the open room: `rgba` holds `width *
     /// height` pixels, row by row. The adapter makes a PNG named `name` of it off the UI
     /// thread and sends it as `m.image`, as [`Command::SendFile`] sends a picture file, with
-    /// `thread` the same way.
+    /// `thread` and `spoiler` the same way.
     SendPicture {
         room: RoomId,
         name: String,
@@ -1253,6 +1295,7 @@ pub enum Command {
         height: u32,
         rgba: Vec<u8>,
         thread: Option<EventId>,
+        spoiler: bool,
     },
     /// Fetches the pixels of a picture of the open room. The answer is
     /// [`Event::MediaLoaded`], and `media` shows `Loading` until then.
@@ -1457,6 +1500,13 @@ pub enum Command {
     LoadMoreThreads {
         room: RoomId,
     },
+    /// Loads a page of messages older than the oldest the open room `room` shows, from the
+    /// server when this device has none, or retries a page that failed. The adapter answers
+    /// with `Event::HistoryPaging`; the messages come as `Event::TimelineChanged`. Ignored
+    /// while a page loads or once the room's first event is in.
+    LoadOlder {
+        room: RoomId,
+    },
     /// Opens the search of the open room `room` in the side panel. The last search of that
     /// room stays. A running verification keeps the panel.
     OpenRoomSearch {
@@ -1480,11 +1530,13 @@ pub enum Command {
     /// Sends `body` (Markdown allowed) with pills into the open thread `root` of `room`. The
     /// adapter sends an `m.thread` relation with the in-reply-to fallback. Core drops it unless
     /// that thread is open, and drops an `@room` pill unless the user may notify the room.
+    /// `spoiler` as in [`Command::SendMentions`].
     SendThreadReply {
         room: RoomId,
         root: EventId,
         body: String,
         mentions: Vec<crate::Mention>,
+        spoiler: bool,
     },
     /// The open thread was seen to its end: sends a threaded receipt for its newest message
     /// (`up_to`, which core fills in). Core drops it when that receipt was already sent.
@@ -1709,6 +1761,11 @@ pub enum Command {
     ExportLogs {
         minutes: u32,
         to_file: bool,
+    },
+    /// Reads what the app logged in the last `minutes` for the log viewer of Settings. The
+    /// app answers with [`Event::LogsLoaded`].
+    LoadLogs {
+        minutes: u32,
     },
     /// Opens the system's open-file dialog and reads the layout file the user picks. `title`
     /// and `filter` are the dialog's words in the window's language. The app answers with
@@ -1994,6 +2051,11 @@ pub enum Event {
         room: RoomId,
         paging: crate::model::ThreadsPaging,
     },
+    /// Where paging back through the history of `room` stands.
+    HistoryPaging {
+        room: RoomId,
+        paging: crate::model::HistoryPaging,
+    },
     PublicRooms(Vec<PublicRoom>),
     /// The answer to [`Command::SearchRoom`] for `term` in `room`, from the page `from`.
     /// `local` says the room is encrypted and only loaded messages were searched. An answer
@@ -2210,6 +2272,12 @@ pub enum Event {
     LinkPreviewsLoaded(bool),
     /// The stored order and folds of the room list's groups of the active account were read.
     RoomGroupsLoaded(crate::RoomGroups),
+    /// The stored sidebar settings of the active account were read.
+    RailSettingsLoaded(crate::RailSettings),
+    /// The stored "Verify with other people" setting of the active account was read.
+    PeerVerificationLoaded(bool),
+    /// The joined sub-spaces of the top-level spaces, all of them. They replace the ones held.
+    SubSpacesChanged(Vec<crate::SubSpace>),
     /// The stored call volumes of the active account were read. They replace the ones held.
     CallVolumesLoaded(Vec<(UserId, CallAudio, Volume)>),
     /// The stored notification switches of the active account were read.
@@ -2217,6 +2285,14 @@ pub enum Event {
     /// A new message the push rules mark as notify, in a joined room. Core keeps nothing of
     /// it: the app asks [`crate::notification_for`] whether it becomes an OS notification.
     NotifyCandidate(crate::NotifyCandidate),
+    /// Someone started a call in `room` just now: `caller` is the first member. The adapter
+    /// sends it after the [`Event::RoomCallsChanged`] that shows the call, once per call, and
+    /// never for a call that ran before it began to watch. The app asks
+    /// [`crate::call_alert_for`] whether it rings; core remembers the room.
+    CallStarted {
+        room: RoomId,
+        caller: CallMember,
+    },
     /// The preview of `url`, or why there is none.
     PreviewLoaded {
         url: String,
@@ -2458,6 +2534,9 @@ pub enum Event {
     /// The log of the last minutes is ready, or why it is not. Core keeps nothing of it: the
     /// UI puts the text on the clipboard or shows the path.
     LogsExported(Result<LogExport, Message>),
+    /// The lines the log viewer asked for, or why there are none. Core keeps nothing of them:
+    /// the UI holds them while the viewer is open.
+    LogsLoaded(Result<LogLines, Message>),
     /// The user picked a layout file: its text, or why it could not be read. Core keeps nothing
     /// of it: the UI checks it.
     LayoutFilePicked(Result<String, Message>),
@@ -2493,6 +2572,78 @@ pub enum LogExport {
     Text(String),
     /// The path of the file that holds them.
     File(String),
+}
+
+/// What [`Command::LoadLogs`] read: the newest lines of the span, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LogLines {
+    /// The first line of a copy: the version, the system, the span and whether the account's
+    /// sealed log was read too.
+    pub head: String,
+    pub lines: Vec<LogEntry>,
+    /// The span held more lines than the viewer takes: the oldest of them were left out.
+    pub cut: bool,
+}
+
+/// One line of the app's log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogEntry {
+    /// When it was written, as `2026-11-21T21:48:26.951Z`.
+    pub stamp: String,
+    pub level: LogLevel,
+    /// The module that wrote it.
+    pub target: String,
+    pub text: String,
+}
+
+impl LogEntry {
+    /// The line as a copy of the log has it, the same as a saved log file.
+    #[must_use]
+    pub fn line(&self) -> String {
+        format!(
+            "{} {:>5} {}: {}",
+            self.stamp,
+            self.level.as_str(),
+            self.target,
+            self.text
+        )
+    }
+}
+
+/// How much a log line matters, most first: the order lets a filter keep a level and those
+/// above it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LogLevel {
+    Error,
+    Warn,
+    Info,
+    Debug,
+    Trace,
+}
+
+impl LogLevel {
+    /// The level `tracing` writes as `name`. Anything else counts as a trace line.
+    #[must_use]
+    pub fn parse(name: &str) -> Self {
+        match name {
+            "ERROR" => Self::Error,
+            "WARN" => Self::Warn,
+            "INFO" => Self::Info,
+            "DEBUG" => Self::Debug,
+            _ => Self::Trace,
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Error => "ERROR",
+            Self::Warn => "WARN",
+            Self::Info => "INFO",
+            Self::Debug => "DEBUG",
+            Self::Trace => "TRACE",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2543,6 +2694,8 @@ pub enum Change {
     Threads,
     /// `threads_paging` changed.
     ThreadsPaging,
+    /// `history` changed.
+    HistoryPaging,
     Explore,
     /// `hierarchy` changed.
     Hierarchy,
@@ -2628,6 +2781,10 @@ pub enum Change {
     LinkPreviews,
     /// `room_groups` changed.
     RoomGroups,
+    /// `rail` changed.
+    RailSettings,
+    /// `peer_verification` changed.
+    PeerVerification,
     /// `call_volumes` changed.
     CallVolumes,
     /// `echo` changed: a profile, the default devices or the setup's run.
@@ -3144,6 +3301,7 @@ impl Core {
                 ref body,
                 ref mentions,
                 ref reply_to,
+                spoiler,
             } => {
                 let open = matches!(&s.timeline, Some((open, _)) if open == room);
                 if !open || body.trim().is_empty() || !crate::mentions_fit(body, mentions) {
@@ -3172,6 +3330,7 @@ impl Core {
                     body: body.clone(),
                     mentions,
                     reply_to: reply_to.clone(),
+                    spoiler,
                 })
             }
             Command::OpenKnock { ref room } => {
@@ -4043,6 +4202,10 @@ impl Core {
                 if s.trust.flow_open() || s.pending.contains(&PendingOp::RequestVerification) {
                     return None;
                 }
+                // Verifying other people is off unless the user turned it on.
+                if matches!(cmd, Command::RequestUserVerification { .. }) && !s.peer_verification {
+                    return None;
+                }
                 if let Command::RequestDeviceVerification { device } = &cmd
                     && !s
                         .trust
@@ -4251,6 +4414,19 @@ impl Core {
                 s.threads_paging = crate::model::ThreadsPaging::Loading;
                 Some(cmd)
             }
+            Command::LoadOlder { ref room } => {
+                let open = matches!(&s.timeline, Some((r, _)) if r == room);
+                if !open
+                    || matches!(
+                        s.history,
+                        crate::model::HistoryPaging::Loading | crate::model::HistoryPaging::Start
+                    )
+                {
+                    return None;
+                }
+                s.history = crate::model::HistoryPaging::Loading;
+                Some(cmd)
+            }
             Command::OpenRoomSearch { ref room } => {
                 if verification_owns_panel(s) || open_items(s, room).is_none() {
                     return None;
@@ -4314,6 +4490,7 @@ impl Core {
                 ref root,
                 ref body,
                 ref mentions,
+                spoiler,
             } => {
                 // Nothing loaded yet means the adapter has no thread timeline to send into:
                 // the send would be lost, so it waits and the draft stays.
@@ -4337,6 +4514,7 @@ impl Core {
                     root: root.clone(),
                     body: body.clone(),
                     mentions,
+                    spoiler,
                 })
             }
             Command::MarkThreadRead {
@@ -4747,6 +4925,23 @@ impl Core {
                 s.room_groups = groups;
                 Some(cmd)
             }
+            Command::SetRailSettings(rail) => {
+                if s.rail == rail {
+                    return None;
+                }
+                s.rail = rail;
+                s.spaces = crate::rail::merged_spaces(s);
+                Some(cmd)
+            }
+            Command::SetPeerVerification(on) => {
+                if s.peer_verification == on && s.peer_verification_loaded {
+                    return None;
+                }
+                s.peer_verification = on;
+                s.peer_verification_loaded = true;
+                refuse_peer_request(s);
+                Some(cmd)
+            }
             Command::LoadPreview { ref room, ref url } => {
                 let open = matches!(&s.timeline, Some((open, _)) if open == room);
                 // Loading or loaded already. A failed one stays failed for the session.
@@ -4780,6 +4975,13 @@ impl Core {
                     return None;
                 }
                 s.notifications.show_content = on;
+                Some(cmd)
+            }
+            Command::SetCallNotifications(on) => {
+                if s.notifications.calls == on {
+                    return None;
+                }
+                s.notifications.calls = on;
                 Some(cmd)
             }
             Command::SetSendTyping(on) => {
@@ -4923,6 +5125,7 @@ impl Core {
             | Command::SetLayouts(_)
             | Command::ExportLayout { .. }
             | Command::ExportLogs { .. }
+            | Command::LoadLogs { .. }
             | Command::ImportLayout { .. } => Some(cmd),
             Command::SetSpacePinned { space, pinned, .. } => {
                 let changed = if pinned {
@@ -4940,8 +5143,9 @@ impl Core {
                     all: s.pinned_spaces.iter().cloned().collect(),
                 })
             }
+            // Only top-level spaces have an order of their own: a sub-space goes with its parent.
             Command::MoveSpace { space, target, .. } => {
-                crate::rail::moved(&s.spaces, &space, &target).map(|order| Command::MoveSpace {
+                crate::rail::moved(&s.top_spaces, &space, &target).map(|order| Command::MoveSpace {
                     space,
                     target,
                     order,
@@ -4992,6 +5196,8 @@ impl Core {
                 }
                 s.header = header_from_summary(&s.rooms, id);
                 s.timeline = Some((id.clone(), Vec::new()));
+                // The new room's history pages in afresh.
+                s.history = crate::model::HistoryPaging::default();
                 s.fully_read = None;
                 s.read_up_to = None;
                 // The new room's subscription reports its typers afresh.
@@ -5671,8 +5877,16 @@ impl Core {
                 }
             }
             Event::SpacesChanged(diff) => {
-                diff.apply(&mut s.spaces);
+                diff.apply(&mut s.top_spaces);
+                s.spaces = crate::rail::merged_spaces(s);
                 out.push(Change::Spaces(diff));
+            }
+            Event::SubSpacesChanged(subs) => {
+                if s.sub_spaces != subs {
+                    s.sub_spaces = subs;
+                    s.spaces = crate::rail::merged_spaces(s);
+                    out.push(Change::Spaces(ListDiff::Reset(s.spaces.clone())));
+                }
             }
             Event::RoomsBatchEnd => {}
             Event::RoomTagChanged { room, tag } => {
@@ -5818,6 +6032,21 @@ impl Core {
                     {
                         s.read_up_to = None;
                     }
+                    // A message whose picture moved to another file keeps the pixels it shows:
+                    // our own picture's echo names the file on this device while it uploads,
+                    // and the server's echo the uploaded one. The row showed a grey box again
+                    // until the uploaded copy was fetched.
+                    if let ListDiff::Set { index, value } = &diff
+                        && let Some(old) = items.get(*index)
+                        && old.id == value.id
+                        && let (Some(from), Some(to)) =
+                            (shown_picture(&old.body), shown_picture(&value.body))
+                        && from != to
+                        && !s.media.contains_key(to)
+                        && let Some(ready @ MediaState::Ready(_)) = s.media.get(from).cloned()
+                    {
+                        s.media.insert(to.clone(), ready);
+                    }
                     diff.apply(items);
                     out.push(Change::Timeline { room, diff });
                     jump_if_loaded(s, &mut out);
@@ -5846,6 +6075,19 @@ impl Core {
                     && std::mem::replace(&mut s.threads_paging, paging) != paging
                 {
                     out.push(Change::ThreadsPaging);
+                }
+            }
+            Event::HistoryPaging { room, paging } => {
+                // The SDK says Idle after a page that failed too: the failure stays until the
+                // user retries, or the timeline would ask again at once, and again.
+                let keeps_failure = matches!(s.history, crate::model::HistoryPaging::Failed(_))
+                    && paging == crate::model::HistoryPaging::Idle;
+                if matches!(&s.timeline, Some((open, _)) if *open == room)
+                    && s.history != paging
+                    && !keeps_failure
+                {
+                    s.history = paging;
+                    out.push(Change::HistoryPaging);
                 }
             }
             Event::PublicRooms(rooms) => {
@@ -6299,6 +6541,24 @@ impl Core {
                     out.push(Change::RoomGroups);
                 }
             }
+            Event::RailSettingsLoaded(rail) => {
+                if s.rail != rail {
+                    s.rail = rail;
+                    s.spaces = crate::rail::merged_spaces(s);
+                    out.push(Change::RailSettings);
+                }
+            }
+            Event::PeerVerificationLoaded(on) => {
+                let changed = s.peer_verification != on;
+                s.peer_verification = on;
+                s.peer_verification_loaded = true;
+                if refuse_peer_request(s) {
+                    out.push(Change::Verification);
+                }
+                if changed {
+                    out.push(Change::PeerVerification);
+                }
+            }
             event @ (Event::DefaultAudioDevices { .. }
             | Event::EchoProfilesLoaded(_)
             | Event::EchoSetupProgress(_)
@@ -6334,6 +6594,10 @@ impl Core {
             }
             // Not state: the app decides on the UI thread whether it shows.
             Event::NotifyCandidate(_) => {}
+            // The app decided whether it rings before this. A call rings once.
+            Event::CallStarted { room, .. } => {
+                s.call_alerts.insert(room);
+            }
             Event::SendTypingLoaded(on) => {
                 if s.send_typing != on {
                     s.send_typing = on;
@@ -6609,6 +6873,11 @@ impl Core {
                         _ => false,
                     };
                     s.trust.verification = if unanswered_end { None } else { v };
+                    // With verification with other people off, their request is cancelled
+                    // as it comes in.
+                    if new_incoming_request {
+                        refuse_peer_request(s);
+                    }
                     out.push(Change::Verification);
                     if new_incoming_request && close_flow_panel(s) {
                         out.push(Change::SidePanel);
@@ -6821,6 +7090,10 @@ impl Core {
             }
             Event::RoomCallsChanged { room, members } => {
                 let at = s.calls.iter().position(|c| c.room == room);
+                if members.is_empty() {
+                    // The next call in the room rings again.
+                    s.call_alerts.remove(&room);
+                }
                 match (members.is_empty(), at) {
                     (true, Some(i)) => {
                         s.calls.remove(i);
@@ -7078,7 +7351,10 @@ impl Core {
                     out.push(Change::Password);
                 }
             }
-            Event::LayoutExported(_) | Event::LayoutFilePicked(_) | Event::LogsExported(_) => {}
+            Event::LayoutExported(_)
+            | Event::LayoutFilePicked(_)
+            | Event::LogsExported(_)
+            | Event::LogsLoaded(_) => {}
             Event::KeyFilePicked { direction, picked } => {
                 // A dialog of the other direction (the user switched while it was open) is
                 // dropped: its file is not the one this dialog asked for.
@@ -7307,6 +7583,24 @@ fn close_flow_panel(s: &mut AppState) -> bool {
     }
 }
 
+/// Cancels the open request of another person while verification with other people is off,
+/// once the saved setting is known. The request leaves no notice and opens nothing. True when
+/// one was cancelled.
+fn refuse_peer_request(s: &mut AppState) -> bool {
+    if s.peer_verification || !s.peer_verification_loaded {
+        return false;
+    }
+    let Some(v) = s.trust.verification.as_ref().filter(|v| {
+        v.incoming && !v.self_verification && v.phase == VerificationPhase::Requested
+    }) else {
+        return false;
+    };
+    s.cancelled_by_us = Some(v.id.clone());
+    s.trust.verification = None;
+    s.forwards.push(Command::CancelVerification);
+    true
+}
+
 /// Whether `space` is a joined top-level space where the user may send `m.space.child`.
 fn may_add_children(s: &AppState, space: &RoomId) -> bool {
     s.spaces
@@ -7329,6 +7623,11 @@ fn reset_account_data(s: &mut AppState) {
     s.knocked.clear();
     s.violations.clear();
     s.spaces.clear();
+    s.top_spaces.clear();
+    s.sub_spaces.clear();
+    s.rail = crate::RailSettings::default();
+    s.peer_verification = false;
+    s.peer_verification_loaded = false;
     s.pinned_spaces.clear();
     s.pinned_spaces_loaded = false;
     s.pin_edits.clear();
@@ -7362,6 +7661,7 @@ fn reset_account_data(s: &mut AppState) {
     s.room_groups = crate::RoomGroups::default();
     s.call_volumes.clear();
     s.notifications = crate::NotifySettings::default();
+    s.call_alerts.clear();
     s.previews.clear();
     s.saves.clear();
     s.header = None;
@@ -7383,6 +7683,7 @@ fn reset_account_data(s: &mut AppState) {
     s.thread = None;
     s.threads = None;
     s.threads_paging = crate::model::ThreadsPaging::default();
+    s.history = crate::model::HistoryPaging::default();
     s.room_search = None;
     if s.playback.leave_room().is_some() {
         s.forwards.push(Command::StopAudio);
@@ -7454,6 +7755,7 @@ fn leave_open_room(s: &mut AppState, room: &RoomId) {
     s.thread = None;
     s.threads = None;
     s.threads_paging = crate::model::ThreadsPaging::default();
+    s.history = crate::model::HistoryPaging::default();
     s.room_search = None;
     s.invite = None;
     s.room_rights = None;
@@ -7592,6 +7894,15 @@ pub(crate) fn can_end_poll(s: &AppState, room: &RoomId, item: &TimelineItem) -> 
     };
     let may = item.own || s.rooms.iter().any(|r| r.id == *room && r.can_redact);
     item.is_remote() && !poll.ended && may
+}
+
+/// The picture a message shows in its row: a picture's or a sticker's, a video's poster.
+fn shown_picture(body: &TimelineBody) -> Option<&MediaId> {
+    match body {
+        TimelineBody::Image(a) | TimelineBody::Sticker(a) => a.media.as_ref(),
+        TimelineBody::Video(v) => v.thumbnail.as_ref(),
+        _ => None,
+    }
 }
 
 /// Ends the running jump once its message is in the open timeline. A failed jump stays as it

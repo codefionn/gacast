@@ -79,6 +79,9 @@ pub fn signed_in_by(sign_in: SignIn) -> Core {
     core.apply(Event::SignedIn(account_signed_in_by(sign_in)));
     // The account's saved settings are in, as after a real sign-in.
     core.apply(Event::SendReadReceipts(true));
+    // The fixture account verifies with other people (off by default), so its panels and
+    // notices show Verify.
+    core.apply(Event::PeerVerificationLoaded(true));
     core
 }
 
@@ -488,6 +491,9 @@ pub fn signed_in_empty() -> Core {
     let mut core = Core::new();
     core.apply(Event::SignedIn(account()));
     core.apply(Event::SendReadReceipts(true));
+    // The fixture account verifies with other people (off by default), so its panels and
+    // notices show Verify.
+    core.apply(Event::PeerVerificationLoaded(true));
     core.apply(Event::KnockOffered(true));
     core
 }
@@ -610,6 +616,9 @@ pub fn signed_in_two_accounts() -> Core {
     // Switching clears the data, so the first account's lists load afterwards.
     core.dispatch(gacast_core::Command::SwitchAccount(account().id));
     core.apply(Event::SendReadReceipts(true));
+    // The fixture account verifies with other people (off by default), so its panels and
+    // notices show Verify.
+    core.apply(Event::PeerVerificationLoaded(true));
     core.apply(Event::SpacesChanged(ListDiff::Reset(spaces())));
     core.apply(pinned(&spaces()));
     core.apply(Event::RoomsChanged(ListDiff::Reset(rooms())));
@@ -1013,6 +1022,9 @@ pub fn signed_in_with_storage(has_passphrase: bool) -> Core {
     let mut core = signed_in_with_sessions();
     core.apply(Event::SignedIn(passphrase_account()));
     core.apply(Event::SendReadReceipts(true));
+    // The fixture account verifies with other people (off by default), so its panels and
+    // notices show Verify.
+    core.apply(Event::PeerVerificationLoaded(true));
     core.apply(storage_settings(has_passphrase));
     core
 }
@@ -1823,6 +1835,7 @@ pub fn attachment_messages() -> Vec<TimelineItem> {
         media: Some(gacast_core::MediaId::new(format!(
             "mxc://synapse.test/fixture-{name}"
         ))),
+        spoiler: false,
     };
     vec![
         remote(TimelineItem {
@@ -1890,6 +1903,7 @@ pub fn video_messages() -> Vec<TimelineItem> {
                     width: Some(1280),
                     height: Some(720),
                     media: Some(video_media()),
+                    spoiler: false,
                 },
                 duration_ms: Some(32_000),
                 thumbnail: Some(video_poster_media()),
@@ -1908,12 +1922,37 @@ pub fn video_messages() -> Vec<TimelineItem> {
                     media: Some(gacast_core::MediaId::new(
                         "mxc://synapse.test/fixture-screen-recording.webm",
                     )),
+                    spoiler: false,
                 },
                 duration_ms: None,
                 thumbnail: None,
             })),
             ..message("carol", "Carol", "", 52)
         }),
+    ]
+}
+
+/// A picture and a video their senders marked as spoilers, the video with its poster: both
+/// show covered until clicked.
+pub fn spoiler_media_messages() -> Vec<TimelineItem> {
+    let mut items = attachment_messages();
+    let picture = items.swap_remove(1);
+    let mut videos = video_messages();
+    let video = videos.swap_remove(0);
+    let mark = |mut item: TimelineItem, id: &str| {
+        match &mut item.body {
+            TimelineBody::Image(file) => file.spoiler = true,
+            TimelineBody::Video(video) => video.file.spoiler = true,
+            _ => {}
+        }
+        remote(TimelineItem {
+            id: gacast_core::TimelineId::new(id.to_owned()),
+            ..item
+        })
+    };
+    vec![
+        mark(video, "spoiler-video"),
+        mark(picture, "spoiler-picture"),
     ]
 }
 
@@ -1927,6 +1966,7 @@ pub fn audio_messages() -> Vec<TimelineItem> {
         width: None,
         height: None,
         media: Some(media),
+        spoiler: false,
     };
     // A spoken sentence: rises, two louder words, a pause, and a tail.
     let waveform = (0u16..60)
@@ -1999,6 +2039,7 @@ pub fn sticker_location_messages() -> Vec<TimelineItem> {
                 width: Some(PICTURE_W * 2),
                 height: Some(PICTURE_H * 2),
                 media: Some(sticker_media()),
+                spoiler: false,
             })),
             ..message("bob", "Bob", "", 50)
         }),

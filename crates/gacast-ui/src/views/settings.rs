@@ -35,12 +35,17 @@ pub mod names {
     /// The switch of "Show link previews".
     pub const LINK_PREVIEWS: &str = "Show link previews";
     pub const VOICE_FIRST: &str = "Voice rooms above chat rooms";
+    pub const SUB_SPACES: &str = "Show sub-spaces";
+    pub const EMPTY_SERVERS: &str = "Show empty servers";
+    pub const PEER_VERIFICATION: &str = "Verify with other people";
     /// The switch of the Autostart card.
     pub const AUTOSTART: &str = "Start gacast when I sign in";
     /// The switch of "Show notifications".
     pub const NOTIFICATIONS: &str = "Show notifications";
     /// The switch of "Show message content" in notifications.
     pub const NOTIFICATION_CONTENT: &str = "Show message content";
+    /// The switch of "Call notifications": the ring and notification of a call.
+    pub const CALL_NOTIFICATIONS: &str = "Call notifications";
     /// The page's scroll area.
     pub const PAGE: &str = "Settings details";
     /// The button of the Setup card in General.
@@ -419,6 +424,107 @@ fn room_list_card(ui: &Ui, t: &Theme) -> AnyView {
     )
 }
 
+/// One switch of the Sidebar card, with its hint under the bold name. `set` makes the new
+/// settings from the old ones and the switch's new value.
+fn rail_switch(
+    ui: &Ui,
+    key: &'static str,
+    name: String,
+    hint: String,
+    on: bool,
+    set: fn(gacast_core::RailSettings, bool) -> gacast_core::RailSettings,
+) -> AnyView {
+    let toggle_ui = ui.clone();
+    let switch = AnyViewRef::new(
+        ui.kept_ref(key),
+        with_label(
+            schnellui::widgets::Switch::new(on).on_toggle(move |v| {
+                let rail = toggle_ui.with_state(|s| s.rail);
+                toggle_ui.dispatch(Command::SetRailSettings(set(rail, v)));
+            }),
+            name.clone(),
+        ),
+    );
+    boxed(
+        Row::new()
+            .gap(space::m())
+            .align(Align::Start)
+            .child(switch)
+            .child(super::common::themed(move |t| {
+                let ink = t.text;
+                boxed(
+                    Column::new()
+                        .gap(space::xs())
+                        .align(Align::Stretch)
+                        .child(
+                            Text::new(name.clone())
+                                .size(text::body())
+                                .bold()
+                                .reactive_attr(Attribute::Color, move || ink),
+                        )
+                        .child(super::common::muted_wrapped(t, hint.clone())),
+                )
+            })),
+    )
+}
+
+/// The Sidebar card of General: whether joined sub-spaces get entries of their own, and
+/// whether servers that hold only spaces keep theirs.
+fn sidebar_card(ui: &Ui, t: &Theme) -> AnyView {
+    let rail = ui.with_state(|s| s.rail);
+    let body = Column::new()
+        .gap(space::m())
+        .align(Align::Stretch)
+        .child(rail_switch(
+            ui,
+            names::SUB_SPACES,
+            ui.t("settings.sidebar.sub_spaces"),
+            ui.t("settings.sidebar.sub_spaces_hint"),
+            rail.sub_spaces,
+            |rail, on| gacast_core::RailSettings {
+                sub_spaces: on,
+                ..rail
+            },
+        ))
+        .child(rail_switch(
+            ui,
+            names::EMPTY_SERVERS,
+            ui.t("settings.sidebar.empty_servers"),
+            ui.t("settings.sidebar.empty_servers_hint"),
+            rail.empty_servers,
+            |rail, on| gacast_core::RailSettings {
+                empty_servers: on,
+                ..rail
+            },
+        ));
+    settings_card(
+        t,
+        ui.t("settings.sidebar.title"),
+        ui.t("settings.sidebar.about"),
+        boxed(body),
+    )
+}
+
+/// The Verification card of General: whether the user verifies with other people. Off by
+/// default. The own sessions verify each other either way.
+fn peer_verification_card(ui: &Ui, t: &Theme) -> AnyView {
+    let on = ui.with_state(|s| s.peer_verification);
+    settings_card(
+        t,
+        ui.t("settings.peer_verification.title"),
+        ui.t("settings.peer_verification.about"),
+        labelled_switch_if(
+            ui,
+            names::PEER_VERIFICATION,
+            ui.t("settings.peer_verification.on"),
+            on,
+            true,
+            Command::SetPeerVerification,
+            Some(ui.t("settings.peer_verification.hint")),
+        ),
+    )
+}
+
 /// The Autostart card of General: whether gacast starts in the tray when the user signs in.
 /// Shown only where the app can write that setting (an AppImage on Linux).
 fn autostart_card(ui: &Ui, t: &Theme) -> Option<AnyView> {
@@ -578,7 +684,8 @@ fn labelled_switch_if(
 }
 
 /// The OS notifications card at the top of the Notifications tab: whether new messages show as OS notifications, and
-/// whether those show what the message says. The lock screen hides both whatever is set.
+/// whether those show what the message says. The lock screen hides both whatever is set. The
+/// third switch rings for a call someone else starts, and shows it as a notification.
 fn notifications_card(ui: &Ui, t: &Theme) -> AnyView {
     let settings = ui.with_state(|s| s.notifications);
     let body = Column::new()
@@ -609,6 +716,16 @@ fn notifications_card(ui: &Ui, t: &Theme) -> AnyView {
             } else {
                 "settings.notifications.content_off"
             })),
+        ))
+        // The ring plays with notifications off too, so this switch stays live.
+        .child(labelled_switch_if(
+            ui,
+            names::CALL_NOTIFICATIONS,
+            ui.t("settings.notifications.calls"),
+            settings.calls,
+            true,
+            Command::SetCallNotifications,
+            Some(ui.t("settings.notifications.calls_hint")),
         ));
     settings_card(
         t,
@@ -642,7 +759,8 @@ fn setup_card(ui: &Ui, t: &Theme) -> AnyView {
 /// The group key of the Logs radio list, the same in every language.
 pub(super) const LOG_GROUP: &str = "logs";
 
-/// The Logs card of General: how far back, then Copy and Save file. The app keeps a week of
+/// The Logs card of General: how far back, then Show, Copy and Save file. Show opens the log
+/// viewer on the chosen span. The app keeps a week of
 /// what it logged on this device, and nothing of it leaves the device unless the user sends
 /// what these buttons hand out.
 fn logs_card(ui: &Ui, t: &Theme) -> AnyView {
@@ -665,7 +783,7 @@ fn logs_card(ui: &Ui, t: &Theme) -> AnyView {
         .collect();
     let note = ui.log_note();
     let working = note == LogNote::Working;
-    let (copy_ui, save_ui) = (ui.clone(), ui.clone());
+    let (show_ui, copy_ui, save_ui) = (ui.clone(), ui.clone(), ui.clone());
     let mut body = Column::new()
         .gap(space::m())
         .align(Align::Stretch)
@@ -681,6 +799,11 @@ fn logs_card(ui: &Ui, t: &Theme) -> AnyView {
             Row::new()
                 .gap(space::s())
                 .align(Align::Center)
+                .child(
+                    crate::views::common::button(ui.t("settings.logs.show"))
+                        .appearance(ButtonAppearance::Outline)
+                        .on_click(move || show_ui.open_log_viewer()),
+                )
                 .child(
                     crate::views::common::button(ui.t("settings.logs.copy"))
                         .appearance(ButtonAppearance::Outline)
@@ -1248,7 +1371,9 @@ pub(crate) fn page(ui: &Ui, tab: SettingsTab) -> AnyView {
                     .child(appearance_card(&ui, t))
                     .child(typing_card(&ui, t))
                     .child(link_previews_card(&ui, t))
-                    .child(room_list_card(&ui, t));
+                    .child(room_list_card(&ui, t))
+                    .child(sidebar_card(&ui, t))
+                    .child(peer_verification_card(&ui, t));
                 // Only where the app can write the setting.
                 let page = match autostart_card(&ui, t) {
                     Some(card) => page.child(card),

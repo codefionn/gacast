@@ -81,6 +81,19 @@ pub const NOTIFICATION_EVENT: &str = "org.matrix.msc4075.rtc.notification";
 /// How long a client that got the notification keeps ringing.
 const RING_MS: u64 = 30_000;
 
+/// How long after its first membership began a call still counts as just started.
+const START_FRESH_MS: u64 = 60_000;
+/// How far the clock of a member's client may lag behind ours and its call still count as
+/// started after we began to watch.
+const START_SKEW_MS: u64 = 10_000;
+
+/// Whether a call whose first membership began at `began` started just now, for a watch that
+/// began at `since`: less than [`START_FRESH_MS`] ago, and not before the watch. A call that
+/// was already running when the app started, or that the first sync brings, is no news.
+fn fresh_start(began: u64, now: u64, since: u64) -> bool {
+    now.saturating_sub(began) <= START_FRESH_MS && began.saturating_add(START_SKEW_MS) >= since
+}
+
 /// The content of the notification that a call started: a ring in a direct message, a plain
 /// notification anywhere else, for everybody in the room.
 fn notification_content(member_event: &str, ring: bool, now_ms: u64) -> Value {
@@ -725,6 +738,8 @@ async fn track(
     let mut state: HashMap<String, (Room, BTreeMap<String, Tracked>)> = HashMap::new();
     // What was last reported, per room.
     let mut reported: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    // Calls that began before this are no news: see `fresh_start`.
+    let since = now_ms();
     loop {
         let next_expiry = state
             .values()
@@ -829,6 +844,8 @@ async fn track(
                 }
                 continue;
             }
+            // A room without a call that has one now: the call may have just started.
+            let begins = reported.get(&id).is_none_or(Vec::is_empty) && !live.is_empty();
             lock(&snapshot).insert(id.clone(), live.clone());
             reported.insert(id.clone(), live.clone());
             let mut out = Vec::new();
@@ -846,11 +863,30 @@ async fn track(
                     display_name,
                 });
             }
+            // Who started it: the first member, if that was just now.
+            let caller = active
+                .iter()
+                .min_by_key(|(t, _)| t.began)
+                .filter(|(t, _)| begins && fresh_start(t.began, now, since))
+                .and_then(|(t, name)| {
+                    Some(CallMember {
+                        user: UserId::new(t.user.clone()).ok()?,
+                        device: t.device.clone(),
+                        display_name: name.clone(),
+                    })
+                });
             if let Ok(room_id) = RoomId::new(id.clone()) {
                 sink.send(Event::RoomCallsChanged {
-                    room: room_id,
+                    room: room_id.clone(),
                     members: out,
                 });
+                // After the members, so core knows the call when it decides about the ring.
+                if let Some(caller) = caller {
+                    sink.send(Event::CallStarted {
+                        room: room_id,
+                        caller,
+                    });
+                }
             }
             let _ = updates.send(MembersUpdate { room: id });
         }
@@ -1730,6 +1766,21 @@ mod tests {
         let stray =
             json!({"type": "livekit", "livekit_service_url": "https://jwt.x", "server_name": "y"});
         assert_eq!(Focus::parse(&stray).and_then(|f| f.server_name), None);
+    }
+
+    #[test]
+    fn only_a_call_that_began_just_now_and_after_the_watch_is_news() {
+        let since = 1_000_000;
+        // Began a few seconds ago, after the watch.
+        assert!(fresh_start(since + 5_000, since + 8_000, since));
+        // A sender whose clock lags a little still counts.
+        assert!(fresh_start(since - 4_000, since + 1_000, since));
+        // A sender whose clock runs ahead too.
+        assert!(fresh_start(since + 9_000, since + 8_000, since));
+        // Running for minutes when the app started, or delivered by the first sync.
+        assert!(!fresh_start(since - 300_000, since + 2_000, since));
+        // Began after the watch, but long enough ago to be no ring any more.
+        assert!(!fresh_start(since + 5_000, since + 5_000 + START_FRESH_MS + 1, since));
     }
 
     #[test]

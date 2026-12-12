@@ -566,9 +566,13 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
             let (withdraw_ui, again_ui) = (ui.clone(), ui.clone());
             let (withdraw_user, again_user) = (d.user.clone(), d.user.clone());
             // Verifying again is the way back to a trusted person, so it is the filled one
-            // and comes first, as in the banner under the room header.
-            actions = actions.child(
-                crate::views::common::button(ui.f("home.verify_again_named", &[("user", &user)]))
+            // and comes first, as in the banner under the room header. With verification
+            // with other people off, only Withdraw verification is left.
+            if d.peer_verification {
+                actions = actions.child(
+                    crate::views::common::button(
+                        ui.f("home.verify_again_named", &[("user", &user)]),
+                    )
                     .display(ui.t("home.verify_again"))
                     .width(wide)
                     .on_click(move || {
@@ -580,11 +584,12 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
                         let busy = d.busy;
                         move || busy
                     }),
-            );
-            // Only a request under way or refused has a line here, under the button it is
-            // about: an empty one doubled the gap under it.
-            if d.verify.busy.is_some() || d.verify.error.is_some() {
-                actions = actions.child(action_lines(ui, t, Column::new(), &d.verify));
+                );
+                // Only a request under way or refused has a line here, under the button it is
+                // about: an empty one doubled the gap under it.
+                if d.verify.busy.is_some() || d.verify.error.is_some() {
+                    actions = actions.child(action_lines(ui, t, Column::new(), &d.verify));
+                }
             }
             // Withdraw verification takes the trust back, so it is outlined in the attention
             // color under Verify again, the pair's quieter and riskier answer. As a link it
@@ -625,7 +630,8 @@ fn person_actions(ui: &Ui, t: &Theme, d: &UserDock, mut actions: Column) -> Colu
         }
         None => {
             let verified = d.identity.as_ref().is_some_and(|i| i.verified);
-            if !verified {
+            // Verify shows only while verification with other people is on.
+            if !verified && d.peer_verification {
                 let (verify_ui, verify_user) = (ui.clone(), d.user.clone());
                 // Until their identity is known there is nothing to verify yet.
                 let busy = d.busy || d.identity.is_none();

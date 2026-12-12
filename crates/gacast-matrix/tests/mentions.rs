@@ -114,6 +114,7 @@ fn send(app: &App, body: &str, mentions: Vec<Mention>) {
         body: body.to_owned(),
         mentions,
         reply_to: None,
+        spoiler: false,
     });
 }
 
@@ -257,3 +258,98 @@ async fn a_received_mention_is_marked_and_highlights_the_room(server: ServerKind
 }
 
 gacast_testbed::server_matrix!(a_received_mention_is_marked_and_highlights_the_room);
+
+/// The raw content of the newest event in `room` whose body is `body`, read by bob.
+async fn received_json(room: &Room, body: &str) -> serde_json::Value {
+    for _ in 0..120 {
+        let page = room.messages(MessagesOptions::backward()).await.unwrap();
+        for ev in page.chunk {
+            let Ok(raw) = serde_json::from_str::<serde_json::Value>(ev.raw().json().get()) else {
+                continue;
+            };
+            if raw["content"]["body"] == body {
+                return raw["content"].clone();
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    panic!("bob never received {body:?}");
+}
+
+/// A message marked as a spoiler arrives as one `data-mx-spoiler` span round all of it with
+/// the plain words in `body`, and alice sees her own hidden. A picture marked as a spoiler
+/// carries the MSC4193 mark; one sent without it does not.
+async fn a_spoiler_message_and_a_spoiler_picture_reach_the_other_side(server: ServerKind) {
+    let tb = testbed(server).await;
+    let (app, _dir, _bob, room) = pills(&tb).await;
+    app.dispatch(Command::SendMentions {
+        room: pill_room(&app),
+        body: "the **butler** did it".to_owned(),
+        mentions: Vec::new(),
+        reply_to: None,
+        spoiler: true,
+    });
+    let content = received(&room, "the **butler** did it").await;
+    assert_eq!(
+        formatted(&content),
+        "<span data-mx-spoiler>the <strong>butler</strong> did it</span>"
+    );
+    app.wait_for("own spoiler hidden", |l| {
+        text_item(l, "the **butler** did it").is_some_and(|i| {
+            let TimelineBody::Rich(rich) = &i.body else {
+                return false;
+            };
+            i.is_remote()
+                && rich.spoilers() == 1
+                && rich
+                    .blocks
+                    .iter()
+                    .flat_map(|b| b.spans())
+                    .all(|s| s.spoiler == Some(0))
+        })
+    })
+    .await;
+
+    let files = tempdir().unwrap();
+    let picture = |name: &str| {
+        let path = files.path().join(name);
+        image::RgbaImage::from_pixel(4, 3, image::Rgba([200, 30, 30, 255]))
+            .save(&path)
+            .unwrap();
+        path
+    };
+    for (name, spoiler) in [("secret.png", true), ("open.png", false)] {
+        app.dispatch(Command::SendFile {
+            room: pill_room(&app),
+            path: picture(name),
+            thread: None,
+            spoiler,
+        });
+        let raw = received_json(&room, name).await;
+        assert_eq!(raw["msgtype"], "m.image", "{raw}");
+        let mark = &raw["page.codeberg.everypizza.msc4193.spoiler"];
+        if spoiler {
+            assert_eq!(mark, &serde_json::Value::Bool(true), "{raw}");
+        } else {
+            assert!(mark.is_null(), "{raw}");
+        }
+    }
+    // Alice reads the mark back from her own timeline: the marked picture shows covered.
+    app.wait_for("own spoiler picture covered", |l| {
+        let marked = |name: &str| {
+            common::open_items(l)
+                .into_iter()
+                .find_map(|i| match &i.body {
+                    TimelineBody::Image(file) if file.name == name && i.is_remote() => {
+                        Some(file.spoiler)
+                    }
+                    _ => None,
+                })
+        };
+        marked("secret.png") == Some(true) && marked("open.png") == Some(false)
+    })
+    .await;
+    tb.shutdown().await.unwrap();
+}
+
+gacast_testbed::server_matrix!(a_spoiler_message_and_a_spoiler_picture_reach_the_other_side);

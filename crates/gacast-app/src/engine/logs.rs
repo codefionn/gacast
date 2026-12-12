@@ -1,5 +1,5 @@
-//! The log book out of the app: its last minutes as text for the clipboard, or as a file in
-//! the export folder.
+//! The log book out of the app: its last minutes as text for the clipboard, as a file in
+//! the export folder, or as lines for the log viewer of Settings.
 
 use std::{
     path::{Path, PathBuf},
@@ -8,6 +8,10 @@ use std::{
 };
 
 use gacast_core::{Event, LogExport, Message};
+
+/// The most lines the log viewer holds: the newest of the span. A week of a talkative day
+/// can hold far more, and those stay for Copy and Save on the Logs card.
+const VIEW_MOST: usize = 20_000;
 
 use super::{Engine, Item, blocking};
 
@@ -43,6 +47,23 @@ impl Engine {
             Err(e) => Err(e),
         };
         let _ = self.queue.send(Item::Event(Event::LogsExported(result)));
+    }
+
+    /// Reads the newest lines of the last `minutes` for the log viewer and tells the UI.
+    pub(crate) async fn load_logs(self: &Arc<Self>, minutes: u32) {
+        let book = self.logbook.clone();
+        let read = blocking(move || {
+            let book = book.ok_or_else(|| Message::new("logs.off"))?;
+            book.entries(minutes, VIEW_MOST)
+                .map_err(|e| Message::with_error("logs.read_failed", e))?
+                .ok_or_else(|| Message::new("logs.empty"))
+        })
+        .await;
+        let result = match read {
+            Ok(result) => result,
+            Err(e) => Err(e),
+        };
+        let _ = self.queue.send(Item::Event(Event::LogsLoaded(result)));
     }
 }
 

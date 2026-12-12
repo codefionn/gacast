@@ -144,6 +144,7 @@ async fn threads_leave_the_main_timeline_and_open_on_their_own(server: ServerKin
         root: root.clone(),
         body: "alice in thread".into(),
         mentions: Vec::new(),
+        spoiler: false,
     });
     alice
         .wait_for("alice's thread reply is sent", |l| {
@@ -304,6 +305,7 @@ async fn a_failed_thread_send_is_retried_into_the_thread(server: ServerKind) {
         root: root.clone(),
         body: "lost in thread".into(),
         mentions: Vec::new(),
+        spoiler: false,
     });
     alice
         .wait_for("the failed send shows in the thread", |l| {

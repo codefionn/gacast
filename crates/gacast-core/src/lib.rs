@@ -8,6 +8,9 @@ mod account;
 #[cfg(test)]
 mod account_tests;
 mod call;
+mod call_alert;
+#[cfg(test)]
+mod call_alert_tests;
 #[cfg(test)]
 mod call_tests;
 #[cfg(test)]
@@ -135,6 +138,7 @@ pub use call::{
     RoomCall, ScreenSource, ScreenSourceId, VideoSettings, VoiceGate, VoiceGateMode, Volume,
 };
 pub use call::{CALL_ROW_PEOPLE, call_people, call_server_security, is_loopback_host};
+pub use call_alert::{CallAlert, CallSound, call_alert_for, call_sound};
 pub use diff::ListDiff;
 pub use echo_setup::{
     EchoChange, EchoProfile, EchoRound, EchoSetup, EchoSetupRun, EchoSetupStep, EchoTuning,
@@ -162,6 +166,7 @@ pub use mention::{
     mention_suggestions, mentions_fit,
 };
 pub use message::{Arg, Message};
+pub use model::HistoryPaging;
 pub use model::{
     Account, Attachment, AudioAttachment, EXCERPT_CHARS, EditHistory, EditHistoryState,
     EditVersion, ForwardDialog, ForwardState, ItemOp, ItemOpKind, Jump, MediaId, MediaRef,
@@ -201,8 +206,8 @@ pub use push_rules::{
     space_rooms,
 };
 pub use rail::{
-    home_spaces, is_foreign_space, is_main_space, is_pinned_space, main_space, on_rail,
-    rail_spaces, space_link,
+    RailSettings, SubSpace, hidden_servers, home_spaces, is_empty_server, is_foreign_space,
+    is_main_space, is_pinned_space, is_sub_space, main_space, on_rail, rail_spaces, space_link,
 };
 pub use recording::{MAX_RECORDING_MS, RecordPhase, VoiceRecording, elapsed_label};
 pub use room::{
@@ -219,8 +224,8 @@ pub use room_settings::{
 };
 pub use setup::{Setup, SetupStep};
 pub use state::{
-    AppState, AuthState, Change, Command, Core, Event, ExploreState, InviteAnswer, LogExport,
-    OpenThread, PendingOp, Selection, SidePanel, SyncMode, SyncState,
+    AppState, AuthState, Change, Command, Core, Event, ExploreState, InviteAnswer, LogEntry,
+    LogExport, LogLevel, LogLines, OpenThread, PendingOp, Selection, SidePanel, SyncMode, SyncState,
 };
 pub use storage::{StorageSettings, StorageState};
 pub use trust::{

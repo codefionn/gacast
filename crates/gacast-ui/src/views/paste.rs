@@ -2,7 +2,7 @@
 //! goes to. Send takes the keyboard, so Enter sends it; Escape and Cancel drop it.
 
 use schnellui::widgets::{
-    Align, AnyView, Attribute, Column, Image, Text, Theme, View as _, WrapMode,
+    Align, AnyView, Attribute, Checkbox, Column, Image, Row, Text, Theme, View as _, WrapMode,
 };
 
 use super::common::boxed;
@@ -13,10 +13,12 @@ use crate::ui::{AnyViewRef, PasteKey, Ui};
 pub mod names {
     pub const TITLE: &str = "Send picture";
     pub const SEND: &str = "Send";
+    pub const SPOILER: &str = "Mark as spoiler";
 }
 
 pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PasteKey) -> AnyView {
-    let (send_ui, cancel_ui, dismiss_ui) = (ui.clone(), ui.clone(), ui.clone());
+    let (send_ui, cancel_ui, dismiss_ui, spoiler_ui) =
+        (ui.clone(), ui.clone(), ui.clone(), ui.clone());
     let (max_w, max_h) = crate::theme::paste_preview();
     let mut body = Column::new()
         .align(Align::Center)
@@ -46,6 +48,20 @@ pub(super) fn dialog(ui: &Ui, t: &Theme, key: &PasteKey) -> AnyView {
                 .min_width(dialog_body())
                 .reactive_attr(Attribute::Color, move || muted),
         )
+        // Off unless the composer's toggle was on: the picture is hidden until clicked in
+        // clients that know MSC4193 spoilers.
+        .child({
+            let label = ui.t("paste.spoiler");
+            Row::new()
+                .gap(space::s())
+                .align(Align::Center)
+                .child(
+                    Checkbox::new(ui.paste_spoiler())
+                        .name(label.clone())
+                        .on_toggle(move |on| spoiler_ui.set_paste_spoiler(on)),
+                )
+                .child(Text::new(label).size(text::body()))
+        })
         .child(super::common::dialog_footer(
             dialog_body(),
             None,

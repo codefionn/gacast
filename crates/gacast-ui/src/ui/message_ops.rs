@@ -9,6 +9,10 @@ use gacast_core::{
 
 use super::{DeleteAsk, EditHistoryKey, EnlargedKey, Ui, person_name};
 
+/// The spoiler index under which a message's picture or video is revealed. A message's text
+/// spoilers count up from 0, so the media's one sits at the far end, where they never reach.
+const MEDIA_SPOILER: u16 = u16::MAX;
+
 impl Ui {
     /// The room whose timeline shows.
     pub(crate) fn open_room(&self) -> Option<RoomId> {
@@ -53,6 +57,24 @@ impl Ui {
         if new {
             self.refresh_message(id);
         }
+    }
+
+    /// The picture or the video of the message `id`, `file`, is a spoiler the user has not
+    /// revealed: it shows covered, and does not open bigger.
+    #[must_use]
+    pub fn media_covered(&self, id: &TimelineId, file: &gacast_core::Attachment) -> bool {
+        file.spoiler && !self.spoiler_shown(id, MEDIA_SPOILER)
+    }
+
+    /// Reveals the picture or the video of the message `id`, a spoiler. It stays revealed
+    /// while the app runs, as a text spoiler does.
+    pub fn show_media_spoiler(&self, id: &TimelineId) {
+        self.show_spoiler(id, MEDIA_SPOILER);
+    }
+
+    /// Covers the picture or the video of the message `id` again.
+    pub fn hide_media_spoiler(&self, id: &TimelineId) {
+        self.hide_spoiler(id, MEDIA_SPOILER);
     }
 
     /// Covers the spoiler `index` of the message `id` again.
@@ -635,11 +657,14 @@ impl Ui {
     /// Opens the picture or the video of the message `id` bigger, in a dialog over the app.
     /// One still on its way to the server has nothing to show yet.
     pub fn enlarge_media(&self, id: &TimelineId) {
+        // A covered spoiler shows nothing bigger: the click on its cover reveals it first.
         let shows = self
             .timeline_or_thread_item(id)
             .is_some_and(|item| match &item.body {
-                TimelineBody::Image(file) => file.media.is_some(),
-                TimelineBody::Video(video) => video.file.media.is_some(),
+                TimelineBody::Image(file) => file.media.is_some() && !self.media_covered(id, file),
+                TimelineBody::Video(video) => {
+                    video.file.media.is_some() && !self.media_covered(id, &video.file)
+                }
                 _ => false,
             });
         if shows {
@@ -795,6 +820,29 @@ impl Ui {
         self.with_state(|s| s.saves.get(id).cloned())
     }
 
+    /// Sets the function that shows a saved file in the system's file manager. It must return
+    /// at once: the file manager is asked on another thread, and a failure comes back through
+    /// [`Ui::show_in_folder_failed`].
+    pub fn set_folder_opener(&self, opener: impl Fn(&str) + 'static) {
+        *self.inner.folder_opener.borrow_mut() = Box::new(opener);
+    }
+
+    /// Show in folder beside a saved file's path: the file manager opens its folder with the
+    /// file selected. The note under the path is dropped, so a failure that comes back is
+    /// the only one there.
+    pub(crate) fn show_in_folder(&self, path: &str) {
+        self.inner.sig.copy_note.set(None);
+        (self.inner.folder_opener.borrow())(path);
+    }
+
+    /// The file manager could not show the saved file: why stands under the path, where Copy
+    /// says "Copied." or why the clipboard refused.
+    pub fn show_in_folder_failed(&self, why: gacast_core::Message) {
+        self.inner.sig.copy_note.set(Some(
+            gacast_core::Message::new("message.show_failed").with("error", why),
+        ));
+    }
+
     /// Writes the attachment of the message `id` to the Downloads folder.
     pub fn save_attachment(&self, id: &TimelineId) {
         if let Some(room) = self.open_room() {
@@ -813,11 +861,67 @@ impl Ui {
     }
 
     /// A row that shows the picture `media` asks for its pixels. The row is being built, so
-    /// the command waits for the next frame.
+    /// the command waits for the next frame, which the row asks the window for: the window
+    /// sleeps between events, and a picture that arrived in a new row stayed a grey box until
+    /// the pointer moved or another event came.
     pub(crate) fn want_media(&self, media: &MediaId) {
         let mut wanted = self.inner.media_wanted.borrow_mut();
         if !wanted.contains(media) {
             wanted.push(media.clone());
+            drop(wanted);
+            self.wake_frame();
+        }
+    }
+
+    /// Calls `wake` whenever a view being built wants another frame, to send what it asked for.
+    /// `mount` sets the window's redraw signal.
+    pub fn set_frame_wake(&self, wake: impl Fn() + 'static) {
+        *self.inner.frame_wake.borrow_mut() = Some(std::rc::Rc::new(wake));
+    }
+
+    /// Asks the window for another frame.
+    pub(crate) fn wake_frame(&self) {
+        let wake = self.inner.frame_wake.borrow().clone();
+        if let Some(wake) = wake {
+            wake();
+        }
+    }
+
+    /// The row of the first loaded message is being built: it is in view, or close to it, as
+    /// the list builds only the rows near what shows. The messages before it are asked for
+    /// with the next frame. A list too short to fill the pane builds it too, so the history
+    /// pages in until the pane is full or the room's first event is in.
+    pub(crate) fn want_older(&self) {
+        if !self.inner.older_wanted.replace(true) {
+            self.wake_frame();
+        }
+    }
+
+    /// Asks for the page of older messages the first row wanted, while the room may have
+    /// older ones and no page is on its way.
+    pub(crate) fn flush_older_wanted(&self) {
+        if !self.inner.older_wanted.replace(false) {
+            return;
+        }
+        let Some(room) = self.open_room() else { return };
+        if self.with_state(|s| s.history == gacast_core::HistoryPaging::Idle) {
+            self.dispatch(Command::LoadOlder { room });
+        }
+    }
+
+    /// Asks again for the page of older messages that failed.
+    pub fn retry_older(&self) {
+        if let Some(room) = self.open_room() {
+            self.dispatch(Command::LoadOlder { room });
+        }
+    }
+
+    /// Builds the first loaded message again: the line over it follows the history's paging.
+    /// Still in view after a page that brought nothing to show, it asks for the next one.
+    pub(crate) fn refresh_first_message(&self) {
+        let timeline = &self.inner.timeline;
+        if let Some(first) = timeline.keys().first() {
+            timeline.refresh(first);
         }
     }
 
@@ -844,6 +948,8 @@ impl Ui {
         let mut wanted = self.inner.previews_wanted.borrow_mut();
         if !wanted.iter().any(|w| w == url) {
             wanted.push(url.to_owned());
+            drop(wanted);
+            self.wake_frame();
         }
     }
 

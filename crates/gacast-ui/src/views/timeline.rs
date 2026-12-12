@@ -1,6 +1,6 @@
 //! The open room: header, timeline and composer.
 
-use gacast_core::{Command, MessageTrust, SendState, TimelineBody, TimelineItem};
+use gacast_core::{Command, HistoryPaging, MessageTrust, SendState, TimelineBody, TimelineItem};
 use schnellui::layout::EdgeInsets;
 use schnellui::widgets::{
     Align, AnyView, Attribute, ButtonAppearance, Column, Divider, Flex, HoverWithin, Justify, Pad,
@@ -26,6 +26,12 @@ pub mod names {
     pub const DETAILS: &str = "Details";
     /// The line above the first message the user has not read.
     pub const UNREAD: &str = "New messages";
+    /// The line over the first loaded message while older ones are on their way.
+    pub const LOADING_OLDER: &str = "Loading older messages…";
+    /// The button that asks again for older messages after a page failed.
+    pub const OLDER_RETRY: &str = "Load older messages";
+    /// The line under the room's name once its first event is loaded.
+    pub const START: &str = "This is the beginning of the room.";
 }
 
 /// What the middle of the timeline shows while it has no rows.
@@ -1138,10 +1144,10 @@ fn framed(
         )
     };
     let mut column = Column::new().align(Align::Stretch);
-    // Nothing older is on this device: the room's name and a line that says so stand
-    // where the messages start, so a short room does not open on a blank pane.
+    // Over the first loaded message: the room's start once the server says nothing is older,
+    // else the page of older messages on its way, or why it failed.
     if top {
-        column = column.child(started(ui, t));
+        column = column.child(history_top(ui, t));
     }
     if new_day {
         column = column.child(aired(ruled(
@@ -1259,6 +1265,61 @@ fn mark_icon(
         color,
         move || open_ui.dispatch(Command::OpenUserPanel(user.clone())),
     )
+}
+
+/// What stands over the first loaded message. The room's start, the room's picture and name,
+/// only once the server says no older event exists: the first page's top said "Beginning of
+/// message history" over a day of a room with years on the server, and nothing loaded more.
+/// Before that, building this row asks for the page before it: the list builds the rows
+/// near what shows, so scrolling up to it, or a list too short to fill the pane, pages the
+/// history in.
+fn history_top(ui: &Ui, t: &Theme) -> AnyView {
+    let paging = ui.with_state(|s| s.history.clone());
+    let aired = |view: AnyView| -> AnyView {
+        boxed(
+            schnellui::widgets::Pad::insets(schnellui::layout::EdgeInsets {
+                top: space::l(),
+                ..schnellui::layout::EdgeInsets::default()
+            })
+            .child(
+                Row::new()
+                    .justify(Justify::Center)
+                    .align(Align::Center)
+                    .child(view),
+            ),
+        )
+    };
+    match paging {
+        HistoryPaging::Start => started(ui, t),
+        HistoryPaging::Idle | HistoryPaging::Loading => {
+            if paging == HistoryPaging::Idle {
+                ui.want_older();
+            }
+            aired(super::common::loading_line(
+                t,
+                ui.t("timeline.loading_older"),
+            ))
+        }
+        HistoryPaging::Failed(why) => {
+            let retry_ui = ui.clone();
+            let mut words = ui.t("timeline.older_failed");
+            let why = ui.m(&why);
+            if !why.trim().is_empty() {
+                words = format!("{words} {why}");
+            }
+            aired(boxed(
+                Column::new()
+                    .gap(space::s())
+                    .align(Align::Center)
+                    .child(super::common::error_line(t, &words))
+                    .child(
+                        super::common::button(ui.t("timeline.older_retry"))
+                            .appearance(ButtonAppearance::Outline)
+                            .on_click(move || retry_ui.retry_older()),
+                    ),
+            ))
+        }
+    }
 }
 
 /// Where the messages start: the room's picture, its name and a quiet line under it, in the

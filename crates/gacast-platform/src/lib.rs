@@ -1,6 +1,6 @@
 //! Per-OS code behind traits: secrets, the system browser, camera and screen capture, and the
-//! user verifier for the app lock, OS notifications, helper programs that open no window, and
-//! what the app's releases look like on this platform.
+//! user verifier for the app lock, OS notifications, the file manager, helper programs that
+//! open no window, and what the app's releases look like on this platform.
 //!
 //! The OS keyring is reached through [`KeyringSecretStore`]. When no keyring
 //! exists, the app asks for a passphrase and calls [`derive_key`].
@@ -10,6 +10,7 @@ mod audio;
 mod autostart;
 mod browser;
 mod capture;
+mod folder;
 mod fs;
 mod harden;
 mod kdf;
@@ -45,6 +46,9 @@ pub use capture::{
 };
 #[cfg(any(test, feature = "testing"))]
 pub use capture::{SyntheticCamera, SyntheticScreen};
+#[cfg(any(test, feature = "testing"))]
+pub use folder::RecordingFileManager;
+pub use folder::{FileManager, FileManagerError, SystemFileManager};
 #[cfg(any(test, feature = "testing"))]
 pub use fs::symlink;
 pub use fs::{create_private, create_private_dir};

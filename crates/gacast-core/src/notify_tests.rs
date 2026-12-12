@@ -196,6 +196,7 @@ fn both_switches_start_on_and_load_from_the_account() {
     let off = NotifySettings {
         enabled: false,
         show_content: false,
+        calls: false,
     };
     assert_eq!(
         c.apply(Event::NotificationSettingsLoaded(off)),

@@ -297,6 +297,7 @@ async fn a_picture_and_a_file_are_sent_encrypted_shown_and_saved(server: ServerK
         room: room.clone(),
         path: picture,
         thread: None,
+        spoiler: false,
     });
     assert!(
         alice
@@ -371,6 +372,7 @@ async fn a_picture_and_a_file_are_sent_encrypted_shown_and_saved(server: ServerK
         room: room.clone(),
         path: notes,
         thread: None,
+        spoiler: false,
     });
     let file_of = |l: &Log| {
         open_items(l).into_iter().find_map(|i| match &i.body {
@@ -440,6 +442,7 @@ async fn a_picture_and_a_file_are_sent_encrypted_shown_and_saved(server: ServerK
         room: room.clone(),
         path: files.path().join("missing.bin"),
         thread: None,
+        spoiler: false,
     });
     alice
         .wait_for("the missing file is reported", |l| {

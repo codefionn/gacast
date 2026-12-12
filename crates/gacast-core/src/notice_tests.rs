@@ -21,6 +21,8 @@ fn account(id: &str) -> Account {
 fn signed_in() -> Core {
     let mut c = Core::new();
     c.apply(Event::SignedIn(account("@a:x")));
+    // These tests are about verifying with other people, which is off by default.
+    c.apply(Event::PeerVerificationLoaded(true));
     c
 }
 

@@ -6,10 +6,90 @@
 //!
 //! A homeserver whose public room directory lists exactly one space has a main space: see
 //! [`main_space`].
+//!
+//! A joined sub-space of a top-level space is listed right under its parent while
+//! [`RailSettings::sub_spaces`] is on, and then follows the same rules. A server that holds
+//! only sub-spaces and no room of its own is an empty server: it has no entry while
+//! [`RailSettings::empty_servers`] is off, and is reached from [`hidden_servers`] instead.
 
 use crate::id::RoomId;
 use crate::model::Space;
 use crate::state::AppState;
+
+/// What the sidebar shows besides the top-level spaces. Saved for the account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RailSettings {
+    /// Joined sub-spaces are spaces of their own, right under their parent. On by default.
+    pub sub_spaces: bool,
+    /// A server with no room of its own, only sub-spaces, keeps its entry. Off by default.
+    pub empty_servers: bool,
+}
+
+impl Default for RailSettings {
+    fn default() -> Self {
+        Self {
+            sub_spaces: true,
+            empty_servers: false,
+        }
+    }
+}
+
+/// A joined space that a joined top-level space lists as its child.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubSpace {
+    pub space: Space,
+    /// The top-level space that lists it.
+    pub parent: RoomId,
+}
+
+/// The spaces core works with: the top-level ones, each followed by its joined sub-spaces
+/// while the user wants those. A sub-space listed by two parents comes once, under the first.
+pub(crate) fn merged_spaces(s: &AppState) -> Vec<Space> {
+    if !s.rail.sub_spaces || s.sub_spaces.is_empty() {
+        return s.top_spaces.clone();
+    }
+    let mut out: Vec<Space> = Vec::with_capacity(s.top_spaces.len() + s.sub_spaces.len());
+    for top in &s.top_spaces {
+        out.push(top.clone());
+        for sub in s.sub_spaces.iter().filter(|sub| sub.parent == top.id) {
+            let known = out.iter().any(|x| x.id == sub.space.id)
+                || s.top_spaces.iter().any(|x| x.id == sub.space.id);
+            if !known {
+                out.push(sub.space.clone());
+            }
+        }
+    }
+    out
+}
+
+/// Whether `space` is a joined sub-space and not a top-level space.
+pub fn is_sub_space(s: &AppState, space: &RoomId) -> bool {
+    !s.top_spaces.iter().any(|top| top.id == *space)
+        && s.sub_spaces.iter().any(|sub| sub.space.id == *space)
+}
+
+/// Whether `space` holds no room of its own but at least one joined sub-space. A space that
+/// holds nothing yet, such as one just made, is not empty in this sense.
+pub fn is_empty_server(s: &AppState, space: &RoomId) -> bool {
+    s.sub_spaces.iter().any(|sub| sub.parent == *space)
+        && !s
+            .rooms
+            .iter()
+            .any(|room| !room.is_dm && room.parent_spaces.contains(space))
+}
+
+/// The servers that would have an entry in the sidebar but are left out as empty servers.
+/// Empty while the user keeps empty servers.
+pub fn hidden_servers(s: &AppState) -> Vec<Space> {
+    if s.rail.empty_servers {
+        return Vec::new();
+    }
+    s.spaces
+        .iter()
+        .filter(|space| on_rail(s, &space.id) && is_empty_server(s, &space.id))
+        .cloned()
+        .collect()
+}
 
 /// The server of a room or user id (`!room:example.org`, `@user:example.org`). The room ids of
 /// room version 12 name none.
@@ -93,11 +173,14 @@ pub fn on_rail(s: &AppState, space: &RoomId) -> bool {
     is_pinned_space(s, space) || is_foreign_space(s, space)
 }
 
-/// The spaces with an entry in the sidebar, in the user's order.
+/// The spaces with an entry in the sidebar, in the user's order. Empty servers are left
+/// out unless the user keeps them: see [`hidden_servers`].
 pub fn rail_spaces(s: &AppState) -> Vec<Space> {
     s.spaces
         .iter()
-        .filter(|space| on_rail(s, &space.id))
+        .filter(|space| {
+            on_rail(s, &space.id) && (s.rail.empty_servers || !is_empty_server(s, &space.id))
+        })
         .cloned()
         .collect()
 }

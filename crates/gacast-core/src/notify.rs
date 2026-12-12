@@ -8,13 +8,16 @@
 
 use crate::{AppState, EventId, Message, RoomId, Selection, UserId};
 
-/// The two switches of the Notifications card. Both on by default.
+/// The switches of the Notifications card. All on by default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NotifySettings {
     /// "Show notifications".
     pub enabled: bool,
     /// "Show message content": off shows who wrote where, never what.
     pub show_content: bool,
+    /// "Call notifications": a call someone else starts rings, and shows an OS notification
+    /// while "Show notifications" is on. See [`crate::call_alert_for`].
+    pub calls: bool,
 }
 
 impl Default for NotifySettings {
@@ -22,6 +25,7 @@ impl Default for NotifySettings {
         Self {
             enabled: true,
             show_content: true,
+            calls: true,
         }
     }
 }

@@ -119,8 +119,34 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
     );
     // Attach before the words, as in the room's composer; the thread's answer is the file.
     // A replaced room takes no file.
+    // Beside the room the panel is narrow: Attach and Mark as spoiler wait in one "+" menu, as
+    // the room composer's tools do in a narrow pane, so the words keep room for a sentence.
+    let beside = d.place == crate::ui::DockPlace::Beside;
     let attach = if replaced {
         super::common::nothing()
+    } else if beside {
+        let (attach_ui, spoiler_ui) = (ui.clone(), ui.clone());
+        let spoiler_words = if d.spoiler {
+            ui.t("composer.spoiler_cancel")
+        } else {
+            ui.t("composer.spoiler")
+        };
+        let menu = schnellui::widgets::ContextMenu::new()
+            .name(ui.t("composer.tools"))
+            .item(
+                schnellui::widgets::ContextMenuItem::new(ui.t("composer.attach"))
+                    .on_select(move || attach_ui.attach_thread_file()),
+            )
+            .item(
+                schnellui::widgets::ContextMenuItem::new(spoiler_words)
+                    .on_select(move || spoiler_ui.toggle_thread_spoiler()),
+            );
+        super::composer::lifted(super::composer::tools_menu(
+            t,
+            ui.t("composer.tools"),
+            menu,
+            false,
+        ))
     } else {
         let attach_ui = ui.clone();
         super::composer::tool(
@@ -131,6 +157,15 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
             false,
             move || attach_ui.attach_thread_file(),
         )
+    };
+    // Mark as spoiler, as in the room's composer: the next reply or file goes hidden.
+    let spoiler = if replaced || beside {
+        super::common::nothing()
+    } else {
+        let spoiler_ui = ui.clone();
+        super::composer::spoiler_toggle(ui, t, d.spoiler, false, move || {
+            spoiler_ui.toggle_thread_spoiler();
+        })
     };
     // Emoji, as in the room's composer: the picker opens over this field and its emoji goes
     // into the reply. Without it a thread took no emoji but typed ones.
@@ -196,6 +231,7 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
                                     .align(Align::End)
                                     .child(attach)
                                     .child(text)
+                                    .child(spoiler)
                                     .child(emoji)
                                     .child(Column::new().width(space::xs()))
                                     .child(super::composer::lifted(send))
@@ -229,6 +265,31 @@ pub(super) fn thread_panel(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
         ),
         Some(rec) => super::recording::recording_bar(ui, t, rec),
         None => boxed(frame),
+    };
+    // Mark as spoiler is on: the room composer's bar says so above the field, and its close
+    // button turns it off. In the narrow panel it is the one sign of it.
+    let frame = if d.spoiler && !replaced {
+        let off_ui = ui.clone();
+        boxed(
+            Column::new()
+                .gap(space::xs())
+                .align(Align::Stretch)
+                .child(super::composer::mode_bar(
+                    ui,
+                    t,
+                    MdIcon::outlined("visibility_off", outlined::ICON_VISIBILITY_OFF),
+                    // The panel is too narrow for the room bar's sentence: the title alone.
+                    ui.t("composer.spoiler_on"),
+                    String::new(),
+                    ui.t("composer.spoiler_cancel"),
+                    None,
+                    false,
+                    move || off_ui.toggle_thread_spoiler(),
+                ))
+                .child(frame),
+        )
+    } else {
+        frame
     };
     // The picker lies over the thread's messages, above the field's right end where its
     // Emoji button is, as over the room's composer. It takes no place in the panel.

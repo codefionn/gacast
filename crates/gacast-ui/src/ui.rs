@@ -84,7 +84,10 @@ pub(crate) use composer::{
 };
 pub use layout_edit::LayoutChoice;
 pub(crate) use layout_edit::{LayoutAsk, LayoutNote};
-pub(crate) use logs::{LOG_SPANS, LogNote, log_span_name};
+pub(crate) use logs::{
+    LOG_LEVELS, LOG_ROWS_MOST, LOG_SPANS, LogMenu, LogNote, LogRowsKey, LogViewKey, LogViewState,
+    log_level_name, log_span_name,
+};
 pub(crate) use settings_nav::LicensesKey;
 pub use settings_nav::{Crumb, NavPlace, RoomListContext, SettingsPlace};
 pub(crate) use settings_nav::{NAV_BACK, NAV_FORWARD, NavKey, NavUsed};
@@ -1399,6 +1402,10 @@ pub(crate) struct HeadKey {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TailKey {
+    /// The servers the sidebar leaves out as empty servers, with their names.
+    pub hidden: Vec<(RoomId, String)>,
+    /// The hidden server that is open, if one is.
+    pub hidden_open: Option<RoomId>,
     pub explore: bool,
     pub profile: bool,
     pub add_open: bool,
@@ -1435,6 +1442,8 @@ pub(crate) struct HomeNotice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HomeKey {
     pub notices: Vec<HomeNotice>,
+    /// Verification with other people is on: an identity change offers Verify again.
+    pub peer_verification: bool,
     pub accounts: Vec<HomeAccount>,
     pub back: bool,
     pub forward: bool,
@@ -1498,6 +1507,8 @@ pub(crate) struct OverlayKey {
     pub keys: Option<crate::views::KeyDialogKey>,
     /// The Deactivate account dialog.
     pub deactivate: Option<DeactivateKey>,
+    /// The log viewer of Settings > General.
+    pub logs: Option<LogViewKey>,
     /// The app is locked: no dialog shows.
     pub locked: bool,
     /// The window's size while a dialog is open: a dialog stands a share of its height under
@@ -1672,6 +1683,8 @@ pub(crate) struct ThreadDock {
     pub replaced: bool,
     /// The emoji picker shows above the thread's composer.
     pub emoji: bool,
+    /// The thread's composer sends its next reply or file as a spoiler.
+    pub spoiler: bool,
     /// The room's name, while the panel has taken the room's place and its header with it.
     pub room_name: Option<String>,
     /// The voice message the thread's composer records, its time in whole seconds: the bar
@@ -1709,6 +1722,8 @@ pub(crate) enum IdentityMark {
 pub(crate) struct UserDock {
     pub user: UserId,
     pub name: String,
+    /// Verification with other people is on: the panel offers Verify.
+    pub peer_verification: bool,
     /// The panel is about the account's own user: nothing to verify or message.
     pub own: bool,
     pub mark: IdentityMark,
@@ -1869,6 +1884,7 @@ impl OverlayKey {
             room_settings: None,
             keys: None,
             deactivate: None,
+            logs: None,
             locked: true,
             window: None,
         }
@@ -1897,6 +1913,7 @@ impl OverlayKey {
             || self.invite.is_some()
             || self.room_settings.is_some()
             || self.keys.is_some()
+            || self.logs.is_some()
     }
 }
 
@@ -2201,6 +2218,8 @@ pub(crate) struct Regions {
     pub member_filter_clear: Region<bool>,
     /// The rooms of the Forward dialog, keyed by the rooms its filter leaves.
     pub forward_rows: Region<ForwardRowsKey>,
+    /// The lines of the log viewer, keyed by the load and the filter over it.
+    pub log_rows: Region<LogRowsKey>,
     /// The people the Invite dialog found, keyed by the search and whether an invite goes.
     pub invite_rows: Region<InviteRowsKey>,
     /// The people the New message field finds, keyed by what it holds.
@@ -2317,6 +2336,8 @@ pub(crate) struct Inner {
     /// The Logs card: how far back, and what the last copy or save said.
     pub log_span: Cell<u32>,
     pub log_note: RefCell<logs::LogNote>,
+    /// The log viewer, while it is open.
+    pub log_view: RefCell<Option<logs::LogView>>,
     /// What writes the Autostart setting, where this system has one.
     pub autostart: RefCell<Option<std::rc::Rc<dyn autostart::Autostart>>>,
     /// Why the last change of the Autostart switch failed.
@@ -2382,6 +2403,10 @@ pub(crate) struct Inner {
     /// A picture pasted into a composer that waits for Send, and how many pastes there were.
     pub pasting: RefCell<Option<paste::Pasting>>,
     pub paste_serial: Cell<u64>,
+    /// The room's and the thread's composer send their next message or file as a spoiler.
+    /// Off at the start and after each send.
+    pub composer_spoiler: Cell<bool>,
+    pub thread_spoiler: Cell<bool>,
     pub room_open: Cell<bool>,
     pub room_form: RefCell<RoomForm>,
     pub room_submitted: Cell<bool>,
@@ -2448,6 +2473,10 @@ pub(crate) struct Inner {
     pub pins_unpinned: RefCell<Option<(gacast_core::RoomId, gacast_core::EventId, Option<u64>)>>,
     /// Pictures the rows built since the last frame want loaded.
     pub media_wanted: RefCell<Vec<MediaId>>,
+    /// Asks the window for another frame. `mount` points it at the window's redraw signal.
+    pub frame_wake: RefCell<Option<Rc<dyn Fn()>>>,
+    /// The first loaded message came into view since the last frame: older ones are asked for.
+    pub older_wanted: Cell<bool>,
     /// Link previews the rows built since the last frame want loaded, by URL.
     pub previews_wanted: RefCell<Vec<String>>,
     /// Pictures of people and rooms the views built since the last frame want loaded, by
@@ -2610,6 +2639,8 @@ pub(crate) struct Inner {
     pub clipboard: RefCell<Box<dyn crate::clipboard::Clipboard>>,
     /// Opens a sign-in address in the system browser. Set by the app.
     pub opener: RefCell<UrlOpener>,
+    /// Shows a saved file in the system's file manager, off the UI thread. Set by the app.
+    pub folder_opener: RefCell<UrlOpener>,
     /// Restart now was clicked: the app stops and starts this program again.
     pub restart_requested: Cell<bool>,
     /// Milliseconds since the Unix epoch.
@@ -2753,6 +2784,7 @@ impl Ui {
             layout_note: RefCell::new(LayoutNote::None),
             log_span: Cell::new(logs::LOG_SPAN_DEFAULT),
             log_note: RefCell::new(logs::LogNote::None),
+            log_view: RefCell::new(None),
             autostart: RefCell::new(None),
             autostart_error: RefCell::new(None),
             layout_ask: RefCell::new(None),
@@ -2784,6 +2816,8 @@ impl Ui {
             switcher_open: Cell::new(false),
             pasting: RefCell::new(None),
             paste_serial: Cell::new(0),
+            composer_spoiler: Cell::new(false),
+            thread_spoiler: Cell::new(false),
             switch_filter: RefCell::new(String::new()),
             switch_pick: Cell::new(0),
             room_open: Cell::new(false),
@@ -2820,6 +2854,8 @@ impl Ui {
             pins_dismissed: RefCell::new(None),
             pins_unpinned: RefCell::new(None),
             media_wanted: RefCell::new(Vec::new()),
+            frame_wake: RefCell::new(None),
+            older_wanted: Cell::new(false),
             avatars_wanted: RefCell::new(Vec::new()),
             previews_wanted: RefCell::new(Vec::new()),
             composing_reply: RefCell::new(None),
@@ -2893,6 +2929,7 @@ impl Ui {
             verify_target: RefCell::new(None),
             clipboard: RefCell::new(Box::new(crate::clipboard::SystemClipboard::default())),
             opener: RefCell::new(Box::new(|_| {})),
+            folder_opener: RefCell::new(Box::new(|_| {})),
             restart_requested: Cell::new(false),
             clock: RefCell::new(Box::new(system_millis)),
             passphrase: RefCell::new(None),
@@ -2938,6 +2975,7 @@ impl Ui {
                 member_filter_field: Region::new(),
                 member_filter_clear: Region::new(),
                 forward_rows: Region::new(),
+                log_rows: Region::new(),
                 invite_rows: Region::new(),
                 dm_people: Region::new(),
                 switch_rows: Region::new(),
@@ -3330,6 +3368,10 @@ impl Ui {
         // the follow-the-system pair keep following the platform's own switch.
         let layout = self.inner.sig.layout;
         app.bind_theme_mode(move || layout.get().colors);
+        // A row built in a frame asks for its picture, preview or avatar with the next
+        // `updates`. The window sleeps between events, so the row wakes it for that frame.
+        let redraw = app.redraw_signal();
+        self.set_frame_wake(move || redraw.request_redraw());
         // Under this the room pane was cut at the window's edge.
         let (min_w, min_h) = crate::theme::window_min();
         app.set_min_window_size(min_w, min_h);
@@ -3697,6 +3739,10 @@ impl Ui {
                 self.logs_exported(result);
                 Vec::new()
             }
+            Event::LogsLoaded(result) => {
+                self.logs_loaded(result);
+                Vec::new()
+            }
             Event::LayoutExported(result) => {
                 self.layout_exported(result);
                 Vec::new()
@@ -3773,6 +3819,8 @@ impl Ui {
                         inner.timeline.apply(diff);
                     }
                 }
+                // The first message has the line over it that says where the history stands.
+                Change::HistoryPaging => self.refresh_first_message(),
                 // The dock region's key carries the search.
                 Change::RoomSearch => {}
                 // A thread that shows in the panel is read as it grows.
@@ -3975,6 +4023,9 @@ impl Ui {
                 Change::LinkPreviews => self.refresh_preview_rows(None),
                 // The groups' order and folds move the captions.
                 Change::RoomGroups => self.refresh_room_rows(),
+                // The lists follow core when the command or event ends; the Settings page's,
+                // the dock's and the home page's keys carry the switches.
+                Change::RailSettings | Change::PeerVerification => {}
                 // The overlay key carries the dialog's state.
                 Change::EditHistory | Change::Forward | Change::Location | Change::PollDialog => {}
                 // The overlay key carries the moderation and report dialogs, the dock's key
@@ -4728,6 +4779,7 @@ impl Ui {
         self.settle_message_hover();
         self.flush_slider_edits(false);
         self.flush_media_wanted();
+        self.flush_older_wanted();
         self.flush_previews_wanted();
         self.flush_avatars_wanted();
         theme::install(self.layout());
@@ -4857,6 +4909,17 @@ impl Ui {
                     reference,
                     views::forward_rows(self, &rows),
                     "gacast forward rows",
+                ));
+            }
+        }
+        // The log viewer's lines follow its filter the same way.
+        if overlay_key.logs.is_some() {
+            let rows = self.log_rows_key();
+            if let Some(reference) = inner.regions.log_rows.update(&rows) {
+                out.push(SubtreeReplacement::new(
+                    reference,
+                    views::log_rows(self, &rows),
+                    "gacast log rows",
                 ));
             }
         }
@@ -5815,7 +5878,17 @@ impl Ui {
 
     pub(crate) fn tail_key(&self) -> TailKey {
         let add_open = self.inner.add_open.get();
+        let open = self.selected_space();
         self.with_state(|s| TailKey {
+            hidden: gacast_core::hidden_servers(s)
+                .into_iter()
+                .map(|space| (space.id, space.name))
+                .collect(),
+            hidden_open: open.filter(|id| {
+                gacast_core::hidden_servers(s)
+                    .iter()
+                    .any(|space| space.id == *id)
+            }),
             explore: s.selection == Selection::Explore,
             profile: s.selection == Selection::Profile,
             add_open,
@@ -5928,6 +6001,7 @@ impl Ui {
         self.with_state(|s| {
             let active = active_account(s).map(|a| a.id.clone());
             HomeKey {
+                peer_verification: s.peer_verification,
                 notices: s
                     .active_notices()
                     .map(|n| HomeNotice {
@@ -6614,7 +6688,9 @@ impl Ui {
                 chat: self.inner.theater_chat.get() && crate::stage::theater_chat_fits(window),
             };
         }
-        if crate::stage::beside(self.inner.window.get().0) {
+        // A side panel beside the room takes its width first: the chat goes beside the call
+        // only while the rest is as wide as a window that puts it there without the panel.
+        if crate::stage::beside(window.0 - self.dock_taken()) {
             RoomLayout::Beside
         } else {
             RoomLayout::Stacked
@@ -6646,7 +6722,8 @@ impl Ui {
         let docked = self.call_bar_shown();
         // The card has the controls in every layout.
         let bar = self.call_bar_key().call;
-        let stacked = crate::stage::stacked_box(window, self.main_pane_width());
+        let pane = self.main_pane_width();
+        let stacked = crate::stage::stacked_box(window, pane);
         let focus = self.focused_tile();
         self.with_state(|s| {
             let call = match (&s.selection, &s.active_call) {
@@ -6700,7 +6777,7 @@ impl Ui {
             let call = call.map(|mut call| {
                 if layout == RoomLayout::Beside {
                     let (tiles, large) = crate::views::tile_counts(&call);
-                    let split = crate::stage::beside_split(window, tiles, large);
+                    let split = crate::stage::beside_split(window, pane, tiles, large);
                     call.stage = Some(split.stage);
                     call.beside_chat = split.chat;
                     set_if(self.inner.beside_chat, split.chat as f32);
@@ -7376,6 +7453,7 @@ impl Ui {
             room_settings: self.room_settings_key(),
             keys: self.key_dialog_key(),
             deactivate: self.deactivate_key(),
+            logs: self.log_view_key(),
             locked: false,
             window: None,
         };
@@ -7433,6 +7511,7 @@ impl Ui {
                 DockKey::User(Box::new(UserDock {
                     user: user.clone(),
                     name: person_name(s, user),
+                    peer_verification: s.peer_verification,
                     own,
                     mark: identity_mark(s, user),
                     identity: s.identity(user).cloned(),
@@ -7486,6 +7565,7 @@ impl Ui {
                     room: self.dock_span(),
                     replaced: gacast_core::successor_of(s, room).is_some(),
                     emoji: self.inner.emoji_open.get() && self.inner.emoji_thread.get(),
+                    spoiler: self.inner.thread_spoiler.get(),
                     room_name: alone_name(),
                     recording: s
                         .recording

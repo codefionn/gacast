@@ -39,6 +39,12 @@ impl Ui {
         let mut wanted = self.inner.avatars_wanted.borrow_mut();
         if !wanted.iter().any(|w| w == mxc) {
             wanted.push(mxc.to_owned());
+            drop(wanted);
+            // Core drops what is no `mxc://` uri, so a view built again asks again: only a
+            // picture that can load wakes the window.
+            if mxc.starts_with("mxc://") {
+                self.wake_frame();
+            }
         }
     }
 

@@ -55,6 +55,7 @@ pub fn settle(ui: &Ui, sim: &mut Simulator) {
     for _ in 0..4 {
         ui.sync(sim.app_mut());
         sim.frame();
+        gacast_ui::scenario::history_starts(ui);
     }
 }
 
@@ -153,5 +154,7 @@ pub fn sent(sink: &gacast_ui::RecordingSink) -> Vec<gacast_core::Command> {
     sink.commands()
         .into_iter()
         .filter(|c| *c != gacast_core::Command::AskRoomOffers)
+        // The open timeline asks for older pages on its own while its top is in view.
+        .filter(|c| !matches!(c, gacast_core::Command::LoadOlder { .. }))
         .collect()
 }

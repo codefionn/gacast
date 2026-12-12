@@ -1,9 +1,9 @@
 use std::{collections::HashMap, sync::Arc};
 
 use futures_util::StreamExt;
-use gacast_core::{Event, ListDiff, MediaRef, RoomId, Space, Thumbnail};
-use matrix_sdk::{Client, ruma::events::StateEventType};
-use matrix_sdk_ui::spaces::{SpaceService, room::SpaceRoom};
+use gacast_core::{Event, ListDiff, MediaRef, RoomId, Space, SubSpace, Thumbnail};
+use matrix_sdk::{Client, RoomState, ruma::events::StateEventType};
+use matrix_sdk_ui::spaces::{SpaceFilter, SpaceService, room::SpaceRoom};
 use tokio::sync::mpsc;
 
 use crate::{avatar, diff::list_diff, service::EventSink};
@@ -51,6 +51,56 @@ fn to_space(r: &SpaceRoom, thumbs: &HashMap<String, Thumbnail>, perms: &Perms) -
         topic: r.topic.clone().filter(|t| !t.trim().is_empty()),
         members: r.num_joined_members,
     })
+}
+
+/// Whether `filter` is a joined sub-space: the second level of the SDK's space filters.
+fn is_joined_sub(filter: &SpaceFilter) -> bool {
+    filter.level == 1 && filter.space_room.state == Some(RoomState::Joined)
+}
+
+/// The joined sub-spaces of the space filters, each under the top-level space listed before
+/// it. The SDK lists a top-level space (level 0) and then its child spaces (level 1).
+fn sub_spaces(
+    filters: &eyeball_im::Vector<SpaceFilter>,
+    thumbs: &HashMap<String, Thumbnail>,
+    perms: &Perms,
+) -> Vec<SubSpace> {
+    let mut parent: Option<RoomId> = None;
+    let mut out = Vec::new();
+    for filter in filters {
+        if filter.level == 0 {
+            parent = RoomId::new(filter.space_room.room_id.to_string()).ok();
+        } else if is_joined_sub(filter)
+            && let (Some(parent), Some(space)) =
+                (&parent, to_space(&filter.space_room, thumbs, perms))
+        {
+            out.push(SubSpace {
+                space,
+                parent: parent.clone(),
+            });
+        }
+    }
+    out
+}
+
+/// Reads the powers of every joined sub-space in `filters` into `perms`, and lists the
+/// pictures they need in `want`.
+async fn note_sub_spaces(
+    client: &Client,
+    filters: &eyeball_im::Vector<SpaceFilter>,
+    perms: &mut Perms,
+    want: &mut Vec<String>,
+) {
+    for filter in filters.iter().filter(|f| is_joined_sub(f)) {
+        let room = &filter.space_room;
+        perms.insert(
+            room.room_id.to_string(),
+            perms_of(client, &room.room_id).await,
+        );
+        if let Some(url) = &room.avatar_url {
+            want.push(url.to_string());
+        }
+    }
 }
 
 /// The `m.space_order` of the space at `index` of the user's order: four digits, so the
@@ -161,6 +211,13 @@ pub(crate) async fn run(client: Client, service: Arc<SpaceService>, sink: Arc<dy
         .iter()
         .filter_map(|r| r.avatar_url.as_ref().map(|u| u.to_string()))
         .collect();
+    // The joined sub-spaces come from the SDK's space filters, which list each top-level
+    // space with its child spaces under it.
+    let (mut filters, filter_stream) = service.subscribe_to_space_filters().await;
+    let mut filter_stream = Some(filter_stream);
+    note_sub_spaces(&client, &filters, &mut perms, &mut want).await;
+    let mut subs = sub_spaces(&filters, &thumbs, &perms);
+    sink.send(Event::SubSpacesChanged(subs.clone()));
 
     loop {
         for mxc in want.drain(..) {
@@ -201,6 +258,26 @@ pub(crate) async fn run(client: Client, service: Arc<SpaceService>, sink: Arc<dy
                     }
                 }
             }
+            batch = async {
+                match filter_stream.as_mut() {
+                    Some(stream) => stream.next().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                let Some(batch) = batch else {
+                    filter_stream = None;
+                    continue;
+                };
+                for d in batch {
+                    d.apply(&mut filters);
+                }
+                note_sub_spaces(&client, &filters, &mut perms, &mut want).await;
+                let now = sub_spaces(&filters, &thumbs, &perms);
+                if now != subs {
+                    subs = now;
+                    sink.send(Event::SubSpacesChanged(subs.clone()));
+                }
+            }
             upd = async {
                 match updates.as_mut() {
                     Some(u) => u.recv().await,
@@ -209,6 +286,19 @@ pub(crate) async fn run(client: Client, service: Arc<SpaceService>, sink: Arc<dy
             } => {
                 match upd {
                     Ok(upd) => {
+                        // A promotion or a demotion in a sub-space shows too.
+                        let touched = filters.iter().any(|f| {
+                            is_joined_sub(f) && upd.joined.keys().any(|k| *k == f.space_room.room_id)
+                        });
+                        if touched {
+                            let mut ignored = Vec::new();
+                            note_sub_spaces(&client, &filters, &mut perms, &mut ignored).await;
+                            let now = sub_spaces(&filters, &thumbs, &perms);
+                            if now != subs {
+                                subs = now;
+                                sink.send(Event::SubSpacesChanged(subs.clone()));
+                            }
+                        }
                         let mut idx = 0;
                         for slot in &mut mirror {
                             let Some(space) = slot else { continue };
@@ -267,6 +357,11 @@ pub(crate) async fn run(client: Client, service: Arc<SpaceService>, sink: Arc<dy
                         }));
                     }
                     idx += 1;
+                }
+                let now = sub_spaces(&filters, &thumbs, &perms);
+                if now != subs {
+                    subs = now;
+                    sink.send(Event::SubSpacesChanged(subs.clone()));
                 }
             }
         }

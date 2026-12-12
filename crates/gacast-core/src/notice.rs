@@ -116,9 +116,12 @@ pub struct Notice {
 /// The actionable notices the state asks for now.
 fn wanted(s: &AppState) -> Vec<NoticeKind> {
     let mut out = Vec::new();
+    // Another person's request is held back while verification with other people is off:
+    // it is cancelled once the saved setting says so.
     if let Some(v) = &s.trust.verification
         && v.incoming
         && v.phase == VerificationPhase::Requested
+        && (v.self_verification || s.peer_verification)
     {
         out.push(NoticeKind::VerificationRequest {
             user: v.other_user.clone(),

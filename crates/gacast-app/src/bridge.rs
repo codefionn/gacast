@@ -23,6 +23,8 @@ pub(crate) enum UiMsg {
     Scanned(Vec<u8>),
     /// A command for core, from the app itself.
     Command(Command),
+    /// The file manager did not show a saved file, for this reason.
+    ShowFailed(gacast_core::Message),
     Prompt {
         request: PassphraseRequest,
         reply: mpsc::Sender<PassphraseAnswer>,

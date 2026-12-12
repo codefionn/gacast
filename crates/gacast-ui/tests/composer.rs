@@ -377,6 +377,93 @@ fn attach_asks_the_app_for_a_file() {
 }
 
 #[test]
+fn mark_as_spoiler_hides_the_next_message_and_then_turns_off() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = open_help();
+    assert!(!has_button(&sim, names::SPOILER_CANCEL), "off by default");
+    click(&ui, &mut sim, Role::Button, names::SPOILER);
+    assert!(
+        has_button(&sim, names::SPOILER_ON),
+        "the toggle says it is on"
+    );
+    assert!(
+        has_button(&sim, names::SPOILER_CANCEL),
+        "a bar says what it does"
+    );
+    write(&ui, &mut sim, "the butler did it");
+    sim.focus(Role::MultilineTextInput, Some(names::INPUT))
+        .expect("composer");
+    sim.app_mut().dispatch_focused_input(enter(false));
+    settle(&ui, &mut sim);
+    assert_eq!(
+        sink.commands().last(),
+        Some(&Command::SendMentions {
+            room: help(),
+            body: "the butler did it".to_owned(),
+            mentions: Vec::new(),
+            reply_to: None,
+            spoiler: true,
+        })
+    );
+    // For one message only: the toggle is off again and the next one goes as it is.
+    assert!(has_button(&sim, names::SPOILER));
+    assert!(!has_button(&sim, names::SPOILER_CANCEL));
+    write(&ui, &mut sim, "open words");
+    sim.focus(Role::MultilineTextInput, Some(names::INPUT))
+        .expect("composer");
+    sim.app_mut().dispatch_focused_input(enter(false));
+    settle(&ui, &mut sim);
+    assert_eq!(
+        sink.commands().last(),
+        Some(&Command::SendText {
+            room: help(),
+            body: "open words".to_owned()
+        })
+    );
+}
+
+#[test]
+fn the_spoiler_bar_turns_it_off_and_an_attached_file_takes_the_mark() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = open_help();
+    click(&ui, &mut sim, Role::Button, names::SPOILER);
+    click(&ui, &mut sim, Role::Button, names::SPOILER_CANCEL);
+    assert!(
+        has_button(&sim, names::SPOILER),
+        "the bar's X turned it off"
+    );
+    assert!(!has_button(&sim, names::SPOILER_CANCEL));
+    click(&ui, &mut sim, Role::Button, names::ATTACH);
+    assert!(matches!(
+        sink.commands().last(),
+        Some(Command::AttachFile { spoiler: false, .. })
+    ));
+    click(&ui, &mut sim, Role::Button, names::SPOILER);
+    click(&ui, &mut sim, Role::Button, names::ATTACH);
+    assert!(matches!(
+        sink.commands().last(),
+        Some(Command::AttachFile { room, spoiler: true, .. }) if *room == help()
+    ));
+    assert!(
+        has_button(&sim, names::SPOILER),
+        "the file took the mark along"
+    );
+}
+
+#[test]
+fn another_room_drops_the_spoiler_mark() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = open_help();
+    click(&ui, &mut sim, Role::Button, names::SPOILER);
+    assert!(ui.composer_spoiler());
+    click(&ui, &mut sim, Role::Button, "general");
+    assert!(
+        !ui.composer_spoiler(),
+        "the mark followed into another room"
+    );
+}
+
+#[test]
 fn the_emoji_picker_searches_and_inserts() {
     let _guard = serial();
     let (ui, mut sim, _sink) = open_help();
@@ -633,6 +720,7 @@ fn at_lists_members_and_the_keys_pick_one_into_a_mention_send() {
                 target: gacast_core::MentionTarget::User(fixtures::user_id("bob")),
             }],
             reply_to: None,
+            spoiler: false,
         })
     );
 }

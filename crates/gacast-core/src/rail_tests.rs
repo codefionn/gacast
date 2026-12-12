@@ -281,3 +281,134 @@ fn the_directory_space_is_the_main_space_until_pinned() {
     assert_eq!(ids(&home_spaces(c.state())), ["!main:x"]);
     assert_eq!(ids(&rail_spaces(c.state())), ["!main:x", "!far:y"]);
 }
+
+fn sub(id: &str, parent: &str) -> crate::SubSpace {
+    crate::SubSpace {
+        space: space(id),
+        parent: rid(parent),
+    }
+}
+
+fn room_in(id: &str, parent: &str) -> crate::RoomSummary {
+    crate::RoomSummary {
+        id: rid(id),
+        name: id.into(),
+        is_dm: false,
+        unread: 0,
+        highlight: 0,
+        parent_spaces: vec![rid(parent)],
+        encrypted: false,
+        membership: crate::Membership::Joined,
+        dm_peer: None,
+        can_join_call: true,
+        marked_unread: false,
+        alias: None,
+        can_notify_room: false,
+        can_pin: false,
+        can_redact: false,
+        is_call: false,
+        preview: None,
+        avatar: None,
+    }
+}
+
+#[test]
+fn joined_sub_spaces_follow_their_parent_until_turned_off() {
+    let mut c = signed_in(&["!hq:y", "!other:y"]);
+    c.apply(Event::SubSpacesChanged(vec![sub("!dev:y", "!hq:y")]));
+    // HQ has a room of its own, so it is no empty server.
+    c.apply(Event::RoomsChanged(ListDiff::Reset(vec![room_in("!lobby:y", "!hq:y")])));
+    assert_eq!(
+        ids(&rail_spaces(c.state())),
+        ["!hq:y", "!dev:y", "!other:y"]
+    );
+    assert!(crate::is_sub_space(c.state(), &rid("!dev:y")));
+    assert!(!crate::is_sub_space(c.state(), &rid("!hq:y")));
+
+    let off = crate::RailSettings {
+        sub_spaces: false,
+        ..crate::RailSettings::default()
+    };
+    assert_eq!(
+        c.dispatch(Command::SetRailSettings(off)),
+        Some(Command::SetRailSettings(off))
+    );
+    assert_eq!(ids(&rail_spaces(c.state())), ["!hq:y", "!other:y"]);
+    // The same setting again is nothing to save.
+    assert_eq!(c.dispatch(Command::SetRailSettings(off)), None);
+}
+
+#[test]
+fn a_server_with_only_sub_spaces_is_hidden_until_the_user_keeps_empty_servers() {
+    let mut c = signed_in(&["!hq:y", "!fresh:y"]);
+    c.apply(Event::SubSpacesChanged(vec![sub("!dev:y", "!hq:y")]));
+    c.apply(Event::RoomsChanged(ListDiff::Reset(vec![room_in("!code:y", "!dev:y")])));
+    // HQ holds only the sub-space. A space with nothing in it yet stays.
+    assert!(crate::is_empty_server(c.state(), &rid("!hq:y")));
+    assert!(!crate::is_empty_server(c.state(), &rid("!fresh:y")));
+    assert_eq!(ids(&rail_spaces(c.state())), ["!dev:y", "!fresh:y"]);
+    assert_eq!(ids(&crate::hidden_servers(c.state())), ["!hq:y"]);
+
+    c.apply(Event::RailSettingsLoaded(crate::RailSettings {
+        sub_spaces: true,
+        empty_servers: true,
+    }));
+    assert_eq!(ids(&rail_spaces(c.state())), ["!hq:y", "!dev:y", "!fresh:y"]);
+    assert!(crate::hidden_servers(c.state()).is_empty());
+}
+
+#[test]
+fn a_room_of_its_own_makes_a_server_show_again() {
+    let mut c = signed_in(&["!hq:y"]);
+    c.apply(Event::SubSpacesChanged(vec![sub("!dev:y", "!hq:y")]));
+    assert_eq!(ids(&rail_spaces(c.state())), ["!dev:y"]);
+    c.apply(Event::RoomsChanged(ListDiff::Reset(vec![room_in("!news:y", "!hq:y")])));
+    assert_eq!(ids(&rail_spaces(c.state())), ["!hq:y", "!dev:y"]);
+}
+
+#[test]
+fn only_top_level_spaces_move_and_sub_spaces_go_with_their_parent() {
+    let mut c = signed_in(&["!a:y", "!b:y"]);
+    c.apply(Event::SubSpacesChanged(vec![sub("!a1:y", "!a:y")]));
+    assert_eq!(
+        c.dispatch(Command::MoveSpace {
+            space: rid("!a1:y"),
+            target: rid("!b:y"),
+            order: vec![],
+        }),
+        None
+    );
+    assert_eq!(
+        c.dispatch(Command::MoveSpace {
+            space: rid("!a:y"),
+            target: rid("!b:y"),
+            order: vec![],
+        }),
+        Some(Command::MoveSpace {
+            space: rid("!a:y"),
+            target: rid("!b:y"),
+            order: vec![rid("!b:y"), rid("!a:y")],
+        })
+    );
+}
+
+#[test]
+fn another_account_starts_from_the_default_rail_settings() {
+    let mut c = signed_in(&["!a:y"]);
+    c.apply(Event::SubSpacesChanged(vec![sub("!a1:y", "!a:y")]));
+    c.dispatch(Command::SetRailSettings(crate::RailSettings {
+        sub_spaces: false,
+        empty_servers: true,
+    }));
+    // Another account signs in: what the first one had goes.
+    c.apply(Event::SignedIn(Account {
+        id: AccountId::new("@b:x").unwrap(),
+        homeserver: "http://h".into(),
+        display_name: None,
+        protection: Protection::Passphrase,
+        sign_in: crate::SignIn::Password,
+    }));
+    assert_eq!(c.state().rail, crate::RailSettings::default());
+    assert!(c.state().sub_spaces.is_empty());
+    assert!(c.state().top_spaces.is_empty());
+}

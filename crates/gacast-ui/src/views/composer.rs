@@ -27,6 +27,9 @@ pub mod names {
     pub const NO_MATCH: &str = "No matching emoji";
     pub const RECENT: &str = "Recently used";
     pub const MENTIONS: &str = "Mention suggestions";
+    pub const SPOILER: &str = "Mark as spoiler";
+    pub const SPOILER_ON: &str = "Marked as spoiler";
+    pub const SPOILER_CANCEL: &str = "Don't mark as spoiler";
 
     /// A row of the mention list.
     #[must_use]
@@ -90,6 +93,7 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
         match &key.mode {
             ComposerMode::Plain => {}
             ComposerMode::Reply { name, excerpt } => {
+                let cancel_ui = ui.clone();
                 column = column.child(mode_bar(
                     &ui,
                     t,
@@ -98,6 +102,10 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
                     excerpt.clone(),
                     ui.t("composer.cancel_reply"),
                     None,
+                    true,
+                    move || {
+                        cancel_ui.cancel_composing();
+                    },
                 ));
             }
             ComposerMode::Edit => {
@@ -111,8 +119,31 @@ pub(crate) fn composer(ui: &Ui) -> AnyView {
                     // The Save check at the field's end was the only sign of how an edit
                     // ends: the bar says that Enter saves it.
                     Some(ui.t("composer.edit_hint")),
+                    true,
+                    {
+                        let cancel_ui = ui.clone();
+                        move || {
+                            cancel_ui.cancel_composing();
+                        }
+                    },
                 ));
             }
+        }
+        // Mark as spoiler is on: a bar like the reply's says what the next send does, and its
+        // close button turns it off. An edit keeps what the message was, so it shows none.
+        if key.spoiler && !matches!(key.mode, ComposerMode::Edit) {
+            let off_ui = ui.clone();
+            column = column.child(mode_bar(
+                &ui,
+                t,
+                MdIcon::outlined("visibility_off", outlined::ICON_VISIBILITY_OFF),
+                ui.t("composer.spoiler_bar"),
+                ui.t("composer.spoiler_about"),
+                ui.t("composer.spoiler_cancel"),
+                None,
+                false,
+                move || off_ui.toggle_spoiler(),
+            ));
         }
         // A recording takes the field's place.
         let field: AnyView = match &key.recording {
@@ -547,8 +578,10 @@ pub(super) fn microphone(ui: &Ui, t: &Theme, off: bool, start: impl FnMut() + 's
 /// message, the keys that end it (`hint`) and an X that goes back to plain typing. The X's
 /// tooltip names Escape: a reply's bar also spelt out "Esc to cancel" beside the X, two
 /// cancels side by side, and it took the room of the answered message's words.
+/// `esc`: Escape does what the X does, and the X's tooltip says so. Not for the spoiler bar,
+/// which Escape leaves alone.
 #[allow(clippy::too_many_arguments)]
-fn mode_bar(
+pub(super) fn mode_bar(
     ui: &Ui,
     t: &Theme,
     glyph: MdIcon,
@@ -556,8 +589,9 @@ fn mode_bar(
     excerpt: String,
     cancel: String,
     hint: Option<String>,
+    esc: bool,
+    on_cancel: impl FnMut() + 'static,
 ) -> AnyView {
-    let cancel_ui = ui.clone();
     // The answered words in the text's ink: muted on the bar's grey they were faint.
     let (ink, quiet) = (t.accent, t.text);
     let mut words = Row::new().gap(space::s()).align(Align::Center).child(
@@ -603,7 +637,11 @@ fn mode_bar(
                 .reactive_attr(Attribute::Color, move || plain),
         );
     }
-    let tip = ui.f("composer.cancel_tip", &[("action", &cancel)]);
+    let tip = if esc {
+        ui.f("composer.cancel_tip", &[("action", &cancel)])
+    } else {
+        cancel.clone()
+    };
     let row = row.child(
         Stack::new()
             .size(size::ACTION, size::ACTION)
@@ -621,9 +659,7 @@ fn mode_bar(
                     .appearance(ButtonAppearance::Ghost)
                     .width(size::ACTION)
                     .height(size::ACTION)
-                    .on_click(move || {
-                        cancel_ui.cancel_composing();
-                    }),
+                    .on_click(on_cancel),
             ),
     );
     boxed(
@@ -799,9 +835,39 @@ pub(super) fn tool(
     )
 }
 
+/// Mark as spoiler: lit while the next message, picture or video goes as a spoiler, and its
+/// name says which. Off while a message is `editing`, as the tools are: an edit keeps what
+/// the message was.
+pub(super) fn spoiler_toggle(
+    ui: &Ui,
+    t: &Theme,
+    on: bool,
+    editing: bool,
+    toggle: impl FnMut() + 'static,
+) -> AnyView {
+    let glyph = MdIcon::outlined("visibility_off", outlined::ICON_VISIBILITY_OFF);
+    if editing {
+        return tool(ui, t, ui.t("composer.spoiler"), glyph, true, toggle);
+    }
+    let name = if on {
+        ui.t("composer.spoiler_on")
+    } else {
+        ui.t("composer.spoiler")
+    };
+    lifted(crate::views::common::icon_button_clear_on(
+        t,
+        name,
+        glyph,
+        // Past the frame's line above the button.
+        space::m(),
+        on,
+        toggle,
+    ))
+}
+
 /// A "+" button in the composer that opens `menu`: Attach, Location and Poll in a narrow pane.
 /// `off` while a message is edited, as the tools in it are.
-fn tools_menu(
+pub(super) fn tools_menu(
     t: &Theme,
     name: String,
     menu: schnellui::widgets::ContextMenu,
@@ -937,6 +1003,18 @@ fn field_row(ui: &Ui, t: &Theme, draft: String, send: AnyViewRef) -> AnyView {
                         ))
                     },
                 )
+                // Mark as spoiler, beside Emoji: it stays in sight in every width, since it
+                // changes what Send does.
+                .child({
+                    let spoiler_ui = ui.clone();
+                    spoiler_toggle(
+                        ui,
+                        t,
+                        ui.composer_spoiler(),
+                        ui.composer_tools_key().1,
+                        move || spoiler_ui.toggle_spoiler(),
+                    )
+                })
                 // More room before Send than between the other buttons, so the emoji
                 // button's focus ring does not touch Send.
                 .child(Column::new().width(space::xs()))

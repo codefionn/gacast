@@ -100,6 +100,7 @@ async fn text_rich_and_a_picture_are_forwarded_with_the_same_content(server: Ser
         room: room.clone(),
         path: picture,
         thread: None,
+        spoiler: false,
     });
     alice
         .wait_for("all three are sent", |l| {

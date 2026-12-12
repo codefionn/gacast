@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Settings > General > Logs has Show logs: the log of the chosen time opens in gacast, where you can narrow it to warnings or errors, filter it by words, and copy just the lines you see.
+- A crash in gacast's own code now leaves its message and where it happened in the log, so Show logs can tell what went wrong even when gacast was not started from a terminal.
+- Mark as spoiler hides the next message, picture or video you send until someone clicks it. It is a toggle beside Emoji in the room's composer and in a thread's; a thread beside the room keeps it in the "+" menu. It is off for every post and turns off again after each send. A message goes as one `data-mx-spoiler` span, as the spec has it. A picture or video carries the MSC4193 mark (`page.codeberg.everypizza.msc4193.spoiler`), which Cinny and the mautrix Discord bridge read. The Send picture dialog of a pasted picture has its own Mark as spoiler box. Editing a spoiler keeps it a spoiler. Other files, locations, polls and voice messages have no spoiler in Matrix, so they go as before. A spoiler picture or video someone sends, or you do, shows under a cover with "Spoiler, click to show" in the room and in threads. Play and Make bigger only come once you click the cover, and a button under it covers it again. gacast reads `page.codeberg.everypizza.msc4193.spoiler`, its `.reason`, and the `m.spoiler` field the MSC plans for later. Your own spoiler gets its cover once the server has echoed it back.
+- When someone starts a call in one of your rooms, gacast plays a short ring and shows a desktop notification, unless the room is muted or you are already in that call. Calls that were already running when gacast started stay quiet. Settings > Notifications has a Call notifications switch, on by default, that turns both off.
+- In a call, a short rising sound plays when someone joins and a falling one when someone leaves, and the falling one also plays when you leave. They play through your chosen speakers at your output volume. While you have turned the call sound off, nobody else's coming or going makes a sound.
+- Joined sub-spaces get their own entry in the sidebar, right under their parent. Settings > General > Sidebar has Show sub-spaces (on by default) to list their rooms with the rooms in no space instead.
+- A server that holds only spaces and no rooms of its own no longer takes a place in the sidebar. A button above Explore lists these servers and opens the one you pick. Settings > General > Sidebar has Show empty servers to keep them in the sidebar.
+- Settings > General has Verify with other people, off by default. While it is off, gacast shows no Verify buttons for other people and cancels their verification requests. Your own sessions still verify each other.
+- A saved attachment has Show in folder next to Copy path. It opens the file manager with the file selected, through the file manager's D-Bus interface or the desktop portal on Linux (also inside Flatpak), Explorer on Windows and the Finder on macOS.
+
 ### Changed
 
 - On Windows, screen sharing captures at most 30 frames a second, as on Linux and macOS, which takes far less work on fast monitors.

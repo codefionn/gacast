@@ -20,6 +20,8 @@ fn signed_in() -> Core {
         protection: Protection::Passphrase,
         sign_in: crate::SignIn::Password,
     }));
+    // These tests are about verifying with other people, which is off by default.
+    c.apply(Event::PeerVerificationLoaded(true));
     c
 }
 

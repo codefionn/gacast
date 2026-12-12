@@ -281,9 +281,46 @@ fn a_pasted_picture_asks_first_and_send_sends_it_to_the_room() {
             height: 1,
             rgba: shot().rgba,
             thread: None,
+            spoiler: false,
         }]
     );
     assert!(sim.find(Role::Dialog, Some(names::paste::TITLE)).is_err());
+}
+
+#[test]
+fn a_pasted_picture_can_go_as_a_spoiler_and_follows_the_composers_toggle() {
+    let _guard = serial();
+    let (ui, mut sim, sink) = help_with_messages();
+    let clipboard = MemoryClipboard::new();
+    clipboard.set_picture(shot());
+    ui.set_clipboard(clipboard.clone());
+    // Off unless asked for: ticking the box sends the picture as a spoiler.
+    sim.app_mut().dispatch_focused_input(ctrl_v());
+    settle(&ui, &mut sim);
+    assert!(!ui.paste_spoiler());
+    click(&ui, &mut sim, Role::CheckBox, names::paste::SPOILER);
+    assert!(ui.paste_spoiler());
+    sink.clear();
+    click(&ui, &mut sim, Role::Button, names::paste::SEND);
+    assert!(matches!(
+        sink.commands().as_slice(),
+        [Command::SendPicture { spoiler: true, .. }]
+    ));
+    // With the composer's toggle on, the box starts ticked, and the send turns the toggle off.
+    ui.toggle_spoiler();
+    settle(&ui, &mut sim);
+    sim.focus(Role::MultilineTextInput, Some(names::composer::INPUT))
+        .expect("composer");
+    sim.app_mut().dispatch_focused_input(ctrl_v());
+    settle(&ui, &mut sim);
+    assert!(ui.paste_spoiler());
+    sink.clear();
+    click(&ui, &mut sim, Role::Button, names::paste::SEND);
+    assert!(matches!(
+        sink.commands().as_slice(),
+        [Command::SendPicture { spoiler: true, .. }]
+    ));
+    assert!(!ui.composer_spoiler());
 }
 
 #[test]

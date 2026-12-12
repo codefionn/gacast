@@ -31,6 +31,7 @@ mod licenses;
 mod link;
 mod location;
 mod lock;
+mod log_view;
 mod login;
 mod members;
 mod message;
@@ -90,6 +91,7 @@ pub mod names {
     pub use super::licenses::names as licenses;
     pub use super::link::names as link;
     pub use super::location::names as location;
+    pub use super::log_view::names as logs;
     pub use super::lock::names as lock;
     pub use super::login::names as login;
     pub use super::members::names as members;
@@ -227,6 +229,12 @@ pub(crate) fn space_rows(ui: &Ui, key: &SpaceRowsKey) -> AnyView {
 pub(crate) fn ext_rows(ui: &Ui, key: &crate::ui::PickerRowsKey) -> AnyView {
     let (ui, key) = (ui.clone(), key.clone());
     boxed(themed(move |t| extensions::picker_rows(&ui, t, &key)))
+}
+
+/// The lines of the log viewer, as a replacement view.
+pub(crate) fn log_rows(ui: &Ui, key: &crate::ui::LogRowsKey) -> AnyView {
+    let (ui, key) = (ui.clone(), key.clone());
+    boxed(themed(move |t| log_view::log_rows(&ui, t, &key)))
 }
 
 /// The rooms of the Forward dialog, as a replacement view.
@@ -1008,6 +1016,9 @@ pub(crate) fn overlay(ui: &Ui, key: &OverlayKey) -> AnyView {
         }
         if let Some(ignore) = &key.ignore {
             column = column.child(ignore::ignore_dialog(&ui, t, ignore));
+        }
+        if let Some(logs) = &key.logs {
+            column = column.child(log_view::dialog(&ui, t, logs));
         }
         // Last, so it draws over the rest.
         if let Some(sources) = &key.screen_picker {

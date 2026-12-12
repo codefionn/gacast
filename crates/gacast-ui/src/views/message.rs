@@ -46,6 +46,8 @@ pub mod names {
     pub const QUOTE_SHOW: &str = "Show replied message";
     pub const UPLOADING: &str = "Uploading";
     pub const SAVING: &str = "Saving to Downloads…";
+    /// The button beside a saved file's path that opens its folder in the file manager.
+    pub const SHOW_IN_FOLDER: &str = "Show in folder";
     pub const PICTURE_LOADING: &str = "Loading picture…";
     pub const PICTURE_RETRY: &str = "Retry";
     /// The link that stands for a hidden spoiler; a click shows its words. A no-break space
@@ -79,6 +81,16 @@ pub mod names {
 
     /// The entry of the More menu of a picture or a video that opens it bigger.
     pub const ENLARGE: &str = "Make bigger";
+
+    /// The cover over the picture or the video `name` its sender marked as a spoiler.
+    pub fn show_spoiler(name: &str) -> String {
+        format!("Show spoiler {name}")
+    }
+
+    /// The button under a revealed spoiler picture or video that covers it again.
+    pub fn cover_spoiler(name: &str) -> String {
+        format!("Cover {name} again")
+    }
 }
 
 /// A small square button with no outline that shows only `glyph`. `name` is its accessible
@@ -548,9 +560,12 @@ pub(super) fn toolbar(
     }
     // A picture or a video that is on the server opens bigger from the menu too, for the
     // keyboard: the button under it is one of many stops in the row.
+    // A covered spoiler is revealed first, by a click on its cover.
     let shown = match &item.body {
-        TimelineBody::Image(file) => file.media.is_some(),
-        TimelineBody::Video(video) => video.file.media.is_some(),
+        TimelineBody::Image(file) => file.media.is_some() && !ui.media_covered(&item.id, file),
+        TimelineBody::Video(video) => {
+            video.file.media.is_some() && !ui.media_covered(&item.id, &video.file)
+        }
         _ => false,
     };
     if shown {
@@ -1259,7 +1274,8 @@ pub(super) fn save_note(ui: &Ui, t: &Theme, item: &TimelineItem) -> Option<AnyVi
         // A long path loses its middle on screen and keeps its start and the file's name.
         // A screen reader gets all of it.
         // A copy button after the path, as every address has, so the file is found from a
-        // file manager or a terminal.
+        // file manager or a terminal, and Show in folder, which opens the file manager there
+        // with the file selected. A failure of either reads under the path.
         SaveState::Saved(path) => {
             let short = crate::ui::short_path(&path, size::SAVED_PATH);
             let slot = super::login::copy_slot();
@@ -1293,6 +1309,21 @@ pub(super) fn save_note(ui: &Ui, t: &Theme, item: &TimelineItem) -> Option<AnyVi
                                     move || {
                                         mine.set(0);
                                         copy_ui.copy_text(&copied);
+                                    },
+                                )
+                            })
+                            .child({
+                                let (show_ui, shown, mine) =
+                                    (ui.clone(), path.clone(), slot.clone());
+                                glyph_button(
+                                    size::MESSAGE_ACTION,
+                                    size::glyph_small(),
+                                    ui.t("message.show_in_folder"),
+                                    MdIcon::outlined("folder_open", outlined::ICON_FOLDER_OPEN),
+                                    t.text,
+                                    move || {
+                                        mine.set(0);
+                                        show_ui.show_in_folder(&shown);
                                     },
                                 )
                             }),
@@ -1345,6 +1376,87 @@ pub(super) fn enlarge_button(
         MdIcon::outlined("open_in_full", outlined::ICON_OPEN_IN_FULL),
         t.text,
         move || open_ui.enlarge_media(&open_id),
+    )
+}
+
+/// What stands under a picture or a video before Save: Make bigger, or, while it is a covered
+/// spoiler, nothing, since the click on the cover shows it first. A revealed spoiler has a
+/// button that covers it again, as a click on a shown text spoiler does.
+pub(super) fn media_buttons(ui: &Ui, t: &Theme, item: &TimelineItem, file: &Attachment) -> Row {
+    let mut row = Row::new().gap(space::xs()).align(Align::Center);
+    if ui.media_covered(&item.id, file) {
+        return row;
+    }
+    if file.spoiler {
+        let (cover_ui, cover_id) = (ui.clone(), item.id.clone());
+        row = row.child(square_icon_button(
+            size::SMALL,
+            ui.f("message.spoiler_cover", &[("name", &file.name)]),
+            MdIcon::outlined("visibility_off", outlined::ICON_VISIBILITY_OFF),
+            t.text,
+            move || cover_ui.hide_media_spoiler(&cover_id),
+        ));
+    }
+    row.child(enlarge_button(ui, t, item, file))
+}
+
+/// A picture or a video its sender marked as a spoiler, covered: a block of its shape in the
+/// fill of a hidden text spoiler, with the same hint in its middle. A click on it shows what
+/// is under it; it does not open bigger.
+pub(super) fn media_cover(
+    ui: &Ui,
+    t: &Theme,
+    item: &TimelineItem,
+    file: &Attachment,
+    (width, height): (f32, f32),
+) -> AnyView {
+    let (fill, ink) = crate::theme::spoiler_cover(t);
+    let name = ui.f("message.spoiler_show", &[("name", &file.name)]);
+    let (show_ui, id) = (ui.clone(), item.id.clone());
+    boxed(
+        Stack::new()
+            .size(width, height)
+            .child(
+                Panel::new()
+                    .width(width)
+                    .height(height)
+                    .radius(size::ROW_RADIUS)
+                    .no_outline()
+                    .surface(fill)
+                    .child(
+                        Row::new()
+                            .fill()
+                            .align(Align::Center)
+                            .justify(Justify::Center)
+                            .child(
+                                Column::new()
+                                    .gap(space::xs())
+                                    .align(Align::Center)
+                                    .child(
+                                        MdIcon::outlined(
+                                            "visibility_off",
+                                            outlined::ICON_VISIBILITY_OFF,
+                                        )
+                                        .size(size::glyph())
+                                        .color(ink),
+                                    )
+                                    .child(
+                                        Text::new(ui.t("message.spoiler"))
+                                            .size(text::caption())
+                                            .reactive_attr(Attribute::Color, move || ink),
+                                    ),
+                            ),
+                    ),
+            )
+            .child(
+                button(name.clone())
+                    .icon_only()
+                    .tooltip(name)
+                    .appearance(ButtonAppearance::Ghost)
+                    .width(width)
+                    .height(height)
+                    .on_click(move || show_ui.show_media_spoiler(&id)),
+            ),
     )
 }
 
@@ -1595,6 +1707,13 @@ pub(super) fn image(ui: &Ui, t: &Theme, item: &TimelineItem, file: &Attachment) 
     let mut shown_w = place.0;
     let picture: AnyView = match &file.media {
         None => picture_place(t, place, ui.t("message.uploading"), true, None),
+        // The pixels load behind the cover, so the picture is there at once when revealed.
+        Some(media) if ui.media_covered(&item.id, file) => {
+            if ui.media_state(media).is_none() {
+                ui.want_media(media);
+            }
+            media_cover(ui, t, item, file, place)
+        }
         Some(media) => match ui.media_state(media) {
             None => {
                 ui.want_media(media);
@@ -1677,7 +1796,7 @@ pub(super) fn image(ui: &Ui, t: &Theme, item: &TimelineItem, file: &Attachment) 
                                 .reactive_attr(Attribute::Color, move || muted),
                         ),
                 )
-                .child(enlarge_button(ui, t, item, file))
+                .child(media_buttons(ui, t, item, file))
                 .child(save_button(ui, t, item, file)),
         );
     }

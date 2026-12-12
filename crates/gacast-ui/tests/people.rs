@@ -978,3 +978,22 @@ fn dm_avatars_line_up_with_and_without_presence() {
         "the avatars start at one x"
     );
 }
+
+/// With verification with other people off, the panel of an unverified person offers no
+/// Verify, and a verification violation offers only Withdraw verification.
+#[test]
+fn with_peer_verification_off_the_panel_offers_no_verify() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = open_room();
+    ui.dispatch(gacast_core::Command::SetPeerVerification(false));
+    load(
+        &ui,
+        &mut sim,
+        "carol",
+        fixtures::identity(false, false, Vec::new()),
+    );
+    click(&ui, &mut sim, Role::Button, &names::people::show("Carol"));
+    let now = button_names(&sim);
+    assert!(!now.contains(&names::people::verify("Carol")), "{now:?}");
+    assert!(now.contains(&names::people::message("Carol")), "{now:?}");
+}
