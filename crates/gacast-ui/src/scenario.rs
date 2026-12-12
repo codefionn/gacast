@@ -2882,6 +2882,10 @@ fn build_first(scenario: Scenario) -> Result<Option<Built>, String> {
         }
         Scenario::RailHiddenServers => {
             let (ui, mut app, sink) = fresh(fixtures::signed_in_with_spaces());
+            ui.apply_event(Event::RailSettingsLoaded(gacast_core::RailSettings {
+                sub_spaces: true,
+                empty_servers: false,
+            }));
             let dev = fixtures::space("hq-dev", "HQ Developers", None);
             ui.apply_event(Event::SubSpacesChanged(vec![gacast_core::SubSpace {
                 space: dev.clone(),

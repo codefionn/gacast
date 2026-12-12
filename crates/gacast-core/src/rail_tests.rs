@@ -37,6 +37,14 @@ fn signed_in(spaces: &[&str]) -> Core {
     c
 }
 
+/// The user turned Show sub-spaces on. It is off by default.
+fn show_sub_spaces(c: &mut Core) {
+    c.apply(Event::RailSettingsLoaded(crate::RailSettings {
+        sub_spaces: true,
+        empty_servers: false,
+    }));
+}
+
 fn ids(spaces: &[Space]) -> Vec<&str> {
     spaces.iter().map(|s| s.id.as_str()).collect()
 }
@@ -313,8 +321,18 @@ fn room_in(id: &str, parent: &str) -> crate::RoomSummary {
 }
 
 #[test]
+fn joined_sub_spaces_stay_off_the_sidebar_by_default() {
+    let mut c = signed_in(&["!hq:y", "!other:y"]);
+    c.apply(Event::SubSpacesChanged(vec![sub("!dev:y", "!hq:y")]));
+    c.apply(Event::RoomsChanged(ListDiff::Reset(vec![room_in("!lobby:y", "!hq:y")])));
+    assert!(!c.state().rail.sub_spaces);
+    assert_eq!(ids(&rail_spaces(c.state())), ["!hq:y", "!other:y"]);
+}
+
+#[test]
 fn joined_sub_spaces_follow_their_parent_until_turned_off() {
     let mut c = signed_in(&["!hq:y", "!other:y"]);
+    show_sub_spaces(&mut c);
     c.apply(Event::SubSpacesChanged(vec![sub("!dev:y", "!hq:y")]));
     // HQ has a room of its own, so it is no empty server.
     c.apply(Event::RoomsChanged(ListDiff::Reset(vec![room_in("!lobby:y", "!hq:y")])));
@@ -341,6 +359,7 @@ fn joined_sub_spaces_follow_their_parent_until_turned_off() {
 #[test]
 fn a_server_with_only_sub_spaces_is_hidden_until_the_user_keeps_empty_servers() {
     let mut c = signed_in(&["!hq:y", "!fresh:y"]);
+    show_sub_spaces(&mut c);
     c.apply(Event::SubSpacesChanged(vec![sub("!dev:y", "!hq:y")]));
     c.apply(Event::RoomsChanged(ListDiff::Reset(vec![room_in("!code:y", "!dev:y")])));
     // HQ holds only the sub-space. A space with nothing in it yet stays.
@@ -360,6 +379,7 @@ fn a_server_with_only_sub_spaces_is_hidden_until_the_user_keeps_empty_servers() 
 #[test]
 fn a_room_of_its_own_makes_a_server_show_again() {
     let mut c = signed_in(&["!hq:y"]);
+    show_sub_spaces(&mut c);
     c.apply(Event::SubSpacesChanged(vec![sub("!dev:y", "!hq:y")]));
     assert_eq!(ids(&rail_spaces(c.state())), ["!dev:y"]);
     c.apply(Event::RoomsChanged(ListDiff::Reset(vec![room_in("!news:y", "!hq:y")])));
@@ -369,6 +389,7 @@ fn a_room_of_its_own_makes_a_server_show_again() {
 #[test]
 fn only_top_level_spaces_move_and_sub_spaces_go_with_their_parent() {
     let mut c = signed_in(&["!a:y", "!b:y"]);
+    show_sub_spaces(&mut c);
     c.apply(Event::SubSpacesChanged(vec![sub("!a1:y", "!a:y")]));
     assert_eq!(
         c.dispatch(Command::MoveSpace {
@@ -397,7 +418,7 @@ fn another_account_starts_from_the_default_rail_settings() {
     let mut c = signed_in(&["!a:y"]);
     c.apply(Event::SubSpacesChanged(vec![sub("!a1:y", "!a:y")]));
     c.dispatch(Command::SetRailSettings(crate::RailSettings {
-        sub_spaces: false,
+        sub_spaces: true,
         empty_servers: true,
     }));
     // Another account signs in: what the first one had goes.

@@ -1103,6 +1103,10 @@ fn a_space_menu_opens_the_invite_and_the_settings_of_the_space() {
 fn a_server_with_only_sub_spaces_waits_behind_the_button_above_explore() {
     let _guard = serial();
     let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
+    ui.apply_event(Event::RailSettingsLoaded(gacast_core::RailSettings {
+        sub_spaces: true,
+        empty_servers: false,
+    }));
     let hq = fixtures::room_id("hq");
     let dev = fixtures::space("hq-dev", "HQ Developers", None);
     ui.apply_event(Event::SubSpacesChanged(vec![gacast_core::SubSpace {
@@ -1144,6 +1148,10 @@ fn a_server_with_only_sub_spaces_waits_behind_the_button_above_explore() {
 fn sub_spaces_turned_off_leave_the_sidebar() {
     let _guard = serial();
     let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
+    ui.apply_event(Event::RailSettingsLoaded(gacast_core::RailSettings {
+        sub_spaces: true,
+        empty_servers: false,
+    }));
     let wg = fixtures::space("rust-wg", "Rust Working Groups", None);
     ui.apply_event(Event::SubSpacesChanged(vec![gacast_core::SubSpace {
         space: wg.clone(),

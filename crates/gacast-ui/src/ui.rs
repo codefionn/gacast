@@ -3647,6 +3647,9 @@ impl Ui {
         }
         // Core joins and leaves at once, without a change: the rows' call controls follow.
         let call_command = matches!(command, Command::JoinCall { .. } | Command::LeaveCall);
+        // Core turns verification with other people on or off without a change either: the
+        // messages' "sender is not verified" follows.
+        let peer_verification_command = matches!(command, Command::SetPeerVerification(_));
         let target = match &command {
             Command::RequestSelfVerification => Some(verify_target_self()),
             Command::RequestDeviceVerification { device } => Some(verify_target_device(device)),
@@ -3715,6 +3718,9 @@ impl Ui {
         self.reconcile_lists();
         if call_command {
             self.refresh_call_rows();
+        }
+        if peer_verification_command && forward.is_some() {
+            self.refresh_senders(None);
         }
         if switching_account {
             self.reset_nav_history();
@@ -4025,7 +4031,9 @@ impl Ui {
                 Change::RoomGroups => self.refresh_room_rows(),
                 // The lists follow core when the command or event ends; the Settings page's,
                 // the dock's and the home page's keys carry the switches.
-                Change::RailSettings | Change::PeerVerification => {}
+                Change::RailSettings => {}
+                // A message's "sender is not verified" shows only while verification is on.
+                Change::PeerVerification => self.refresh_senders(None),
                 // The overlay key carries the dialog's state.
                 Change::EditHistory | Change::Forward | Change::Location | Change::PollDialog => {}
                 // The overlay key carries the moderation and report dialogs, the dock's key

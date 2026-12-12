@@ -1521,6 +1521,14 @@ fn sender_line(
 pub(super) fn trust_marker(ui: &Ui, t: &Theme, trust: &MessageTrust) -> Option<AnyView> {
     let (glyph, word, reason, color) = match trust {
         MessageTrust::Encrypted => return None,
+        // While verification with other people is off, nobody can be verified, so "the
+        // sender is not verified" would sit under every message.
+        MessageTrust::Unverified(reason)
+            if reason.id() == "trust.shield.unverified_identity"
+                && !ui.with_state(|s| s.peer_verification) =>
+        {
+            return None;
+        }
         // The struck lock: at the marker's size the open shackle of `lock_open` read as a
         // closed padlock.
         MessageTrust::NotEncrypted => (

@@ -201,6 +201,32 @@ fn trust_markers_say_it_in_words() {
     assert_eq!(plain, 2);
 }
 
+/// "The sender is not verified" only shows while verification with other people is on: off,
+/// nobody can be verified, so it would sit under every message.
+#[test]
+fn an_unverified_sender_is_marked_only_while_verification_is_on() {
+    let _guard = serial();
+    let mut item = fixtures::trust_messages().remove(0);
+    item.trust = gacast_core::MessageTrust::Unverified(gacast_core::Message::new(
+        "trust.shield.unverified_identity",
+    ));
+    let (ui, mut sim, _sink) = open_help(vec![item]);
+    let marked = |sim: &Simulator| {
+        flatten(&sim.tree())
+            .into_iter()
+            .filter_map(|n| n.name.clone().or_else(|| n.value.clone()))
+            .any(|t| t.contains("The sender is not verified"))
+    };
+    // The fixture has it on.
+    assert!(marked(&sim));
+    ui.dispatch(Command::SetPeerVerification(false));
+    settle(&ui, &mut sim);
+    assert!(!marked(&sim));
+    ui.dispatch(Command::SetPeerVerification(true));
+    settle(&ui, &mut sim);
+    assert!(marked(&sim));
+}
+
 /// A name finds the people the account knows, and Enter starts the chat with the first.
 #[test]
 fn new_message_dialog_finds_a_known_person_by_name() {

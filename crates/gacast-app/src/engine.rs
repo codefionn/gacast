@@ -64,7 +64,7 @@ pub(crate) const SETTING_PINNED_SPACES: &str = "pinned_spaces";
 pub(crate) const SETTING_LINK_PREVIEWS: &str = "link_previews";
 /// The order and folds of the room list's groups, as `RoomGroups::encode` writes them.
 pub(crate) const SETTING_ROOM_GROUPS: &str = "room_groups";
-/// Whether the sidebar lists joined sub-spaces. Stored only when off.
+/// Whether the sidebar lists joined sub-spaces. Stored only when on.
 pub(crate) const SETTING_RAIL_SUB_SPACES: &str = "rail_sub_spaces";
 /// Whether the sidebar keeps servers that hold only sub-spaces. Stored only when on.
 pub(crate) const SETTING_RAIL_EMPTY_SERVERS: &str = "rail_empty_servers";
@@ -1152,7 +1152,7 @@ impl Engine {
                     // the first sync on.
                     let _ = engine.queue.send(Item::Event(Event::RailSettingsLoaded(
                         gacast_core::RailSettings {
-                            sub_spaces: on(rail_sub_spaces),
+                            sub_spaces: rail_sub_spaces.as_deref() == Some("true"),
                             empty_servers: rail_empty_servers.as_deref() == Some("true"),
                         },
                     )));

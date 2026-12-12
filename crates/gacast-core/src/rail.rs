@@ -17,21 +17,12 @@ use crate::model::Space;
 use crate::state::AppState;
 
 /// What the sidebar shows besides the top-level spaces. Saved for the account.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RailSettings {
-    /// Joined sub-spaces are spaces of their own, right under their parent. On by default.
+    /// Joined sub-spaces are spaces of their own, right under their parent. Off by default.
     pub sub_spaces: bool,
     /// A server with no room of its own, only sub-spaces, keeps its entry. Off by default.
     pub empty_servers: bool,
-}
-
-impl Default for RailSettings {
-    fn default() -> Self {
-        Self {
-            sub_spaces: true,
-            empty_servers: false,
-        }
-    }
 }
 
 /// A joined space that a joined top-level space lists as its child.
