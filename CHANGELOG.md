@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Calls on Windows no longer lose about a third of the sound you send and hear.
 - Adding a favourite voice room no longer crashes gacast on Windows.
 - Joining a call no longer crashes gacast while it connects to the call server.
+- A call with someone whose homeserver has its own call server, such as another gacast on another server, no longer crashes gacast. They also show once in the list of the call, not twice.
 
 ## [0.1.0] - 2026-12-10
 

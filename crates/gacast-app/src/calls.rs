@@ -651,6 +651,9 @@ struct Row {
     encrypted: bool,
     camera: bool,
     screen: bool,
+    /// The identity showed it sends media: a track arrived, was muted, or spoke. A member
+    /// who only listens on this SFU never does.
+    media: bool,
 }
 
 #[cfg(test)]
@@ -661,25 +664,53 @@ fn participants(rows: &[Row]) -> Vec<CallParticipant> {
     })
 }
 
-/// The rows as the UI lists them. `who` names the Matrix user and device of a LiveKit
-/// identity. Someone it names no Matrix user for is left out: with newer call servers, every
-/// member listens on the others' SFUs under a hashed name, and is not a participant there.
+/// The rows as the UI lists them, one per Matrix user and device. `who` names the Matrix
+/// user and device of a LiveKit identity. Someone it names no Matrix user for is left out.
+///
+/// With newer call servers every member publishes on the SFU of their own homeserver and
+/// listens on the others' under a hashed name, which `who` knows from the membership. So
+/// one device can be two identities: a listener on our SFU and a publisher on theirs. It is
+/// listed once, as the identity that sends media, and speaks or shows a picture if either
+/// does. The UI keys its rows by user and device and cannot hold the same one twice.
 fn participants_by(rows: &[Row], who: &dyn Fn(&str) -> (String, String)) -> Vec<CallParticipant> {
-    rows.iter()
-        .filter_map(|r| {
-            let (user, device) = who(&r.identity);
-            Some(CallParticipant {
-                user: UserId::new(&user).ok()?,
-                device,
-                display_name: None,
-                speaking: r.speaking,
-                muted: r.muted,
-                encrypted: r.encrypted,
-                camera: r.camera,
-                screen: r.screen,
-            })
-        })
-        .collect()
+    let mut out: Vec<(bool, CallParticipant)> = Vec::new();
+    for r in rows {
+        let (user, device) = who(&r.identity);
+        let Ok(user) = UserId::new(&user) else {
+            continue;
+        };
+        let p = CallParticipant {
+            user,
+            device,
+            display_name: None,
+            speaking: r.speaking,
+            muted: r.muted,
+            encrypted: r.encrypted,
+            camera: r.camera,
+            screen: r.screen,
+        };
+        match out
+            .iter_mut()
+            .find(|(_, q)| q.user == p.user && q.device == p.device)
+        {
+            Some((media, q)) => {
+                let (speaking, camera, screen) = (
+                    q.speaking || p.speaking,
+                    q.camera || p.camera,
+                    q.screen || p.screen,
+                );
+                if r.media && !*media {
+                    *media = true;
+                    *q = p;
+                }
+                q.speaking = speaking;
+                q.camera = camera;
+                q.screen = screen;
+            }
+            None => out.push((r.media, p)),
+        }
+    }
+    out.into_iter().map(|(_, p)| p).collect()
 }
 
 /// Applies one LiveKit event to the rows. True if the list changed.
@@ -690,6 +721,7 @@ fn apply_rtc(rows: &mut Vec<Row>, event: &RtcEvent) -> bool {
             Some(r) => {
                 r.muted = p.muted;
                 r.encrypted = p.encrypted;
+                r.media |= p.muted || p.encrypted;
             }
             None => rows.push(Row {
                 identity: p.identity.clone(),
@@ -698,17 +730,20 @@ fn apply_rtc(rows: &mut Vec<Row>, event: &RtcEvent) -> bool {
                 encrypted: p.encrypted,
                 camera: false,
                 screen: false,
+                media: p.muted || p.encrypted,
             }),
         },
         RtcEvent::Left { identity } => rows.retain(|r| r.identity != *identity),
         RtcEvent::Speaking { identity, speaking } => {
             if let Some(r) = rows.iter_mut().find(|r| r.identity == *identity) {
                 r.speaking = *speaking;
+                r.media |= *speaking;
             }
         }
         RtcEvent::Muted { identity, muted } => {
             if let Some(r) = rows.iter_mut().find(|r| r.identity == *identity) {
                 r.muted = *muted;
+                r.media = true;
                 if *muted {
                     r.speaking = false;
                 }
@@ -720,6 +755,7 @@ fn apply_rtc(rows: &mut Vec<Row>, event: &RtcEvent) -> bool {
         } => {
             if let Some(r) = rows.iter_mut().find(|r| r.identity == *identity) {
                 r.encrypted = *encrypted;
+                r.media = true;
             }
         }
         RtcEvent::VideoPublished { identity, kind } => set_video(rows, identity, *kind, true),
@@ -731,6 +767,7 @@ fn apply_rtc(rows: &mut Vec<Row>, event: &RtcEvent) -> bool {
 
 fn set_video(rows: &mut [Row], identity: &str, kind: VideoKind, on: bool) {
     if let Some(r) = rows.iter_mut().find(|r| r.identity == identity) {
+        r.media |= on;
         match kind {
             VideoKind::Camera => r.camera = on,
             VideoKind::Screen => r.screen = on,
@@ -1752,6 +1789,7 @@ impl Calls {
             encrypted: true,
             camera: false,
             screen: false,
+            media: true,
         }];
         for p in session.participants() {
             apply_rtc(&mut rows, &RtcEvent::Joined(p));
@@ -2444,6 +2482,7 @@ mod tests {
                 encrypted: true,
                 camera: false,
                 screen: false,
+                media: true,
             },
             Row {
                 identity: "hash-of-bob".into(),
@@ -2452,6 +2491,7 @@ mod tests {
                 encrypted: true,
                 camera: false,
                 screen: false,
+                media: true,
             },
         ];
         let out = participants_by(&rows, &|identity| match identity {
@@ -3035,6 +3075,7 @@ mod tests {
             encrypted: true,
             camera: false,
             screen: false,
+            media: true,
         }];
         assert!(apply_rtc(&mut rows, &RtcEvent::Joined(p("@b:x:B", true))));
         assert_eq!(rows.len(), 2);
@@ -3083,6 +3124,65 @@ mod tests {
         ));
     }
 
+    /// Bob publishes on his SFU as `@b:far:B` and listens on ours under a hash. Both are
+    /// him: he is listed once, as he publishes. Twice made the UI panic.
+    #[test]
+    fn a_member_on_two_sfus_is_listed_once_as_the_publisher() {
+        let mut rows = vec![Row {
+            identity: "@a:x:A".into(),
+            speaking: false,
+            muted: false,
+            encrypted: true,
+            camera: false,
+            screen: false,
+            media: true,
+        }];
+        let who = |identity: &str| match identity {
+            "hash-of-bob" => ("@b:far".to_owned(), "B".to_owned()),
+            other => {
+                let (user, device) = split_identity(other);
+                (user.to_owned(), device.to_owned())
+            }
+        };
+        // Nothing arrived from either yet: not muted, not encrypted.
+        let quiet = |identity: &str| Participant {
+            encrypted: false,
+            ..p(identity, false)
+        };
+        // The listener on our SFU comes first, then the publisher on his.
+        apply_rtc(&mut rows, &RtcEvent::Joined(quiet("hash-of-bob")));
+        apply_rtc(&mut rows, &RtcEvent::Joined(quiet("@b:far:B")));
+        let bobs = |rows: &[Row]| {
+            participants_by(rows, &who)
+                .into_iter()
+                .filter(|p| p.user.as_str() == "@b:far")
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(bobs(&rows).len(), 1, "{:?}", participants_by(&rows, &who));
+        // His tracks arrive on his SFU: muted, encrypted, with his camera.
+        for event in [
+            RtcEvent::Muted {
+                identity: "@b:far:B".into(),
+                muted: true,
+            },
+            RtcEvent::Encrypted {
+                identity: "@b:far:B".into(),
+                encrypted: true,
+            },
+            RtcEvent::VideoPublished {
+                identity: "@b:far:B".into(),
+                kind: VideoKind::Camera,
+            },
+        ] {
+            apply_rtc(&mut rows, &event);
+        }
+        let listed = bobs(&rows);
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].device, "B");
+        assert!(listed[0].muted && listed[0].encrypted && listed[0].camera);
+        assert_eq!(participants_by(&rows, &who).len(), 2);
+    }
+
     #[test]
     fn participants_skip_identities_that_are_not_user_ids() {
         let rows = vec![
@@ -3093,6 +3193,7 @@ mod tests {
                 encrypted: true,
                 camera: false,
                 screen: false,
+                media: true,
             },
             Row {
                 identity: "garbage:Z".into(),
@@ -3101,6 +3202,7 @@ mod tests {
                 encrypted: true,
                 camera: false,
                 screen: false,
+                media: true,
             },
         ];
         let out = participants(&rows);

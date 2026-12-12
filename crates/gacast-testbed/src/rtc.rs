@@ -114,17 +114,20 @@ pub fn jwt_env(ports: &Ports, secret: &str, server_names: &str) -> Vec<String> {
 
 /// Starts LiveKit and the jwt service on the run network. `ca_pem` is the run's test CA, and
 /// `server_names` the comma-separated homeserver names the jwt service accepts tokens from.
+/// The containers are named after `name`: the run id, or something longer for a second pair.
+#[allow(clippy::too_many_arguments)]
 pub async fn launch(
     docker: &Docker,
     http: &reqwest::Client,
     run_id: &str,
+    name: &str,
     labels: &HashMap<String, String>,
     ports: Ports,
     ca_pem: &str,
     server_names: &str,
 ) -> Result<Rtc> {
     let secret = crate::synapse::random_token(48);
-    let livekit = livekit_name(run_id);
+    let livekit = livekit_name(name);
     let spec = Spec {
         name: livekit.clone(),
         image: LIVEKIT,
@@ -146,7 +149,7 @@ pub async fn launch(
     };
     container::create_and_start(docker, spec).await?;
 
-    let jwt = jwt_name(run_id);
+    let jwt = jwt_name(name);
     let spec = Spec {
         name: jwt.clone(),
         image: JWT,

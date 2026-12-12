@@ -54,6 +54,10 @@
 //! - `alice_on_synapse_and_bob_on_conduit_talk_through_the_ui` needs both
 //!   servers at once, so it has no per-server variants. It runs on the
 //!   federation stack.
+//! - `alice_on_synapse_and_bob_on_conduit_call_through_their_own_call_servers` needs both
+//!   servers too, each with a call server of its own, so it runs on the `FederationSplitRtc`
+//!   stack and has no per-server variants. Alice and bob each publish on their own SFU and
+//!   listen on the other's.
 
 use std::{
     path::Path,
@@ -3188,6 +3192,208 @@ fn alice_shares_her_camera_and_screen_with_bob_through_the_ui(server: ServerKind
 }
 
 gacast_testbed::server_matrix!(alice_shares_her_camera_and_screen_with_bob_through_the_ui);
+
+/// Alice on Synapse and bob on Conduit call each other, each through the call server of their
+/// own homeserver, as two people on two servers do. Each publishes on their own SFU and listens
+/// on the other's, so each is on both SFUs: a publisher on one and a listener on the other.
+/// Each still lists the other once, hears the other's tone and sees the other's camera, and the
+/// call keeps running. Like the test above, it needs both servers and has no variants.
+#[test]
+fn alice_on_synapse_and_bob_on_conduit_call_through_their_own_call_servers() {
+    let _serial = serial();
+    let rt = runtime();
+    let tb = rt
+        .block_on(Testbed::start(Stack::FederationSplitRtc))
+        .unwrap();
+    let synapse = tb.homeserver(ServerKind::Synapse).unwrap();
+    let conduit = tb.homeserver(ServerKind::Conduit).unwrap();
+    rt.block_on(synapse.register_user("alice", "pw-alice-1"))
+        .unwrap();
+    rt.block_on(conduit.register_user("bob", "pw-bob-1"))
+        .unwrap();
+    let (alice_heard, bob_heard) = (
+        gacast_media::RecordingSink::new(),
+        gacast_media::RecordingSink::new(),
+    );
+    let video = |camera| -> Arc<dyn VideoBackend> {
+        Arc::new(PlatformVideo::new(
+            SyntheticCamera::new(camera),
+            SyntheticScreen::new(GREY),
+        ))
+    };
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut alice = open_full(
+        dir_a.path(),
+        memory_store(),
+        None,
+        None,
+        Some(Arc::new(Synthetic {
+            hz: 440.0,
+            heard: alice_heard.clone(),
+        })),
+        Some(video(RED)),
+    );
+    let mut bob = open_full(
+        dir_b.path(),
+        memory_store(),
+        None,
+        None,
+        Some(Arc::new(Synthetic {
+            hz: 880.0,
+            heard: bob_heard.clone(),
+        })),
+        Some(video(BLUE)),
+    );
+    alice.submit_login(
+        synapse.homeserver_url().as_str(),
+        "alice",
+        "pw-alice-1",
+        "Sign in",
+    );
+    bob.submit_login(
+        conduit.homeserver_url().as_str(),
+        "bob",
+        "pw-bob-1",
+        "Sign in",
+    );
+    wait_both(
+        &mut alice,
+        &mut bob,
+        "both signed in",
+        |d| has_node(d, Role::Button, |n| n == "Add"),
+        |d| has_node(d, Role::Button, |n| n == "Add"),
+    );
+    let (alice_id, bob_id) = (alice.user_id(), bob.user_id());
+    alice.click("Direct messages");
+    alice.click("New message");
+    alice.type_into(&en("create.dm.user"), &bob_id);
+    alice.click("Start");
+    alice.wait_for("the new room's composer", |d| {
+        has_node(d, Role::MultilineTextInput, |n| n == "Message")
+    });
+    bob.click("Direct messages");
+    bob.wait_for("alice's invite", |d| mentions(d, "Invited by"));
+    bob.click("Accept");
+    bob.wait_for("the DM in bob's list", |d| {
+        has_node(d, Role::Button, |n| {
+            n != "Direct messages" && n.contains("alice")
+        }) && !mentions(d, "Invited by")
+    });
+
+    // Each names the call server of their own homeserver.
+    let own_server = |kind| tb.rtc_of(kind).unwrap().jwt_url.to_string();
+    assert_ne!(
+        own_server(ServerKind::Synapse),
+        own_server(ServerKind::Conduit)
+    );
+    alice.set_call_server(&own_server(ServerKind::Synapse));
+    bob.set_call_server(&own_server(ServerKind::Conduit));
+    alice.open_dm_with("bob");
+    bob.open_dm_with("alice");
+    for p in [&mut alice, &mut bob] {
+        p.wait_for("Join call enabled", |d| {
+            has_node(d, Role::Button, |n| n == "Join call")
+        });
+    }
+    alice.click("Join call");
+    wait_both(
+        &mut alice,
+        &mut bob,
+        "the call shows on bob's header",
+        |_| true,
+        |d| has_node(d, Role::Button, |n| n == "Join call (1)"),
+    );
+    bob.click("Join call (1)");
+
+    // Each lists the other once, though each is on both SFUs.
+    let listed_once = |p: &Session, other: &str| {
+        p.handle.ui().with_state(|s| {
+            s.active_call.as_ref().is_some_and(|c| {
+                c.state == gacast_core::CallPhase::Connected
+                    && c.participants.len() == 2
+                    && c.participants
+                        .iter()
+                        .filter(|x| x.user.as_str() == other)
+                        .count()
+                        == 1
+            })
+        })
+    };
+    let participants = |p: &Session| {
+        p.handle
+            .ui()
+            .with_state(|s| s.active_call.as_ref().map(|c| c.participants.clone()))
+    };
+    let start = Instant::now();
+    while !(listed_once(&alice, &bob_id) && listed_once(&bob, &alice_id)) {
+        alice.step();
+        bob.step();
+        assert!(
+            start.elapsed() < TIMEOUT,
+            "the call never listed both once\nalice: {:#?}\nbob: {:#?}",
+            participants(&alice),
+            participants(&bob)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Bob hears alice's tone over her SFU, and alice hears bob's over his.
+    let start = Instant::now();
+    while !(bob_heard.hears(440.0) && alice_heard.hears(880.0)) {
+        alice.step();
+        bob.step();
+        assert!(
+            start.elapsed() < TIMEOUT,
+            "the tones never arrived: bob hears 440: {}, alice hears 880: {}",
+            bob_heard.hears(440.0),
+            alice_heard.hears(880.0)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Both turn their cameras on, and each sees the other's.
+    let name = |id: &str| {
+        id.trim_start_matches('@')
+            .split(':')
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let (alice_name, bob_name) = (name(&alice_id), name(&bob_id));
+    alice.click("Turn camera on");
+    bob.click("Turn camera on");
+    let start = Instant::now();
+    loop {
+        alice.step();
+        bob.step();
+        let bob_sees = bob.tile_colour(&alice_name, "'s camera");
+        let alice_sees = alice.tile_colour(&bob_name, "'s camera");
+        if bob_sees.is_some_and(is_red) && alice_sees.is_some_and(is_blue) {
+            break;
+        }
+        assert!(
+            start.elapsed() < TIMEOUT,
+            "the cameras never showed: bob sees {bob_sees:?}, alice sees {alice_sees:?}\nalice:\n{}",
+            dump_text(&alice.sim.tree())
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // The call keeps running, and both still list each other once.
+    pump(&mut alice, &mut bob, Duration::from_secs(20));
+    assert!(
+        listed_once(&alice, &bob_id) && listed_once(&bob, &alice_id),
+        "alice: {:#?}\nbob: {:#?}",
+        participants(&alice),
+        participants(&bob)
+    );
+
+    alice.click("Leave call");
+    bob.click("Leave call");
+    drop(alice);
+    drop(bob);
+    rt.block_on(tb.shutdown()).unwrap();
+}
 
 /// A camera that shows whatever picture the test puts in `feed`.
 struct FedCamera {

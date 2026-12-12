@@ -139,6 +139,10 @@ pub enum Stack {
     /// both servers, so calls work for users of either. The jwt service accepts
     /// OpenID tokens of `synapse.test` and `conduit.test`.
     FederationRtc,
+    /// Like [`Stack::FederationRtc`], but each server has a LiveKit and jwt service of its
+    /// own, so the members of a call publish on two SFUs and each listens on the other's.
+    /// Synapse advertises its own call server, Conduit none. [`Testbed::rtc_of`] names them.
+    FederationSplitRtc,
     /// Synapse with LiveKit and lk-jwt-service. Synapse lists the jwt service in
     /// `rtc/transports` and has delayed events.
     SynapseRtc,
@@ -306,9 +310,10 @@ impl Testbed {
                 tb.shared_secret = started.shared_secret;
                 tb.endpoints.conduit = Some(started.conduit_url);
             }
-            Stack::FederationRtc => {
+            Stack::FederationRtc | Stack::FederationSplitRtc => {
+                let split = stack == Stack::FederationSplitRtc;
                 let started = start_with_retry(
-                    || stacks::start_federation_rtc(&docker, &tb.http, &run_id, &labels),
+                    || stacks::start_federation_rtc(&docker, &tb.http, &run_id, &labels, split),
                     || engine::remove_containers(&docker, &run_id),
                 )
                 .await?;
@@ -316,6 +321,7 @@ impl Testbed {
                 tb.shared_secret = started.shared_secret;
                 tb.endpoints.conduit = Some(started.conduit_url);
                 tb.endpoints.rtc = Some(started.rtc);
+                tb.endpoints.conduit_rtc = started.conduit_rtc;
             }
             Stack::SynapseRtc | Stack::ConduitRtc => {
                 let kind = if stack == Stack::SynapseRtc {
@@ -446,6 +452,17 @@ impl Testbed {
     /// LiveKit and the jwt service of an RTC stack, reachable from the host.
     pub fn rtc(&self) -> Option<&rtc::Rtc> {
         self.endpoints.rtc.as_ref()
+    }
+
+    /// The LiveKit and jwt service the users of the `kind` server call through: their own on
+    /// `FederationSplitRtc`, the stack's one elsewhere.
+    pub fn rtc_of(&self, kind: ServerKind) -> Option<&rtc::Rtc> {
+        match kind {
+            ServerKind::Conduit if self.endpoints.conduit_rtc.is_some() => {
+                self.endpoints.conduit_rtc.as_ref()
+            }
+            _ => self.endpoints.rtc.as_ref(),
+        }
     }
 
     /// Asks the jwt service for the LiveKit room of `room`, with an OpenID token of `user` on

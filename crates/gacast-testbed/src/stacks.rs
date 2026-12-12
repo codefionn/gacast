@@ -67,8 +67,11 @@ pub struct Endpoints {
     /// Conduit client API, `http://127.0.0.1:<port>/`. Set for `Conduit` and
     /// `Federation`.
     pub conduit: Option<Url>,
-    /// LiveKit and the jwt service. Set for `SynapseRtc` and `ConduitRtc`.
+    /// LiveKit and the jwt service. Set for `SynapseRtc`, `ConduitRtc` and the federation
+    /// stacks with calls, where it is Synapse's on `FederationSplitRtc`.
     pub rtc: Option<crate::rtc::Rtc>,
+    /// Conduit's own LiveKit and jwt service. Set for `FederationSplitRtc`.
+    pub conduit_rtc: Option<crate::rtc::Rtc>,
     /// Mailpit's HTTP API, `http://127.0.0.1:<port>/`. Set for `SynapseEmail`.
     pub mailpit: Option<Url>,
     /// Ports of the services whose pages a browser visits, so the form
@@ -309,17 +312,24 @@ pub struct FederationRtcStarted {
     pub conduit_url: Url,
     pub shared_secret: String,
     pub rtc: crate::rtc::Rtc,
+    /// Conduit's own pair, when each server has one.
+    pub conduit_rtc: Option<crate::rtc::Rtc>,
 }
 
 /// One Synapse and one Conduit on the run's network that federate over TLS with certificates
 /// from a per-run test CA, like [`start_federation`], and additionally share one LiveKit and
 /// jwt service that accepts OpenID tokens of both servers. `synapse.test` and `conduit.test`
 /// resolve to the servers through network aliases, and both servers verify certificates.
+///
+/// With `split`, each server gets a LiveKit and jwt service of its own instead, each giving
+/// full access to its own server's users only, as two homeservers with their own call servers
+/// have it. Synapse advertises its own; Conduit advertises none.
 pub async fn start_federation_rtc(
     docker: &Docker,
     http: &reqwest::Client,
     run_id: &str,
     labels: &HashMap<String, String>,
+    split: bool,
 ) -> Result<FederationRtcStarted> {
     let pki = Pki::generate(synapse::SERVER_NAME, conduit::SERVER_NAME)?;
     let synapse_port = free_port()?;
@@ -369,17 +379,47 @@ pub async fn start_federation_rtc(
     )
     .await?;
     conduit::launch_proxy(docker, run_id, run_id, labels.clone(), &pki.conduit).await?;
-    // One jwt service for both server names, so calls work for users of either server.
+    // One jwt service for both server names, so calls work for users of either server, or
+    // one per server.
+    let full_access = if split {
+        synapse::SERVER_NAME.to_owned()
+    } else {
+        format!("{},{}", synapse::SERVER_NAME, conduit::SERVER_NAME)
+    };
     let rtc = crate::rtc::launch(
         docker,
         http,
         run_id,
+        run_id,
         labels,
         ports,
         &pki.ca_pem,
-        &format!("{},{}", synapse::SERVER_NAME, conduit::SERVER_NAME),
+        &full_access,
     )
     .await?;
+    let conduit_rtc = if split {
+        let ports = crate::rtc::Ports {
+            signal: free_port()?,
+            tcp: free_port()?,
+            udp: free_udp_port()?,
+            jwt: free_port()?,
+        };
+        Some(
+            crate::rtc::launch(
+                docker,
+                http,
+                run_id,
+                &format!("{run_id}-conduit"),
+                labels,
+                ports,
+                &pki.ca_pem,
+                conduit::SERVER_NAME,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
     synapse::wait_ready(docker, http, &syn.container, &synapse_url).await?;
     conduit::wait_ready(docker, http, &con.container, &conduit_url).await?;
     Ok(FederationRtcStarted {
@@ -387,6 +427,7 @@ pub async fn start_federation_rtc(
         conduit_url,
         shared_secret,
         rtc,
+        conduit_rtc,
     })
 }
 
@@ -458,6 +499,7 @@ pub async fn start_rtc(
     let rtc = crate::rtc::launch(
         docker,
         http,
+        run_id,
         run_id,
         labels,
         ports,

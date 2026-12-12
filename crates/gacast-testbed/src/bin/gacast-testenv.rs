@@ -223,7 +223,7 @@ async fn seed(env: &mut Env) -> Result<(), String> {
                 ),
             ));
         }
-        Stack::FederationRtc => {
+        Stack::FederationRtc | Stack::FederationSplitRtc => {
             let synapse = tb.homeserver(ServerKind::Synapse).map_err(err)?;
             let conduit = tb.homeserver(ServerKind::Conduit).map_err(err)?;
             let on_synapse = register_all(&synapse).await?;
@@ -246,11 +246,21 @@ async fn seed(env: &mut Env) -> Result<(), String> {
                     users_on(ServerKind::Conduit)
                 ),
             ));
+            if let Some(rtc) = tb
+                .rtc_of(ServerKind::Conduit)
+                .filter(|_| tb.stack() == Stack::FederationSplitRtc)
+            {
+                env.lines
+                    .push(("conduit's call server".into(), rtc.jwt_url.to_string()));
+            }
             if let Some(rtc) = tb.rtc() {
-                env.lines.push((
-                    "call server".into(),
-                    format!("{} (works for users of both servers)", rtc.jwt_url),
-                ));
+                let whose = if tb.stack() == Stack::FederationSplitRtc {
+                    "Synapse's"
+                } else {
+                    "works for users of both servers"
+                };
+                env.lines
+                    .push(("call server".into(), format!("{} ({whose})", rtc.jwt_url)));
                 env.lines
                     .push(("LiveKit".into(), rtc.livekit_url.to_string()));
             }
@@ -462,10 +472,12 @@ fn print_summary(envs: &[Env], env_file: &Path) {
     println!();
     println!("Each server has a room \"Lobby\" (alice, bob and carol invited) and a");
     println!("direct chat from alice to bob. Accept the invites as bob or carol.");
-    if envs
-        .iter()
-        .any(|e| matches!(e.testbed.stack(), Stack::Federation | Stack::FederationRtc))
-    {
+    if envs.iter().any(|e| {
+        matches!(
+            e.testbed.stack(),
+            Stack::Federation | Stack::FederationRtc | Stack::FederationSplitRtc
+        )
+    }) {
         println!("Synapse and Conduit federate: alice on Synapse invited bob and carol on");
         println!("Conduit to \"Federated lobby\", so rooms span both servers.");
     }
