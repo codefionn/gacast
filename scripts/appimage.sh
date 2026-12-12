@@ -16,6 +16,7 @@
 #   BASE_IMAGE        container base image (default: ubuntu:24.04)
 #   CARGO_BUILD_JOBS  passed on to cargo
 #   APPIMAGETOOL      an appimagetool to use instead of downloading the pinned release
+#   APPIMAGE_RUNTIME  a type2 runtime to use instead of downloading the pinned release
 #   GACAST_RELEASE_KEY, GACAST_RELEASE_REPO
 #                     built into the binary, so it checks for and installs signed releases
 #                     (crates/gacast-update). Without the key it never looks for one.
@@ -30,13 +31,15 @@ arch=x86_64
 
 tool_version=1.9.1
 tool_sha256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+runtime_version=20251108
+runtime_sha256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 
 mode=container
 case "${1:-}" in
   --host) mode=host ;;
   "") ;;
   *)
-    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac
@@ -100,17 +103,34 @@ APPRUN
 chmod 755 "$appdir/AppRun"
 
 # Package it.
+# fetch URL SHA256 FILE: download once into target/appimage/tools and check the hash.
+# In container mode the build image's curl downloads it, so a host proxy or CA bundle
+# that rejects GitHub does not matter.
+fetch() {
+  [ -x "$3" ] && return
+  mkdir -p "$(dirname "$3")"
+  if [ "$mode" = host ]; then
+    curl -fsSL -o "$3.part" "$1"
+  else
+    "$engine" run --rm "$image" curl -fsSL "$1" >"$3.part"
+  fi
+  echo "$2  $3.part" | sha256sum -c --quiet
+  chmod 755 "$3.part"
+  mv "$3.part" "$3"
+}
 tool=${APPIMAGETOOL:-}
 if [ -z "$tool" ]; then
   tool=$out/tools/appimagetool-$tool_version-$arch.AppImage
-  if [ ! -x "$tool" ]; then
-    mkdir -p "$(dirname "$tool")"
-    curl -fsSL -o "$tool.part" \
-      "https://github.com/AppImage/appimagetool/releases/download/$tool_version/appimagetool-$arch.AppImage"
-    echo "$tool_sha256  $tool.part" | sha256sum -c --quiet
-    chmod 755 "$tool.part"
-    mv "$tool.part" "$tool"
-  fi
+  fetch "https://github.com/AppImage/appimagetool/releases/download/$tool_version/appimagetool-$arch.AppImage" \
+    "$tool_sha256" "$tool"
+fi
+# appimagetool would download the latest runtime itself, with its own HTTP client that
+# ignores the system's proxy and CA settings. A pinned one also makes builds repeatable.
+runtime=${APPIMAGE_RUNTIME:-}
+if [ -z "$runtime" ]; then
+  runtime=$out/tools/runtime-$runtime_version-$arch
+  fetch "https://github.com/AppImage/type2-runtime/releases/download/$runtime_version/runtime-$arch" \
+    "$runtime_sha256" "$runtime"
 fi
 appimage=${APPIMAGE_OUT:-$out/gacast-$version-$arch.AppImage}
 mkdir -p "$(dirname "$appimage")"
@@ -122,5 +142,5 @@ if command -v appstreamcli >/dev/null; then
 fi
 # Extract-and-run: no FUSE needed on the build machine.
 ARCH=$arch VERSION="$version-$rev" APPIMAGE_EXTRACT_AND_RUN=1 \
-  "$tool" --no-appstream "$appdir" "$appimage"
+  "$tool" --no-appstream --runtime-file "$runtime" "$appdir" "$appimage"
 echo "Built $appimage"
