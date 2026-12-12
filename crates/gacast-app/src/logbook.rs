@@ -634,7 +634,11 @@ mod tests {
                 gacast_core::LogLevel::Info
             ]
         );
-        assert!(all.lines[0].line().ends_with("ERROR gacast_app::calls: first"));
+        assert!(
+            all.lines[0]
+                .line()
+                .ends_with("ERROR gacast_app::calls: first")
+        );
         // Past the most the viewer takes, the oldest go and the answer says so.
         let newest = book.entries(15, 2).unwrap().expect("lines");
         assert!(newest.cut);

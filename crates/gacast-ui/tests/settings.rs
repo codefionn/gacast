@@ -143,7 +143,7 @@ fn up_down_home_end_move_between_tabs_and_enter_or_space_activates() {
     // The list kept the keyboard, so the walk goes on from the tab that was chosen.
     assert_eq!(focused_name(&sim).as_deref(), Some("Licenses"));
 
-    for _ in 0..6 {
+    for _ in 0..7 {
         press(&ui, &mut sim, up());
     }
     assert_eq!(focused_name(&sim).as_deref(), Some("Security"));

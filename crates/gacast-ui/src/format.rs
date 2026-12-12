@@ -89,8 +89,10 @@ pub fn count(value: u64, style: DateStyle) -> String {
     out
 }
 
-/// `HH:MM` for a Matrix timestamp in milliseconds. 24 hours in every language. The time is
-/// UTC: the app has no time zone database, so a user in another zone reads the UTC time.
+/// `HH:MM` for a Matrix timestamp in milliseconds. 24 hours in every language.
+///
+/// The helpers here count in UTC. To show another zone, the caller adds the zone's offset to
+/// the timestamp first, as [`crate::Ui::clock`] does.
 pub fn clock(timestamp_ms: u64) -> String {
     let secs = timestamp_ms / MS_PER_SEC % SECS_PER_DAY;
     format!(

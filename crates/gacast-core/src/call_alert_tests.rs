@@ -123,10 +123,8 @@ fn the_users_own_call_does_not_ring() {
 fn a_call_the_user_is_in_does_not_ring() {
     let mut c = core();
     assert!(
-        c.dispatch(Command::JoinCall {
-            room: rid("!dm:x")
-        })
-        .is_some()
+        c.dispatch(Command::JoinCall { room: rid("!dm:x") })
+            .is_some()
     );
     let bob = bob_calls(&mut c, "!dm:x");
     assert_eq!(call_alert_for(&c.state, &rid("!dm:x"), &bob, true), None);
@@ -311,7 +309,10 @@ fn someone_joining_or_leaving_the_call_makes_a_sound() {
     assert_eq!(call_sound(Some(&two), Some(&again)), Some(CallSound::Join));
     // One left and one came at once: the leave wins.
     let swapped = call(CallPhase::Connected, &[("@me:x", "ME"), ("@eve:x", "EVE")]);
-    assert_eq!(call_sound(Some(&two), Some(&swapped)), Some(CallSound::Leave));
+    assert_eq!(
+        call_sound(Some(&two), Some(&swapped)),
+        Some(CallSound::Leave)
+    );
     // Who speaks or mutes is no news.
     let mut speaking = two.clone();
     speaking.participants[1].speaking = true;
@@ -339,7 +340,10 @@ fn leaving_a_live_call_makes_the_leave_sound() {
     // Moving to a call elsewhere leaves this one.
     let mut elsewhere = call(CallPhase::Connecting, &[]);
     elsewhere.room = rid("!dm:x");
-    assert_eq!(call_sound(Some(&live), Some(&elsewhere)), Some(CallSound::Leave));
+    assert_eq!(
+        call_sound(Some(&live), Some(&elsewhere)),
+        Some(CallSound::Leave)
+    );
     // A call that never connected leaves without a sound.
     let connecting = call(CallPhase::Connecting, &[]);
     assert_eq!(call_sound(Some(&connecting), None), None);

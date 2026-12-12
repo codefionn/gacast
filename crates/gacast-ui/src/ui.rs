@@ -742,13 +742,15 @@ pub enum SettingsTab {
     Notifications,
     Audio,
     Extensions,
+    /// The app's log: how far back, show, copy or save.
+    Logs,
     Changelog,
     Licenses,
 }
 
 impl SettingsTab {
     /// Every tab, top to bottom.
-    pub const ALL: [SettingsTab; 9] = [
+    pub const ALL: [SettingsTab; 10] = [
         SettingsTab::General,
         SettingsTab::Account,
         SettingsTab::Security,
@@ -756,6 +758,7 @@ impl SettingsTab {
         SettingsTab::Notifications,
         SettingsTab::Audio,
         SettingsTab::Extensions,
+        SettingsTab::Logs,
         SettingsTab::Changelog,
         SettingsTab::Licenses,
     ];
@@ -772,6 +775,7 @@ impl SettingsTab {
             SettingsTab::Notifications => "Notifications",
             SettingsTab::Audio => "Audio and calls",
             SettingsTab::Extensions => "Extensions",
+            SettingsTab::Logs => "Logs",
             SettingsTab::Changelog => "Changelog",
             SettingsTab::Licenses => "Licenses",
         }
@@ -787,6 +791,7 @@ impl SettingsTab {
             SettingsTab::Notifications => "notifications",
             SettingsTab::Audio => "audio",
             SettingsTab::Extensions => "extensions",
+            SettingsTab::Logs => "logs",
             SettingsTab::Changelog => "changelog",
             SettingsTab::Licenses => "licenses",
         }
@@ -1414,6 +1419,24 @@ pub(crate) struct TailKey {
     pub avatar: Option<gacast_core::Thumbnail>,
     /// The active account's user id: the profile entry takes that person's color.
     pub account: String,
+    /// What the quick settings of a right click on the profile entry show.
+    pub quick: QuickKey,
+}
+
+/// The quick settings a right click on the profile entry opens: the status, the microphone
+/// and the speakers with their volumes, and the accounts to switch to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct QuickKey {
+    /// The own status, `None` where the server has no presence.
+    pub presence: Option<gacast_core::PresenceKind>,
+    pub inputs: Vec<String>,
+    pub input: Option<String>,
+    pub input_level: u16,
+    pub outputs: Vec<String>,
+    pub output: Option<String>,
+    pub output_level: u16,
+    /// Every signed-in account with its homeserver's host, and whether it is the active one.
+    pub accounts: Vec<(AccountId, String, bool)>,
 }
 
 /// One account row of the home page.
@@ -2645,6 +2668,9 @@ pub(crate) struct Inner {
     pub restart_requested: Cell<bool>,
     /// Milliseconds since the Unix epoch.
     pub clock: RefCell<Box<dyn Fn() -> u64>>,
+    /// How far the time zone the window shows times in is ahead of UTC at a timestamp, in
+    /// milliseconds. UTC until the app sets the machine's zone.
+    pub zone: RefCell<Box<dyn Fn(u64) -> i64>>,
     pub passphrase: RefCell<Option<PassphraseState>>,
     pub passphrase_serial: Cell<u64>,
     pub servers: KeyedList<RoomId, Space>,
@@ -2932,6 +2958,7 @@ impl Ui {
             folder_opener: RefCell::new(Box::new(|_| {})),
             restart_requested: Cell::new(false),
             clock: RefCell::new(Box::new(system_millis)),
+            zone: RefCell::new(Box::new(|_| 0)),
             passphrase: RefCell::new(None),
             passphrase_serial: Cell::new(0),
             servers: KeyedList::new(size::row_estimate(), |_, s: &Space| s.id.clone()),
@@ -3231,17 +3258,47 @@ impl Ui {
         i18n::format(&self.inner.locale.borrow(), id, args)
     }
 
-    /// A time of day in the language of the window.
+    /// `timestamp_ms` moved by the offset of the window's time zone, so the UTC arithmetic of
+    /// [`crate::format`] reads the wall clock there.
     #[must_use]
-    pub fn clock(&self, timestamp_ms: u64) -> String {
-        crate::format::clock(timestamp_ms)
+    pub(crate) fn wall_ms(&self, timestamp_ms: u64) -> u64 {
+        let offset = (self.inner.zone.borrow())(timestamp_ms);
+        timestamp_ms.saturating_add_signed(offset)
     }
 
-    /// A date and time in words, in the language of the window and in UTC, as the timeline's
-    /// day lines have the date: "28 May 2026, 14:05", in German "28. Mai 2026, 14:05".
+    /// Sets the time zone times and dates are shown in, as its offset from UTC in
+    /// milliseconds at a given timestamp. The app passes the machine's zone; tests and stills
+    /// keep UTC.
+    pub fn set_zone(&self, offset_ms: impl Fn(u64) -> i64 + 'static) {
+        *self.inner.zone.borrow_mut() = Box::new(offset_ms);
+    }
+
+    /// Whether `item` is a room change the app has no words for ("Alice changed the room")
+    /// while Show other room changes is off: the timeline leaves it out.
+    #[must_use]
+    pub fn hidden_notice(&self, item: &TimelineItem) -> bool {
+        matches!(&item.body, gacast_core::TimelineBody::Notice(words) if words.id() == "timeline.notice.room")
+            && !self.with_state(|s| s.room_changes)
+    }
+
+    /// Whether two Matrix timestamps fall on the same day in the window's time zone.
+    #[must_use]
+    pub fn same_day(&self, a_ms: u64, b_ms: u64) -> bool {
+        crate::format::same_day(self.wall_ms(a_ms), self.wall_ms(b_ms))
+    }
+
+    /// A time of day in the language of the window and its time zone.
+    #[must_use]
+    pub fn clock(&self, timestamp_ms: u64) -> String {
+        crate::format::clock(self.wall_ms(timestamp_ms))
+    }
+
+    /// A date and time in words, in the language of the window and its time zone, as the
+    /// timeline's day lines have the date: "28 May 2026, 14:05", in German "28. Mai 2026,
+    /// 14:05".
     #[must_use]
     pub fn date_time(&self, timestamp_ms: u64) -> String {
-        let (year, month, day) = crate::format::day_parts(timestamp_ms);
+        let (year, month, day) = crate::format::day_parts(self.wall_ms(timestamp_ms));
         let month = self.t(&format!("date.month.{month}"));
         self.f(
             "date.day_time",
@@ -3254,15 +3311,13 @@ impl Ui {
         )
     }
 
-    /// The day of a Matrix timestamp in words, in the language of the window and in UTC:
-    /// "Thursday, 28 May 2026".
+    /// The day of a Matrix timestamp in words, in the language of the window and its time
+    /// zone: "Thursday, 28 May 2026".
     #[must_use]
     pub fn day_line(&self, timestamp_ms: u64) -> String {
-        let (year, month, day) = crate::format::day_parts(timestamp_ms);
-        let weekday = self.t(&format!(
-            "date.weekday.{}",
-            crate::format::weekday(timestamp_ms)
-        ));
+        let wall = self.wall_ms(timestamp_ms);
+        let (year, month, day) = crate::format::day_parts(wall);
+        let weekday = self.t(&format!("date.weekday.{}", crate::format::weekday(wall)));
         let month = self.t(&format!("date.month.{month}"));
         self.f(
             "timeline.day",
@@ -3650,6 +3705,8 @@ impl Ui {
         // Core turns verification with other people on or off without a change either: the
         // messages' "sender is not verified" follows.
         let peer_verification_command = matches!(command, Command::SetPeerVerification(_));
+        // The room changes the app has no words for come and go in the timeline.
+        let room_changes_command = matches!(command, Command::SetRoomChanges(_));
         let target = match &command {
             Command::RequestSelfVerification => Some(verify_target_self()),
             Command::RequestDeviceVerification { device } => Some(verify_target_device(device)),
@@ -3719,7 +3776,7 @@ impl Ui {
         if call_command {
             self.refresh_call_rows();
         }
-        if peer_verification_command && forward.is_some() {
+        if (peer_verification_command || room_changes_command) && forward.is_some() {
             self.refresh_senders(None);
         }
         if switching_account {
@@ -4032,6 +4089,7 @@ impl Ui {
                 // The lists follow core when the command or event ends; the Settings page's,
                 // the dock's and the home page's keys carry the switches.
                 Change::RailSettings => {}
+                Change::RoomChanges => self.refresh_senders(None),
                 // A message's "sender is not verified" shows only while verification is on.
                 Change::PeerVerification => self.refresh_senders(None),
                 // The overlay key carries the dialog's state.
@@ -5156,7 +5214,7 @@ impl Ui {
                     out.push(SubtreeReplacement::new(reference, view, "gacast updates"));
                 }
             }
-            SettingsTab::Changelog => {}
+            SettingsTab::Logs | SettingsTab::Changelog => {}
             SettingsTab::Licenses => {
                 let licenses = self.licenses_key();
                 if let Some(reference) = inner.regions.profile_licenses.update(&licenses) {
@@ -5905,6 +5963,26 @@ impl Ui {
             account: active_account(s)
                 .map(|a| a.id.as_str().to_owned())
                 .unwrap_or_default(),
+            quick: QuickKey {
+                presence: s.presence_supported.then_some(s.own_presence),
+                inputs: s.audio.inputs.clone(),
+                input: s.audio.input.clone(),
+                input_level: s.audio.input_level,
+                outputs: s.audio.outputs.clone(),
+                output: s.audio.output.clone(),
+                output_level: s.audio.output_level,
+                accounts: s
+                    .accounts
+                    .iter()
+                    .map(|a| {
+                        (
+                            a.id.clone(),
+                            crate::format::host(&a.homeserver).to_owned(),
+                            s.active_account.as_ref() == Some(&a.id),
+                        )
+                    })
+                    .collect(),
+            },
         })
     }
 

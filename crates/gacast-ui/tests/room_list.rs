@@ -179,6 +179,33 @@ fn the_time_is_a_clock_today_a_weekday_this_week_and_a_date_before() {
 }
 
 #[test]
+fn times_and_days_follow_the_time_zone() {
+    let _guard = serial();
+    let (ui, _sim, _) = start(fixtures::signed_in_with_spaces());
+    // Thursday 28 May 2026, noon UTC.
+    let now = fixtures::NOW_MS;
+    ui.set_clock(move || now);
+
+    // Two hours ahead of UTC it is 14:00 there.
+    ui.set_zone(|_| (2 * HOUR) as i64);
+    assert_eq!(ui.clock(now), "14:00");
+    assert!(ui.date_time(now).contains("14:00"), "{}", ui.date_time(now));
+    // 23:59 UTC on Wednesday is already Thursday there.
+    let late_wednesday = now - 12 * HOUR - MINUTE;
+    assert_eq!(ui.preview_time(late_wednesday), "01:59");
+    assert!(ui.same_day(late_wednesday, now));
+    assert!(ui.day_line(late_wednesday).starts_with("Thursday"));
+    assert_eq!(ui.preview_time(now - 14 * HOUR - MINUTE), "Wed");
+
+    // Five hours behind UTC, 04:00 UTC on Thursday is still Wednesday night.
+    ui.set_zone(|_| -((5 * HOUR) as i64));
+    let early_thursday = now - 8 * HOUR;
+    assert_eq!(ui.clock(early_thursday), "23:00");
+    assert_eq!(ui.preview_time(early_thursday), "Wed");
+    assert!(!ui.same_day(early_thursday, now));
+}
+
+#[test]
 fn rows_carry_the_preview_and_the_time_and_a_room_without_one_stays_short() {
     let _guard = serial();
     let (ui, mut sim, _) = start(fixtures::signed_in_with_spaces());

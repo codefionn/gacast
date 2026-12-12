@@ -1376,7 +1376,6 @@ fn handle_room_event(
 
 use livekit::prelude::Participant as Participant_;
 
-
 /// Makes aws-lc-rs the process's rustls crypto backend, once. LiveKit's signaling
 /// connection asks rustls for the process default, and with both ring and aws-lc-rs
 /// compiled in rustls panics instead of choosing. A backend installed earlier, by gacast

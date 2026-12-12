@@ -91,8 +91,8 @@ pub mod names {
     pub use super::licenses::names as licenses;
     pub use super::link::names as link;
     pub use super::location::names as location;
-    pub use super::log_view::names as logs;
     pub use super::lock::names as lock;
+    pub use super::log_view::names as logs;
     pub use super::login::names as login;
     pub use super::members::names as members;
     pub use super::message::names as message;

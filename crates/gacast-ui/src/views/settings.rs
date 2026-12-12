@@ -38,6 +38,7 @@ pub mod names {
     pub const SUB_SPACES: &str = "Show sub-spaces";
     pub const EMPTY_SERVERS: &str = "Show empty servers";
     pub const PEER_VERIFICATION: &str = "Verify with other people";
+    pub const ROOM_CHANGES: &str = "Show other room changes";
     /// The switch of the Autostart card.
     pub const AUTOSTART: &str = "Start gacast when I sign in";
     /// The switch of "Show notifications".
@@ -77,6 +78,7 @@ impl SettingsTab {
             SettingsTab::Notifications => super::notifications::names::PAGE,
             SettingsTab::Audio => calls::names::PAGE,
             SettingsTab::Extensions => extensions::names::TITLE,
+            SettingsTab::Logs => "Logs",
             SettingsTab::Changelog => changelog::names::TITLE,
             SettingsTab::Licenses => licenses::names::TITLE,
         }
@@ -93,6 +95,7 @@ impl SettingsTab {
             }
             SettingsTab::Audio => MdIcon::outlined("graphic_eq", outlined::ICON_GRAPHIC_EQ),
             SettingsTab::Extensions => MdIcon::outlined("extension", outlined::ICON_EXTENSION),
+            SettingsTab::Logs => MdIcon::outlined("article", outlined::ICON_ARTICLE),
             SettingsTab::Changelog => MdIcon::outlined("history", outlined::ICON_HISTORY),
             SettingsTab::Licenses => MdIcon::outlined("gavel", outlined::ICON_GAVEL),
         }
@@ -521,6 +524,26 @@ fn peer_verification_card(ui: &Ui, t: &Theme) -> AnyView {
             true,
             Command::SetPeerVerification,
             Some(ui.t("settings.peer_verification.hint")),
+        ),
+    )
+}
+
+/// The Room changes card of General: whether the timeline shows the changes to a room the
+/// app has no words for, as "Alice changed the room". Off by default.
+fn room_changes_card(ui: &Ui, t: &Theme) -> AnyView {
+    let on = ui.with_state(|s| s.room_changes);
+    settings_card(
+        t,
+        ui.t("settings.room_changes.title"),
+        ui.t("settings.room_changes.about"),
+        labelled_switch_if(
+            ui,
+            names::ROOM_CHANGES,
+            ui.t("settings.room_changes.on"),
+            on,
+            true,
+            Command::SetRoomChanges,
+            Some(ui.t("settings.room_changes.hint")),
         ),
     )
 }
@@ -1371,6 +1394,7 @@ pub(crate) fn page(ui: &Ui, tab: SettingsTab) -> AnyView {
                     .child(appearance_card(&ui, t))
                     .child(typing_card(&ui, t))
                     .child(link_previews_card(&ui, t))
+                    .child(room_changes_card(&ui, t))
                     .child(room_list_card(&ui, t))
                     .child(sidebar_card(&ui, t))
                     .child(peer_verification_card(&ui, t));
@@ -1381,7 +1405,6 @@ pub(crate) fn page(ui: &Ui, tab: SettingsTab) -> AnyView {
                 };
                 page.child(shortcuts_card(&ui, t))
                     .child(setup_card(&ui, t))
-                    .child(logs_card(&ui, t))
                     .child({
                         let key = ui.update_key();
                         AnyViewRef::new(
@@ -1390,6 +1413,7 @@ pub(crate) fn page(ui: &Ui, tab: SettingsTab) -> AnyView {
                         )
                     })
             }
+            SettingsTab::Logs => body.child(logs_card(&ui, t)),
             SettingsTab::Changelog => body.child(changelog::card(&ui, t)),
             SettingsTab::Licenses => body.child(licenses::card(&ui, t)),
             SettingsTab::Account => {

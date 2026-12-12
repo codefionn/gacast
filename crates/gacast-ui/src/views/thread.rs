@@ -442,7 +442,7 @@ pub(super) fn thread_rows(ui: &Ui, t: &Theme, d: &ThreadDock) -> AnyView {
             )
             // The time after the name, as in the room.
             .child(
-                Text::new(crate::format::clock(item.timestamp_ms))
+                Text::new(ui.clock(item.timestamp_ms))
                     .size(text::caption())
                     .reactive_attr(Attribute::Color, move || muted),
             );

@@ -8,6 +8,8 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+# The machine's time zone, for the times the window shows. `clock` alone reads it.
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 futures-util = "0.3"
 gacast-core = { path = "../gacast-core" }
 gacast-denoise = { path = "../gacast-denoise" }

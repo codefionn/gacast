@@ -547,6 +547,7 @@ pub fn build(mut config: AppConfig) -> (App, AppHandle) {
         core.apply(Event::Restoring(true));
     }
     let ui = Ui::new(core, Forward(command_tx));
+    ui.set_zone(local_offset_ms);
     ui.set_extensions_available(cfg!(feature = "extensions"));
     ui.set_custom_layouts(gacast_ui::layouts::list_from_json(&stored.layouts));
     if config.layout.is_none() {
@@ -801,6 +802,12 @@ pub fn build(mut config: AppConfig) -> (App, AppHandle) {
                                 (rail.empty_servers != default.empty_servers)
                                     .then(|| rail.empty_servers.to_string()),
                             )
+                            .await;
+                    }
+                    // Off is the default and is not stored.
+                    Command::SetRoomChanges(on) => {
+                        engine
+                            .save_setting(engine::SETTING_ROOM_CHANGES, on.then(|| on.to_string()))
                             .await;
                     }
                     Command::SetPeerVerification(on) => {
@@ -1784,6 +1791,19 @@ fn wall_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// How far the machine's time zone is ahead of UTC at `timestamp_ms`, in milliseconds. It
+/// asks per timestamp, so a message from summer reads in summer time in winter too. Zero when
+/// the zone can't be read.
+fn local_offset_ms(timestamp_ms: u64) -> i64 {
+    use chrono::{Local, Offset, TimeZone};
+    i64::try_from(timestamp_ms)
+        .ok()
+        .and_then(|ms| Local.timestamp_millis_opt(ms).single())
+        .map_or(0, |at| {
+            i64::from(at.offset().fix().local_minus_utc()) * 1_000
+        })
+}
+
 /// Whether the user is in a call. A failed call stays in the state until it is dismissed. It
 /// is not joined.
 fn in_call(s: &gacast_core::AppState) -> bool {
@@ -2149,6 +2169,20 @@ mod tests {
         handle.note_input();
         handle.lock_when_idle();
         assert!(matches!(rx.try_recv(), Ok(Command::Lock)));
+    }
+}
+
+#[cfg(test)]
+mod zone_tests {
+    #[test]
+    fn the_machine_zone_is_within_a_day_of_utc() {
+        // Zones run from 12 hours behind UTC to 14 ahead.
+        let offset = super::local_offset_ms(1_794_319_500_000);
+        assert!(
+            (-12 * 3_600_000..=14 * 3_600_000).contains(&offset),
+            "{offset}"
+        );
+        assert_eq!(offset % 60_000, 0, "zones go by whole minutes: {offset}");
     }
 }
 

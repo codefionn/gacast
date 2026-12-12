@@ -225,7 +225,8 @@ pub use room_settings::{
 pub use setup::{Setup, SetupStep};
 pub use state::{
     AppState, AuthState, Change, Command, Core, Event, ExploreState, InviteAnswer, LogEntry,
-    LogExport, LogLevel, LogLines, OpenThread, PendingOp, Selection, SidePanel, SyncMode, SyncState,
+    LogExport, LogLevel, LogLines, OpenThread, PendingOp, Selection, SidePanel, SyncMode,
+    SyncState,
 };
 pub use storage::{StorageSettings, StorageState};
 pub use trust::{

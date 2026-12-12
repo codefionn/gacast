@@ -453,6 +453,102 @@ fn agc_brings_quiet_and_loud_speech_to_the_target() {
     }
 }
 
+/// The output level over the frames `from..to` (samples) where the input speaks.
+fn level_between(out: &[i16], input: &[i16], from: usize, to: usize) -> f32 {
+    speech_level(&out[from..to], &input[from..to])
+}
+
+#[test]
+fn agc_reaches_the_target_within_the_first_words() {
+    // A quiet microphone used to start near silence and climb for seconds.
+    for start in [-45.0, -40.0, -30.0] {
+        let input = rms_dbfs_scale(&looped(&speech(), 0, 48_000 * 2), start);
+        let out = through_agc(&input);
+        let level = level_between(&out, &input, 48_000 / 2, 48_000);
+        assert!(
+            (level + 18.0).abs() <= 4.0,
+            "{start} dBFS speech: {level:.1} dBFS at 0.5 to 1 s"
+        );
+    }
+}
+
+#[test]
+fn agc_is_never_quieter_than_the_microphone_while_it_learns() {
+    // A click before quiet speech used to pass for a loud voice and cut the gain for seconds.
+    let speech = rms_dbfs_scale(&looped(&speech(), 0, 48_000 * 2), -40.0);
+    let mut input = vec![0i16; FRAME_SAMPLES];
+    for (i, s) in input.iter_mut().enumerate() {
+        *s = if i % 2 == 0 { 16_000 } else { -16_000 };
+    }
+    input.extend_from_slice(&speech);
+    let mut gc = GainControl::new();
+    let mut out = input.clone();
+    for (n, c) in out.chunks_exact_mut(FRAME_SAMPLES).enumerate() {
+        gc.process(c);
+        if n < 30 {
+            assert!(
+                gc.gain_db() >= 0.0,
+                "frame {n}: gain {:.1} dB",
+                gc.gain_db()
+            );
+        }
+    }
+    let level = level_between(&out, &input, 48_000 / 2, 48_000);
+    assert!(
+        (level + 18.0).abs() <= 4.0,
+        "{level:.1} dBFS after the click"
+    );
+}
+
+#[test]
+fn agc_keeps_its_gain_through_a_pause_between_turns() {
+    // After five seconds of listening the next words start at the gain the last ones had.
+    let speech = rms_dbfs_scale(&looped(&speech(), 0, 48_000 * 3), -40.0);
+    let mut gc = GainControl::new();
+    let mut buf = speech.clone();
+    for c in buf.chunks_exact_mut(FRAME_SAMPLES) {
+        gc.process(c);
+    }
+    let before = gc.gain_db();
+    assert!(before > 15.0, "gain {before:.1} dB");
+    let mut quiet = vec![5i16; FRAME_SAMPLES];
+    for _ in 0..500 {
+        quiet.fill(5);
+        gc.process(&mut quiet);
+    }
+    assert!(
+        (gc.gain_db() - before).abs() <= 1.0,
+        "{before:.1} dB before the pause, {:.1} dB after",
+        gc.gain_db()
+    );
+}
+
+#[test]
+fn agc_is_back_at_its_gain_soon_after_the_far_end_stops() {
+    let speech = rms_dbfs_scale(&looped(&speech(), 0, 48_000 * 3), -45.0);
+    let mut gc = GainControl::new();
+    let mut buf = speech.clone();
+    for c in buf.chunks_exact_mut(FRAME_SAMPLES) {
+        gc.process(c);
+    }
+    let learnt = gc.gain_db();
+    let mut buf = speech.clone();
+    for c in buf.chunks_exact_mut(FRAME_SAMPLES).take(100) {
+        gc.process_echo(c);
+    }
+    assert_eq!(gc.gain_db(), gacast_media::gain::ECHO_MAX_GAIN_DB);
+    // Ten frames, 100 ms, of the user's own voice again.
+    let mut buf = speech.clone();
+    for c in buf.chunks_exact_mut(FRAME_SAMPLES).take(10) {
+        gc.process(c);
+    }
+    assert!(
+        gc.gain_db() >= learnt - 1.0,
+        "{:.1} dB of {learnt:.1} dB after 100 ms",
+        gc.gain_db()
+    );
+}
+
 #[test]
 fn agc_does_not_amplify_silence() {
     // Digital silence stays silent, and very quiet noise comes out no louder.
@@ -501,6 +597,41 @@ impl Denoise for Halve {
         for s in frame {
             *s /= 2;
         }
+    }
+}
+
+/// Quiet speech through the whole chain with automatic gain on, as a call starts: the far end
+/// hears it at the target level from the first half second on, with the voice gate open or
+/// off.
+#[test]
+fn the_chain_brings_a_quiet_voice_up_at_the_start_of_a_call() {
+    let input = rms_dbfs_scale(&looped(&speech(), 0, 48_000 * 2), -42.0);
+    for gate in [
+        GateSettings::default(),
+        GateSettings {
+            mode: GateMode::Manual,
+            threshold_db: -60.0,
+            release_ms: 200,
+        },
+    ] {
+        let controls = MicControls::new(false, false, true);
+        controls.set_voice_gate(gate);
+        let src = Script {
+            data: input.clone(),
+            pos: 0,
+        };
+        let mut chain = MicChain::new(Box::new(src), FarEnd::new(), controls);
+        let mut out = Vec::with_capacity(input.len());
+        let mut f = [0i16; FRAME_SAMPLES];
+        for _ in 0..input.len() / FRAME_SAMPLES {
+            chain.read(&mut f);
+            out.extend_from_slice(&f);
+        }
+        let level = level_between(&out, &input, 48_000 / 2, 48_000);
+        assert!(
+            (level + 18.0).abs() <= 4.0,
+            "{gate:?}: {level:.1} dBFS at 0.5 to 1 s"
+        );
     }
 }
 

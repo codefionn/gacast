@@ -1780,7 +1780,11 @@ mod tests {
         // Running for minutes when the app started, or delivered by the first sync.
         assert!(!fresh_start(since - 300_000, since + 2_000, since));
         // Began after the watch, but long enough ago to be no ring any more.
-        assert!(!fresh_start(since + 5_000, since + 5_000 + START_FRESH_MS + 1, since));
+        assert!(!fresh_start(
+            since + 5_000,
+            since + 5_000 + START_FRESH_MS + 1,
+            since
+        ));
     }
 
     #[test]

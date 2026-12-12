@@ -119,12 +119,12 @@ mod tests {
     fn each_sound_is_short_gentle_and_ends_in_silence() {
         for sound in ALL {
             let s = samples(sound);
-            assert!(s.len() < SAMPLE_RATE as usize, "{sound:?} lasts a second or more");
-            let peak = s.iter().map(|v| v.unsigned_abs()).max().unwrap();
             assert!(
-                (3_000..16_000).contains(&peak),
-                "{sound:?} peaks at {peak}"
+                s.len() < SAMPLE_RATE as usize,
+                "{sound:?} lasts a second or more"
             );
+            let peak = s.iter().map(|v| v.unsigned_abs()).max().unwrap();
+            assert!((3_000..16_000).contains(&peak), "{sound:?} peaks at {peak}");
             assert!(s[0].unsigned_abs() < 100, "{sound:?} starts with a click");
             assert!(
                 s[s.len() - 1].unsigned_abs() < 100,
@@ -186,12 +186,21 @@ mod tests {
         while speakers.heard.total_samples() < want && std::time::Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(speakers.heard.total_samples() >= want, "the sound did not play to its end");
-        assert_eq!(*speakers.asked.lock().unwrap(), vec![Some("Headset".to_owned())]);
+        assert!(
+            speakers.heard.total_samples() >= want,
+            "the sound did not play to its end"
+        );
+        assert_eq!(
+            *speakers.asked.lock().unwrap(),
+            vec![Some("Headset".to_owned())]
+        );
         // At half the level the speakers get half the sound: a little less over the window,
         // which holds some silence after it too.
         let full = gacast_media::analysis::rms(&samples(CallSound::Leave));
         let heard = speakers.heard.rms_last(1_000);
-        assert!(heard > full * 0.25 && heard < full * 0.52, "{heard} of {full}");
+        assert!(
+            heard > full * 0.25 && heard < full * 0.52,
+            "{heard} of {full}"
+        );
     }
 }

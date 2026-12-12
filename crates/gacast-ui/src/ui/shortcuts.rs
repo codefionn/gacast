@@ -116,6 +116,26 @@ impl Ui {
         self.dispatch(Command::SelectRoom(room.clone()));
     }
 
+    /// The DMs entry of the rail: the direct message open last, with the list of direct
+    /// messages beside it. Before one was opened, or once it is gone, the list alone. One
+    /// step back leads to where the user was, not to the list on the way.
+    pub fn open_dms(&self) {
+        let last = self.with_state(|s| {
+            s.last_dm.clone().filter(|id| {
+                s.rooms.iter().any(|r| {
+                    r.id == *id && r.is_dm && r.membership == gacast_core::Membership::Joined
+                })
+            })
+        });
+        match last {
+            Some(room) => {
+                self.while_navigating(|| self.dispatch(Command::SelectDms));
+                self.dispatch(Command::SelectRoom(room));
+            }
+            None => self.dispatch(Command::SelectDms),
+        }
+    }
+
     /// Up in an empty composer: the composer takes the newest own message the user may
     /// change, as Edit on that message does. Returns false, leaving the key to the field,
     /// when the composer holds text, already changes a message, or there is none to change.

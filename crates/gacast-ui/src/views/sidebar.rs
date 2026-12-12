@@ -740,7 +740,7 @@ pub(crate) fn sidebar_head(ui: &Ui, key: &HeadKey) -> AnyView {
                             key.dms_selected,
                             Outline::Circle,
                             Extra::kept(ui.kept_ref(DM_ENTRY)),
-                            move || dm_ui.dispatch(Command::SelectDms),
+                            move || dm_ui.open_dms(),
                         ))
                         .child(badge_corner(unread_badge({
                             let unread = ui.inner.sig.dm_unread;
@@ -847,22 +847,163 @@ pub(crate) fn sidebar_tail(ui: &Ui, key: &TailKey) -> AnyView {
                 .child(
                     // A small settings gear on the entry's lower rim shows at first glance
                     // that the profile icon is where Settings live.
+                    // A right click opens the quick settings. Its kept reference lets the open
+                    // menu stay when a slider's move builds the tail again.
                     Stack::new()
                         .size(crate::theme::rail_item_badged(), size::icon())
-                        .child(rail_button(
-                            app,
-                            t,
-                            &profile,
-                            key.profile,
-                            Outline::Circle,
-                            move || {
-                                profile_ui.dispatch(Command::OpenProfile);
-                            },
+                        .child(AnyViewRef::new(
+                            ui.kept_ref(QUICK_MENU),
+                            schnellui::widgets::DragSource::new(profile.name.clone())
+                                .child(rail_button(
+                                    app,
+                                    t,
+                                    &profile,
+                                    key.profile,
+                                    Outline::Circle,
+                                    move || {
+                                        profile_ui.dispatch(Command::OpenProfile);
+                                    },
+                                ))
+                                .context_menu(quick_menu(&ui, &key.quick)),
                         ))
                         .child(settings_mark(t, key.profile)),
                 ),
         )
     }))
+}
+
+/// The kept reference of the profile entry with its quick settings.
+const QUICK_MENU: &str = "rail-quick-settings";
+
+/// The quick settings of the profile entry: the status, the microphone and the speakers with
+/// their volumes, the accounts, and the way to all settings.
+fn quick_menu(ui: &Ui, q: &crate::ui::QuickKey) -> schnellui::widgets::ContextMenu {
+    use gacast_core::AudioSettings;
+    use gacast_core::PresenceKind;
+    use schnellui::widgets::{ContextMenu, ContextMenuItem};
+    let title = ui.t("quick.title");
+    let mut menu = ContextMenu::new()
+        .spaced(true)
+        .min_width(crate::theme::volume_menu_w())
+        .name(title)
+        .text_size(text::control())
+        .row_height(crate::theme::menu_row());
+    if let Some(now) = q.presence {
+        menu = menu.item(ContextMenuItem::heading(ui.t("account.status")));
+        for kind in [
+            PresenceKind::Online,
+            PresenceKind::Unavailable,
+            PresenceKind::Offline,
+        ] {
+            // As on the Account page: the choice only changes what others see.
+            let label = if kind == PresenceKind::Offline {
+                ui.t("account.status_offline")
+            } else {
+                ui.m(&kind.message())
+            };
+            let pick_ui = ui.clone();
+            menu = menu.item(
+                ContextMenuItem::new(label)
+                    .selected(kind == now)
+                    .on_select(move || pick_ui.dispatch(Command::SetPresence(kind))),
+            );
+        }
+        menu = menu.item(ContextMenuItem::separator());
+    }
+    let end = |level: u16| {
+        ui.f(
+            "call.level_percent",
+            &[("percent", &ui.number(f32::from(level)))],
+        )
+    };
+    let level = |label: String, percent: u16, command: fn(u16) -> Command| {
+        let set_ui = ui.clone();
+        ContextMenuItem::slider(
+            label,
+            f32::from(percent),
+            f32::from(AudioSettings::MIN_LEVEL),
+            f32::from(AudioSettings::MAX_LEVEL),
+        )
+        .step(f32::from(AudioSettings::LEVEL_STEP))
+        .ends(end(AudioSettings::MIN_LEVEL), end(AudioSettings::MAX_LEVEL))
+        .on_change(move |v| set_ui.dispatch(command(v.round() as u16)))
+    };
+    let devices = |mut menu: ContextMenu,
+                   list: &[String],
+                   chosen: Option<&str>,
+                   none: &str,
+                   command: fn(String) -> Command| {
+        if list.is_empty() {
+            return menu.item(ContextMenuItem::new(ui.t(none)).enabled(false));
+        }
+        for device in list {
+            let on = chosen == Some(device.as_str());
+            let (pick_ui, pick) = (ui.clone(), device.clone());
+            menu = menu.item(
+                ContextMenuItem::new(super::calls::short(device))
+                    .selected(on)
+                    .on_select(move || {
+                        if !on {
+                            pick_ui.dispatch(command(pick.clone()));
+                        }
+                    }),
+            );
+        }
+        menu
+    };
+    menu = menu.item(ContextMenuItem::heading(ui.t("call.microphone")));
+    menu = devices(
+        menu,
+        &q.inputs,
+        q.input.as_deref(),
+        "call.no_microphone",
+        Command::SelectAudioInput,
+    );
+    menu = menu
+        .item(level(
+            ui.t("call.mic_level"),
+            q.input_level,
+            Command::SetInputLevel,
+        ))
+        .item(ContextMenuItem::separator())
+        .item(ContextMenuItem::heading(ui.t("call.speakers")));
+    menu = devices(
+        menu,
+        &q.outputs,
+        q.output.as_deref(),
+        "call.no_speakers",
+        Command::SelectAudioOutput,
+    );
+    menu = menu.item(level(
+        ui.t("call.speakers_level"),
+        q.output_level,
+        Command::SetOutputLevel,
+    ));
+    if q.accounts.len() > 1 {
+        menu = menu
+            .item(ContextMenuItem::separator())
+            .item(ContextMenuItem::heading(ui.t("home.accounts")));
+        for (id, host, active) in &q.accounts {
+            let (switch_ui, id) = (ui.clone(), id.clone());
+            let active = *active;
+            menu = menu.item(
+                ContextMenuItem::new(
+                    ui.f("quick.account", &[("user", &id.as_str()), ("host", host)]),
+                )
+                .selected(active)
+                .on_select(move || {
+                    if !active {
+                        switch_ui.dispatch(Command::SwitchAccount(id.clone()));
+                    }
+                }),
+            );
+        }
+    }
+    let open_ui = ui.clone();
+    menu.item(ContextMenuItem::separator()).item(
+        ContextMenuItem::new(ui.t("quick.all_settings"))
+            .on_select(move || open_ui.dispatch(Command::OpenProfile)),
+    )
 }
 
 /// The whole rail: head, the patched server list, tail.

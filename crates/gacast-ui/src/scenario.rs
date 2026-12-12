@@ -580,7 +580,7 @@ pub enum Scenario {
     SettingsAccountEmailFailed,
     /// Settings, General: the Language card with its three choices.
     SettingsGeneral,
-    /// Show logs on the Logs card: the viewer with a span of lines of every level.
+    /// Show logs on the Logs tab: the viewer with a span of lines of every level.
     SettingsLogs,
     /// The viewer narrowed to warnings and errors that mention the call.
     SettingsLogsFiltered,
@@ -7030,35 +7030,88 @@ fn log_fixture() -> gacast_core::LogLines {
             .to_owned(),
         cut: false,
         lines: vec![
-            line("14:05.120", LogLevel::Info, "gacast", "gacast 0.1.0 on linux x86_64"),
-            line("14:05.141", LogLevel::Warn, "gacast", "memory hardening incomplete"),
-            line("14:06.032", LogLevel::Info, "gacast_app::denoise", "noise suppression runs on the GPU"),
-            line("14:25.772", LogLevel::Info, "gacast_app::calls", "joining the call of !help:example.org"),
-            line("14:26.076", LogLevel::Debug, "gacast_matrix::rtc", "asked for the call server"),
-            line("14:26.561", LogLevel::Info, "gacast_app::calls", "connected to LiveKit as @alice:example.org:ALICE"),
-            line("14:26.613", LogLevel::Error, "matrix_sdk::http_client", "Error while sending request: 403 Sending delayed events is disabled"),
-            line("14:26.642", LogLevel::Warn, "gacast_rtc::session", "E2EE state for @bob:example.org:BOB: MissingKey"),
-            line("14:27.315", LogLevel::Info, "gacast_app::calls", "listening on the call server https://rtc.example.org too"),
-            line("14:44.244", LogLevel::Warn, "matrix_sdk_crypto::machine", "Received an unexpected encrypted to-device event"),
-            line("14:46.232", LogLevel::Debug, "gacast_app::calls", "the mix has 2 voices"),
-            line("15:02.010", LogLevel::Error, "gacast::panic", "panic on thread main at crates/gacast-app/src/calls.rs:812:9: the call left twice"),
+            line(
+                "14:05.120",
+                LogLevel::Info,
+                "gacast",
+                "gacast 0.1.0 on linux x86_64",
+            ),
+            line(
+                "14:05.141",
+                LogLevel::Warn,
+                "gacast",
+                "memory hardening incomplete",
+            ),
+            line(
+                "14:06.032",
+                LogLevel::Info,
+                "gacast_app::denoise",
+                "noise suppression runs on the GPU",
+            ),
+            line(
+                "14:25.772",
+                LogLevel::Info,
+                "gacast_app::calls",
+                "joining the call of !help:example.org",
+            ),
+            line(
+                "14:26.076",
+                LogLevel::Debug,
+                "gacast_matrix::rtc",
+                "asked for the call server",
+            ),
+            line(
+                "14:26.561",
+                LogLevel::Info,
+                "gacast_app::calls",
+                "connected to LiveKit as @alice:example.org:ALICE",
+            ),
+            line(
+                "14:26.613",
+                LogLevel::Error,
+                "matrix_sdk::http_client",
+                "Error while sending request: 403 Sending delayed events is disabled",
+            ),
+            line(
+                "14:26.642",
+                LogLevel::Warn,
+                "gacast_rtc::session",
+                "E2EE state for @bob:example.org:BOB: MissingKey",
+            ),
+            line(
+                "14:27.315",
+                LogLevel::Info,
+                "gacast_app::calls",
+                "listening on the call server https://rtc.example.org too",
+            ),
+            line(
+                "14:44.244",
+                LogLevel::Warn,
+                "matrix_sdk_crypto::machine",
+                "Received an unexpected encrypted to-device event",
+            ),
+            line(
+                "14:46.232",
+                LogLevel::Debug,
+                "gacast_app::calls",
+                "the mix has 2 voices",
+            ),
+            line(
+                "15:02.010",
+                LogLevel::Error,
+                "gacast::panic",
+                "panic on thread main at crates/gacast-app/src/calls.rs:812:9: the call left twice",
+            ),
         ],
     }
 }
 
-/// Settings, General with the log viewer open, in the state `scenario` names.
+/// Settings, Logs with the log viewer open, in the state `scenario` names.
 fn logs_scenario(scenario: Scenario) -> Result<Built, String> {
-    let mut built = open_settings(fixtures::signed_in_with_spaces(), SettingsTab::General)?;
-    click(
-        &built.ui,
-        &mut built.app,
-        Role::Button,
-        names::logs::SHOW,
-    )?;
+    let mut built = open_settings(fixtures::signed_in_with_spaces(), SettingsTab::Logs)?;
+    click(&built.ui, &mut built.app, Role::Button, names::logs::SHOW)?;
     if scenario != Scenario::SettingsLogsLoading {
-        built
-            .ui
-            .apply_event(Event::LogsLoaded(Ok(log_fixture())));
+        built.ui.apply_event(Event::LogsLoaded(Ok(log_fixture())));
         settle(&built.ui, &mut built.app);
     }
     match scenario {
@@ -7068,7 +7121,12 @@ fn logs_scenario(scenario: Scenario) -> Result<Built, String> {
             type_into(&built.ui, &mut built.app, names::logs::FILTER, "e2ee")?;
         }
         Scenario::SettingsLogsNoMatch => {
-            type_into(&built.ui, &mut built.app, names::logs::FILTER, "nothing like this")?;
+            type_into(
+                &built.ui,
+                &mut built.app,
+                names::logs::FILTER,
+                "nothing like this",
+            )?;
         }
         _ => {}
     }
@@ -7085,7 +7143,9 @@ fn check_logs(scenario: Scenario, tree: &a11y::A11yTreeDump, built: &Built) -> R
         .iter()
         .any(|c| *c == Command::LoadLogs { minutes: 60 })
     {
-        return Err(format!("Show logs did not ask for the last hour: {commands:?}"));
+        return Err(format!(
+            "Show logs did not ask for the last hour: {commands:?}"
+        ));
     }
     match scenario {
         Scenario::SettingsLogs => {
@@ -7141,10 +7201,13 @@ fn check_general(tree: &a11y::A11yTreeDump, built: &Built) -> Result<(), String>
     let ui = &built.ui;
     let nodes = flat(tree);
     need_text(tree, &ui.t("settings.language.about"))?;
-    // The Logs card: how far back, then the two ways out.
-    need_text(tree, &ui.t("settings.logs.title"))?;
-    need(tree, "button", &ui.t("settings.logs.copy"))?;
-    need(tree, "button", &ui.t("settings.logs.save"))?;
+    // The log has a tab of its own now.
+    if nodes
+        .iter()
+        .any(|n| n.role == "button" && n.name.as_deref() == Some(&*ui.t("settings.logs.copy")))
+    {
+        return Err("the Logs card is still on General".to_owned());
+    }
     let system = i18n::resolve(Language::System, None);
     let system_name = i18n::messages(Language::En)
         .get(&format!("language.{}", system.language()))

@@ -3103,6 +3103,7 @@ dependencies = [
 name = "gacast-app"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "futures-util",
  "gacast-app",
  "gacast-core",

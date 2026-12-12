@@ -70,6 +70,8 @@ pub(crate) const SETTING_RAIL_SUB_SPACES: &str = "rail_sub_spaces";
 pub(crate) const SETTING_RAIL_EMPTY_SERVERS: &str = "rail_empty_servers";
 /// Whether verification with other people is on. Stored only when on.
 pub(crate) const SETTING_PEER_VERIFICATION: &str = "peer_verification";
+/// "Show other room changes". Off by default, so only "true" is stored.
+pub(crate) const SETTING_ROOM_CHANGES: &str = "room_changes";
 pub(crate) const SETTING_PRESENCE: &str = "presence";
 pub(crate) const SETTING_NOTIFICATIONS: &str = "notifications";
 pub(crate) const SETTING_NOTIFICATION_CONTENT: &str = "notification_content";
@@ -1055,7 +1057,7 @@ impl Engine {
             let dir = engine.data_dir.join(account_dir_name(id.as_str()));
             let files = engine.account_files.clone();
             let stored = match key {
-                Some(key) => blocking(move || -> Option<[Option<String>; 22]> {
+                Some(key) => blocking(move || -> Option<[Option<String>; 23]> {
                     assert_off_ui_thread("GlueSQL");
                     let _held = lock(&files);
                     // A sign-out deletes the directory under this lock; do not make it again.
@@ -1086,6 +1088,7 @@ impl Engine {
                         db.get_setting(SETTING_RAIL_EMPTY_SERVERS).ok().flatten(),
                         db.get_setting(SETTING_PEER_VERIFICATION).ok().flatten(),
                         db.get_setting(SETTING_CALL_NOTIFICATIONS).ok().flatten(),
+                        db.get_setting(SETTING_ROOM_CHANGES).ok().flatten(),
                     ])
                 })
                 .await
@@ -1116,6 +1119,7 @@ impl Engine {
                 rail_empty_servers,
                 peer_verification,
                 call_notifications,
+                room_changes,
             ] = stored.unwrap_or_default();
             let voice_gate = crate::calls::decode_gate(gate.as_deref());
             // Absent or unreadable means 100 %. One out of range is clamped.
@@ -1158,6 +1162,9 @@ impl Engine {
                     )));
                     let _ = engine.queue.send(Item::Event(Event::PeerVerificationLoaded(
                         peer_verification.as_deref() == Some("true"),
+                    )));
+                    let _ = engine.queue.send(Item::Event(Event::RoomChangesLoaded(
+                        room_changes.as_deref() == Some("true"),
                     )));
                     // Notifications for the first sync must already obey the stored switches.
                     let _ = engine

@@ -1140,7 +1140,10 @@ fn a_server_with_only_sub_spaces_waits_behind_the_button_above_explore() {
     settle(&ui, &mut sim);
     let names = button_names(&sim);
     assert!(names.contains(&"Matrix HQ".to_owned()), "{names:?}");
-    assert!(!names.iter().any(|n| n.ends_with("hidden server")), "{names:?}");
+    assert!(
+        !names.iter().any(|n| n.ends_with("hidden server")),
+        "{names:?}"
+    );
 }
 
 /// With sub-spaces off, a sub-space has no entry and its rooms are on the homeserver's list.
@@ -1168,4 +1171,116 @@ fn sub_spaces_turned_off_leave_the_sidebar() {
     }));
     settle(&ui, &mut sim);
     assert!(!button_names(&sim).contains(&"Rust Working Groups".to_owned()));
+}
+
+/// The DMs entry opens the direct message open last, so going to a server and back does not
+/// close the chat. Before one was opened it shows the list alone.
+#[test]
+fn the_dms_entry_opens_the_direct_message_open_last() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = start(fixtures::signed_in_with_spaces());
+    let selection = |ui: &gacast_ui::Ui| ui.with_state(|s| s.selection.clone());
+    click(&ui, &mut sim, Role::Button, "Direct messages");
+    assert_eq!(selection(&ui), gacast_core::Selection::Dms);
+
+    click(&ui, &mut sim, Role::Button, "Carol");
+    let carol = gacast_core::Selection::Room(fixtures::room_id("dm-carol"));
+    assert_eq!(selection(&ui), carol);
+    click(&ui, &mut sim, Role::Button, "Rust Lang");
+    click(&ui, &mut sim, Role::Button, "general");
+    click(&ui, &mut sim, Role::Button, "Direct messages");
+    assert_eq!(selection(&ui), carol);
+    assert!(ui.with_state(|s| s.space_context.is_none() && !s.homeserver_context));
+}
+
+/// The menu a right click on the profile entry opens: the status, the microphone and the
+/// speakers with their volumes, and the other account.
+#[test]
+fn a_right_click_on_the_profile_opens_quick_settings() {
+    use gacast_core::{AudioSettings, PresenceKind};
+    use schnellui::accesskit_action::{Action, ActionData};
+    let _guard = serial();
+    let mut core = fixtures::signed_in_two_accounts();
+    core.apply(Event::PresenceSupported(true));
+    core.apply(Event::AudioDevices(AudioSettings {
+        inputs: vec!["Desk mic".into(), "Headset mic".into()],
+        input: Some("Desk mic".into()),
+        outputs: vec!["Speakers".into()],
+        ..AudioSettings::default()
+    }));
+    let (ui, mut sim, sink) = start(core);
+    let open = |ui: &gacast_ui::Ui, sim: &mut schnellui::testing::Simulator| {
+        sim.action(Action::ShowContextMenu, Role::Group, Some("Profile"), None)
+            .expect("the profile's menu");
+        settle(ui, sim);
+    };
+    open(&ui, &mut sim);
+    let rows = sim.names(Role::MenuItem);
+    for row in [
+        "Online",
+        "Away",
+        "Appear offline",
+        "Desk mic",
+        "Headset mic",
+        "Speakers",
+        "All settings",
+    ] {
+        assert!(rows.iter().any(|r| r == row), "no {row:?} in {rows:?}");
+    }
+    assert_eq!(
+        sim.names(Role::Slider),
+        vec!["Microphone volume".to_owned(), "Speaker volume".to_owned()]
+    );
+    let other = ui.with_state(|s| {
+        s.accounts
+            .iter()
+            .find(|a| s.active_account.as_ref() != Some(&a.id))
+            .unwrap()
+            .id
+            .clone()
+    });
+    let other_row = rows
+        .iter()
+        .find(|r| r.starts_with(other.as_str()))
+        .unwrap_or_else(|| panic!("no row for {other:?} in {rows:?}"))
+        .clone();
+
+    sink.clear();
+    sim.click(Role::MenuItem, Some("Away")).unwrap();
+    settle(&ui, &mut sim);
+    assert_eq!(
+        sink.commands(),
+        vec![Command::SetPresence(PresenceKind::Unavailable)]
+    );
+
+    open(&ui, &mut sim);
+    sink.clear();
+    sim.click(Role::MenuItem, Some("Headset mic")).unwrap();
+    settle(&ui, &mut sim);
+    assert_eq!(
+        sink.commands(),
+        vec![Command::SelectAudioInput("Headset mic".into())]
+    );
+
+    open(&ui, &mut sim);
+    sink.clear();
+    sim.action(
+        Action::SetValue,
+        Role::Slider,
+        Some("Microphone volume"),
+        Some(ActionData::Value("120".into())),
+    )
+    .unwrap();
+    settle(&ui, &mut sim);
+    assert_eq!(sink.commands(), vec![Command::SetInputLevel(120)]);
+    assert!(
+        sim.find(Role::Slider, Some("Microphone volume")).is_ok(),
+        "the move closed the menu"
+    );
+
+    open(&ui, &mut sim);
+    sink.clear();
+    sim.click(Role::MenuItem, Some(&other_row)).unwrap();
+    settle(&ui, &mut sim);
+    assert_eq!(sink.commands(), vec![Command::SwitchAccount(other)]);
 }

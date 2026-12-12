@@ -1,4 +1,4 @@
-//! The Logs card of Settings > General: pick how far back, then copy or save.
+//! The Logs tab of Settings: pick how far back, then copy or save.
 
 mod common;
 
@@ -13,7 +13,7 @@ fn the_log_of_the_chosen_time_is_copied_or_saved() {
     let (ui, mut sim, sink) = start(fixtures::signed_in_with_spaces());
     let clipboard = MemoryClipboard::new();
     ui.set_clipboard(clipboard.clone());
-    open_tab(&ui, &mut sim, SettingsTab::General);
+    open_tab(&ui, &mut sim, SettingsTab::Logs);
 
     // An hour unless the user says otherwise.
     assert!(sim.has_state(Role::Radio, Some("Last hour"), "checked"));
@@ -80,7 +80,7 @@ fn the_viewer_shows_filters_and_copies_the_lines_of_the_chosen_time() {
     let (ui, mut sim, sink) = start(fixtures::signed_in_with_spaces());
     let clipboard = MemoryClipboard::new();
     ui.set_clipboard(clipboard.clone());
-    open_tab(&ui, &mut sim, SettingsTab::General);
+    open_tab(&ui, &mut sim, SettingsTab::Logs);
     click(&ui, &mut sim, Role::Radio, "Last 15 minutes");
 
     click(&ui, &mut sim, Role::Button, "Show logs");
@@ -91,9 +91,21 @@ fn the_viewer_shows_filters_and_copies_the_lines_of_the_chosen_time() {
         cut: false,
         lines: vec![
             entry(LogLevel::Info, "gacast_app::calls", "joining the call"),
-            entry(LogLevel::Warn, "gacast_rtc::session", "E2EE state: MissingKey"),
-            entry(LogLevel::Error, "matrix_sdk::http_client", "403 delayed events"),
-            entry(LogLevel::Debug, "gacast_matrix::rtc", "asked for the call server"),
+            entry(
+                LogLevel::Warn,
+                "gacast_rtc::session",
+                "E2EE state: MissingKey",
+            ),
+            entry(
+                LogLevel::Error,
+                "matrix_sdk::http_client",
+                "403 delayed events",
+            ),
+            entry(
+                LogLevel::Debug,
+                "gacast_matrix::rtc",
+                "asked for the call server",
+            ),
         ],
     })));
     settle(&ui, &mut sim);
@@ -122,7 +134,12 @@ fn the_viewer_shows_filters_and_copies_the_lines_of_the_chosen_time() {
     assert!(mentions(&sim, "Copied."));
 
     // A filter that leaves nothing says so, and Clear filter brings the lines back.
-    type_into(&ui, &mut sim, "Filter by words or module", "nothing like this");
+    type_into(
+        &ui,
+        &mut sim,
+        "Filter by words or module",
+        "nothing like this",
+    );
     assert!(mentions(&sim, "No line matches."));
     click(&ui, &mut sim, Role::Button, "Clear filter");
     assert!(mentions(&sim, "2 of 4 lines."));

@@ -667,6 +667,9 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
         let Some(item) = ui.inner.timeline.get(&key) else {
             return boxed(Column::new());
         };
+        if ui.hidden_notice(&item) {
+            return boxed(Column::new());
+        }
         let name = sender(&item);
         // A message right after one of the same sender continues it: no avatar and no name.
         let before = previous(&ui, key);
@@ -675,7 +678,7 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
         // The first message of a day gets the date above it, and starts a group of its own.
         let new_day = before
             .as_ref()
-            .is_none_or(|b| !crate::format::same_day(b.timestamp_ms, item.timestamp_ms));
+            .is_none_or(|b| !ui.same_day(b.timestamp_ms, item.timestamp_ms));
         // The first unread message starts a group too, under its line.
         let unread = ui.unread_starts_at(&item.id);
         // A change to the room is no message: one after it starts a group again.
@@ -1454,8 +1457,12 @@ fn bot_tag(ui: &Ui, t: &Theme) -> AnyView {
 fn previous(ui: &Ui, key: u64) -> Option<TimelineItem> {
     let keys = ui.inner.timeline.keys();
     let at = keys.iter().position(|k| *k == key)?;
-    let before = keys.get(at.checked_sub(1)?)?;
-    ui.inner.timeline.get(before)
+    // A room change the timeline leaves out does not split a group.
+    keys[..at]
+        .iter()
+        .rev()
+        .filter_map(|k| ui.inner.timeline.get(k))
+        .find(|item| !ui.hidden_notice(item))
 }
 
 /// The sender's name as a button, their identity mark and the time. A long name gives way in a

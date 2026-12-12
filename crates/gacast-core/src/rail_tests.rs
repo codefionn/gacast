@@ -324,7 +324,9 @@ fn room_in(id: &str, parent: &str) -> crate::RoomSummary {
 fn joined_sub_spaces_stay_off_the_sidebar_by_default() {
     let mut c = signed_in(&["!hq:y", "!other:y"]);
     c.apply(Event::SubSpacesChanged(vec![sub("!dev:y", "!hq:y")]));
-    c.apply(Event::RoomsChanged(ListDiff::Reset(vec![room_in("!lobby:y", "!hq:y")])));
+    c.apply(Event::RoomsChanged(ListDiff::Reset(vec![room_in(
+        "!lobby:y", "!hq:y",
+    )])));
     assert!(!c.state().rail.sub_spaces);
     assert_eq!(ids(&rail_spaces(c.state())), ["!hq:y", "!other:y"]);
 }
@@ -335,7 +337,9 @@ fn joined_sub_spaces_follow_their_parent_until_turned_off() {
     show_sub_spaces(&mut c);
     c.apply(Event::SubSpacesChanged(vec![sub("!dev:y", "!hq:y")]));
     // HQ has a room of its own, so it is no empty server.
-    c.apply(Event::RoomsChanged(ListDiff::Reset(vec![room_in("!lobby:y", "!hq:y")])));
+    c.apply(Event::RoomsChanged(ListDiff::Reset(vec![room_in(
+        "!lobby:y", "!hq:y",
+    )])));
     assert_eq!(
         ids(&rail_spaces(c.state())),
         ["!hq:y", "!dev:y", "!other:y"]
@@ -361,7 +365,9 @@ fn a_server_with_only_sub_spaces_is_hidden_until_the_user_keeps_empty_servers() 
     let mut c = signed_in(&["!hq:y", "!fresh:y"]);
     show_sub_spaces(&mut c);
     c.apply(Event::SubSpacesChanged(vec![sub("!dev:y", "!hq:y")]));
-    c.apply(Event::RoomsChanged(ListDiff::Reset(vec![room_in("!code:y", "!dev:y")])));
+    c.apply(Event::RoomsChanged(ListDiff::Reset(vec![room_in(
+        "!code:y", "!dev:y",
+    )])));
     // HQ holds only the sub-space. A space with nothing in it yet stays.
     assert!(crate::is_empty_server(c.state(), &rid("!hq:y")));
     assert!(!crate::is_empty_server(c.state(), &rid("!fresh:y")));
@@ -372,7 +378,10 @@ fn a_server_with_only_sub_spaces_is_hidden_until_the_user_keeps_empty_servers() 
         sub_spaces: true,
         empty_servers: true,
     }));
-    assert_eq!(ids(&rail_spaces(c.state())), ["!hq:y", "!dev:y", "!fresh:y"]);
+    assert_eq!(
+        ids(&rail_spaces(c.state())),
+        ["!hq:y", "!dev:y", "!fresh:y"]
+    );
     assert!(crate::hidden_servers(c.state()).is_empty());
 }
 
@@ -382,7 +391,9 @@ fn a_room_of_its_own_makes_a_server_show_again() {
     show_sub_spaces(&mut c);
     c.apply(Event::SubSpacesChanged(vec![sub("!dev:y", "!hq:y")]));
     assert_eq!(ids(&rail_spaces(c.state())), ["!dev:y"]);
-    c.apply(Event::RoomsChanged(ListDiff::Reset(vec![room_in("!news:y", "!hq:y")])));
+    c.apply(Event::RoomsChanged(ListDiff::Reset(vec![room_in(
+        "!news:y", "!hq:y",
+    )])));
     assert_eq!(ids(&rail_spaces(c.state())), ["!hq:y", "!dev:y"]);
 }
 

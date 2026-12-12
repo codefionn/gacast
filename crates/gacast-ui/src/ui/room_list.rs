@@ -236,19 +236,20 @@ impl Ui {
     }
 
     /// When a room's last message came, as short as the list needs it: the time today, the
-    /// weekday within a week, else the day and the month. In UTC, like every time the app
-    /// shows.
+    /// weekday within a week, else the day and the month. Days go by the window's time zone,
+    /// like every time the app shows.
     #[must_use]
     pub fn preview_time(&self, timestamp_ms: u64) -> String {
-        let now = (self.inner.clock.borrow())();
-        match crate::format::recency(timestamp_ms, now) {
+        let now = self.wall_ms((self.inner.clock.borrow())());
+        let wall = self.wall_ms(timestamp_ms);
+        match crate::format::recency(wall, now) {
             Recency::Today => self.clock(timestamp_ms),
             Recency::ThisWeek => self.t(&format!(
                 "date.weekday_short.{}",
-                crate::format::weekday(timestamp_ms)
+                crate::format::weekday(wall)
             )),
             Recency::Older => {
-                let (_, month, day) = crate::format::day_parts(timestamp_ms);
+                let (_, month, day) = crate::format::day_parts(wall);
                 let month = self.t(&format!("date.month_short.{month}"));
                 self.f("rooms.preview.date", &[("day", &day), ("month", &month)])
             }

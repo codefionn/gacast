@@ -14,8 +14,12 @@ pub(crate) const LOG_SPANS: [u32; 4] = [15, 60, 24 * 60, 7 * 24 * 60];
 /// The span a fresh window starts with.
 pub(crate) const LOG_SPAN_DEFAULT: u32 = 60;
 /// The levels the viewer narrows to, each with those above it. Trace lines are not kept.
-pub(crate) const LOG_LEVELS: [LogLevel; 4] =
-    [LogLevel::Trace, LogLevel::Info, LogLevel::Warn, LogLevel::Error];
+pub(crate) const LOG_LEVELS: [LogLevel; 4] = [
+    LogLevel::Trace,
+    LogLevel::Info,
+    LogLevel::Warn,
+    LogLevel::Error,
+];
 /// The most lines the viewer draws: the newest that match. Copy takes every match.
 pub(crate) const LOG_ROWS_MOST: usize = 300;
 
@@ -226,7 +230,11 @@ impl Ui {
     /// Opens or closes one of the viewer's menus.
     pub(crate) fn toggle_log_menu(&self, menu: LogMenu) {
         self.edit_log_view(|v| {
-            v.menu = if v.menu == Some(menu) { None } else { Some(menu) };
+            v.menu = if v.menu == Some(menu) {
+                None
+            } else {
+                Some(menu)
+            };
         });
     }
 
@@ -300,12 +308,16 @@ impl Ui {
     /// Copy: puts every line the filter leaves on the clipboard, under a head that says what
     /// wrote them and how they were narrowed.
     pub fn copy_log_lines(&self) {
-        let Some((head, level, filter)) = self.inner.log_view.borrow().as_ref().and_then(|v| {
-            match &v.load {
-                LogLoad::Loaded(lines) => Some((lines.head.clone(), v.level, v.filter.clone())),
-                _ => None,
-            }
-        }) else {
+        let Some((head, level, filter)) =
+            self.inner
+                .log_view
+                .borrow()
+                .as_ref()
+                .and_then(|v| match &v.load {
+                    LogLoad::Loaded(lines) => Some((lines.head.clone(), v.level, v.filter.clone())),
+                    _ => None,
+                })
+        else {
             return;
         };
         let (shown, _) = self.log_matches();

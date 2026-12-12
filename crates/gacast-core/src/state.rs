@@ -250,6 +250,10 @@ pub struct AppState {
     /// The saved `peer_verification` arrived since the account signed in. Until then a
     /// request from another person is held, not cancelled.
     pub(crate) peer_verification_loaded: bool,
+    /// Whether the timeline shows the room changes the app has no words of its own for, as
+    /// "Alice changed the room" (a call joined or left, a widget, a redacted change). Off by
+    /// default. Saved for the account.
+    pub room_changes: bool,
     /// The spaces the user pinned to the sidebar, saved for the account. See [`crate::on_rail`].
     pub pinned_spaces: std::collections::BTreeSet<RoomId>,
     /// The saved pins arrived ([`Event::PinnedSpaces`]) since the account signed in.
@@ -270,6 +274,8 @@ pub struct AppState {
     /// The user is browsing the homeserver's list (the rooms in no joined space), kept while
     /// a room from it is open. Never set together with `space_context`.
     pub homeserver_context: bool,
+    /// The direct message opened last. The DMs entry of the rail opens it again.
+    pub last_dm: Option<RoomId>,
     pub timeline: Option<(RoomId, Vec<TimelineItem>)>,
     /// The thread open in the side panel, of the open room.
     pub thread: Option<OpenThread>,
@@ -618,6 +624,7 @@ impl Default for AppState {
             rail: crate::RailSettings::default(),
             peer_verification: false,
             peer_verification_loaded: false,
+            room_changes: false,
             pinned_spaces: std::collections::BTreeSet::new(),
             pinned_spaces_loaded: false,
             pin_edits: Vec::new(),
@@ -627,6 +634,7 @@ impl Default for AppState {
             selection: Selection::Dms,
             space_context: None,
             homeserver_context: false,
+            last_dm: None,
             timeline: None,
             thread: None,
             threads: None,
@@ -894,6 +902,8 @@ pub enum Command {
     SetRailSettings(crate::RailSettings),
     /// Turns verification with other people on or off. The app stores it.
     SetPeerVerification(bool),
+    /// Shows or hides the room changes the app has no words for. The app stores it.
+    SetRoomChanges(bool),
     /// Turns OS notifications on or off. The app stores it; the adapter gets nothing.
     SetNotifications(bool),
     /// Turns "Show message content" in OS notifications on or off. The app stores it.
@@ -2276,6 +2286,8 @@ pub enum Event {
     RailSettingsLoaded(crate::RailSettings),
     /// The stored "Verify with other people" setting of the active account was read.
     PeerVerificationLoaded(bool),
+    /// The stored "Show other room changes" setting of the active account was read.
+    RoomChangesLoaded(bool),
     /// The joined sub-spaces of the top-level spaces, all of them. They replace the ones held.
     SubSpacesChanged(Vec<crate::SubSpace>),
     /// The stored call volumes of the active account were read. They replace the ones held.
@@ -2785,6 +2797,8 @@ pub enum Change {
     RailSettings,
     /// `peer_verification` changed.
     PeerVerification,
+    /// `room_changes` changed.
+    RoomChanges,
     /// `call_volumes` changed.
     CallVolumes,
     /// `echo` changed: a profile, the default devices or the setup's run.
@@ -4933,6 +4947,13 @@ impl Core {
                 s.spaces = crate::rail::merged_spaces(s);
                 Some(cmd)
             }
+            Command::SetRoomChanges(on) => {
+                if s.room_changes == on {
+                    return None;
+                }
+                s.room_changes = on;
+                Some(cmd)
+            }
             Command::SetPeerVerification(on) => {
                 if s.peer_verification == on && s.peer_verification_loaded {
                     return None;
@@ -5187,6 +5208,9 @@ impl Core {
                     s.select_after_create = 0;
                 }
                 s.selection = Selection::Room(id.clone());
+                if s.rooms.iter().any(|r| r.id == *id && r.is_dm) {
+                    s.last_dm = Some(id.clone());
+                }
                 if matches!(&s.timeline, Some((open, _)) if open == id) {
                     // Already subscribed: keep the items and the live header.
                     if !matches!(&s.header, Some((h, _)) if h == id) {
@@ -6548,6 +6572,12 @@ impl Core {
                     out.push(Change::RailSettings);
                 }
             }
+            Event::RoomChangesLoaded(on) => {
+                if s.room_changes != on {
+                    s.room_changes = on;
+                    out.push(Change::RoomChanges);
+                }
+            }
             Event::PeerVerificationLoaded(on) => {
                 let changed = s.peer_verification != on;
                 s.peer_verification = on;
@@ -7590,9 +7620,11 @@ fn refuse_peer_request(s: &mut AppState) -> bool {
     if s.peer_verification || !s.peer_verification_loaded {
         return false;
     }
-    let Some(v) = s.trust.verification.as_ref().filter(|v| {
-        v.incoming && !v.self_verification && v.phase == VerificationPhase::Requested
-    }) else {
+    let Some(v) =
+        s.trust.verification.as_ref().filter(|v| {
+            v.incoming && !v.self_verification && v.phase == VerificationPhase::Requested
+        })
+    else {
         return false;
     };
     s.cancelled_by_us = Some(v.id.clone());
@@ -7628,6 +7660,7 @@ fn reset_account_data(s: &mut AppState) {
     s.rail = crate::RailSettings::default();
     s.peer_verification = false;
     s.peer_verification_loaded = false;
+    s.room_changes = false;
     s.pinned_spaces.clear();
     s.pinned_spaces_loaded = false;
     s.pin_edits.clear();

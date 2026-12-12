@@ -685,7 +685,10 @@ fn participants_by(rows: &[Row], who: &dyn Fn(&str) -> (String, String)) -> Vec<
             display_name: None,
             speaking: r.speaking,
             muted: r.muted,
-            encrypted: r.encrypted,
+            // LiveKit counts a participant with no tracks as not encrypted. A member of a call
+            // across servers is such a listener on our SFU and sends their media on theirs:
+            // what sends nothing leaks nothing.
+            encrypted: r.encrypted || !r.media,
             camera: r.camera,
             screen: r.screen,
         };
@@ -720,7 +723,11 @@ fn apply_rtc(rows: &mut Vec<Row>, event: &RtcEvent) -> bool {
         RtcEvent::Joined(p) => match rows.iter_mut().find(|r| r.identity == p.identity) {
             Some(r) => {
                 r.muted = p.muted;
-                r.encrypted = p.encrypted;
+                // A listener of the same identity on another SFU has no tracks: it does not
+                // make the publisher's encrypted media read as plain.
+                if p.encrypted || !r.media {
+                    r.encrypted = p.encrypted;
+                }
                 r.media |= p.muted || p.encrypted;
             }
             None => rows.push(Row {
@@ -755,7 +762,8 @@ fn apply_rtc(rows: &mut Vec<Row>, event: &RtcEvent) -> bool {
         } => {
             if let Some(r) = rows.iter_mut().find(|r| r.identity == *identity) {
                 r.encrypted = *encrypted;
-                r.media = true;
+                // The last track gone reads as not encrypted, which sends nothing either.
+                r.media |= *encrypted;
             }
         }
         RtcEvent::VideoPublished { identity, kind } => set_video(rows, identity, *kind, true),
@@ -3122,6 +3130,83 @@ mod tests {
                 speaking: true
             }
         ));
+    }
+
+    /// A member of a call across servers who only listens on our SFU has no tracks there.
+    /// LiveKit calls that not encrypted, but nothing of theirs is sent in the plain.
+    #[test]
+    fn a_listener_with_no_tracks_does_not_read_as_unencrypted() {
+        let mut rows = Vec::new();
+        let quiet = |identity: &str| Participant {
+            encrypted: false,
+            ..p(identity, false)
+        };
+        apply_rtc(&mut rows, &RtcEvent::Joined(quiet("@b:far:B")));
+        let who = |identity: &str| {
+            let (user, device) = split_identity(identity);
+            (user.to_owned(), device.to_owned())
+        };
+        assert!(participants_by(&rows, &who)[0].encrypted);
+        // Losing the last track says "not encrypted" and still sends nothing.
+        apply_rtc(
+            &mut rows,
+            &RtcEvent::Encrypted {
+                identity: "@b:far:B".into(),
+                encrypted: false,
+            },
+        );
+        assert!(participants_by(&rows, &who)[0].encrypted);
+    }
+
+    /// Someone who sends media without encryption still reads as such.
+    #[test]
+    fn a_publisher_without_encryption_reads_as_unencrypted() {
+        let mut rows = Vec::new();
+        let quiet = |identity: &str| Participant {
+            encrypted: false,
+            ..p(identity, false)
+        };
+        apply_rtc(&mut rows, &RtcEvent::Joined(quiet("@c:x:C")));
+        for event in [
+            RtcEvent::Muted {
+                identity: "@c:x:C".into(),
+                muted: false,
+            },
+            RtcEvent::Encrypted {
+                identity: "@c:x:C".into(),
+                encrypted: false,
+            },
+        ] {
+            apply_rtc(&mut rows, &event);
+        }
+        let who = |identity: &str| {
+            let (user, device) = split_identity(identity);
+            (user.to_owned(), device.to_owned())
+        };
+        assert!(!participants_by(&rows, &who)[0].encrypted);
+    }
+
+    /// Both SFUs of a call across servers can give a device the same identity. The listener
+    /// joining on ours, with no tracks, leaves the publisher's encryption alone.
+    #[test]
+    fn a_listener_of_the_same_identity_keeps_the_publisher_encrypted() {
+        let mut rows = Vec::new();
+        apply_rtc(&mut rows, &RtcEvent::Joined(p("@b:far:B", true)));
+        apply_rtc(
+            &mut rows,
+            &RtcEvent::Encrypted {
+                identity: "@b:far:B".into(),
+                encrypted: true,
+            },
+        );
+        apply_rtc(
+            &mut rows,
+            &RtcEvent::Joined(Participant {
+                encrypted: false,
+                ..p("@b:far:B", true)
+            }),
+        );
+        assert!(rows[0].encrypted, "{rows:?}");
     }
 
     /// Bob publishes on his SFU as `@b:far:B` and listens on ours under a hash. Both are

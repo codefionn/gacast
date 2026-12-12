@@ -97,7 +97,10 @@ fn message_content_off_survives_a_restart(server: ServerKind) {
             !show_content(&app),
             "message content came back on after a restart"
         );
-        assert!(!calls(&app), "call notifications came back on after a restart");
+        assert!(
+            !calls(&app),
+            "call notifications came back on after a restart"
+        );
         assert!(app.handle.ui().with_state(|s| s.notifications.enabled));
     }
     rt.block_on(tb.shutdown()).unwrap();

@@ -1763,6 +1763,7 @@ async fn handle_command(inner: Arc<Inner>, cmd: Command) {
         // The app saves these; core and the UI apply them.
         | Command::SetRailSettings(_)
         | Command::SetPeerVerification(_)
+        | Command::SetRoomChanges(_)
         // The app saves these settings and decides about OS notifications itself.
         | Command::SetNotifications(_)
         | Command::SetNotificationContent(_)

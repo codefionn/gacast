@@ -981,9 +981,14 @@ fn theater_mode_stays_with_the_calls_room_and_escape_ends_it() {
         start_with(fixtures::signed_in_in_video_call(), StillPictures::call());
     open_bob(&ui, &mut sim);
     click(&ui, &mut sim, Role::Button, calls::THEATER);
-    click(&ui, &mut sim, Role::Button, "Direct messages");
+    // The homeserver's rooms: Direct messages would open Bob again, the DM open last.
+    let rooms = button_names(&sim)
+        .into_iter()
+        .find(|n| n.starts_with("Homeserver "))
+        .expect("the homeserver entry");
+    click(&ui, &mut sim, Role::Button, &rooms);
     assert!(sim.find(Role::Group, Some(calls::BAR)).is_ok());
-    open_bob(&ui, &mut sim);
+    click(&ui, &mut sim, Role::Button, "Direct messages");
     assert!(has_button(&sim, calls::LEAVE_THEATER));
     press(&ui, &mut sim, schnellui::UiKey::Escape);
     assert!(has_button(&sim, calls::THEATER));
