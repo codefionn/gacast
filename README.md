@@ -2,7 +2,9 @@
 
 gacast is a native desktop Matrix client written in Rust. It does end-to-end encrypted chat, voice and video calls, and screen sharing on Linux, Windows and macOS, with noise suppression that runs on your own GPU.
 
-![gacast showing an encrypted room with messages and reactions](docs/screenshot.png)
+![gacast in dark mode showing an encrypted room with messages and reactions](docs/screenshot-dark.png)
+
+![gacast in light mode showing the same room](docs/screenshot.png)
 
 ## What it does
 
@@ -24,11 +26,14 @@ scripts/dev.sh
 
 The same file covers building an AppImage.
 
-The screenshot above comes from the headless scenario renderer, which draws every screen from fixture data:
+The screenshots above come from the headless scenario renderer, which draws every screen from fixture data:
 
 ```sh
 cargo run -p gacast-ui --bin gacast-ui-scenarios -- \
   --scenario room-reactions --width 1280 --height 800 --scale 2 --out docs/screenshot.png
+cargo run -p gacast-ui --bin gacast-ui-scenarios -- \
+  --scenario room-reactions --width 1280 --height 800 --scale 2 --layout dark \
+  --out docs/screenshot-dark.png
 ```
 
 ## Design
