@@ -89,7 +89,9 @@ fi
 appdir=$out/AppDir
 rm -rf "$appdir"
 install -Dm755 "$bin" "$appdir/usr/bin/gacast"
-strip "$appdir/usr/bin/gacast"
+# Keep the symbol table: the release profile keeps it so a panic's backtrace in the log
+# names functions. A full strip turns every frame into <unknown>.
+strip --strip-debug "$appdir/usr/bin/gacast"
 install -Dm644 "packaging/$id.desktop" "$appdir/usr/share/applications/$id.desktop"
 install -Dm644 "packaging/$id.svg" "$appdir/usr/share/icons/hicolor/scalable/apps/$id.svg"
 install -Dm644 "packaging/$id.metainfo.xml" "$appdir/usr/share/metainfo/$id.metainfo.xml"
