@@ -160,10 +160,15 @@ impl Ui {
         if inside {
             inner.keyboard_led.set(false);
         }
-        // The pointer is on one row at a time. The actions of another message lie over
-        // the row they cover, so that row does not count the pointer while it is on them:
-        // a row that does was rebuilt under the pointer and its actions said nothing.
-        if inside && inner.actions_hover.get().is_some_and(|at| at != key) {
+        // The pointer is on one row at a time. The actions of another message lie over the
+        // rows they cover. Those rows count the pointer in the gaps of the actions too, between
+        // the entries of the menu and between the menu and the bar, and the actions keep it:
+        // the menu closed on the way from More down to an entry. Actions built again under
+        // the pointer said nothing when it left them, and the row takes it then.
+        if inside
+            && inner.actions_hover.get().is_some_and(|at| at != key)
+            && inner.actions_alive.borrow().upgrade().is_none()
+        {
             inner.actions_hover.set(None);
         }
     }
@@ -254,7 +259,12 @@ impl Ui {
     /// or left them. Those of a message that continues its sender's group lie mostly over
     /// the row before, outside their own row, and the message keeps them while the pointer
     /// is on them.
-    pub fn hover_message_actions(&self, key: u64, inside: bool) {
+    ///
+    /// `alive` lives as long as these actions are built.
+    pub fn hover_message_actions(&self, key: u64, inside: bool, alive: &std::rc::Rc<()>) {
+        if inside {
+            *self.inner.actions_alive.borrow_mut() = std::rc::Rc::downgrade(alive);
+        }
         point(&self.inner.actions_hover, key, inside);
     }
 
@@ -284,21 +294,25 @@ impl Ui {
         }
         // The pointer came onto another row: the actions a message had open go, so two
         // messages never show theirs at once.
-        if let Some(row) = now {
-            let on_open = |open: &Option<TimelineId>| {
-                open.as_ref()
-                    .is_some_and(|id| self.message(id).is_some_and(|(key, _)| key == row))
-            };
-            let stays = on_open(&inner.message_actions.borrow())
-                || on_open(&inner.reaction_picker.borrow());
-            if !stays {
-                self.close_message_actions();
-            }
+        if let Some(row) = now
+            && !self.opened_on(row)
+        {
+            self.close_message_actions();
         }
         inner.hover_shown.set(now);
         for row in [before, now].into_iter().flatten() {
             inner.timeline.refresh(&row);
         }
+    }
+
+    /// Whether the message with the list key `row` has its menu or its quick reactions open.
+    fn opened_on(&self, row: u64) -> bool {
+        let inner = &self.inner;
+        let on = |open: &Option<TimelineId>| {
+            open.as_ref()
+                .is_some_and(|id| self.message(id).is_some_and(|(key, _)| key == row))
+        };
+        on(&inner.message_actions.borrow()) || on(&inner.reaction_picker.borrow())
     }
 
     /// Whether the row with the list key `key` shows as under the pointer.
@@ -472,6 +486,7 @@ impl Ui {
         // The pinned bar of the new room starts with only its newest pin.
         inner.pins_expanded.set(false);
         inner.actions_hover.set(None);
+        inner.actions_alive.replace(std::rc::Weak::new());
         inner.hover_shown.set(None);
         inner.message_scene.borrow_mut().take();
         inner.sig.message_ring.set(None);

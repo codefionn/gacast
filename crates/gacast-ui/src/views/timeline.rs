@@ -1035,10 +1035,7 @@ fn message_row(ui: &Ui, key: u64, start: bool) -> AnyView {
             // Their right end is a small gap inside the row's: the list keeps its scrollbar in
             // a strip of its own.
             child: if shown {
-                boxed(
-                    HoverWithin::new(toolbar)
-                        .on_change(move |inside| actions_ui.hover_message_actions(key, inside)),
-                )
+                hover_area(&actions_ui, key, toolbar)
             } else {
                 toolbar
             },
@@ -1117,11 +1114,28 @@ fn toolbar_view(ui: &Ui, t: &Theme, key: u64, item: &TimelineItem, hovered: bool
 
 /// The actions of `item` at list key `key` with its menu open, built again in their place
 /// when More opens it, so the keyboard can go to the menu's first entry in the same frame.
+/// They say again where the pointer is: the area that did went with what they replaced.
 pub(crate) fn toolbar_slot(ui: &Ui, key: u64, item: TimelineItem) -> AnyView {
+    let slot_ui = ui.clone();
+    hover_area(
+        ui,
+        key,
+        boxed(super::common::themed(move |t| {
+            toolbar_view(&slot_ui, t, key, &item, slot_ui.message_hovered(key))
+        })),
+    )
+}
+
+/// The shown actions of the message at list key `key`, telling whether the pointer is on
+/// them.
+fn hover_area(ui: &Ui, key: u64, actions: AnyView) -> AnyView {
     let ui = ui.clone();
-    boxed(super::common::themed(move |t| {
-        toolbar_view(&ui, t, key, &item, ui.message_hovered(key))
-    }))
+    // Dropped with the actions when they are built again.
+    let alive = std::rc::Rc::new(());
+    boxed(
+        HoverWithin::new(actions)
+            .on_change(move |inside| ui.hover_message_actions(key, inside, &alive)),
+    )
 }
 
 /// A row of the timeline under what stands above it: where the messages start (`top`), the

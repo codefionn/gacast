@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The More menu of a message no longer closes while you move the pointer from More to one of its entries.
 - Calls on Windows no longer lose about a third of the sound you send and hear.
 - Adding a favourite voice room no longer crashes gacast on Windows.
 - Joining a call no longer crashes gacast while it connects to the call server.

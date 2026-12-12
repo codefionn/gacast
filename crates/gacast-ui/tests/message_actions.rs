@@ -545,6 +545,103 @@ fn the_actions_of_a_continued_message_stay_on_the_way_up_to_them() {
     assert_eq!(ui.composing_edit(), Some(middle));
 }
 
+/// The menu of More hangs from the bar over the rows under it, or above it on the last rows.
+/// The pointer on its way from More to an entry crosses those rows, and the menu stays open
+/// the whole way.
+#[test]
+fn the_more_menu_stays_open_on_the_way_to_it() {
+    let _guard = serial();
+    let (ui, mut sim, _sink) = open_help(fixtures::conversation());
+    for words in [
+        "Same here since the upgrade. I will try the new image tomorrow.",
+        "I can look at it in the morning.",
+        "Yes, pulled it an hour ago. Sliding sync works.",
+        "Pushed the fix. Tagging the release after lunch.",
+    ] {
+        let on_words = middle_of(&sim, words);
+        point_at(&ui, &mut sim, on_words);
+        let bar = sim.find(Role::Group, Some(names::ACTIONS)).expect(words);
+        let bar = sim.app().scene().composited_rect(bar);
+        // More is the last button of the bar, as wide as Reply.
+        let reply = sim.find(Role::Button, Some(names::REPLY)).expect("Reply");
+        let edge = sim.app().scene().composited_rect(reply).width;
+        let from = schnellui::scene::Point {
+            x: bar.x + bar.width - edge / 2.0,
+            y: bar.y + bar.height / 2.0,
+        };
+        point_at(&ui, &mut sim, from);
+        assert!(sim.click_at(from));
+        settle(&ui, &mut sim);
+        let menu = sim.find(Role::Menu, None).expect("the menu opens");
+        let menu = sim.app().scene().composited_rect(menu);
+        // Its far entry, at its left end: the longest way there.
+        let up = menu.y < from.y;
+        let to = schnellui::scene::Point {
+            x: menu.x + 12.0,
+            y: if up {
+                menu.y + 12.0
+            } else {
+                menu.y + menu.height - 12.0
+            },
+        };
+        for (straight, steps) in [(true, 80), (false, 80)] {
+            for step in 0..=steps {
+                let f = step as f32 / steps as f32;
+                // Straight down or up first and then across, or the diagonal.
+                let at = if straight {
+                    if f < 0.5 {
+                        schnellui::scene::Point {
+                            x: from.x,
+                            y: from.y + (to.y - from.y) * f * 2.0,
+                        }
+                    } else {
+                        schnellui::scene::Point {
+                            x: from.x + (to.x - from.x) * (f - 0.5) * 2.0,
+                            y: to.y,
+                        }
+                    }
+                } else {
+                    schnellui::scene::Point {
+                        x: from.x + (to.x - from.x) * f,
+                        y: from.y + (to.y - from.y) * f,
+                    }
+                };
+                point_at(&ui, &mut sim, at);
+                assert!(
+                    sim.find(Role::Menu, None).is_ok(),
+                    "{words}: the menu closed at {at:?} on the way from {from:?} to {to:?}"
+                );
+            }
+            point_at(&ui, &mut sim, from);
+        }
+        assert!(sim.click_at(from));
+        settle(&ui, &mut sim);
+        assert!(sim.find(Role::Menu, None).is_err(), "More closes its menu");
+    }
+    // The pointer that leaves the menu for another row still closes it.
+    let first = middle_of(
+        &sim,
+        "Same here since the upgrade. I will try the new image tomorrow.",
+    );
+    point_at(&ui, &mut sim, first);
+    let bar = sim.find(Role::Group, Some(names::ACTIONS)).unwrap();
+    let bar = sim.app().scene().composited_rect(bar);
+    let more = schnellui::scene::Point {
+        x: bar.x + bar.width - 4.0,
+        y: bar.y + bar.height / 2.0,
+    };
+    point_at(&ui, &mut sim, more);
+    assert!(sim.click_at(more));
+    settle(&ui, &mut sim);
+    assert!(sim.find(Role::Menu, None).is_ok());
+    let elsewhere = middle_of(&sim, "Pushed the fix. Tagging the release after lunch.");
+    point_at(&ui, &mut sim, elsewhere);
+    assert!(
+        sim.find(Role::Menu, None).is_err(),
+        "the menu stays on another row"
+    );
+}
+
 #[test]
 fn the_rows_of_a_group_meet_so_the_pointer_never_falls_between_them() {
     let _guard = serial();

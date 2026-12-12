@@ -2555,6 +2555,9 @@ pub(crate) struct Inner {
     /// The list key of the message whose floating actions the pointer is on. They reach over
     /// the row before, so the pointer on them is outside their own row.
     pub actions_hover: Cell<Option<u64>>,
+    /// Alive while the actions that last said the pointer came onto them are built. Built
+    /// again, they hear nothing of a pointer that leaves them, so `actions_hover` is stale.
+    pub actions_alive: RefCell<std::rc::Weak<()>>,
     /// The list key of the message row the keyboard focus was last in.
     pub message_focus: Cell<Option<u64>>,
     /// Where the keyboard goes in the actions of a message once its row is built again: to
@@ -2906,6 +2909,7 @@ impl Ui {
             emoji_scroll_serial: Cell::new(0),
             message_hover: Cell::new(None),
             actions_hover: Cell::new(None),
+            actions_alive: RefCell::new(std::rc::Weak::new()),
             message_focus: Cell::new(None),
             menu_focus: RefCell::new(None),
             toolbar_built: Cell::new(None),
