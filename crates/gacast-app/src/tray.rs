@@ -99,7 +99,11 @@ impl TrayMenu {
         let (redraw, rooms) = (app.redraw_signal(), menu.rooms.clone());
         app.on_tray_event({
             let ui = ui.clone();
-            move |event| on_event(&ui, &redraw, &rooms.borrow(), event)
+            // A copy, so a refresh while the action runs cannot find the list borrowed.
+            move |event| {
+                let rooms = rooms.borrow().clone();
+                on_event(&ui, &redraw, &rooms, event);
+            }
         });
         menu.refresh(ui);
         Some(menu)

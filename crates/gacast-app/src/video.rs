@@ -481,7 +481,9 @@ impl Scanner {
             let mut source = source;
             let mut tick = tokio::time::interval(Duration::from_millis(30));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            let mut last_scan = Instant::now() - SCAN_EVERY;
+            let mut last_scan = Instant::now()
+                .checked_sub(SCAN_EVERY)
+                .unwrap_or_else(Instant::now);
             let mut last_code: Option<(Vec<u8>, Instant)> = None;
             let mut scanning: Option<JoinHandle<Option<Vec<u8>>>> = None;
             loop {

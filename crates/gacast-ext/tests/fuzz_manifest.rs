@@ -98,10 +98,12 @@ fn gen_manifest(rng: &mut Rng) -> String {
     };
     out.push_str(&name);
     out.push_str("\"\nversion = \"");
-    let version = match rng.below(4) {
+    let version = match rng.below(5) {
         0 => "1.2.3".to_owned(),
         1 => "0.0.0-rc.1".to_owned(),
         2 => "9".repeat(rng.below(70)),
+        // Too long, with a two-byte character across the 64-byte cut.
+        3 => format!("{}é", "1".repeat(63)),
         _ => rng.text(20),
     };
     out.push_str(&version);
@@ -201,4 +203,13 @@ fn fuzz_check_id() {
             assert!(last.is_ascii_lowercase() || last.is_ascii_digit());
         }
     }
+}
+
+#[test]
+fn a_long_version_is_cut_on_a_character_boundary() {
+    let text = format!(
+        "id = \"org.example.ping\"\nname = \"Ping\"\nversion = \"{}é\"\napi = 1\n",
+        "1".repeat(63)
+    );
+    assert!(Manifest::parse(&text).is_err());
 }

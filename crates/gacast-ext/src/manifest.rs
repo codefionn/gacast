@@ -97,7 +97,7 @@ impl Manifest {
         if raw.version.len() > 64 {
             return Err(
                 Message::with_error("ext.invalid.version", "version string is too long")
-                    .with("version", &raw.version[..64]),
+                    .with("version", crate::vm::truncate(&raw.version, 64)),
             );
         }
         semver::Version::parse(&raw.version).map_err(|e| {

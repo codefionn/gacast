@@ -1099,6 +1099,11 @@ fn capture_loop(
     while !stop.load(Ordering::Relaxed) {
         let frame = next.take().or_else(|| source.poll());
         match frame {
+            // A source can hand out an empty picture, say of a minimized window. It has
+            // no rows to copy, and an empty I420 buffer would split its planes by zero.
+            Some(frame) if frame.width == 0 || frame.height == 0 => {
+                std::thread::sleep(Duration::from_millis(8));
+            }
             Some(frame) => {
                 let mut rtc = RtcVideoFrame::new(
                     VideoRotation::VideoRotation0,

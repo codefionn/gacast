@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- gacast no longer closes when a part of the window that was just taken away gets a late update, such as during a call. This crash showed up in the log as a panic in `retained.rs`.
+- An extension whose `extension.toml` has a version longer than 64 bytes with a non-English letter at the cut no longer closes gacast. It now gets the usual "invalid version" message.
+- Sharing a screen or window that hands out an empty picture, such as a minimized window, no longer closes gacast. gacast waits for the next picture instead.
 - The More menu of a message no longer closes while you move the pointer from More to one of its entries.
 - Calls on Windows no longer lose about a third of the sound you send and hear.
 - Adding a favourite voice room no longer crashes gacast on Windows.
