@@ -47,13 +47,14 @@ fn a_frame_needs_the_right_byte_count() {
 
 #[test]
 fn pattern_frames_differ_over_time_and_keep_their_colour() {
-    let mut src = PatternSource::new([200, 30, 30, 255], (64, 48), 200);
+    let mut src = PatternSource::new([200, 30, 30, 255], (64, 48), 20);
     let probe = FrameProbe::new();
     assert!(probe.pump(&mut src));
     let first = probe.last().unwrap();
-    // Faster than the frame rate there is nothing new.
+    // Faster than the frame rate there is nothing new. At 20 fps a slow
+    // runner has 50 ms to get here.
     assert!(src.poll().is_none());
-    std::thread::sleep(Duration::from_millis(10));
+    std::thread::sleep(Duration::from_millis(60));
     assert!(probe.pump(&mut src));
     let second = probe.last().unwrap();
     assert_ne!(first.data, second.data);

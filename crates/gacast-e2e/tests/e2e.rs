@@ -1365,6 +1365,22 @@ fn open_room_in_space(app: &mut Session, space: &str, room: &str) {
     });
 }
 
+/// Settings, General: turns on "Verify with other people", which is off by default. Waits
+/// for the stored settings first, so loading them cannot turn the switch back off.
+fn turn_on_peer_verification(app: &mut Session) {
+    const SWITCH: &str = "Verify with other people";
+    app.wait_state("the stored settings", |s| s.read_settings_loaded);
+    app.settle();
+    app.open_settings("General");
+    app.wait_for("the verification switch", |d| {
+        has_node(d, Role::Switch, |n| n == SWITCH)
+    });
+    if !switch_on(&app.sim.tree(), SWITCH) {
+        app.click_role(Role::Switch, SWITCH);
+    }
+    app.wait_state("verification with other people on", |s| s.peer_verification);
+}
+
 fn alice_verifies_bob_from_the_lobby_and_notices_his_identity_change(server: ServerKind) {
     let _serial = serial();
     let rt = runtime();
@@ -1397,6 +1413,8 @@ fn alice_verifies_bob_from_the_lobby_and_notices_his_identity_change(server: Ser
         |d| has_node(d, Role::Button, |n| n == "Add"),
     );
     let (alice_id, bob_id) = (alice.user_id(), bob.user_id());
+    turn_on_peer_verification(&mut alice);
+    turn_on_peer_verification(&mut bob);
 
     // Alice makes the space and the Lobby in it. The two dialogs here are ones she opens herself.
     alice.click("Add");

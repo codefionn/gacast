@@ -239,6 +239,12 @@ impl App {
             .lock()
             .core
             .apply(gacast_core::Event::SendReadReceipts(true));
+        // These tests verify with other people, which is off unless the stored setting says
+        // otherwise. Without it core holds back requests to and from other people.
+        self.sink
+            .lock()
+            .core
+            .apply(gacast_core::Event::PeerVerificationLoaded(true));
         // So does the stored presence choice.
         self.load_presence(presence);
     }
