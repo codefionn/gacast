@@ -92,7 +92,8 @@ impl FileManager for SystemFileManager {
 
 /// The `file:` address of `file`, as the file manager interface takes it. `None` for a
 /// relative path.
-#[cfg(any(test, target_os = "linux"))]
+// The test that reads it is unix-only.
+#[cfg(any(all(test, unix), target_os = "linux"))]
 fn file_uri(file: &Path) -> Option<String> {
     url::Url::from_file_path(file).ok().map(String::from)
 }
