@@ -542,7 +542,7 @@ impl AccountSession {
 fn sync_mode_of(client: &Client) -> SyncMode {
     if matches!(
         client.sliding_sync_version(),
-        matrix_sdk::sliding_sync::Version::Native
+        matrix_sdk::sliding_sync::Version::Unstable
     ) {
         SyncMode::Sliding
     } else {
@@ -2661,11 +2661,11 @@ pub(crate) async fn build_client(
             .sliding_sync_version_builder(VersionBuilder::None),
         None => b
             .server_name_or_homeserver_url(homeserver.trim())
-            .sliding_sync_version_builder(VersionBuilder::DiscoverNative),
+            .sliding_sync_version_builder(VersionBuilder::DiscoverUnstable),
         Some(native) => b
             .homeserver_url(homeserver.trim())
             .sliding_sync_version_builder(if native && !force_v2 {
-                VersionBuilder::Native
+                VersionBuilder::Unstable
             } else {
                 VersionBuilder::None
             }),
@@ -2698,6 +2698,7 @@ async fn is_conduit(client: &Client) -> bool {
     let answer = async {
         client
             .http_client()
+            .raw()
             .get(url)
             .timeout(std::time::Duration::from_secs(5))
             .send()
@@ -2974,8 +2975,6 @@ async fn activate(
             SyncService::builder(client.clone()).build().await?,
         ))
     } else {
-        // The timeline reads the event cache, which only fills after this.
-        client.event_cache().subscribe().map_err(Error::external)?;
         Syncer::V2(sync_v2::V2Sync::new(client.clone(), inner.sink.clone()))
     });
     let spaces_svc = Arc::new(SpaceService::new(client.clone()).await);

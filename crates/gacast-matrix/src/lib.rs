@@ -210,6 +210,22 @@ mod trust;
 mod typing;
 mod verification;
 
+/// The event cache of `room`, as `Room::event_cache` gave it before matrix-sdk 0.21. A client
+/// built without an event cache has none, which reads as a room the cache does not know.
+pub(crate) async fn room_event_cache(
+    room: &matrix_sdk::Room,
+) -> matrix_sdk::event_cache::Result<(
+    matrix_sdk::event_cache::RoomEventCache,
+    std::sync::Arc<matrix_sdk::event_cache::EventCacheDropHandles>,
+)> {
+    match room.client().event_cache() {
+        Some(cache) => cache.room(room.room_id()).await,
+        None => Err(matrix_sdk::event_cache::EventCacheError::RoomNotFound {
+            room_id: room.room_id().to_owned(),
+        }),
+    }
+}
+
 pub use error::{Error, Result};
 pub use rtc::{
     CallKey, CallPeer, CallSession, DEFAULT_EXPIRES_MS, Discovery, Focus, FocusActive, FocusAuth,

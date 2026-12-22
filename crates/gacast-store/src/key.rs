@@ -1,7 +1,6 @@
 //! Master key and HKDF subkeys.
 
 use {
-    chacha20poly1305::aead::{OsRng, rand_core::RngCore},
     hkdf::Hkdf,
     sha2::Sha256,
     std::fmt::{self, Write},
@@ -28,7 +27,7 @@ impl Key {
     /// A fresh key from the operating system's CSPRNG.
     pub fn random() -> Self {
         let mut bytes = [0u8; 32];
-        OsRng.fill_bytes(&mut bytes);
+        getrandom::fill(&mut bytes).expect("OS random source unavailable");
         Self(bytes)
     }
 

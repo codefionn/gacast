@@ -54,7 +54,9 @@ pub(crate) async fn run(client: Client, sink: std::sync::Arc<dyn EventSink>) {
     let mut changes = client.subscribe_to_ignore_user_list_changes();
     sink.send(Event::IgnoredUsersChanged(to_core(current(&client).await)));
     while let Some(list) = changes.next().await {
-        sink.send(Event::IgnoredUsersChanged(to_core(list)));
+        sink.send(Event::IgnoredUsersChanged(to_core(
+            list.into_iter().map(String::from),
+        )));
     }
 }
 

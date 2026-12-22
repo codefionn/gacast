@@ -587,7 +587,7 @@ fn camera_refused(stored: bool, app_id: &str) -> CaptureError {
 /// Whether the portal's permission store holds a "no" for `app_id`'s camera. Reads the
 /// store only; it never asks the user. Any failure reads as "no entry".
 fn camera_stored_no(app_id: &str) -> bool {
-    use ashpd::zbus::zvariant::OwnedValue;
+    use ashpd::zbus::OwnedVariant;
     use std::collections::HashMap;
     let app_id = app_id.to_owned();
     block_on_thread(async move {
@@ -603,7 +603,7 @@ fn camera_stored_no(app_id: &str) -> bool {
             )
             .await
             .ok()?;
-        let (apps, _): (HashMap<String, Vec<String>>, OwnedValue) =
+        let (apps, _): (HashMap<String, Vec<String>>, OwnedVariant) =
             reply.body().deserialize().ok()?;
         Some(
             apps.get(&app_id)
@@ -876,15 +876,15 @@ impl ScreenBackend for SystemScreen {
                         // keeps a share that nobody holds.
                         let rest = async {
                             let mut options = SelectSourcesOptions::default()
-                                .set_sources(SourceType::Monitor | SourceType::Window)
+                                .set_sources(SourceType::MONITOR | SourceType::WINDOW)
                                 .set_multiple(false)
                                 .set_persist_mode(PersistMode::DoNot);
                             if proxy
                                 .available_cursor_modes()
                                 .await
-                                .is_ok_and(|m| m.contains(CursorMode::Embedded))
+                                .is_ok_and(|m| m.contains(CursorMode::EMBEDDED))
                             {
-                                options = options.set_cursor_mode(CursorMode::Embedded);
+                                options = options.set_cursor_mode(CursorMode::EMBEDDED);
                             }
                             proxy.select_sources(&session, options).await?.response()?;
                             let streams = proxy

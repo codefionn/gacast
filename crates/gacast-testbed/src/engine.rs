@@ -127,7 +127,10 @@ pub fn pid_alive(pid: u32) -> bool {
         return false;
     }
     let pid = Pid::from_u32(pid);
-    let mut sys = System::new();
+    // Without a process list, say alive: a stale run left behind beats a live one removed.
+    let Ok(mut sys) = System::new() else {
+        return true;
+    };
     sys.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
     sys.process(pid).is_some()
 }

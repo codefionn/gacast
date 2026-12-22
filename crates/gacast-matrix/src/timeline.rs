@@ -239,11 +239,8 @@ pub(crate) fn message_body(msgtype: &MessageType) -> TimelineBody {
 /// The reactions of an item, by key in the order the SDK keeps them.
 ///
 /// `own` is left false here: the mirror knows who the user is and sets it.
-fn reactions_of(content: &TimelineItemContent) -> Vec<Reaction> {
-    let Some(by_key) = content.reactions() else {
-        return Vec::new();
-    };
-    by_key
+fn reactions_of(ev: &EventTimelineItem) -> Vec<Reaction> {
+    ev.reactions()
         .iter()
         .filter(|(_, senders)| !senders.is_empty())
         .map(|(key, senders)| Reaction {
@@ -506,7 +503,7 @@ pub(crate) fn to_core(
         sender_avatar,
         body: body.clone(),
         timestamp_ms: u64::from(ev.timestamp().get()),
-        reactions: reactions_of(ev.content()),
+        reactions: reactions_of(ev),
         reply_to: reply_of(ev.content()).map(Box::new),
         edited: ev.content().as_message().is_some_and(|m| m.is_edited()),
         // Only text: a caption edit is a different request, which the app does not make.
@@ -1217,7 +1214,7 @@ pub(crate) async fn run(
     // A poll end that arrives after the poll changes no item when the SDK already took an
     // earlier end, so the polls are checked again whenever the event cache takes events.
     // Kept for the task: dropping the handles lets the cache shrink.
-    let cache = sdk_room.event_cache().await.ok();
+    let cache = crate::room_event_cache(&sdk_room).await.ok();
     let mut cache_updates = match &cache {
         Some((cache, _)) => cache.subscribe().await.ok().map(|(_, s)| s),
         None => None,
@@ -1269,7 +1266,7 @@ pub(crate) async fn run(
                         std::future::pending::<()>().await;
                         continue;
                     };
-                    for diff in mirror.set_ignored(list.into_iter().collect()) {
+                    for diff in mirror.set_ignored(list.into_iter().map(String::from).collect()) {
                         emit(diff);
                     }
                 }

@@ -10,9 +10,9 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use futures_lite::StreamExt;
 use gacast_core::RoomId;
-use zbus::blocking::{Connection, Proxy};
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{Connection, OwnedVariant, Proxy, Variant, block_on};
 
 use super::{ClickHandler, DesktopNotification, NotificationHandle, Notifier, NotifyError};
 
@@ -123,7 +123,7 @@ impl DbusNotifier {
         if let Some(c) = conn.as_ref() {
             return Ok(c.clone());
         }
-        let c = Connection::session().map_err(|e| NotifyError::new(e.to_string()))?;
+        let c = block_on(Connection::session()).map_err(|e| NotifyError::new(e.to_string()))?;
         *conn = Some(c.clone());
         Ok(c)
     }
@@ -138,7 +138,8 @@ impl DbusNotifier {
         let conn = self.connection()?;
         let mut first_error = None;
         let chosen = self.backend.get_or_init(|| {
-            if let Ok(portal) = Proxy::new(&conn, PORTAL_DEST, PORTAL_PATH, PORTAL_IFACE) {
+            if let Ok(portal) = block_on(Proxy::new(&conn, PORTAL_DEST, PORTAL_PATH, PORTAL_IFACE))
+            {
                 match self.portal_show(&portal, handle, n) {
                     Ok(()) => {
                         listen_portal(portal.clone(), self.shared.clone());
@@ -148,7 +149,7 @@ impl DbusNotifier {
                     Err(e) => log::info!("no notification portal, trying the daemon: {e}"),
                 }
             }
-            match Proxy::new(&conn, FDO_DEST, FDO_PATH, FDO_IFACE) {
+            match block_on(Proxy::new(&conn, FDO_DEST, FDO_PATH, FDO_IFACE)) {
                 Ok(fdo) => {
                     listen_fdo(fdo.clone(), self.shared.clone());
                     Some(Backend::Fdo(fdo))
@@ -189,19 +190,20 @@ impl DbusNotifier {
         n: &DesktopNotification,
     ) -> Result<(), NotifyError> {
         let id = format!("gacast-{}", handle.0);
-        let mut map: HashMap<&str, Value<'_>> = HashMap::new();
-        map.insert("title", Value::from(n.title.as_str()));
+        let mut map: HashMap<&str, Variant<'_>> = HashMap::new();
+        map.insert("title", Variant::from(n.title.as_str()));
         if let Some(body) = &n.body {
-            map.insert("body", Value::from(body.as_str()));
+            map.insert("body", Variant::from(body.as_str()));
         }
-        map.insert("default-action", Value::from(DEFAULT_ACTION));
+        map.insert("default-action", Variant::from(DEFAULT_ACTION));
         // Recorded first: a click can arrive before the call returns.
         {
             let mut shown = lock(&self.shared.shown);
             shown.portal.insert(handle, id.clone());
             shown.remember(handle, n.room.clone());
         }
-        let r: Result<(), zbus::Error> = portal.call("AddNotification", &(id.as_str(), map));
+        let r: Result<(), zbus::Error> =
+            block_on(portal.call("AddNotification", &(id.as_str(), map)));
         if let Err(e) = r {
             lock(&self.shared.shown).forget(handle);
             return Err(NotifyError::new(e.to_string()));
@@ -215,26 +217,25 @@ impl DbusNotifier {
         handle: NotificationHandle,
         n: &DesktopNotification,
     ) -> Result<(), NotifyError> {
-        let hints: HashMap<&str, Value<'_>> = HashMap::new();
+        let hints: HashMap<&str, Variant<'_>> = HashMap::new();
         let actions = vec![DEFAULT_ACTION, ""];
         let body = n.body.as_deref().map(escape_markup).unwrap_or_default();
         // Held while the call runs, so the click thread finds the id once it knows it.
         let mut shown = lock(&self.shared.shown);
-        let id: u32 = fdo
-            .call(
-                "Notify",
-                &(
-                    "gacast",
-                    0u32,
-                    "",
-                    n.title.as_str(),
-                    body.as_str(),
-                    actions,
-                    hints,
-                    -1i32,
-                ),
-            )
-            .map_err(|e| NotifyError::new(e.to_string()))?;
+        let id: u32 = block_on(fdo.call(
+            "Notify",
+            &(
+                "gacast",
+                0u32,
+                "",
+                n.title.as_str(),
+                body.as_str(),
+                actions,
+                hints,
+                -1i32,
+            ),
+        ))
+        .map_err(|e| NotifyError::new(e.to_string()))?;
         shown.fdo.insert(handle, id);
         shown.remember(handle, n.room.clone());
         Ok(())
@@ -290,8 +291,10 @@ impl Notifier for DbusNotifier {
             ids
         };
         let r: Result<(), zbus::Error> = match (backend, portal, fdo) {
-            (Backend::Portal(p), Some(id), _) => p.call("RemoveNotification", &(id.as_str(),)),
-            (Backend::Fdo(p), _, Some(id)) => p.call("CloseNotification", &(id,)),
+            (Backend::Portal(p), Some(id), _) => {
+                block_on(p.call("RemoveNotification", &(id.as_str(),)))
+            }
+            (Backend::Fdo(p), _, Some(id)) => block_on(p.call("CloseNotification", &(id,))),
             _ => Ok(()),
         };
         if let Err(e) = r {
@@ -306,12 +309,12 @@ impl Notifier for DbusNotifier {
 
 /// Waits for portal clicks: `ActionInvoked(s id, s action, av parameter)`.
 fn listen_portal(portal: Proxy<'static>, shared: Arc<Shared>) {
-    spawn_listener(move || {
-        let signals = portal.receive_signal("ActionInvoked")?;
-        for msg in signals {
+    spawn_listener(async move {
+        let mut signals = portal.receive_signal("ActionInvoked").await?;
+        while let Some(msg) = signals.next().await {
             let Ok((id, action, _)) = msg
                 .body()
-                .deserialize::<(String, String, Vec<OwnedValue>)>()
+                .deserialize::<(String, String, Vec<OwnedVariant>)>()
             else {
                 continue;
             };
@@ -331,9 +334,9 @@ fn listen_portal(portal: Proxy<'static>, shared: Arc<Shared>) {
 
 /// Waits for daemon clicks: `ActionInvoked(u id, s action_key)`.
 fn listen_fdo(fdo: Proxy<'static>, shared: Arc<Shared>) {
-    spawn_listener(move || {
-        let signals = fdo.receive_signal("ActionInvoked")?;
-        for msg in signals {
+    spawn_listener(async move {
+        let mut signals = fdo.receive_signal("ActionInvoked").await?;
+        while let Some(msg) = signals.next().await {
             let Ok((id, action)) = msg.body().deserialize::<(u32, String)>() else {
                 continue;
             };
@@ -351,11 +354,12 @@ fn listen_fdo(fdo: Proxy<'static>, shared: Arc<Shared>) {
     });
 }
 
-fn spawn_listener(run: impl FnOnce() -> zbus::Result<()> + Send + 'static) {
+/// Runs `listen` on a thread of its own, which it blocks until the connection ends.
+fn spawn_listener(listen: impl Future<Output = zbus::Result<()>> + Send + 'static) {
     let spawned = std::thread::Builder::new()
         .name("gacast-notify".into())
         .spawn(move || {
-            if let Err(e) = run() {
+            if let Err(e) = block_on(listen) {
                 log::info!("notification clicks are not heard: {e}");
             }
         });

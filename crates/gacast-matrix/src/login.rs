@@ -182,7 +182,7 @@ pub(crate) async fn revoke(client: &Client) -> Result<()> {
         ));
     }
     let resp = post_form(
-        client.http_client(),
+        client.http_client().raw(),
         meta.revocation_endpoint,
         &[
             ("token", session.user.tokens.access_token.as_str()),
@@ -447,7 +447,7 @@ impl Flow<'_> {
             .device_authorization_endpoint
             .clone()
             .ok_or_else(|| Error::other("err.no_code_login"))?;
-        let http = probe.http_client().clone();
+        let http = probe.http_client().raw().clone();
         let device_id = DeviceId::new();
         let scope = format!("openid {SCOPE_API} {SCOPE_DEVICE}{device_id}");
         // A kept client id the server rejects is dropped and registration

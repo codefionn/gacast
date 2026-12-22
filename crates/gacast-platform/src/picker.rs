@@ -154,7 +154,7 @@ impl FilePicker for SystemFilePicker {
         use windows::Win32::UI::Shell::{
             FOS_FORCEFILESYSTEM, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
         };
-        use windows::core::{HRESULT, HSTRING, PCWSTR};
+        use windows::core::{HSTRING, PCWSTR};
 
         let request = request.clone();
         // The dialog needs a thread of its own that owns COM for the time it shows.
@@ -190,7 +190,7 @@ impl FilePicker for SystemFilePicker {
                             .SetOptions(options | FOS_FORCEFILESYSTEM)
                             .map_err(fail)?;
                         if let Err(e) = dialog.Show(None) {
-                            return if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
+                            return if e.code() == ERROR_CANCELLED.to_hresult() {
                                 Ok(None)
                             } else {
                                 Err(fail(e))
@@ -230,7 +230,7 @@ impl FilePicker for SystemFilePicker {
             FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FileSaveDialog, IFileSaveDialog,
             SIGDN_FILESYSPATH,
         };
-        use windows::core::{HRESULT, HSTRING, PCWSTR};
+        use windows::core::{HSTRING, PCWSTR};
 
         let request = request.clone();
         let name = name.to_owned();
@@ -272,7 +272,7 @@ impl FilePicker for SystemFilePicker {
                             .SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT)
                             .map_err(fail)?;
                         if let Err(e) = dialog.Show(None) {
-                            return if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
+                            return if e.code() == ERROR_CANCELLED.to_hresult() {
                                 Ok(None)
                             } else {
                                 Err(fail(e))

@@ -6,8 +6,7 @@ use std::os::fd::AsFd;
 use std::path::Path;
 use std::process::Command;
 
-use zbus::zvariant::{Fd, OwnedObjectPath, Value};
-use zbus::{Connection, Proxy};
+use zbus::{Connection, Fd, OwnedObjectPath, Proxy, Variant};
 
 use super::FileManagerError;
 
@@ -59,7 +58,7 @@ async fn open_directory(file: &Path) -> zbus::Result<()> {
     let opened = std::fs::File::open(file)?;
     let conn = Connection::session().await?;
     let proxy = Proxy::new(&conn, PORTAL_DEST, PORTAL_PATH, OPEN_URI_IFACE).await?;
-    let options: HashMap<&str, Value<'_>> = HashMap::new();
+    let options: HashMap<&str, Variant<'_>> = HashMap::new();
     let _request: OwnedObjectPath = proxy
         .call("OpenDirectory", &("", Fd::from(opened.as_fd()), options))
         .await?;

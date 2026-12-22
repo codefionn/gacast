@@ -19,7 +19,7 @@ use {
     },
     chacha20poly1305::{
         KeyInit, XChaCha20Poly1305, XNonce,
-        aead::{Aead, OsRng, Payload, rand_core::RngCore},
+        aead::{Aead, Payload},
     },
     std::fmt::Write,
     zeroize::Zeroizing,
@@ -77,10 +77,10 @@ fn cipher(storage: &Key) -> XChaCha20Poly1305 {
 
 fn seal(storage: &Key, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>> {
     let mut nonce = [0u8; NONCE_LEN];
-    OsRng.fill_bytes(&mut nonce);
+    getrandom::fill(&mut nonce).expect("OS random source unavailable");
     let ct = cipher(storage)
         .encrypt(
-            XNonce::from_slice(&nonce),
+            &XNonce::from(nonce),
             Payload {
                 msg: plaintext,
                 aad,
@@ -98,8 +98,9 @@ fn unseal(storage: &Key, aad: &[u8], sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>
         return Err(StoreError::Unseal);
     }
     let (nonce, ct) = sealed.split_at(NONCE_LEN);
+    let nonce = XNonce::try_from(nonce).map_err(|_| StoreError::Unseal)?;
     cipher(storage)
-        .decrypt(XNonce::from_slice(nonce), Payload { msg: ct, aad })
+        .decrypt(&nonce, Payload { msg: ct, aad })
         .map(Zeroizing::new)
         .map_err(|_| StoreError::Unseal)
 }

@@ -10,7 +10,7 @@ use gacast_core::{
 };
 use matrix_sdk::{
     Client,
-    ruma::api::client::uiaa::{AuthData, MatrixUserIdentifier, Password, UserIdentifier},
+    ruma::api::client::uiaa::{MatrixUserIdentifier, UserIdentifier},
 };
 use tempfile::tempdir;
 
@@ -115,12 +115,11 @@ async fn bob_resets_cross_signing(tb: &Testbed) {
         else {
             panic!("expected password UIA");
         };
-        let mut pw = Password::new(
+        let auth = info.as_password_auth_data(
             UserIdentifier::Matrix(MatrixUserIdentifier::new("bob".to_owned())),
             PW_B.to_owned(),
         );
-        pw.session = info.session.clone();
-        handle.auth(Some(AuthData::Password(pw))).await.unwrap();
+        handle.auth(auth).await.unwrap();
     }
 }
 

@@ -35,7 +35,14 @@ impl Image {
 /// test that needs the image, so a failed pull is tried again a few times, about two
 /// minutes in all. An image the registry says it does not have fails at once.
 pub async fn pull_image(docker: &Docker, image: Image) -> Result<()> {
-    if docker.inspect_image(&image.reference()).await.is_ok() {
+    if docker
+        .inspect_image(
+            &image.reference(),
+            None::<bollard::query_parameters::InspectImageOptions>,
+        )
+        .await
+        .is_ok()
+    {
         return Ok(());
     }
     let mut waits = PULL_WAITS.iter();

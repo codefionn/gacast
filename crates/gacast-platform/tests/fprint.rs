@@ -9,8 +9,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 use gacast_platform::{FprintVerifier, UserVerifier, VerifyError, VerifyMethod};
-use zbus::blocking::{Connection, connection};
 use zbus::object_server::SignalEmitter;
+use zbus::{Connection, block_on, connection};
 
 /// A private session bus. Drop kills the daemon and reaps it.
 struct Bus {
@@ -40,10 +40,7 @@ impl Bus {
     }
 
     fn connect(&self) -> Connection {
-        connection::Builder::address(self.address.as_str())
-            .unwrap()
-            .build()
-            .unwrap()
+        block_on(connection::Builder::address(self.address.as_str()).build()).unwrap()
     }
 }
 
@@ -80,9 +77,9 @@ struct Manager {
 
 #[zbus::interface(name = "net.reactivated.Fprint.Manager")]
 impl Manager {
-    async fn get_default_device(&self) -> zbus::zvariant::OwnedObjectPath {
+    async fn get_default_device(&self) -> zbus::OwnedObjectPath {
         stall(self.hang, "GetDefaultDevice").await;
-        zbus::zvariant::OwnedObjectPath::try_from("/net/reactivated/Fprint/Device/0").unwrap()
+        zbus::OwnedObjectPath::try_from("/net/reactivated/Fprint/Device/0").unwrap()
     }
 }
 
@@ -181,16 +178,14 @@ fn rig_hanging(fingers: &[&str], attempts: Vec<Vec<(&'static str, bool)>>, hang:
         calls: calls.clone(),
         hang,
     };
-    let server = connection::Builder::address(bus.address.as_str())
-        .unwrap()
-        .name("net.reactivated.Fprint")
-        .unwrap()
-        .serve_at("/net/reactivated/Fprint/Manager", Manager { hang })
-        .unwrap()
-        .serve_at("/net/reactivated/Fprint/Device/0", device)
-        .unwrap()
-        .build()
-        .unwrap();
+    let server = block_on(
+        connection::Builder::address(bus.address.as_str())
+            .name("net.reactivated.Fprint")
+            .serve_at("/net/reactivated/Fprint/Manager", Manager { hang })
+            .serve_at("/net/reactivated/Fprint/Device/0", device)
+            .build(),
+    )
+    .unwrap();
     let verifier = FprintVerifier::new(bus.connect());
     Rig {
         _bus: bus,

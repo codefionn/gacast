@@ -1318,21 +1318,18 @@ async fn invite_all(client: &matrix_sdk::Client, room: &str, invitees: &[&str]) 
 
 /// `user` resets their cross-signing identity from a second device.
 async fn reset_cross_signing(tb: &Testbed, user: &str, password: &str) {
-    use matrix_sdk::ruma::api::client::uiaa::{
-        AuthData, MatrixUserIdentifier, Password, UserIdentifier,
-    };
+    use matrix_sdk::ruma::api::client::uiaa::{MatrixUserIdentifier, UserIdentifier};
     let client = plain_client(tb, user, password).await;
     if let Some(handle) = client.encryption().reset_cross_signing().await.unwrap() {
         let matrix_sdk::encryption::CrossSigningResetAuthType::Uiaa(info) = handle.auth_type()
         else {
             panic!("expected password UIA");
         };
-        let mut pw = Password::new(
+        let auth = info.as_password_auth_data(
             UserIdentifier::Matrix(MatrixUserIdentifier::new(user.to_owned())),
             password.to_owned(),
         );
-        pw.session = info.session.clone();
-        handle.auth(Some(AuthData::Password(pw))).await.unwrap();
+        handle.auth(auth).await.unwrap();
     }
 }
 

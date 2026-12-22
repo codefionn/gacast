@@ -205,7 +205,9 @@ pub(crate) async fn local_hits(room: &Room, term: &str) -> Result<Vec<SearchHit>
     if words.is_empty() {
         return Ok(Vec::new());
     }
-    let (cache, _drop) = room.event_cache().await.map_err(Error::external)?;
+    let (cache, _drop) = crate::room_event_cache(room)
+        .await
+        .map_err(Error::external)?;
     let events = cache.events().await.map_err(Error::external)?;
     let mut hits = Vec::new();
     for ev in events.iter().rev() {

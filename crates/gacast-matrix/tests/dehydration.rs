@@ -211,7 +211,7 @@ async fn a_dehydrated_device_receives_while_signed_out(server: ServerKind) {
         .unwrap();
     let gone = probe
         .send(
-            matrix_sdk::ruma::api::client::dehydrated_device::get_dehydrated_device::unstable::Request::new(),
+            matrix_sdk::ruma::api::client::dehydrated_device::get_dehydrated_device::msc3814::Request::new(),
         )
         .await;
     assert!(gone.is_err(), "no dehydrated device may exist after off");

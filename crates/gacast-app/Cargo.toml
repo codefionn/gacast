@@ -21,7 +21,7 @@ gacast-rtc = { path = "../gacast-rtc" }
 gacast-store = { path = "../gacast-store" }
 gacast-ui = { path = "../gacast-ui" }
 gacast-update = { path = "../gacast-update" }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 schnellui = { workspace = true }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "fs"] }
 tracing = "0.1"

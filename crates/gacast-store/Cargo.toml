@@ -12,13 +12,14 @@ workspace = true
 
 [dependencies]
 bincode = "1.3"
-chacha20poly1305 = "0.10"
+chacha20poly1305 = "0.11"
+getrandom = "0.4.3"
 gluesql-core = "0.20"
 gluesql-redb-storage = "0.20"
-hkdf = "0.12"
-hmac = "0.12"
+hkdf = "0.13"
+hmac = "0.13"
 redb = "2.6"
-sha2 = "0.10"
+sha2 = "0.11"
 thiserror = "2"
 zeroize = "1.9"
 

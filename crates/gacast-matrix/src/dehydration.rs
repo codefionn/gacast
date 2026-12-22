@@ -35,7 +35,7 @@ fn sdk_error(e: DehydratedDeviceError) -> Error {
 /// Asks the server whether it knows dehydrated devices and whether the
 /// account has one now.
 pub(crate) async fn probe(client: &Client) -> Dehydration {
-    let request = get_dehydrated_device::unstable::Request::new();
+    let request = get_dehydrated_device::msc3814::Request::new();
     match client.send(request).await {
         Ok(_) => Dehydration::On,
         Err(e) => match e.client_api_error_kind() {

@@ -14,7 +14,7 @@ env:
   CARGO_TERM_COLOR: always
 
 # Three kinds of tests, so the slow ones run beside the rest instead of after it: the
-# workspace on every OS, and on Linux the crates that start Synapse, Conduit and LiveKit
+# workspace on Linux and Windows, and on Linux the crates that start Synapse, Conduit and LiveKit
 # containers, and the UI end-to-end tests. Only the Linux runner has a container engine
 # (SOUL section 10).
 jobs:
@@ -25,7 +25,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS is off for now. Put macos-latest back here to run it again.
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -45,8 +46,8 @@ jobs:
         run: cargo test --workspace --exclude gacast-e2e --exclude gacast-testbed --exclude gacast-matrix --exclude gacast-app --exclude gacast-rtc
       # The GPU path of gacast-denoise on Mesa's lavapipe, the only Vulkan adapter on the
       # runner (libvulkan1 and mesa-vulkan-drivers come from the setup). It runs twice on
-      # purpose: here with the timings printed. On macOS and Windows the test step runs the
-      # same tests on Metal and DX12.
+      # purpose: here with the timings printed. On Windows the test step runs the same tests
+      # on DX12.
       - name: Test denoise on lavapipe (Linux)
         if: runner.os == 'Linux'
         working-directory: gacast

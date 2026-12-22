@@ -17,7 +17,7 @@ gacast-platform = { path = "../gacast-platform", features = ["testing"] }
 gacast-store = { path = "../gacast-store" }
 gacast-testbed = { path = "../gacast-testbed" }
 gacast-ui = { path = "../gacast-ui" }
-matrix-sdk = { version = "0.19.1", default-features = false, features = ["e2e-encryption", "rustls-aws-lc-rs"] }
+matrix-sdk = { version = "0.21.0", default-features = false, features = ["e2e-encryption", "rustls-aws-lc-rs"] }
 schnellui = { workspace = true }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

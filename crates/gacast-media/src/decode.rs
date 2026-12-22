@@ -12,13 +12,17 @@
 
 use std::io::{Cursor, Read, Seek, SeekFrom};
 
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{CODEC_TYPE_NULL, CODEC_TYPE_OPUS, CodecParameters, DecoderOptions};
+use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
+use symphonia::core::codecs::audio::{
+    AudioCodecParameters, AudioDecoderOptions, CODEC_ID_NULL_AUDIO,
+};
 use symphonia::core::errors::Error as SymError;
-use symphonia::core::formats::{FormatOptions, FormatReader};
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, FormatReader, Track};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
+use symphonia::core::packet::Packet;
+use symphonia::core::units::Duration as Frames;
 
 use crate::SAMPLE_RATE;
 
@@ -91,24 +95,24 @@ fn decode_unguarded(bytes: Vec<u8>, mime: Option<&str>) -> Result<Pcm, DecodeErr
     if let Some(mime) = mime {
         hint.mime_type(mime);
     }
-    let probed = symphonia::default::get_probe()
-        .format(
+    let mut format = symphonia::default::get_probe()
+        .probe(
             &hint,
             stream,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
+            FormatOptions::default(),
+            MetadataOptions::default(),
         )
         .map_err(|e| DecodeError::Unsupported(e.to_string()))?;
-    let mut format = probed.format;
     let track = format
         .tracks()
         .iter()
-        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .find(|t| audio_params(t).is_some())
         .ok_or(DecodeError::Empty)?;
     let id = track.id;
-    let params = track.codec_params.clone();
-    let (mono, rate) = if params.codec == CODEC_TYPE_OPUS {
-        (decode_opus(format.as_mut(), id, &params)?, SAMPLE_RATE)
+    let delay = track.delay;
+    let params = audio_params(track).ok_or(DecodeError::Empty)?.clone();
+    let (mono, rate) = if params.codec == CODEC_ID_OPUS {
+        (decode_opus(format.as_mut(), id, delay)?, SAMPLE_RATE)
     } else {
         decode_symphonia(format.as_mut(), id, &params)?
     };
@@ -171,26 +175,21 @@ where
     if let Some(mime) = mime {
         hint.mime_type(mime);
     }
-    let probed = symphonia::default::get_probe()
-        .format(
+    let format = symphonia::default::get_probe()
+        .probe(
             &hint,
             stream,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
+            FormatOptions::default(),
+            MetadataOptions::default(),
         )
         .ok()?;
-    let track = probed
-        .format
-        .tracks()
-        .iter()
-        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)?;
-    let params = &track.codec_params;
-    let frames = params.n_frames?;
-    if let Some(base) = params.time_base {
-        let t = base.calc_time(frames);
-        return Some(t.seconds * 1000 + (t.frac * 1000.0) as u64);
+    let track = format.tracks().iter().find(|t| audio_params(t).is_some())?;
+    let frames = track.num_frames?;
+    if let Some(base) = track.time_base {
+        let t = base.calc_duration(Frames::new(frames))?;
+        return u64::try_from(t.as_millis()).ok();
     }
-    let rate = u64::from(params.sample_rate?);
+    let rate = u64::from(audio_params(track)?.sample_rate?);
     (rate > 0).then(|| frames * 1000 / rate)
 }
 
@@ -276,15 +275,22 @@ fn read_up_to(src: &mut impl Read, buf: &mut [u8]) -> Option<usize> {
     Some(at)
 }
 
+/// The audio codec parameters of `track`, or `None` when it is not an audio track.
+fn audio_params(track: &Track) -> Option<&AudioCodecParameters> {
+    track
+        .codec_params
+        .as_ref()?
+        .audio()
+        .filter(|a| a.codec != CODEC_ID_NULL_AUDIO)
+}
+
 /// Reads packets of track `id` until the end of the file. `None` at the end.
-fn next_packet(
-    format: &mut dyn FormatReader,
-    id: u32,
-) -> Result<Option<symphonia::core::formats::Packet>, DecodeError> {
+fn next_packet(format: &mut dyn FormatReader, id: u32) -> Result<Option<Packet>, DecodeError> {
     loop {
         match format.next_packet() {
-            Ok(p) if p.track_id() == id => return Ok(Some(p)),
-            Ok(_) => {}
+            Ok(Some(p)) if p.track_id == id => return Ok(Some(p)),
+            Ok(Some(_)) => {}
+            Ok(None) => return Ok(None),
             Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
                 return Ok(None);
             }
@@ -297,14 +303,14 @@ fn next_packet(
 fn decode_symphonia(
     format: &mut dyn FormatReader,
     id: u32,
-    params: &CodecParameters,
+    params: &AudioCodecParameters,
 ) -> Result<(Vec<f32>, u32), DecodeError> {
     let mut decoder = symphonia::default::get_codecs()
-        .make(params, &DecoderOptions::default())
+        .make_audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(|e| DecodeError::Unsupported(e.to_string()))?;
     let mut mono = Vec::new();
     let mut rate = params.sample_rate.unwrap_or(SAMPLE_RATE);
-    let mut buf: Option<SampleBuffer<f32>> = None;
+    let mut interleaved: Vec<f32> = Vec::new();
     while let Some(packet) = next_packet(format, id)? {
         let decoded = match decoder.decode(&packet) {
             Ok(d) => d,
@@ -315,21 +321,16 @@ fn decode_symphonia(
             }
             Err(e) => return Err(DecodeError::Corrupt(e.to_string())),
         };
-        let spec = *decoded.spec();
-        rate = spec.rate;
+        let spec = decoded.spec();
+        rate = spec.rate();
         if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&rate) {
             return Err(DecodeError::Corrupt(format!(
                 "unsupported sample rate {rate} Hz"
             )));
         }
-        let channels = spec.channels.count().max(1);
-        let frames = decoded.capacity() as u64;
-        let b = match &mut buf {
-            Some(b) if b.capacity() as u64 >= frames * channels as u64 => b,
-            _ => buf.insert(SampleBuffer::new(frames, spec)),
-        };
-        b.copy_interleaved_ref(decoded);
-        downmix(b.samples(), channels, &mut mono);
+        let channels = spec.channels().count().max(1);
+        decoded.copy_to_vec_interleaved(&mut interleaved);
+        downmix(&interleaved, channels, &mut mono);
         // Limit decoded samples proportionally to the source rate so we never exceed
         // MAX_DECODED_SAMPLES after resampling.
         let max_input = (MAX_DECODED_SAMPLES as u64 * u64::from(rate) / u64::from(SAMPLE_RATE))
@@ -345,14 +346,14 @@ fn decode_symphonia(
 fn decode_opus(
     format: &mut dyn FormatReader,
     id: u32,
-    params: &CodecParameters,
+    delay: Option<u32>,
 ) -> Result<Vec<f32>, DecodeError> {
     // A mono decoder downmixes stereo packets itself.
     let mut decoder = opus_rs::OpusDecoder::new(SAMPLE_RATE as i32, 1)
         .map_err(|e| DecodeError::Unsupported(e.to_owned()))?;
     let mut frame = vec![0.0f32; OPUS_MAX_FRAME];
     let mut mono = Vec::new();
-    let skip = params.delay.unwrap_or(0) as usize;
+    let skip = delay.unwrap_or(0) as usize;
     let max_raw = MAX_DECODED_SAMPLES.saturating_add(skip);
     while let Some(packet) = next_packet(format, id)? {
         match decoder.decode(&packet.data, OPUS_MAX_FRAME, &mut frame) {

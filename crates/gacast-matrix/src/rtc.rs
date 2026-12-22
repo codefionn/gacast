@@ -43,7 +43,7 @@ use matrix_sdk::{
         api::client::{
             delayed_events::{
                 DelayParameters, delayed_state_event,
-                update_delayed_event::{UpdateAction, unstable_v1 as update_delayed},
+                update_delayed_event::{UpdateAction, msc4140_v1 as update_delayed},
             },
             rtc::RtcTransport,
         },
@@ -966,10 +966,15 @@ impl Rtc {
         };
         match self.client.discover_rtc_transports().await {
             Ok(list) => {
-                match list.unwrap_or_default().into_iter().find_map(|t| match t {
-                    RtcTransport::LiveKit(info) => Some(info.service_url),
+                // The JWT service of the `livekit` transport of earlier MSC4195 versions. An
+                // `m.livekit` transport names its SFU, which only the stable endpoint above reads.
+                #[allow(deprecated)]
+                let service = |t| match t {
+                    RtcTransport::LegacyLiveKit(info) => info.service_url,
+                    RtcTransport::LiveKit(info) => info.service_url,
                     _ => None,
-                }) {
+                };
+                match list.unwrap_or_default().into_iter().find_map(service) {
                     Some(url) => Discovery::Advertised(Focus::service(&url)),
                     None => none(unasked),
                 }
@@ -1029,6 +1034,7 @@ impl Rtc {
             let mut request = self
                 .client
                 .http_client()
+                .raw()
                 .request(method.clone(), &url)
                 .bearer_auth(token)
                 .timeout(Duration::from_secs(20));
@@ -1482,7 +1488,7 @@ impl Membership {
         let Ok(raw) = Raw::new(&json!({})) else {
             return;
         };
-        let request = delayed_state_event::unstable::Request::new_raw(
+        let request = delayed_state_event::msc4140::Request::new_raw(
             self.room.room_id().to_owned(),
             self.state_key.clone(),
             StateEventType::from(MEMBER_EVENT),

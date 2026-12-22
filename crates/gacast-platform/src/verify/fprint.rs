@@ -7,8 +7,7 @@
 use std::time::Duration;
 
 use futures_lite::{StreamExt, future};
-use zbus::blocking::{Connection, Proxy};
-use zbus::zvariant::OwnedObjectPath;
+use zbus::{Connection, OwnedObjectPath, Proxy, block_on};
 
 use super::{UserVerifier, VerifyError, VerifyMethod};
 
@@ -70,26 +69,26 @@ impl FprintVerifier {
 
     /// Connects to the system bus, where fprintd lives.
     pub fn on_system_bus() -> Result<Self, VerifyError> {
-        let conn = Connection::system().map_err(|e| {
+        let conn = block_on(Connection::system()).map_err(|e| {
             VerifyError::Unavailable(gacast_core::Message::with_error("verify.no_system_bus", e))
         })?;
         Ok(Self::new(conn))
     }
 
     fn device(&self) -> Result<Proxy<'static>, VerifyError> {
-        let manager = Proxy::new(&self.conn, DEST, MANAGER_PATH, MANAGER_IFACE).map_err(failed)?;
+        let manager =
+            block_on(Proxy::new(&self.conn, DEST, MANAGER_PATH, MANAGER_IFACE)).map_err(failed)?;
         let path: OwnedObjectPath = call(&manager, "GetDefaultDevice", &(), self.method_timeout)?;
-        Proxy::new(&self.conn, DEST, path, DEVICE_IFACE).map_err(failed)
+        block_on(Proxy::new(&self.conn, DEST, path, DEVICE_IFACE)).map_err(failed)
     }
 
     fn run(&self, dev: &Proxy<'static>) -> Result<(), VerifyError> {
-        let mut signals =
-            zbus::block_on(dev.inner().receive_signal("VerifyStatus")).map_err(failed)?;
+        let mut signals = block_on(dev.receive_signal("VerifyStatus")).map_err(failed)?;
         start(dev, self.method_timeout)?;
         let mut retries = 0;
         loop {
             let timeout = self.timeout;
-            let next = zbus::block_on(future::or(async { Some(signals.next().await) }, async {
+            let next = block_on(future::or(async { Some(signals.next().await) }, async {
                 async_io::Timer::after(timeout).await;
                 None
             }));
@@ -142,11 +141,11 @@ fn call<B, R>(
     timeout: Duration,
 ) -> Result<R, VerifyError>
 where
-    B: zbus::export::serde::ser::Serialize + zbus::zvariant::DynamicType,
-    R: for<'d> zbus::zvariant::DynamicDeserialize<'d>,
+    B: zbus::export::serde::ser::Serialize + zbus::DynamicType,
+    R: for<'d> zbus::wire::DynamicDeserialize<'d>,
 {
-    zbus::block_on(future::or(
-        async { proxy.inner().call(method, body).await.map_err(failed) },
+    block_on(future::or(
+        async { proxy.call(method, body).await.map_err(failed) },
         async {
             async_io::Timer::after(timeout).await;
             Err(VerifyError::Failed(

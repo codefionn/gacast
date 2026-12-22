@@ -8,8 +8,7 @@ use std::time::Duration;
 
 use futures_lite::StreamExt;
 use url::Url;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
-use zbus::{Connection, Proxy};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant, Proxy, Variant};
 
 use super::BrowserError;
 
@@ -70,12 +69,6 @@ impl From<zbus::Error> for PortalFail {
     }
 }
 
-impl From<zbus::zvariant::Error> for PortalFail {
-    fn from(e: zbus::zvariant::Error) -> Self {
-        Self::Bus(e.into())
-    }
-}
-
 async fn portal(url: &Url) -> Result<(), PortalFail> {
     let conn = Connection::session().await?;
     // The portal answers on a request object whose path follows from our bus name and a
@@ -96,8 +89,8 @@ async fn portal(url: &Url) -> Result<(), PortalFail> {
     let request = Proxy::new(&conn, PORTAL_DEST, expected.clone(), REQUEST_IFACE).await?;
     let mut responses = request.receive_signal("Response").await?;
     let proxy = Proxy::new(&conn, PORTAL_DEST, PORTAL_PATH, PORTAL_IFACE).await?;
-    let mut options: HashMap<&str, Value<'_>> = HashMap::new();
-    options.insert("handle_token", Value::from(token.as_str()));
+    let mut options: HashMap<&str, Variant<'_>> = HashMap::new();
+    options.insert("handle_token", Variant::from(token.as_str()));
     // No parent window: the portal shows its chooser on its own, if it asks at all.
     let handle: OwnedObjectPath = proxy.call("OpenURI", &("", url.as_str(), options)).await?;
     // An old portal ignores the token and answers on a path of its own.
@@ -116,7 +109,7 @@ async fn portal(url: &Url) -> Result<(), PortalFail> {
         return Ok(());
     };
     let message = answer.ok_or(PortalFail::Gone)?;
-    let (code, _results): (u32, HashMap<String, OwnedValue>) = message.body().deserialize()?;
+    let (code, _results): (u32, HashMap<String, OwnedVariant>) = message.body().deserialize()?;
     response_result(code)
 }
 

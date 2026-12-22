@@ -252,12 +252,8 @@ async fn preview_of(item: &Room, ignored: &HashSet<String>) -> Option<RoomPrevie
     if item.state() != RoomState::Joined {
         return None;
     }
-    if let Err(e) = item
-        .client()
-        .latest_events()
-        .await
-        .listen_to_room(item.room_id())
-        .await
+    if let Some(latest) = item.client().latest_events().await
+        && let Err(e) = latest.listen_to_room(item.room_id()).await
     {
         tracing::debug!("latest event of {}: {e}", item.room_id());
     }
@@ -313,8 +309,7 @@ async fn preview_not_from(item: &Room, ignored: &HashSet<String>) -> Option<Room
     use matrix_sdk::ruma::events::{
         AnyMessageLikeEventContent, AnySyncTimelineEvent, room::message::Relation,
     };
-    let (cache, _drop) = item
-        .event_cache()
+    let (cache, _drop) = crate::room_event_cache(item)
         .await
         .inspect_err(|e| tracing::debug!("event cache of {}: {e}", item.room_id()))
         .ok()?;
@@ -438,7 +433,7 @@ pub(crate) async fn run(
             }
             changed = ignores.next() => {
                 let Some(list) = changed else { return };
-                ignored = list.into_iter().collect();
+                ignored = list.into_iter().map(String::from).collect();
                 for (index, item) in raw.iter().enumerate() {
                     let value = summarize(item, &parents, &ignored).await;
                     if rows.get(index) == Some(&value) {
@@ -728,7 +723,7 @@ pub(crate) async fn run_v2(
             }
             changed = ignores.next() => {
                 let Some(list) = changed else { return };
-                ignored = list.into_iter().collect();
+                ignored = list.into_iter().map(String::from).collect();
                 None
             }
         };

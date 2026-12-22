@@ -5,7 +5,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
 use bollard::Docker;
-use rand::Rng;
+use rand::RngExt;
 
 use crate::container::{self, Image, Port, Spec};
 use crate::{Error, Result};

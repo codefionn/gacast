@@ -58,7 +58,9 @@ pub(crate) async fn open(inner: &Arc<Inner>, room: RoomId, root: EventId) -> Res
         Box::pin(
             sdk_room
                 .timeline_builder()
-                .with_focus(TimelineFocus::Thread { root_event_id })
+                .with_focus(TimelineFocus::Thread {
+                    thread_id: root_event_id,
+                })
                 .build(),
         )
         .await?,

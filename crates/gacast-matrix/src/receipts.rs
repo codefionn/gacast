@@ -53,7 +53,7 @@ pub(crate) async fn mark_read(inner: &Inner, room: &RoomId, up_to: &EventId, pri
 
 /// The newest event the event cache holds for `room`, thread replies included.
 async fn newest_event(room: &Room) -> Option<matrix_sdk::ruma::OwnedEventId> {
-    let (cache, _drop) = room.event_cache().await.ok()?;
+    let (cache, _drop) = crate::room_event_cache(room).await.ok()?;
     cache
         .rfind_map_event_in_memory_by(|e| e.event_id().map(ToOwned::to_owned))
         .await

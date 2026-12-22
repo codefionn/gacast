@@ -137,8 +137,13 @@ pub(crate) async fn watch_messages(
     // has subscribed, so no report is missed once sync starts.
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     let reports = {
-        let cache = client.event_cache().clone();
+        let cache = client.event_cache().cloned();
         spawn_boxed(async move {
+            // Without an event cache nothing is decrypted later, so there is nothing to hear.
+            let Some(cache) = cache else {
+                let _ = ready_tx.send(());
+                return;
+            };
             let mut stream = Box::pin(cache.subscribe_to_decryption_reports());
             let _ = ready_tx.send(());
             while let Some(report) = stream.next().await {
@@ -298,6 +303,7 @@ async fn server_date(client: &Client) -> Option<std::time::SystemTime> {
     let url = client.homeserver().join("_matrix/client/versions").ok()?;
     let response = client
         .http_client()
+        .raw()
         .get(url)
         .timeout(std::time::Duration::from_secs(3))
         .send()

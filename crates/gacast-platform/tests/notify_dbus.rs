@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 
 use gacast_core::RoomId;
 use gacast_platform::{DbusNotifier, DesktopNotification, Notifier};
-use zbus::blocking::{Connection, connection};
+use zbus::OwnedVariant;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::OwnedValue;
+use zbus::{Connection, block_on, connection};
 
 struct Bus {
     child: Child,
@@ -60,10 +60,7 @@ impl Bus {
     }
 
     fn connect(&self) -> Connection {
-        connection::Builder::address(self.address.as_str())
-            .unwrap()
-            .build()
-            .unwrap()
+        block_on(connection::Builder::address(self.address.as_str()).build()).unwrap()
     }
 }
 
@@ -91,7 +88,7 @@ impl Daemon {
         summary: String,
         body: String,
         actions: Vec<String>,
-        _hints: HashMap<String, OwnedValue>,
+        _hints: HashMap<String, OwnedVariant>,
         _timeout: i32,
     ) -> u32 {
         let mut calls = self.calls.lock().unwrap();
@@ -113,7 +110,7 @@ struct Portal {
 
 #[zbus::interface(name = "org.freedesktop.portal.Notification")]
 impl Portal {
-    fn add_notification(&self, id: String, n: HashMap<String, OwnedValue>) {
+    fn add_notification(&self, id: String, n: HashMap<String, OwnedVariant>) {
         let text = |k: &str| {
             n.get(k)
                 .and_then(|v| String::try_from(v.try_clone().unwrap()).ok())
@@ -136,7 +133,7 @@ impl Portal {
         emitter: &SignalEmitter<'_>,
         id: &str,
         action: &str,
-        parameter: Vec<zbus::zvariant::Value<'_>>,
+        parameter: Vec<zbus::Variant<'_>>,
     ) -> zbus::Result<()>;
 }
 
@@ -169,19 +166,18 @@ fn clicks(n: &DbusNotifier) -> Arc<Mutex<Vec<RoomId>>> {
 fn without_a_portal_the_daemon_shows_closes_and_reports_clicks() {
     let bus = Bus::start();
     let calls: Calls = Arc::default();
-    let server = connection::Builder::address(bus.address.as_str())
-        .unwrap()
-        .name("org.freedesktop.Notifications")
-        .unwrap()
-        .serve_at(
-            "/org/freedesktop/Notifications",
-            Daemon {
-                calls: calls.clone(),
-            },
-        )
-        .unwrap()
-        .build()
-        .unwrap();
+    let server = block_on(
+        connection::Builder::address(bus.address.as_str())
+            .name("org.freedesktop.Notifications")
+            .serve_at(
+                "/org/freedesktop/Notifications",
+                Daemon {
+                    calls: calls.clone(),
+                },
+            )
+            .build(),
+    )
+    .unwrap();
     let notifier = DbusNotifier::on_connection(bus.connect());
     let clicked = clicks(&notifier);
     let a = notifier.show(&note("!a:x", Some("hi"))).unwrap();
@@ -195,10 +191,12 @@ fn without_a_portal_the_daemon_shows_closes_and_reports_clicks() {
     );
     // The listener subscribes on its own thread: give it a moment, then click the second.
     std::thread::sleep(Duration::from_millis(300));
-    let emitter = server
-        .object_server()
-        .interface::<_, Daemon>("/org/freedesktop/Notifications")
-        .unwrap();
+    let emitter = block_on(
+        server
+            .object_server()
+            .interface::<_, Daemon>("/org/freedesktop/Notifications"),
+    )
+    .unwrap();
     zbus::block_on(Daemon::action_invoked(
         emitter.signal_emitter(),
         42,
@@ -217,19 +215,18 @@ fn without_a_portal_the_daemon_shows_closes_and_reports_clicks() {
 fn the_portal_comes_first_and_reports_clicks() {
     let bus = Bus::start();
     let calls: Calls = Arc::default();
-    let server = connection::Builder::address(bus.address.as_str())
-        .unwrap()
-        .name("org.freedesktop.portal.Desktop")
-        .unwrap()
-        .serve_at(
-            "/org/freedesktop/portal/desktop",
-            Portal {
-                calls: calls.clone(),
-            },
-        )
-        .unwrap()
-        .build()
-        .unwrap();
+    let server = block_on(
+        connection::Builder::address(bus.address.as_str())
+            .name("org.freedesktop.portal.Desktop")
+            .serve_at(
+                "/org/freedesktop/portal/desktop",
+                Portal {
+                    calls: calls.clone(),
+                },
+            )
+            .build(),
+    )
+    .unwrap();
     let notifier = DbusNotifier::on_connection(bus.connect());
     let clicked = clicks(&notifier);
     let a = notifier.show(&note("!a:x", Some("hi"))).unwrap();
@@ -238,10 +235,12 @@ fn the_portal_comes_first_and_reports_clicks() {
         [format!("Add gacast-{} Bob|hi|default", a.0)]
     );
     std::thread::sleep(Duration::from_millis(300));
-    let emitter = server
-        .object_server()
-        .interface::<_, Portal>("/org/freedesktop/portal/desktop")
-        .unwrap();
+    let emitter = block_on(
+        server
+            .object_server()
+            .interface::<_, Portal>("/org/freedesktop/portal/desktop"),
+    )
+    .unwrap();
     let id = format!("gacast-{}", a.0);
     zbus::block_on(Portal::action_invoked(
         emitter.signal_emitter(),

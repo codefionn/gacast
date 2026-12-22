@@ -12,7 +12,7 @@ use {
     },
     chacha20poly1305::{
         KeyInit, XChaCha20Poly1305, XNonce,
-        aead::{Aead, OsRng, Payload, rand_core::RngCore},
+        aead::{Aead, Payload},
     },
     gluesql_core::{
         data::{Key as SqlKey, Schema, Value},
@@ -172,11 +172,11 @@ impl SealedStorage {
 
     fn seal_bytes(&self, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>> {
         let mut nonce = [0u8; NONCE_LEN];
-        OsRng.fill_bytes(&mut nonce);
+        getrandom::fill(&mut nonce).expect("OS random source unavailable");
         let ct = self
             .cipher()
             .encrypt(
-                XNonce::from_slice(&nonce),
+                &XNonce::from(nonce),
                 Payload {
                     msg: plaintext,
                     aad,
@@ -194,14 +194,15 @@ impl SealedStorage {
             return Err(StoreError::Unseal);
         }
         let (nonce, ct) = sealed.split_at(NONCE_LEN);
+        let nonce = XNonce::try_from(nonce).map_err(|_| StoreError::Unseal)?;
         self.cipher()
-            .decrypt(XNonce::from_slice(nonce), Payload { msg: ct, aad })
+            .decrypt(&nonce, Payload { msg: ct, aad })
             .map(Zeroizing::new)
             .map_err(|_| StoreError::Unseal)
     }
 
     fn mac(&self, parts: &[&[u8]]) -> [u8; 32] {
-        let mut m = <Hmac<Sha256> as Mac>::new_from_slice(self.lookup.as_bytes())
+        let mut m = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(self.lookup.as_bytes())
             .expect("HMAC accepts any key length");
         m.update(&frame(parts));
         m.finalize().into_bytes().into()
@@ -458,7 +459,7 @@ impl StoreMut for SealedStorage {
             .into_iter()
             .map(|row| {
                 let mut id = [0u8; 16];
-                OsRng.fill_bytes(&mut id);
+                getrandom::fill(&mut id).expect("OS random source unavailable");
                 (SqlKey::Uuid(u128::from_le_bytes(id)), row)
             })
             .collect();

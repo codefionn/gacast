@@ -247,7 +247,7 @@ where
     let mut resampler = Resampler::new(config.sample_rate, SAMPLE_RATE);
     device
         .build_input_stream(
-            config,
+            *config,
             move |data: &[T], _| {
                 let mut mono = data
                     .chunks(channels)
@@ -265,7 +265,7 @@ where
         .map_err(|e| Error::Device(e.to_string()))
 }
 
-fn log_stream_error(kind: &str, e: &cpal::StreamError) {
+fn log_stream_error(kind: &str, e: &cpal::Error) {
     tracing::warn!("{kind} audio stream error: {e}");
 }
 
@@ -357,7 +357,7 @@ where
     let mut resampler = Resampler::new(SAMPLE_RATE, config.sample_rate);
     device
         .build_output_stream(
-            config,
+            *config,
             move |data: &mut [T], _| {
                 let mut p = lock_playing(&playing);
                 let Playing {

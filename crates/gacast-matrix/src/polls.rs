@@ -241,7 +241,7 @@ pub(crate) async fn check_ends(
     polls: Vec<EndedPoll>,
 ) -> HashMap<String, Tally> {
     let mut out = HashMap::new();
-    let Ok((cache, _drop)) = room.event_cache().await else {
+    let Ok((cache, _drop)) = crate::room_event_cache(room).await else {
         return out;
     };
     let levels = room.power_levels().await.ok();
