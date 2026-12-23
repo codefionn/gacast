@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In a call with people from another server, someone who only listens no longer shows as not encrypted, and listening no longer hides that a person's own camera and microphone are encrypted.
 - Automatic gain no longer starts a call very quiet and slowly gets louder. It reaches its level within the first words, keeps it through pauses, and comes back quickly after the other side stops talking.
 - A call with someone whose homeserver has its own call server, such as another gacast on another server, no longer crashes gacast. They also show once in the list of the call, not twice.
+- Verifying someone right after you started a direct message with them no longer opens a second direct message, where they never saw the request.
 
 ## [0.1.0] - 2026-12-10
 

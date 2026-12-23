@@ -21,7 +21,10 @@ jobs:
   check:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Windows takes about 30 minutes with a warm cache and over 45 with a cold one (a new
+    # Cargo.lock). A job that runs out of time saves no cache, so every later run would start
+    # cold again and run out of time too.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 90 || 45 }}
     strategy:
       fail-fast: false
       matrix:

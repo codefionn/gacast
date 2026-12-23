@@ -379,6 +379,56 @@ async fn server_membership(
         .map(|e| e.membership().clone()))
 }
 
+/// How long a DM the server lists in `m.direct` may take to arrive through the sync.
+const DM_SYNC_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The DM with `user` this client knows of. A DM made moments ago is in the server's
+/// `m.direct` before the sync brings it here (Conduit in CI, 2026-12-22), and the SDK only
+/// looks at the synced one: it would make a second DM and send the request there, where the
+/// other side never looks. So when the server lists a room this client has joined, the sync
+/// is waited for.
+async fn known_dm(client: &Client, user: &matrix_sdk::ruma::UserId) -> Option<matrix_sdk::Room> {
+    use matrix_sdk::{RoomState, ruma::events::direct::DirectEventContent};
+    if let Some(r) = client.get_dm_room(user) {
+        return Some(r);
+    }
+    let listed = match client
+        .account()
+        .fetch_account_data_static::<DirectEventContent>()
+        .await
+    {
+        Ok(Some(raw)) => raw.deserialize().ok()?,
+        Ok(None) => return None,
+        Err(e) => {
+            tracing::debug!("asking for m.direct failed: {e}");
+            return None;
+        }
+    };
+    let joined = listed
+        .iter()
+        .filter(|(target, _)| target.as_str() == user.as_str())
+        .flat_map(|(_, rooms)| rooms)
+        .any(|id| {
+            client
+                .get_room(id)
+                .is_some_and(|r| r.state() == RoomState::Joined)
+        });
+    if !joined {
+        return None;
+    }
+    let deadline = tokio::time::Instant::now() + DM_SYNC_WAIT;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        if let Some(r) = client.get_dm_room(user) {
+            return Some(r);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            tracing::debug!("the DM with {user} did not arrive through the sync");
+            return None;
+        }
+    }
+}
+
 /// Makes sure a DM with `user` exists and `user` has joined it. The SDK sends the request into
 /// that DM, and an invited user only sees a message sent before they joined if their sync
 /// delivers it, which sliding sync and Conduit do not. So the request waits for the join, and
@@ -395,7 +445,7 @@ async fn ensure_dm(
     let mut room = None;
     // After a re-invite the server's answer is followed until they have joined.
     let mut reinvited_waiting = false;
-    if let Some(r) = client.get_dm_room(user) {
+    if let Some(r) = known_dm(client, user).await {
         // The synced member state lags behind a leave: sliding sync does not send other
         // users' membership changes of a room that is not open. Ask the server.
         let state = match server_membership(client, &r, user).await {
